@@ -6,17 +6,26 @@ want to maintain as real forks.
 ## Layout
 
 ```
+patches/<org>/<repo>/README.md
 patches/<org>/<repo>/package.nix
 patches/<org>/<repo>/*.patch
 ```
 
 Each `<org>/<repo>` directory mirrors a GitHub repository and contains:
 
-- `package.nix` — a Nix expression (in `pkgs.callPackage` form) that fetches
-  the upstream source at a pinned revision, applies the patches in the same
-  directory, and builds the result.
-- `*.patch` — unified diffs against the upstream source tree, applied by
-  `package.nix` via `patches`.
+- `README.md` — the motivation: what we need from this repo that upstream
+  doesn't provide, and a short explanation of each fix. Keep the "why" here,
+  not as prose in `package.nix` — the Nix file should only need short,
+  implementation-level comments.
+- `package.nix` — a single `pkgs.callPackage`-form entry point for this
+  repo. It fetches the upstream source at a pinned revision and applies the
+  patches in the same directory. If the repo needs one build output, it
+  returns that derivation directly; if it needs more than one (e.g. a built
+  package *and* a tool that post-processes one of its build artifacts), it
+  returns an attribute set of them instead of spreading them across several
+  top-level files — `package.nix` is always the one file to call.
+- `*.patch` — unified diffs against the upstream source tree, applied via
+  `patches`.
 
 This keeps the diff we carry against upstream small, explicit, and reviewable
 in this repo, without the overhead of maintaining a full fork (syncing
@@ -26,15 +35,9 @@ a matter of bumping the revision/hash and re-checking the patches still
 apply.
 
 Not every upstream repository can be rebuilt with Nix as-is (e.g. one driven
-by its own Docker/Make pipeline). Where only part of a repository is
-practically buildable with Nix, scope `package.nix` to that part and say so
-in a comment at the top of the file.
-
-Some fixes don't live in the upstream repo's source at all — the bug may be
-in how a *different* project's tooling builds that repo's output (e.g. how
-an image gets partitioned). For those, a directory may also contain an
-artifact-postprocessing derivation (see
-`siderolabs/sbc-raspberrypi/hybridize-image.nix`) that takes an already-built
-output as input and returns a fixed-up version. Say so in a comment at the
-top of that file too, since it's a different shape from "fetch, patch,
-build" and needs the actual root cause spelled out.
+by its own Docker/Make pipeline), and not every fix even lives in the
+upstream repo's source — the bug may be in how a *different* project's
+tooling builds that repo's output (e.g. how an image gets partitioned).
+Where only part of a repository is practically buildable, or an output needs
+post-build fixing up rather than a source patch, scope `package.nix`
+accordingly and explain it in the repo's `README.md`.

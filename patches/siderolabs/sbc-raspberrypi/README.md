@@ -3,121 +3,74 @@
 Upstream: https://github.com/siderolabs/sbc-raspberrypi — the Talos overlay
 for Raspberry Pi (and RevolutionPi) SBCs.
 
-`package.nix` does **not** produce a flashable image by itself. It returns:
-
-- `installer` — just the patched `rpi_generic` Go binary that Talos's own
-  image-building pipeline (`imager`) embeds as the Pi-model-specific
-  installer. Confirmed by extracting the real published
-  `ghcr.io/siderolabs/sbc-raspberrypi:v0.3.0` image: it ships this exact
-  binary at `/installers/rpi_generic`, alongside u-boot/firmware/dtb that
-  our patch doesn't touch.
-- `hybridizeImage` — a function that takes an *already-built* Talos disk
-  image and returns a copy with a fixed-up MBR. It has nothing to operate
-  on until `imager` has produced one.
-
-Getting an actual bootable image means feeding `installer`'s output into
-Talos's own `imager`, then feeding *that* output into `hybridizeImage`. The
-Quickstart below is the whole chain, commands included.
+`package.nix` alone does **not** produce a flashable image — `installer` is
+just a binary, and `hybridizeImage` only rewrites an image that already
+exists. `build-image.sh` chains both through Talos's own image-building
+tooling to actually produce one. See Quickstart.
 
 ## Quickstart
 
-All commands assume you're at the repo root and have `nix` and `docker`
-available.
-
-**1. Build the patched installer.**
-
 ```bash
-nix-build -E '
-  let
-    pkgs = import (fetchTarball {
-      url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
-      sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
-    }) { };
-  in
-  (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).installer
-'
+./patches/siderolabs/sbc-raspberrypi/build-image.sh
 ```
 
-This produces `./result/bin/rpi_generic` — an **aarch64** binary (it runs on
-the Talos node itself during install, not on whatever machine builds it;
-confirmed against the real published image above). It is not a flashable
-image yet.
+Requires `nix` and `docker` (with `buildx`) on your `PATH`. Verified
+end-to-end in this repo's own dev environment, start to finish, against the
+real upstream images (not mocked). It:
 
-**2. Splice it into upstream's published overlay image.**
+1. `nix-build`s the patched `installer` (see `package.nix`).
+2. Splices that binary into upstream's published `sbc-raspberrypi` overlay
+   image (no need to rebuild u-boot/firmware/dtb — see Known issues for why
+   that'd be a much bigger undertaking, and when it would stop being
+   optional).
+3. Pushes the patched overlay to a throwaway local registry it starts.
+4. Runs `ghcr.io/siderolabs/imager`, Talos's own image builder, against that
+   overlay, to produce a real Talos disk image.
+5. `nix-build`s `hybridizeImage` against that image, to fix its MBR.
 
-Upstream's `sbc-raspberrypi` image bundles u-boot, firmware, dtb *and* this
-installer binary for every board profile, built via its own Docker/`bldr`
-pipeline (see Scope below for why we don't reproduce that in Nix). Since our
-patch only changes this one binary, there's no need to rebuild the whole
-image — copy the patched binary over the stock one instead:
-
-```bash
-mkdir -p /tmp/sbc-splice && cp ./result/bin/rpi_generic /tmp/sbc-splice/
-cat > /tmp/sbc-splice/Dockerfile <<'EOF'
-FROM ghcr.io/siderolabs/sbc-raspberrypi:v0.3.0
-COPY rpi_generic /installers/rpi_generic
-EOF
-docker buildx build --platform linux/arm64 \
-  -t <your-registry>/sbc-raspberrypi-patched:v0.3.0-pi3bplus \
-  --push \
-  /tmp/sbc-splice
-```
-
-(Verified: the resulting image's `/installers/rpi_generic` is byte-identical
-to `./result/bin/rpi_generic`, while `rpi_5` and `revpi_generic` are
-untouched.) `--push` needs a registry you control — `imager` below pulls
-this image itself, it doesn't read your local Docker daemon's images.
-
-**3. Run Talos's `imager` against your patched overlay.**
-
-Adapted from
-[the official "Raspberry Pi overlay with Imager" example](https://docs.siderolabs.com/talos/latest/platform-specific-installations/boot-assets/#example-raspberry-pi-overlay-with-imager)
-(not independently re-run in this repo — match `ghcr.io/siderolabs/imager`'s
-tag to the Talos version you're installing):
+Output: `_out/metal-arm64-pi3bplus.raw`. Flash it —
 
 ```bash
-mkdir -p _out
-docker run --rm -t \
-  -v "$PWD/_out:/out" \
-  ghcr.io/siderolabs/imager:v1.14.7 \
-  rpi_generic \
-  --arch arm64 \
-  --overlay-image <your-registry>/sbc-raspberrypi-patched:v0.3.0-pi3bplus \
-  --overlay-name=rpi_generic
+dd if=_out/metal-arm64-pi3bplus.raw of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-This writes `_out/metal-arm64.raw.xz`.
-
-**4. Hybridize the MBR.**
-
-```bash
-xz -d -k _out/metal-arm64.raw.xz
-nix-build -E '
-  let
-    pkgs = import (fetchTarball {
-      url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
-      sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
-    }) { };
-  in
-  (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).hybridizeImage {
-    image = ./_out/metal-arm64.raw;
-  }
-'
-```
-
-`./result` is now the image with a hybrid MBR.
-
-**5. Flash and boot.**
-
-```bash
-dd if=./result of=/dev/sdX bs=4M status=progress conv=fsync
-```
-
-(or Raspberry Pi Imager's "Use custom image", or balenaEtcher). Insert the
+(or Raspberry Pi Imager's "Use custom image", or balenaEtcher) — insert the
 SD card into the Pi 3B+ and power it on. First boot comes up in Talos's
 maintenance mode; apply a machine config the normal Talos way
 (`talosctl apply-config --insecure -n <node-ip> -f controlplane.yaml`) — that
 part is unrelated to anything in this directory.
+
+Override `SBC_RASPBERRYPI_VERSION`, `TALOS_VERSION`, `OUT_DIR`, or
+`REGISTRY_PORT` as environment variables if you need a different pin than
+the script's defaults (`v0.3.0` / `v1.14.7`).
+
+### What the script is doing, if you need to debug it
+
+Each of its five steps is a standalone command — read `build-image.sh`
+itself; it's a short, linear script with no abstraction beyond what's in
+this README. The two commands worth knowing on their own:
+
+```bash
+# Just the patched installer binary (step 1).
+nix-build -E '
+  let pkgs = import (fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
+    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
+  }) { };
+  in (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).installer
+'
+
+# Just hybridizing an MBR you already have an image for (step 5).
+nix-build -E '
+  let pkgs = import (fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
+    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
+  }) { };
+  in (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).hybridizeImage {
+    image = ./_out/metal-arm64.raw;
+  }
+'
+```
 
 ## Motivation
 
@@ -148,10 +101,10 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into two problems
    everything else. Because the partitioning happens in Talos's imager, in a
    different repo, this can't be a source patch to `sbc-raspberrypi` — it has
    to operate on the already-built disk image. That's what `hybridizeImage`
-   does, via `sgdisk --hybrid`, confirmed byte-for-byte correct against a
-   synthetic GPT fixture (real MBR entry #1 for the boot partition, matching
-   its actual start LBA and size; the `0xEE` protective entry placed second,
-   not first).
+   does, via `sgdisk --hybrid`. Verified against a *real* `imager`-produced
+   Talos image (not just a synthetic fixture): the hybridized MBR's entry 1
+   exactly matches the real EFI partition's start LBA and size, typed
+   `0x0c`, with the `0xEE` protective entry placed second, not first.
 
 ## Known issues / limitations
 
@@ -161,25 +114,46 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into two problems
   firmware has historically expected `0x0c` (FAT32, LBA), as stock Raspberry
   Pi OS images use. `hybridizeImage` forces that byte to `0x0c`; if a given
   firmware revision turns out to accept `0xEF` directly, dropping that step
-  is harmless. The Nix logic itself is verified (correct bytes, and a failed
-  `sgdisk` hybridization — which can report failure on stderr while still
-  exiting 0 — is now caught); what's unverified is only whether real Pi 3B+
-  firmware needs exactly `0x0c`.
+  is harmless. Everything about the Nix/MBR logic itself is now verified
+  (correct bytes against a real `imager`-produced image; a failed `sgdisk`
+  hybridization — which can report failure on stderr while still exiting
+  0 — is caught); what's unverified is only whether real Pi 3B+ firmware
+  needs exactly `0x0c`, which needs a physical board to confirm.
 - **Not an issue, investigated anyway:** the same old GitHub report that
   flagged the boot problem above also mentioned the Pi 3B+'s onboard
   USB-Ethernet chip not working. That chip uses the `lan78xx` driver, which
   is already compiled directly into the kernel (`CONFIG_USB_LAN78XX=y` in
   `siderolabs/pkgs`'s `kernel/build/config-arm64`, not even as a module) —
   nothing to patch or ship as a system extension.
+- **The installer binary's architecture is counter-intuitive.** It ends up
+  inside an arm64-platform OCI image, but `imager` actually *executes* it
+  as part of assembling the disk image — on whatever machine runs `imager`,
+  not on the Pi. Confirmed by testing both ways: a cross-compiled aarch64
+  build made `imager` fail with "exec format error" on an amd64 host; a
+  native build worked and produced a correct image end to end. If you run
+  `build-image.sh` on an arm64 machine, `installer` in `package.nix` will
+  correctly build native arm64 automatically — nothing to change.
 - **Scope:** upstream builds this repo's u-boot, device-tree and firmware
   artifacts out-of-tree via Docker/`bldr` (see its `Pkgfile`) — rebuilding
   those with Nix would mean cross-compiling u-boot and a Linux kernel, well
   beyond what this patch needs. We only rebuild the one Go binary our patch
   touches, and splice it into upstream's already-published overlay image
-  (Quickstart step 2) rather than rebuilding that image from scratch. If a
-  future patch needs to touch firmware/u-boot/dtb, that splicing trick won't
-  cover it and this directory would need to shell out to upstream's own
-  Docker/`bldr` pipeline instead.
-- **Three separate toolchains, not one `nix build`:** Nix only covers steps
-  1 and 4 of the Quickstart. Steps 2–3 need Docker and Talos's own `imager`
-  image. This directory doesn't (yet) wrap that into one command.
+  rather than rebuilding that image from scratch. If a future patch needs to
+  touch firmware/u-boot/dtb, that splicing trick won't cover it and this
+  directory would need to shell out to upstream's own Docker/`bldr`
+  pipeline instead.
+- **Talos's Image Factory (factory.talos.dev) was considered and ruled
+  out** as a way to serve this patched overlay: it only serves overlay
+  images it already knows about via its own `overlayManifest` discovery
+  (the hosted instance's schematic format has no field for an arbitrary
+  self-hosted overlay image). A self-hosted Image Factory instance *can* be
+  pointed at a custom `artifacts.core.components.overlayManifest`, but that
+  means building and hosting your own overlay-manifest OCI artifact in the
+  same shape as upstream's `siderolabs/overlays` — a meaningfully bigger
+  undertaking than `build-image.sh`, which was enough for what this patch
+  needs.
+- **Not one `nix build`:** Nix only covers the installer build and the MBR
+  hybridization. `build-image.sh` wraps the Docker/`imager` steps in
+  between so the whole thing is one command, but it's bash, not Nix — it
+  needs `docker` on `PATH`, and it's not sandboxed or reproducible the way a
+  Nix derivation is.

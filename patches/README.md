@@ -42,6 +42,13 @@ Where only part of a repository is practically buildable, or an output needs
 post-build fixing up rather than a source patch, scope `package.nix`
 accordingly and explain it in the repo's `README.md`.
 
+When getting a usable end result needs tools beyond Nix too (e.g. Docker and
+a vendor's own image-building container), a repo's directory may also
+contain a plain shell script (see `siderolabs/sbc-raspberrypi/build-image.sh`)
+that chains everything into one command. Nix stays the part that's
+reproducible and sandboxed; the script is just glue, and should stay short
+enough to read end to end rather than growing its own abstractions.
+
 ## CI
 
 `ci.nix` discovers every `patches/<org>/<repo>/package.nix` and builds its

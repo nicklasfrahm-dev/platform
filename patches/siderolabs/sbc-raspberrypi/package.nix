@@ -1,6 +1,6 @@
 {
   lib,
-  buildGoModule,
+  pkgsCross,
   fetchFromGitHub,
   stdenvNoCC,
   gptfdisk,
@@ -19,8 +19,14 @@ let
 in
 {
   # The `rpi_generic` Talos SBC overlay installer, patched to free up more
-  # RAM on the Pi 3 family.
-  installer = buildGoModule {
+  # RAM on the Pi 3 family. This binary runs on the Talos node itself during
+  # install (confirmed by pulling the real ghcr.io/siderolabs/sbc-raspberrypi
+  # image and checking: it's aarch64, not the build host's arch), so it has
+  # to be cross-compiled for arm64 regardless of what's building it.
+  # pkgsCross.aarch64-multiplatform gets this right; plain `GOARCH = "arm64"`
+  # in `env` does not — nixpkgs' Go setup hook overrides it back to the
+  # native arch for a non-cross buildGoModule.
+  installer = pkgsCross.aarch64-multiplatform.buildGoModule {
     pname = "sbc-raspberrypi-rpi-generic-installer";
     inherit version src;
 

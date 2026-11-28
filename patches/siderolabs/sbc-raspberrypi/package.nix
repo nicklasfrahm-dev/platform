@@ -4,11 +4,19 @@
   fetchFromGitHub,
   stdenvNoCC,
   gptfdisk,
+  writeShellApplication,
+  xz,
 }:
 
 # See README.md in this directory for why each of these exists.
 let
   version = "0.3.0";
+  # The Talos release these artifacts are built against. Keep in sync with
+  # ghcr.io/siderolabs/imager's tag.
+  talosVersion = "v1.14.7";
+  # Where `publishInstaller` pushes to. Override at runtime with
+  # SBC_RASPBERRYPI_INSTALLER_IMAGE if you don't want this one.
+  installerImage = "ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi";
 
   src = fetchFromGitHub {
     owner = "siderolabs";
@@ -16,8 +24,7 @@ let
     rev = "v${version}";
     hash = "sha256-Lcd9fvDnRmo112lWsKoqqzEYd4V3HyLL4dKExS2rX1Q=";
   };
-in
-{
+
   # The `rpi_generic` Talos SBC overlay installer, patched to free up more
   # RAM on the Pi 3 family. Despite ending up in an arm64-platform OCI
   # image, this binary is *executed by `imager`* as part of assembling the
@@ -109,4 +116,122 @@ in
         license = lib.licenses.mpl20;
       };
     };
+
+  # Shared by buildImage and publishInstaller: splices the already-built,
+  # already-patched `installer` binary into upstream's published overlay
+  # image, and pushes it to a throwaway local registry (started by whoever
+  # calls this) so `imager` below has something real to pull `--overlay-image`
+  # from. Not a Nix derivation — needs docker and the network, which can't
+  # happen inside Nix's build sandbox (see README's Known issues) — so both
+  # scripts below are plain shell, run outside any sandbox, not build-time
+  # pure. `${installer}` is still resolved and built by Nix ahead of time,
+  # the same as any other derivation.
+  # Caller must set a trap cleaning up $workdir and $registry_container
+  # itself - a second `trap ... EXIT` here would silently replace the
+  # caller's instead of adding to it.
+  spliceOverlay = ''
+    workdir="$(mktemp -d)"
+
+    cat >"$workdir/Dockerfile" <<EOF
+    FROM ghcr.io/siderolabs/sbc-raspberrypi:v${version}
+    COPY rpi_generic /installers/rpi_generic
+    EOF
+    cp ${installer}/bin/rpi_generic "$workdir/rpi_generic"
+
+    docker run -d --name "$registry_container" -p "127.0.0.1:$registry_port:5000" registry:2 >/dev/null
+    overlay_image="localhost:$registry_port/sbc-raspberrypi-patched:${version}"
+    docker buildx build -t "$overlay_image" --load "$workdir"
+    docker push "$overlay_image"
+  '';
+in
+{
+  inherit installer hybridizeImage;
+
+  # Produces a flashable Talos disk image for the Pi 3B+: splices
+  # `installer` into upstream's overlay, runs Talos's own `imager`, and
+  # hybridizes the result's MBR (inlined here rather than reusing
+  # `hybridizeImage` as a second build-time Nix call, which would need its
+  # own nixpkgs pin and is simpler to just not do - see README).
+  buildImage = writeShellApplication {
+    name = "sbc-raspberrypi-build-image";
+    runtimeInputs = [
+      gptfdisk
+      xz
+    ];
+    text = ''
+      talos_version="''${TALOS_VERSION:-${talosVersion}}"
+      out_dir="$(mkdir -p "''${OUT_DIR:-$PWD/_out}" && cd "''${OUT_DIR:-$PWD/_out}" && pwd)"
+      registry_port="''${REGISTRY_PORT:-5050}"
+      registry_container="sbc-raspberrypi-build-registry-$$"
+      workdir=""
+      trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
+
+      echo "==> Splicing the patched installer into upstream's overlay image"
+      ${spliceOverlay}
+
+      echo "==> Running Talos's imager"
+      docker run --rm -t --network host \
+        -v "$out_dir:/out" \
+        "ghcr.io/siderolabs/imager:$talos_version" \
+        rpi_generic \
+        --arch arm64 \
+        --overlay-image "$overlay_image" \
+        --overlay-name=rpi_generic
+
+      echo "==> Hybridizing the MBR"
+      xz -d -k -f "$out_dir/metal-arm64.raw.xz"
+      cp "$out_dir/metal-arm64.raw" "$out_dir/metal-arm64-pi3bplus.raw"
+      chmod +w "$out_dir/metal-arm64-pi3bplus.raw"
+      hybridOutput=$(sgdisk --hybrid "1:EE" "$out_dir/metal-arm64-pi3bplus.raw" 2>&1)
+      echo "$hybridOutput"
+      if echo "$hybridOutput" | grep -qi "Problem creating MBR"; then
+        echo "sgdisk failed to build a hybrid MBR" >&2
+        exit 1
+      fi
+      printf '\x0c' | dd of="$out_dir/metal-arm64-pi3bplus.raw" bs=1 seek=450 count=1 conv=notrunc status=none
+
+      echo
+      echo "Done: $out_dir/metal-arm64-pi3bplus.raw"
+      echo "Flash with: dd if=$out_dir/metal-arm64-pi3bplus.raw of=/dev/sdX bs=4M status=progress conv=fsync"
+    '';
+  };
+
+  # Publishes the installer image (what machine.install.image /
+  # talosctl upgrade --image actually need) to installerImage above,
+  # tagged by Talos version. Same splice as buildImage, but runs `imager`
+  # with output kind `installer` instead of `image`.
+  publishInstaller = writeShellApplication {
+    name = "sbc-raspberrypi-publish-installer";
+    runtimeInputs = [ ];
+    text = ''
+      talos_version="''${TALOS_VERSION:-${talosVersion}}"
+      image="''${SBC_RASPBERRYPI_INSTALLER_IMAGE:-${installerImage}}:$talos_version"
+      registry_port="''${REGISTRY_PORT:-5050}"
+      registry_container="sbc-raspberrypi-publish-registry-$$"
+      workdir=""
+      trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
+
+      echo "==> Splicing the patched installer into upstream's overlay image"
+      ${spliceOverlay}
+
+      echo "==> Building the installer image with Talos's imager"
+      # Reuses $workdir (spliceOverlay is done with its contents by now) -
+      # the trap above already cleans it up either way.
+      docker run --rm -t --network host \
+        -v "$workdir:/out" \
+        "ghcr.io/siderolabs/imager:$talos_version" \
+        installer \
+        --arch arm64 \
+        --overlay-image "$overlay_image" \
+        --overlay-name=rpi_generic
+
+      echo "==> Pushing $image"
+      docker load -i "$workdir/installer-arm64.tar"
+      docker tag "ghcr.io/siderolabs/installer-base:$talos_version" "$image"
+      docker push "$image"
+
+      echo
+      echo "Published: $image"
+    '';
+  };
 }

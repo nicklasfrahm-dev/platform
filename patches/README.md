@@ -43,17 +43,24 @@ post-build fixing up rather than a source patch, scope `package.nix`
 accordingly and explain it in the repo's `README.md`.
 
 When getting a usable end result needs tools beyond Nix too (e.g. Docker and
-a vendor's own image-building container), a repo's directory may also
-contain a plain shell script (see `siderolabs/sbc-raspberrypi/build-image.sh`)
-that chains everything into one command. Nix stays the part that's
-reproducible and sandboxed; the script is just glue, and should stay short
-enough to read end to end rather than growing its own abstractions.
+a vendor's own image-building container), a repo's `package.nix` may also
+export a `pkgs.writeShellApplication`-built script as one of its outputs
+(see `siderolabs/sbc-raspberrypi`'s `buildImage` and `publishInstaller`)
+rather than a bare `.sh` file alongside it. Nix still builds the script
+itself deterministically — no network, shellcheck-checked, picked up by
+`ci.nix` like any other derivation — only *running* the result is impure.
+Keep it short enough to read end to end rather than growing its own
+abstractions; inline duplication between two such scripts (see
+`spliceOverlay` in that `package.nix`) beats introducing a second
+indirection layer just to share a dozen lines.
 
 ## CI
 
 `ci.nix` discovers every `patches/<org>/<repo>/package.nix` and builds its
-derivation outputs (CI runs `nix-build patches/ci.nix`). An output that's a
-function rather than a derivation — e.g. one parameterized over an artifact
-supplied elsewhere, like `hybridizeImage` — can't be built generically and
-is skipped; verify those yourself against a real input before relying on
-them.
+derivation outputs (CI runs `nix-build patches/ci.nix`) — this covers
+`writeShellApplication` outputs too (building one just writes the script
+and checks it with shellcheck; no network or Docker involved at build
+time). An output that's a function rather than a derivation — e.g. one
+parameterized over an artifact supplied elsewhere, like `hybridizeImage` —
+can't be built generically and is skipped; verify those yourself against a
+real input before relying on them.

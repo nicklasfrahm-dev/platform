@@ -72,6 +72,73 @@ nix-build -E '
 '
 ```
 
+## Upgrading
+
+`talosctl upgrade` doesn't take a disk image — it takes an **installer**
+container image, and for an overlay/SBC board that installer has to be
+built with the overlay baked in (same requirement as Quickstart's disk
+image, different `imager` output kind). As of Talos 1.14, `imager` is also
+the only way to get one: `ghcr.io/siderolabs/installer` is no longer
+published, and upgrades go through either a schematic ID on Talos's hosted
+Image Factory, or a self-built installer image like below.
+
+Image Factory is not an option here for the same reason as Quickstart: its
+schematic's `overlay:` block only accepts an official overlay by name, not
+our patched image. So this reuses `build-image.sh`'s splice technique
+(steps 1–3), just with `imager`'s `installer` output kind instead of
+`image`:
+
+```bash
+# 1-3: same as build-image.sh - nix-build the patched installer, splice it
+# into upstream's overlay image, push it somewhere imager can pull it from.
+# (Not repeated here - see build-image.sh or Quickstart above.)
+
+# 4. Run imager with output kind `installer`, not `image`.
+mkdir -p _out
+docker run --rm -t --network host \
+  -v "$PWD/_out:/out" \
+  ghcr.io/siderolabs/imager:v1.14.7 \
+  installer \
+  --arch arm64 \
+  --overlay-image <your-registry>/sbc-raspberrypi-patched:v0.3.0-pi3bplus \
+  --overlay-name=rpi_generic
+```
+
+This writes `_out/installer-arm64.tar` — verified to be a real, pushable
+Talos installer image (`/bin/installer` entrypoint,
+`alpha.talos.dev/version: v1.14.7` label). One thing the upstream docs'
+example command glossed over, confirmed by actually running this: the tar
+embeds the *base* installer's own name (`ghcr.io/siderolabs/installer-base:v1.14.7`),
+not a name of your choosing, so `docker load` and `docker tag` it before
+pushing:
+
+```bash
+docker load -i _out/installer-arm64.tar
+docker tag ghcr.io/siderolabs/installer-base:v1.14.7 <your-registry>/talos-installer-pi3bplus:v1.14.7
+docker push <your-registry>/talos-installer-pi3bplus:v1.14.7
+
+talosctl upgrade --nodes <node-ip> --image <your-registry>/talos-installer-pi3bplus:v1.14.7
+```
+
+This same sequence covers both cases — bumping the Talos version (change
+`TALOS_VERSION`/the `imager` tag) and re-rolling the same version with a
+patch change (change nothing but the installer binary) — only the tag you
+push to differs.
+
+**`config.txt` changes are not preserved across upgrades.** Talos's own
+docs state this explicitly for `rpi_generic`: "Customizations to
+`config.txt` are not preserved automatically during upgrades... Changing
+`config.txt` on a running system is not supported. To apply any changes,
+you must generate new installation media." Since `0001-rpi3-reclaim-gpu-mem.patch`
+*is* a `config.txt` change, every upgrade has to go through a freshly built
+installer image carrying it — there's no way to apply just the patch to an
+already-running node.
+
+Talos upgrades otherwise behave the same as on any other platform: an A/B
+scheme with automatic rollback on boot failure, and a `kexec` reboot rather
+than a full firmware boot (unless SecureBoot is enabled, which the stock
+`rpi_generic` overlay doesn't use).
+
 ## Motivation
 
 Running Talos on a Raspberry Pi 3B+ specifically runs into two problems

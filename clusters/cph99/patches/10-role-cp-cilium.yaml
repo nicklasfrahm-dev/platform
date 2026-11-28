@@ -76,6 +76,35 @@ cluster:
               serviceAccount: cilium-install
               serviceAccountName: cilium-install
               hostNetwork: true
+              # Install the Gateway API CRDs ourselves instead of via the
+              # upstream `gateway-api` OCI chart: that chart's own
+              # pre-install/pre-upgrade hook Job has no nodeAffinity, so it
+              # can land on (and get stuck on) a worker node instead of a
+              # control-plane one. Running it as an initContainer here
+              # inherits this pod's own control-plane-only affinity instead.
+              initContainers:
+                - name: gateway-api-crds
+                  image: alpine/kubectl:1.34.1
+                  env:
+                    - name: KUBERNETES_SERVICE_HOST
+                      valueFrom:
+                        fieldRef:
+                          apiVersion: v1
+                          fieldPath: status.podIP
+                    - name: KUBERNETES_SERVICE_PORT
+                      value: "6443"
+                  command:
+                    - /bin/sh
+                    - -c
+                    - |
+                      echo "Installing Gateway API CRDs: 1.2.0/experimental"
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_gatewayclasses.yaml
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_gateways.yaml
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_httproutes.yaml
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_referencegrants.yaml
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_grpcroutes.yaml
+                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.2.0/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
+                      echo "Successfully installed Gateway API CRDs."
               containers:
                 - name: cilium-install
                   image: alpine/helm:3.12.3

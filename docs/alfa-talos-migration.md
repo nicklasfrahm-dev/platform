@@ -8,7 +8,7 @@
 - BGP peering with `fw01`/`cph02`/`hel01` for `LoadBalancer` IP advertisement (see [`docs/ipam.md`](./ipam.md), ASN `65001`)
 - MAAS (DNS + PXE DHCP for VLAN 14) — **out of scope for this migration**, see below.
 
-This document proposes migrating the router/firewall/DHCP role from a hand-maintained Ubuntu host to a Talos Linux node managed the same way as [`clusters/fw01`](../clusters/fw01), and replacing `isc-dhcp-server` with Kea.
+This document proposes migrating the router/firewall/DHCP role from a hand-maintained Ubuntu host to a Talos Linux node managed the same way as [`clusters/fw01`](../clusters/fw01), and replacing `isc-dhcp-server` with CoreDHCP, extended with a custom Kubernetes-backed config/lease store.
 
 ## Out of scope: MAAS
 
@@ -35,7 +35,7 @@ This document proposes migrating the router/firewall/DHCP role from a hand-maint
 
 A single `dhcpd` process (`INTERFACESv4="br0 vlan0010 vlan0011 vlan0012 vlan0013 vlan0015 vlan0020"`) serves `br0` and six of the seven LAN VLANs, with static reservations keyed by MAC for switches, IPMI interfaces, and cluster nodes (e.g. `cph02`'s `deer`/`elk`/`fox` nodes on `vlan0020`). `default-lease-time`/`max-lease-time` are `86400`s, `ddns-update-style none`, `authoritative`. VLAN 14 is handled entirely separately by MAAS's own `dhcpd` instance and is not part of this file.
 
-ISC DHCP has been in maintenance-only mode upstream for several years; ISC itself recommends [Kea](https://www.isc.org/kea/) for new deployments.
+ISC DHCP has been in maintenance-only mode upstream for several years; ISC itself recommends [Kea](https://www.isc.org/kea/) for new deployments. This plan uses [CoreDHCP](https://github.com/coredhcp/coredhcp) instead — see the dedicated section below for why, including a maintenance caveat worth knowing about upfront.
 
 ### Firewall / NAT (`nftables`, `/etc/nftables.conf`)
 
@@ -59,50 +59,75 @@ ISC DHCP has been in maintenance-only mode upstream for several years; ISC itsel
 Talos has no package manager and runs no host-level daemons beyond what's built into the OS — everything that today is a systemd service (`isc-dhcp-server`, `nftables`, bridging/VLANs) has to become either a Talos machine-config feature or a Kubernetes workload.
 
 1. **VLAN trunking without a host bridge.** Talos's machine config supports VLAN sub-interfaces directly on a physical NIC (`machine.network.interfaces[].vlans`). Since only one physical port (`enp3s0`) carries the LAN VLANs today, the `br0` bridge can likely be dropped entirely — attach the VLANs directly to `enp3s0`. Keep a bridge only if a second physical port needs to join the same L2 domain later.
-2. **DHCP needs raw access to each VLAN's broadcast domain.** A pod needs an interface on each VLAN to see client `DHCPDISCOVER` broadcasts. The simplest option, and the one that mirrors today's design most closely, is a single Kea pod with `hostNetwork: true` listening on all the VLAN interfaces at once (Kea natively supports multiple `interfaces-config` entries in one process, just like `dhcpd` does today). Per-VLAN pods via Multus + macvlan/ipvlan secondary interfaces are a possible future hardening step (e.g. for HA across multiple nodes) but add real complexity and aren't needed for a first migration.
+2. **DHCP needs raw access to each VLAN's broadcast domain.** A pod needs an interface on each VLAN to see client `DHCPDISCOVER` broadcasts. Unlike `dhcpd`/Kea, CoreDHCP's plugin chain is configured once per process (its config has a single `server4` block), so it can't natively serve several differently-configured subnets the way `isc-dhcp-server` does today from one process. The natural shape is therefore **one CoreDHCP pod per VLAN**, each `hostNetwork: true` and bound to just that VLAN's interface via its `listen` directive (e.g. `listen: ['%vlan0011']`), with its own plugin chain (router/netmask/pool) for that subnet. This is a real architectural difference from today's single `dhcpd` process, not just an implementation detail — see the risks section.
 3. **NAT/firewall has no direct Talos equivalent.** Talos doesn't expose a way to run a custom host firewall daemon. The idiomatic replacement — already used by `fw01` — is Cilium: egress masquerading out the WAN interface, a `CiliumClusterwideNetworkPolicy`/host firewall for the open ports (`22`, `80`, `443`, `6443`), and the existing [`charts/bgp-loadbalancing`](../charts/bgp-loadbalancing) chart for the BGP peering role (ASN `65001`), reusing the same pattern `cph02`/`hel01` already peer with. Anything Cilium genuinely can't express (there's nothing LAN-specific left once MAAS/VLAN 14 is excluded) would need a privileged `hostNetwork` pod managing `nft` directly, but that shouldn't be necessary here.
 
-## DHCP: ISC DHCP → Kea
+## DHCP: ISC DHCP → CoreDHCP
 
-Kea is ISC's own successor to `isc-dhcp-server`: JSON configuration, a REST control-agent API, and high-availability hooks, with active upstream support.
+[CoreDHCP](https://github.com/coredhcp/coredhcp) is a modular, plugin-based DHCP server written in Go (used in the Tinkerbell bare-metal-provisioning ecosystem). It's a much smaller footprint than Kea, and being Go, it fits this repo's existing conventions directly — AGENTS.md already calls for "pluggable components" via a driver/registry pattern, which is exactly how CoreDHCP's plugin chain works, and it can be built and imported like any other Go module in this monorepo instead of operating a second C++ daemon.
 
-Proposed shape:
+**Maintenance caveat:** CoreDHCP's own README still labels it "work in progress," and there's an open upstream issue asking about its maintenance status, even though Debian's packaging shows upstream commits as recent as February 2026. We're accepting this knowingly because the plan below builds a custom plugin anyway rather than depending on CoreDHCP's bundled plugins or community support — the core packet-handling engine is what we're relying on, not upstream feature velocity. If that calculus changes, Kea remains the fallback (see the comparison above).
 
-- A new `charts/kea` Helm chart (following this repo's existing pattern of one chart per workload), templating a `kea-dhcp4` `Deployment` with `hostNetwork: true` and a ConfigMap holding the Kea JSON config.
-- Each current `isc-dhcp-server` `subnet { }` block becomes a Kea `subnet4` entry; each `host { hardware ethernet ...; fixed-address ...; }` reservation becomes a Kea `reservations` entry keyed by `hw-address`. Example, for `vlan0011`:
+### A Kubernetes-backed config and lease store
 
-  ```json
-  {
-    "subnet": "10.0.11.0/24",
-    "id": 11,
-    "pools": [{ "pool": "10.0.11.1 - 10.0.11.100" }],
-    "option-data": [
-      { "name": "routers", "data": "10.0.11.254" }
-    ],
-    "reservations": [
-      { "hw-address": "94:83:c4:ba:29:18", "ip-address": "10.0.11.110" },
-      { "hw-address": "32:de:fa:97:71:4f", "ip-address": "10.0.11.102" }
-    ]
-  }
-  ```
+Rather than a static config file (CoreDHCP's default), this plan adds a custom CoreDHCP plugin — a new Go binary in this monorepo (e.g. `cmd/coredhcp`, following the same layout as `cmd/tman`) that imports upstream `coredhcp` plus a purpose-built plugin backed by `client-go`. To start simple, all state lives in **labeled ConfigMaps** in a dedicated namespace, watched via informers so changes apply without a restart:
 
-  The full reservation list (switches, IPMI interfaces, cluster nodes) lives today in `/etc/dhcp/dhcpd.conf` on `alfa` and should be mechanically translated subnet-by-subnet rather than retyped by hand, to avoid transcription errors.
-- Lease storage starts on Kea's `memfile` backend (parity with the current `/var/lib/dhcp/dhcpd.leases`); a MySQL/PostgreSQL backend (this repo already has [`charts/cnpg-operator`](../charts/cnpg-operator)) is a natural follow-up if/when Kea runs HA across more than one node.
+- `platform.nicklasfrahm.dev/kind: subnet` — one ConfigMap per VLAN (pool range, router, netmask), replacing each `isc-dhcp-server` `subnet { }` block.
+- `platform.nicklasfrahm.dev/kind: reservation` — one ConfigMap per static reservation, replacing each `host { hardware ethernet ...; fixed-address ...; }` block, labeled by VLAN and MAC for easy lookup (`kubectl get cm -l platform.nicklasfrahm.dev/kind=reservation,platform.nicklasfrahm.dev/vlan=0011`).
+- `platform.nicklasfrahm.dev/kind: lease` — one ConfigMap per active lease, created/updated/deleted by the plugin itself on every `DISCOVER`/`REQUEST`/`RELEASE`, replacing `/var/lib/dhcp/dhcpd.leases`.
+
+Example, for `vlan0011`:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: subnet-vlan0011
+  namespace: coredhcp
+  labels:
+    platform.nicklasfrahm.dev/kind: subnet
+    platform.nicklasfrahm.dev/vlan: "0011"
+data:
+  cidr: 10.0.11.0/24
+  pool-start: 10.0.11.1
+  pool-end: 10.0.11.100
+  router: 10.0.11.254
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: reservation-9483c4ba2918
+  namespace: coredhcp
+  labels:
+    platform.nicklasfrahm.dev/kind: reservation
+    platform.nicklasfrahm.dev/vlan: "0011"
+    platform.nicklasfrahm.dev/mac: "94-83-c4-ba-29-18"
+data:
+  hostname: gl-be9300-01
+  ip: 10.0.11.110
+```
+
+The full reservation list (switches, IPMI interfaces, cluster nodes) lives today in `/etc/dhcp/dhcpd.conf` on `alfa` and should be mechanically translated into ConfigMaps subnet-by-subnet, rather than retyped by hand, to avoid transcription errors.
+
+**Why ConfigMaps, and why that's a deliberate starting point, not the end state:** this keeps everything in one familiar storage primitive for the first version and avoids writing a CRD before the plugin's data model has proven itself. The known tradeoff — flagged explicitly rather than glossed over — is that one ConfigMap per lease means etcd/API write and watch load that scales with DHCP transaction volume (every `DISCOVER`/renewal/`RELEASE`), which is a non-issue at this network's scale but is the reason to graduate `reservation`/`lease` to a dedicated CRD later (schema validation, a `status` subresource, cleaner `kubectl get dhcpleases`) without changing on-the-wire DHCP behavior at all.
 - VLAN 14's DHCP (MAAS) is not touched — it keeps running as MAAS's own managed `dhcpd` instance, wherever MAAS ends up living.
-- `alfa`'s current `dhcpd.conf` also carries an OMAPI control key used for the MAAS `on commit`/`on expiry`/`on release` notify hooks on VLAN 14. That key is MAAS-specific and out of scope here; Kea's own control-agent uses its own independent credentials and should not reuse it.
+- `alfa`'s current `dhcpd.conf` also carries an OMAPI control key used for the MAAS `on commit`/`on expiry`/`on release` notify hooks on VLAN 14. That key is MAAS-specific, out of scope here, and not reused — the new plugin authenticates to the Kubernetes API via its own `ServiceAccount` instead.
 
 ## Migration plan
 
 1. **Inventory & freeze** — this document, plus the current `/etc/dhcp/dhcpd.conf`, `/etc/netplan/50-cloud-init.yaml`, and `/etc/nftables.conf` as the source of truth to translate from.
 2. **Stand up the Talos cluster definition** under `clusters/<name>` (modeled on `clusters/fw01`), generated/applied with `tman`, with Cilium as CNI and the BGP peering config carried over from `charts/bgp-loadbalancing` (ASN `65001` preserved) so `fw01`/`cph02`/`hel01` keep peering correctly once cut over.
-3. **Build `charts/kea`** with the translated per-VLAN `subnet4` config (excluding VLAN 14), and deploy it somewhere it can be validated against real traffic before any cutover (e.g. a spare node or VM on one VLAN) without touching production DHCP.
-4. **Cut DHCP over VLAN by VLAN**: shorten `isc-dhcp-server`'s lease time for one VLAN, disable that VLAN's subnet in `dhcpd.conf`, enable the Kea listener for it, and watch `kea-dhcp4` logs/leases before moving to the next VLAN.
-5. **Replace the host OS**: once all LAN VLANs are served by Kea, reimage `alfa` as Talos, bring up the VLAN interfaces plus the Cilium host firewall/BGP config from step 2, and verify BGP sessions with `fw01`/`cph02`/`hel01` re-establish before anything else is considered done.
+3. **Build the `cmd/coredhcp` binary and `charts/coredhcp` chart** with the custom Kubernetes-backed plugin and the translated per-VLAN `subnet`/`reservation` ConfigMaps (excluding VLAN 14), and deploy it somewhere it can be validated against real traffic before any cutover (e.g. a spare node or VM on one VLAN) without touching production DHCP.
+4. **Cut DHCP over VLAN by VLAN**: shorten `isc-dhcp-server`'s lease time for one VLAN, disable that VLAN's subnet in `dhcpd.conf`, enable the CoreDHCP pod for it, and watch its logs plus the `kind: lease` ConfigMaps before moving to the next VLAN.
+5. **Replace the host OS**: once all LAN VLANs are served by CoreDHCP, reimage `alfa` as Talos, bring up the VLAN interfaces plus the Cilium host firewall/BGP config from step 2, and verify BGP sessions with `fw01`/`cph02`/`hel01` re-establish before anything else is considered done.
 6. **Decommission** the Ubuntu-specific pieces (`netplan`, `nftables.conf`, `isc-dhcp-server`, related cron/systemd units) only after the Talos node has run clean for a defined soak period.
 7. **MAAS stays put.** VLAN 14, MAAS's DNS, and MAAS's own `dhcpd` are not part of this migration and are tracked separately.
 
 ## Risks & open questions
 
 - `alfa` is currently the only router/DHCP/BGP box for the entire home network — every cutover step needs a fast rollback path. Keep the existing `dhcpd.conf`/`netplan` config untouched and ready to re-enable until the Talos path has proven itself per VLAN.
-- The `hostNetwork: true` Kea approach needs to be validated to actually receive L2 broadcast DHCP traffic per VLAN interface on a Talos node before any production cutover — this is the riskiest unknown in the plan and should be prototyped first.
+- The `hostNetwork: true`, one-pod-per-VLAN CoreDHCP approach needs to be validated to actually receive L2 broadcast DHCP traffic per VLAN interface on a Talos node before any production cutover — this is the riskiest unknown in the plan and should be prototyped first.
+- CoreDHCP itself has thin upstream maintenance bandwidth (see the DHCP section above). This plan leans on its core packet-handling engine rather than its bundled plugins or community support, but a stall in the upstream project (e.g. a breaking Go toolchain/dependency issue with no fix forthcoming) is a real risk to budget for, not just a footnote.
+- The custom Kubernetes-backed plugin is new, unreviewed code with no track record, unlike Kea/`isc-dhcp-server`'s years of production use — it needs the same soak-before-cutover discipline as the rest of this plan, including testing failure modes like the Kubernetes API being briefly unreachable from `alfa` itself (the plugin needs a sane fallback, e.g. continuing to serve from its last-known-good in-memory state, rather than refusing all DHCP traffic on an API hiccup).
+- Per-lease ConfigMaps mean etcd/API load scales with DHCP transaction volume; fine at this network's size, but worth watching, and the designed-in escape hatch is promoting `reservation`/`lease` to a CRD later without changing DHCP behavior (see the DHCP section above).
 - Confirm that nothing on VLAN 14 (MAAS) implicitly depends on the host-level `isc-dhcp-server` or `nftables` rules that this migration removes.

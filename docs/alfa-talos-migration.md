@@ -8,7 +8,7 @@
 - BGP peering with `fw01`/`cph02`/`hel01` for `LoadBalancer` IP advertisement (see [`docs/ipam.md`](./ipam.md), ASN `65001`)
 - MAAS (DNS + PXE DHCP for VLAN 14) — **out of scope for this migration**, see below.
 
-This document proposes migrating the router/firewall/DHCP role from a hand-maintained Ubuntu host to a Talos Linux node managed the same way as [`clusters/fw01`](../clusters/fw01), and replacing `isc-dhcp-server` with CoreDHCP, extended with a custom Kubernetes-backed config/lease store.
+This document proposes migrating the router/firewall/DHCP role from a hand-maintained Ubuntu host to a Talos Linux node managed the same way as [`clusters/fw01`](../clusters/fw01), and replacing `isc-dhcp-server` with `kubedhcp`, a custom DHCP server built on CoreDHCP's packet-handling engine with a Kubernetes-backed config/lease store.
 
 ## Out of scope: MAAS
 
@@ -35,7 +35,7 @@ This document proposes migrating the router/firewall/DHCP role from a hand-maint
 
 A single `dhcpd` process (`INTERFACESv4="br0 vlan0010 vlan0011 vlan0012 vlan0013 vlan0015 vlan0020"`) serves `br0` and six of the seven LAN VLANs, with static reservations keyed by MAC for switches, IPMI interfaces, and cluster nodes (e.g. `cph02`'s `deer`/`elk`/`fox` nodes on `vlan0020`). `default-lease-time`/`max-lease-time` are `86400`s, `ddns-update-style none`, `authoritative`. VLAN 14 is handled entirely separately by MAAS's own `dhcpd` instance and is not part of this file.
 
-ISC DHCP has been in maintenance-only mode upstream for several years; ISC itself recommends [Kea](https://www.isc.org/kea/) for new deployments. This plan uses [CoreDHCP](https://github.com/coredhcp/coredhcp) instead — see the dedicated section below for why, including a maintenance caveat worth knowing about upfront.
+ISC DHCP has been in maintenance-only mode upstream for several years; ISC itself recommends [Kea](https://www.isc.org/kea/) for new deployments. This plan instead builds `kubedhcp`, a custom server on top of [CoreDHCP](https://github.com/coredhcp/coredhcp)'s engine — see the dedicated section below for why, including a maintenance caveat worth knowing about upfront.
 
 ### Firewall / NAT (`nftables`, `/etc/nftables.conf`)
 
@@ -59,18 +59,24 @@ ISC DHCP has been in maintenance-only mode upstream for several years; ISC itsel
 Talos has no package manager and runs no host-level daemons beyond what's built into the OS — everything that today is a systemd service (`isc-dhcp-server`, `nftables`, bridging/VLANs) has to become either a Talos machine-config feature or a Kubernetes workload.
 
 1. **VLAN trunking without a host bridge.** Talos's machine config supports VLAN sub-interfaces directly on a physical NIC (`machine.network.interfaces[].vlans`). Since only one physical port (`enp3s0`) carries the LAN VLANs today, the `br0` bridge can likely be dropped entirely — attach the VLANs directly to `enp3s0`. Keep a bridge only if a second physical port needs to join the same L2 domain later.
-2. **DHCP needs raw access to each VLAN's broadcast domain.** A pod needs an interface on each VLAN to see client `DHCPDISCOVER` broadcasts. Unlike `dhcpd`/Kea, CoreDHCP's plugin chain is configured once per process (its config has a single `server4` block), so it can't natively serve several differently-configured subnets the way `isc-dhcp-server` does today from one process. The natural shape is therefore **one CoreDHCP pod per VLAN**, each `hostNetwork: true` and bound to just that VLAN's interface via its `listen` directive (e.g. `listen: ['%vlan0011']`), with its own plugin chain (router/netmask/pool) for that subnet. This is a real architectural difference from today's single `dhcpd` process, not just an implementation detail — see the risks section.
+2. **DHCP needs raw access to each VLAN's broadcast domain.** A pod needs an interface on each VLAN to see client `DHCPDISCOVER` broadcasts. Unlike `dhcpd`/Kea, CoreDHCP's plugin chain is configured once per process (its config has a single `server4` block), so it can't natively serve several differently-configured subnets the way `isc-dhcp-server` does today from one process. The natural shape is therefore **one `kubedhcp` pod per VLAN**, each `hostNetwork: true` and bound to just that VLAN's interface via its `listen` directive (e.g. `listen: ['%vlan0011']`), with its own plugin chain (router/netmask/pool) for that subnet. This is a real architectural difference from today's single `dhcpd` process, not just an implementation detail — see the risks section.
 3. **NAT/firewall has no direct Talos equivalent.** Talos doesn't expose a way to run a custom host firewall daemon. The idiomatic replacement — already used by `fw01` — is Cilium: egress masquerading out the WAN interface, a `CiliumClusterwideNetworkPolicy`/host firewall for the open ports (`22`, `80`, `443`, `6443`), and the existing [`charts/bgp-loadbalancing`](../charts/bgp-loadbalancing) chart for the BGP peering role (ASN `65001`), reusing the same pattern `cph02`/`hel01` already peer with. Anything Cilium genuinely can't express (there's nothing LAN-specific left once MAAS/VLAN 14 is excluded) would need a privileged `hostNetwork` pod managing `nft` directly, but that shouldn't be necessary here.
 
-## DHCP: ISC DHCP → CoreDHCP
+## DHCP: ISC DHCP → `kubedhcp` (built on CoreDHCP)
 
 [CoreDHCP](https://github.com/coredhcp/coredhcp) is a modular, plugin-based DHCP server written in Go (used in the Tinkerbell bare-metal-provisioning ecosystem). It's a much smaller footprint than Kea, and being Go, it fits this repo's existing conventions directly — AGENTS.md already calls for "pluggable components" via a driver/registry pattern, which is exactly how CoreDHCP's plugin chain works, and it can be built and imported like any other Go module in this monorepo instead of operating a second C++ daemon.
 
 **Maintenance caveat:** CoreDHCP's own README still labels it "work in progress," and there's an open upstream issue asking about its maintenance status, even though Debian's packaging shows upstream commits as recent as February 2026. We're accepting this knowingly because the plan below builds a custom plugin anyway rather than depending on CoreDHCP's bundled plugins or community support — the core packet-handling engine is what we're relying on, not upstream feature velocity. If that calculus changes, Kea remains the fallback (see the comparison above).
 
-### A Kubernetes-backed config and lease store
+### `cmd/kubedhcp`: a Kubernetes-backed config and lease store
 
-Rather than a static config file (CoreDHCP's default), this plan adds a custom CoreDHCP plugin — a new Go binary in this monorepo (e.g. `cmd/coredhcp`, following the same layout as `cmd/tman`) that imports upstream `coredhcp` plus a purpose-built plugin backed by `client-go`. To start simple, all state lives in **labeled ConfigMaps** in a dedicated namespace, watched via informers so changes apply without a restart:
+Rather than a static config file (CoreDHCP's default), this plan adds a new Go binary in this monorepo, `cmd/kubedhcp` (following the same layout as `cmd/tman`), that imports upstream `coredhcp`'s engine plus a purpose-built plugin backed by [`controller-runtime`](https://github.com/kubernetes-sigs/controller-runtime):
+
+- A `controller-runtime` `manager.Manager` owns a cache/informer over the label-selected ConfigMaps described below, giving the plugin a ready-made, well-tested caching client instead of hand-rolled `client-go` informers — plus health, metrics, and leader-election endpoints for free, consistent with how controllers are normally run in this ecosystem. This is a new dependency for the repo (today it uses `client-go`/`apimachinery` directly), but it's a layer on top of those, not a detour.
+- The CoreDHCP packet loop itself doesn't fit `controller-runtime`'s reconcile-loop model — a DHCP transaction is a synchronous request/response over UDP, not a level-triggered diff against desired state — so it runs as its own `Runnable`, added to the same manager via `mgr.Add(...)`. Lease ConfigMap writes on each `DISCOVER`/`REQUEST`/`RELEASE` go through the manager's `client.Client` directly from the plugin's handler, as a plain imperative call rather than a `Reconciler`.
+- This also sets up a natural seam for a small follow-up `Reconciler` that garbage-collects expired `kind: lease` ConfigMaps on a timer — a genuinely reconcile-shaped task, even though the request-handling path isn't one.
+
+To start simple, as decided, all state lives in **labeled ConfigMaps** in a dedicated namespace, watched via the manager's cache so changes apply without a restart:
 
 - `platform.nicklasfrahm.dev/kind: subnet` — one ConfigMap per VLAN (pool range, router, netmask), replacing each `isc-dhcp-server` `subnet { }` block.
 - `platform.nicklasfrahm.dev/kind: reservation` — one ConfigMap per static reservation, replacing each `host { hardware ethernet ...; fixed-address ...; }` block, labeled by VLAN and MAC for easy lookup (`kubectl get cm -l platform.nicklasfrahm.dev/kind=reservation,platform.nicklasfrahm.dev/vlan=0011`).
@@ -83,7 +89,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: subnet-vlan0011
-  namespace: coredhcp
+  namespace: kubedhcp
   labels:
     platform.nicklasfrahm.dev/kind: subnet
     platform.nicklasfrahm.dev/vlan: "0011"
@@ -97,7 +103,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: reservation-9483c4ba2918
-  namespace: coredhcp
+  namespace: kubedhcp
   labels:
     platform.nicklasfrahm.dev/kind: reservation
     platform.nicklasfrahm.dev/vlan: "0011"
@@ -117,16 +123,16 @@ The full reservation list (switches, IPMI interfaces, cluster nodes) lives today
 
 1. **Inventory & freeze** — this document, plus the current `/etc/dhcp/dhcpd.conf`, `/etc/netplan/50-cloud-init.yaml`, and `/etc/nftables.conf` as the source of truth to translate from.
 2. **Stand up the Talos cluster definition** under `clusters/<name>` (modeled on `clusters/fw01`), generated/applied with `tman`, with Cilium as CNI and the BGP peering config carried over from `charts/bgp-loadbalancing` (ASN `65001` preserved) so `fw01`/`cph02`/`hel01` keep peering correctly once cut over.
-3. **Build the `cmd/coredhcp` binary and `charts/coredhcp` chart** with the custom Kubernetes-backed plugin and the translated per-VLAN `subnet`/`reservation` ConfigMaps (excluding VLAN 14), and deploy it somewhere it can be validated against real traffic before any cutover (e.g. a spare node or VM on one VLAN) without touching production DHCP.
-4. **Cut DHCP over VLAN by VLAN**: shorten `isc-dhcp-server`'s lease time for one VLAN, disable that VLAN's subnet in `dhcpd.conf`, enable the CoreDHCP pod for it, and watch its logs plus the `kind: lease` ConfigMaps before moving to the next VLAN.
-5. **Replace the host OS**: once all LAN VLANs are served by CoreDHCP, reimage `alfa` as Talos, bring up the VLAN interfaces plus the Cilium host firewall/BGP config from step 2, and verify BGP sessions with `fw01`/`cph02`/`hel01` re-establish before anything else is considered done.
+3. **Build the `cmd/kubedhcp` binary and `charts/kubedhcp` chart** with the custom Kubernetes-backed plugin and the translated per-VLAN `subnet`/`reservation` ConfigMaps (excluding VLAN 14), and deploy it somewhere it can be validated against real traffic before any cutover (e.g. a spare node or VM on one VLAN) without touching production DHCP.
+4. **Cut DHCP over VLAN by VLAN**: shorten `isc-dhcp-server`'s lease time for one VLAN, disable that VLAN's subnet in `dhcpd.conf`, enable the `kubedhcp` pod for it, and watch its logs plus the `kind: lease` ConfigMaps before moving to the next VLAN.
+5. **Replace the host OS**: once all LAN VLANs are served by `kubedhcp`, reimage `alfa` as Talos, bring up the VLAN interfaces plus the Cilium host firewall/BGP config from step 2, and verify BGP sessions with `fw01`/`cph02`/`hel01` re-establish before anything else is considered done.
 6. **Decommission** the Ubuntu-specific pieces (`netplan`, `nftables.conf`, `isc-dhcp-server`, related cron/systemd units) only after the Talos node has run clean for a defined soak period.
 7. **MAAS stays put.** VLAN 14, MAAS's DNS, and MAAS's own `dhcpd` are not part of this migration and are tracked separately.
 
 ## Risks & open questions
 
 - `alfa` is currently the only router/DHCP/BGP box for the entire home network — every cutover step needs a fast rollback path. Keep the existing `dhcpd.conf`/`netplan` config untouched and ready to re-enable until the Talos path has proven itself per VLAN.
-- The `hostNetwork: true`, one-pod-per-VLAN CoreDHCP approach needs to be validated to actually receive L2 broadcast DHCP traffic per VLAN interface on a Talos node before any production cutover — this is the riskiest unknown in the plan and should be prototyped first.
+- The `hostNetwork: true`, one-pod-per-VLAN `kubedhcp` approach needs to be validated to actually receive L2 broadcast DHCP traffic per VLAN interface on a Talos node before any production cutover — this is the riskiest unknown in the plan and should be prototyped first.
 - CoreDHCP itself has thin upstream maintenance bandwidth (see the DHCP section above). This plan leans on its core packet-handling engine rather than its bundled plugins or community support, but a stall in the upstream project (e.g. a breaking Go toolchain/dependency issue with no fix forthcoming) is a real risk to budget for, not just a footnote.
 - The custom Kubernetes-backed plugin is new, unreviewed code with no track record, unlike Kea/`isc-dhcp-server`'s years of production use — it needs the same soak-before-cutover discipline as the rest of this plan, including testing failure modes like the Kubernetes API being briefly unreachable from `alfa` itself (the plugin needs a sane fallback, e.g. continuing to serve from its last-known-good in-memory state, rather than refusing all DHCP traffic on an API hiccup).
 - Per-lease ConfigMaps mean etcd/API load scales with DHCP transaction volume; fine at this network's size, but worth watching, and the designed-in escape hatch is promoting `reservation`/`lease` to a CRD later without changing DHCP behavior (see the DHCP section above).

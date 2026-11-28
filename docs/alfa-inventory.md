@@ -15,11 +15,11 @@ All six BMCs use IPMI (`LAN_2_0`, cipher suite 3, EFI boot) with `power_user: ma
 
 ## BMC passwords
 
-**No `power_pass` value is stored in MAAS's database for any of the six BMCs** — confirmed directly (`power_parameters ? 'power_pass'` is `false` for every row), not just hidden by a redacted view. Nothing was uploaded to Infisical as a result, since there's no actual password value to store.
+The BMC passwords aren't in the `power_parameters` column shown above — recent MAAS versions store secrets separately, in `maasserver_secret` (path `bmc/<bmc_id>/power-parameters`), not inline on the `maasserver_bmc` row. All six passwords were found there and have been uploaded to Infisical:
 
-This needs a human decision, not a guess:
+- Project: `platform`
+- Environment: `Development` (`dev`)
+- Path: `/bmc`
+- Secrets: `AMBER_POWER_PASS`, `APPLE_POWER_PASS`, `BLUE_POWER_PASS`, `CORAL_POWER_PASS`, `DENIM_POWER_PASS`, `EMERALD_POWER_PASS`
 
-- If these IPMI boards do have a real, intentionally-set password that simply isn't recorded in MAAS, it needs to be supplied so it can be stored in Infisical (`platform` project, `dev` environment) and re-added to MAAS's BMC config.
-- If they're genuinely running with a blank/default IPMI password, that's an open access control gap on `vlan0010` worth closing regardless of this migration.
-
-Let me know which it is (or the actual passwords, if you have them) and I'll push them to Infisical and update MAAS's BMC records accordingly.
+The values themselves are intentionally not reproduced here or anywhere else in this repo.

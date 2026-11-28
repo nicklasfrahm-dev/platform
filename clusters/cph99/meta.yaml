@@ -1,0 +1,9 @@
+name: cph99
+endpoint: https://10.0.20.243:6443
+talosVersion: v1.14.7
+pools:
+  - name: controlplane
+    role: controlplane
+    nodes:
+      - name: ibis
+        host: 10.0.20.243

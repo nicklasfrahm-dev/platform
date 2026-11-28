@@ -41,3 +41,12 @@ tooling builds that repo's output (e.g. how an image gets partitioned).
 Where only part of a repository is practically buildable, or an output needs
 post-build fixing up rather than a source patch, scope `package.nix`
 accordingly and explain it in the repo's `README.md`.
+
+## CI
+
+`ci.nix` discovers every `patches/<org>/<repo>/package.nix` and builds its
+derivation outputs (CI runs `nix-build patches/ci.nix`). An output that's a
+function rather than a derivation — e.g. one parameterized over an artifact
+supplied elsewhere, like `hybridizeImage` — can't be built generically and
+is skipped; verify those yourself against a real input before relying on
+them.

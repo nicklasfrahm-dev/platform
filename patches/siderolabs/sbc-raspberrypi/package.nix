@@ -14,8 +14,7 @@ let
     owner = "siderolabs";
     repo = "sbc-raspberrypi";
     rev = "v${version}";
-    # nix build .#<name> --rebuild and copy the hash it reports.
-    hash = lib.fakeHash;
+    hash = "sha256-Lcd9fvDnRmo112lWsKoqqzEYd4V3HyLL4dKExS2rX1Q=";
   };
 in
 {
@@ -30,12 +29,15 @@ in
     ];
 
     modRoot = "installers/rpi_generic/src";
-    # nix build .#<name> --rebuild and copy the hash it reports.
-    vendorHash = lib.fakeHash;
+    vendorHash = "sha256-xvoCqeAFesVLYseqV3xKEHavP8b1OQR2diWdOgff+yE=";
 
     # Matches the CGO_ENABLED=0 build upstream performs in
-    # installers/rpi_generic/pkg.yaml.
-    env.CGO_ENABLED = 0;
+    # installers/rpi_generic/pkg.yaml. GOWORK=off is needed because the
+    # repo root's go.work would otherwise pull in all 3 installer modules.
+    env = {
+      CGO_ENABLED = 0;
+      GOWORK = "off";
+    };
 
     postInstall = ''
       # buildGoModule names the output after modRoot's directory ("src");
@@ -80,8 +82,15 @@ in
 
         # Real entry #1 for the boot partition; the 0xEE protective entry
         # placed last (":EE") so the boot partition stays the *first*
-        # entry, which is where the Pi's firmware looks.
-        sgdisk --hybrid "${toString bootPartitionNumber}:EE" ./disk.img
+        # entry, which is where the Pi's firmware looks. sgdisk can print
+        # "Problem creating MBR!" and still exit 0, so check its output
+        # rather than trusting the exit code alone.
+        hybridOutput=$(sgdisk --hybrid "${toString bootPartitionNumber}:EE" ./disk.img 2>&1)
+        echo "$hybridOutput"
+        if echo "$hybridOutput" | grep -qi "Problem creating MBR"; then
+          echo "sgdisk failed to build a hybrid MBR for partition ${toString bootPartitionNumber}" >&2
+          exit 1
+        fi
 
         # Force the hybridized entry's MBR type byte to 0x0c (FAT32, LBA),
         # overriding sgdisk's GPT-derived 0xEF. MBR partition entries start

@@ -80,13 +80,44 @@ built with the overlay baked in (same requirement as Quickstart's disk
 image, different `imager` output kind). As of Talos 1.14, `imager` is also
 the only way to get one: `ghcr.io/siderolabs/installer` is no longer
 published, and upgrades go through either a schematic ID on Talos's hosted
-Image Factory, or a self-built installer image like below.
+Image Factory, or a self-built installer image.
 
 Image Factory is not an option here for the same reason as Quickstart: its
 schematic's `overlay:` block only accepts an official overlay by name, not
-our patched image. So this reuses `build-image.sh`'s splice technique
-(steps 1–3), just with `imager`'s `installer` output kind instead of
-`image`:
+our patched image.
+
+### Use the published image
+
+[`.github/workflows/sbc-raspberrypi.yaml`](../../../.github/workflows/sbc-raspberrypi.yaml)
+builds and publishes this automatically on every push to `main` that
+touches this directory, to:
+
+```
+ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+```
+
+(tagged by `TALOS_VERSION`, matching `ghcr.io/siderolabs/imager`'s own tag —
+re-running the workflow with a bumped `TALOS_VERSION` publishes a new tag;
+re-running it for the same Talos version, e.g. after a `config.txt` patch
+change, overwrites that tag). That's the reference to use directly:
+
+```bash
+talosctl upgrade --nodes <node-ip> \
+  --image ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+```
+
+or in a machine config:
+
+```yaml
+machine:
+  install:
+    image: ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+```
+
+### Building it yourself
+
+For testing a change before it merges (the CI workflow above only runs on
+`main`), the same steps it runs:
 
 ```bash
 # 1-3: same as build-image.sh - nix-build the patched installer, splice it
@@ -110,7 +141,8 @@ Talos installer image (`/bin/installer` entrypoint,
 example command glossed over, confirmed by actually running this: the tar
 embeds the *base* installer's own name (`ghcr.io/siderolabs/installer-base:v1.14.7`),
 not a name of your choosing, so `docker load` and `docker tag` it before
-pushing:
+pushing — which is exactly what the CI workflow's last step does, to its
+own permanent tag instead of a throwaway one:
 
 ```bash
 docker load -i _out/installer-arm64.tar
@@ -119,11 +151,6 @@ docker push <your-registry>/talos-installer-pi3bplus:v1.14.7
 
 talosctl upgrade --nodes <node-ip> --image <your-registry>/talos-installer-pi3bplus:v1.14.7
 ```
-
-This same sequence covers both cases — bumping the Talos version (change
-`TALOS_VERSION`/the `imager` tag) and re-rolling the same version with a
-patch change (change nothing but the installer binary) — only the tag you
-push to differs.
 
 **`config.txt` changes are not preserved across upgrades.** Talos's own
 docs state this explicitly for `rpi_generic`: "Customizations to

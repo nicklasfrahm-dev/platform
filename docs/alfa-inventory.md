@@ -20,6 +20,6 @@ The BMC passwords aren't in the `power_parameters` column shown above — recent
 - Project: `platform`
 - Environment: `Development` (`dev`)
 - Path: `/bmc`
-- Secrets: `AMBER_POWER_PASS`, `APPLE_POWER_PASS`, `BLUE_POWER_PASS`, `CORAL_POWER_PASS`, `DENIM_POWER_PASS`, `EMERALD_POWER_PASS`
+- Secrets: `AMBER_POWER_PASS`, `APPLE_POWER_PASS`, `BLUE_POWER_PASS`, `CORAL_POWER_PASS`, `DENIM_POWER_PASS`, `EMERALD_POWER_PASS`, plus a single shared `POWER_USER` (`maas` — the same IPMI username on all six BMCs, so it isn't duplicated per host)
 
 The values themselves are intentionally not reproduced here or anywhere else in this repo.

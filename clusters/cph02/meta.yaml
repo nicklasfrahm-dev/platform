@@ -13,11 +13,12 @@ pools:
         host: 10.0.20.2
       - name: camel
         host: 10.0.20.3
-  - name: gpu
-    role: worker
-    nodes:
-      - name: deer
-        host: 10.0.20.4
+  # deer turned off due to noise complaints and low wife acceptance factor.
+  # - name: gpu
+  #   role: worker
+  #   nodes:
+  #     - name: deer
+  #       host: 10.0.20.4
   - name: pi
     role: worker
     nodes:

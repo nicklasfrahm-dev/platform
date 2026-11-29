@@ -1,0 +1,10 @@
+rook-ceph:
+  # Only the control plane nodes hold Ceph disks, so only run the discovery
+  # daemon there.
+  discover:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists

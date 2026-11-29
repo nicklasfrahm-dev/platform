@@ -1,6 +1,4 @@
-# Size the cilium daemonsets from cph02's historic usage so that they fit on
-# the 1GiB Raspberry Pi 3B+ workers (hyena, ibis) next to the monitoring
-# daemonsets.
+# Size the cilium daemonsets from cph02's historic usage.
 cilium:
   # Steady state is ~135Mi anon + ~100Mi kernel (BPF maps) on the largest
   # nodes, plus ~165Mi of reclaimable file cache. CPU sits around 220m on the

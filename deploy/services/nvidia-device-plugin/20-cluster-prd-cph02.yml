@@ -1,0 +1,13 @@
+nvidia-device-plugin:
+  nfd:
+    worker:
+      # Only the GPU workers need node feature discovery, which the GPU
+      # workloads select on, so keep it off the others.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: platform.nicklasfrahm.dev/pool
+                    operator: In
+                    values: [gpu]

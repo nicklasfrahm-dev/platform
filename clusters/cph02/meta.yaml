@@ -19,17 +19,15 @@ pools:
   #   nodes:
   #     - name: deer
   #       host: 10.0.20.4
-  - name: pi
+  - name: pi5
+    role: worker
+    nodes:
+      - name: elk
+        host: 10.0.20.5
+  - name: pi4
     role: worker
     nodes:
       - name: fox
         host: 10.0.20.6
       - name: genet
         host: 10.0.20.7
-  - name: pi3
-    role: worker
-    nodes:
-      - name: hyena
-        host: 10.0.20.8
-      - name: ibis
-        host: 10.0.20.9

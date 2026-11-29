@@ -16,3 +16,31 @@ config:
   # that on these nodes, so give the difference to pods.
   systemReserved:
     memory: 192Mi
+  # Allow swap so that idle anonymous memory can be compressed into zswap
+  # instead of the kernel evicting file-backed pages, such as the cilium and
+  # envoy binaries, and thrashing the SD card by reading them back.
+  failSwapOn: false
+  memorySwap:
+    swapBehavior: LimitedSwap
+---
+# Swap onto a USB drive, if one is plugged in, to keep the writes off the SD
+# card. zswap keeps most swapped pages compressed in memory, so the drive is
+# only written to once the zswap pool is full.
+apiVersion: v1alpha1
+kind: SwapVolumeConfig
+name: swap
+provisioning:
+  diskSelector:
+    match: disk.transport == "usb"
+  minSize: 1GiB
+  maxSize: 2GiB
+---
+apiVersion: v1alpha1
+kind: ZswapConfig
+maxPoolPercent: 25
+---
+apiVersion: v1alpha1
+kind: SysctlConfig
+params:
+  # Prefer swapping idle anonymous memory into zswap over evicting page cache.
+  vm.swappiness: "100"

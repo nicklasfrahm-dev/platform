@@ -1,5 +1,9 @@
 name: fw01
 endpoint: https://10.0.11.104:6443
+# The patches still use the pre-v1.14 config layout. With a v1.14 contract,
+# talosctl moves the Kubernetes settings into separate documents and the
+# patches no longer apply.
+talosVersion: v1.13.0
 pools:
   - name: controlplane
     role: controlplane

@@ -19,7 +19,7 @@ pools:
   #   nodes:
   #     - name: deer
   #       host: 10.0.20.4
-  - name: pi
+  - name: pi4
     role: worker
     nodes:
       - name: fox

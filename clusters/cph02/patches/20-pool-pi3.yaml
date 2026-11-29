@@ -1,0 +1,8 @@
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+provisioning:
+  diskSelector:
+    # The Pi 3B+ boots from its SD card, the only MMC disk.
+    match: disk.transport == "mmc"

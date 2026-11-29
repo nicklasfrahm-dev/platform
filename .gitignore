@@ -43,6 +43,9 @@ go.work
 # Ignore the build directory.
 build/
 
+# Ignore disk images built from patches/.
+_out/
+
 # Ignore chart dependencies, lock files and packaged charts.
 charts/**/charts/
 charts/*/Chart.lock

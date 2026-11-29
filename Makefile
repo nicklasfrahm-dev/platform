@@ -33,6 +33,13 @@ opentofu-apply: ## Apply the infrastructure changes.
 MODULE     := github.com/nicklasfrahm/platform
 BIN_DIR    := bin
 
+# Pinned (not @latest, unlike the other dev tools below): controller-gen's
+# CRD/deepcopy output format can shift between versions, and we don't want
+# that showing up as unrelated diff noise whenever someone re-runs `make
+# manifests` on a different machine or at a different time.
+CONTROLLER_GEN_VERSION := v0.17.2
+CRD_OUTPUT_DIR         := config/crd/bases
+
 GIT_TAG    := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -67,8 +74,13 @@ dev: ## Start all services via Docker Compose (--profile dev)
 	docker compose --profile dev up
 
 .PHONY: generate
-generate: ## Run go generate for all packages
+generate: ## Run go generate for all packages, and regenerate api/ deepcopy code
 	go generate ./...
+	controller-gen object paths=./api/...
+
+.PHONY: manifests
+manifests: ## Generate CRD YAML manifests from api/ Go types
+	controller-gen crd paths=./api/... output:crd:artifacts:config=$(CRD_OUTPUT_DIR)
 
 ##@ Build
 
@@ -104,8 +116,9 @@ tidy: ## Tidy and verify go module dependencies
 	go mod verify
 
 .PHONY: tools
-tools: ## Install development tools (golangci-lint)
+tools: ## Install development tools (golangci-lint, controller-gen)
 	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+	go install sigs.k8s.io/controller-tools/cmd/controller-gen@$(CONTROLLER_GEN_VERSION)
 
 .PHONY: clean
 clean: ## Remove build artefacts

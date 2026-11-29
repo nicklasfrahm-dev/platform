@@ -1,0 +1,11 @@
+--- a/installers/rpi_generic/src/config.txt
++++ b/installers/rpi_generic/src/config.txt
+@@ -20,4 +20,8 @@
+ # Disable UART for Raspberry Pi 5 to avoid U-boot compatibility issue.
+ [pi5]
+ enable_uart=0
++# Reclaim RAM for workloads on the 1 GiB Raspberry Pi 3 family (e.g. 3B+),
++# where the default GPU split wastes a larger fraction of total memory.
++[pi3]
++gpu_mem=16
+ [all]

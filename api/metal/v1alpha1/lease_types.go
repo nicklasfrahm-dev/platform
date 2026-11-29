@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // LeaseSpec records one active DHCP lease, replacing a /var/lib/dhcp/dhcpd.leases
@@ -57,9 +58,15 @@ type Lease struct {
 type LeaseList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Lease `json:"items"`
+
+	Items []Lease `json:"items"`
 }
 
+//nolint:gochecknoinits // idiomatic apimachinery scheme registration
 func init() {
-	SchemeBuilder.Register(&Lease{}, &LeaseList{})
+	SchemeBuilder.Register(func(scheme *runtime.Scheme) error {
+		scheme.AddKnownTypes(GroupVersion, &Lease{}, &LeaseList{})
+
+		return nil
+	})
 }

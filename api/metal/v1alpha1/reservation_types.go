@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // ReservationSpec pins a MAC address to a fixed IP on a VLAN, replacing one
@@ -38,9 +39,15 @@ type Reservation struct {
 type ReservationList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Reservation `json:"items"`
+
+	Items []Reservation `json:"items"`
 }
 
+//nolint:gochecknoinits // idiomatic apimachinery scheme registration
 func init() {
-	SchemeBuilder.Register(&Reservation{}, &ReservationList{})
+	SchemeBuilder.Register(func(scheme *runtime.Scheme) error {
+		scheme.AddKnownTypes(GroupVersion, &Reservation{}, &ReservationList{})
+
+		return nil
+	})
 }

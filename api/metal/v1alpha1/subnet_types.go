@@ -2,6 +2,7 @@ package v1alpha1
 
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // SubnetSpec defines a VLAN's DHCP pool, replacing one isc-dhcp-server
@@ -37,9 +38,15 @@ type Subnet struct {
 type SubnetList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []Subnet `json:"items"`
+
+	Items []Subnet `json:"items"`
 }
 
+//nolint:gochecknoinits // idiomatic apimachinery scheme registration
 func init() {
-	SchemeBuilder.Register(&Subnet{}, &SubnetList{})
+	SchemeBuilder.Register(func(scheme *runtime.Scheme) error {
+		scheme.AddKnownTypes(GroupVersion, &Subnet{}, &SubnetList{})
+
+		return nil
+	})
 }

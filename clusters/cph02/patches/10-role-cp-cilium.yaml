@@ -100,12 +100,12 @@ cluster:
                     - -c
                     - |
                       echo "Installing Gateway API CRDs: 1.7.0"
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
                       echo "Successfully installed Gateway API CRDs."
               containers:
                 - name: cilium-install
@@ -122,10 +122,13 @@ cluster:
                     - /bin/sh
                     - -c
                     - |
-                      helm upgrade cilium oci://ghcr.io/nicklasfrahm-dev/charts/cilium \
-                        --install \
-                        --namespace kube-system \
-                        --set cilium.operator.replicas=1
+                      if helm status cilium --namespace kube-system >/dev/null 2>&1; then
+                        echo "cilium release already exists, skipping install (lifecycle managed separately, e.g. by ArgoCD)"
+                      else
+                        helm install cilium oci://ghcr.io/nicklasfrahm-dev/charts/cilium \
+                          --namespace kube-system \
+                          --set cilium.operator.replicas=1
+                      fi
 
 machine:
   nodeLabels:

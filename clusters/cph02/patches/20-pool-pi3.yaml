@@ -45,3 +45,14 @@ kind: SysctlConfig
 params:
   # Prefer swapping idle anonymous memory into zswap over evicting page cache.
   vm.swappiness: "100"
+---
+# With swap enabled, swap-ins count as memory stalls of kubelet and containerd,
+# which trips Talos' default OOM trigger (system memory stall above 5%) and
+# kills the largest burstable pod, cilium-agent, over and over. Keep the default
+# expression but only trigger once system memory stalls exceed 20%.
+apiVersion: v1alpha1
+kind: OOMConfig
+triggerExpression: |-
+  multiply_qos_vectors(d_qos_memory_full_total, {System: 8.0, Podruntime: 4.0}) > 3000.0 &&
+  multiply_qos_vectors(qos_memory_full_avg10, {System: 1.0, Podruntime: 1.0}) > 20.0 &&
+  time_since_trigger > duration("5s")

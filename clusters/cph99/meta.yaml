@@ -1,9 +1,6 @@
 name: cph99
 endpoint: https://10.0.20.50:6443
-# The patches still use the pre-v1.14 config layout. With a v1.14 contract,
-# talosctl moves the Kubernetes settings into separate documents and the
-# patches no longer apply.
-talosVersion: v1.13.0
+talosVersion: v1.14.7
 pools:
   - name: controlplane
     role: controlplane

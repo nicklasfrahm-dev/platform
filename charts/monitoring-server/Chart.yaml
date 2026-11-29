@@ -3,20 +3,17 @@ type: application
 name: monitoring-server
 description: A monolithic Loki log store, a Mimir metrics store, and an Alloy OTEL gateway.
 icon: https://grafana.com/static/assets/img/blog/loki_logo.png
-version: 0.2.4
-appVersion: "3.6.7"
+version: 0.2.5
+appVersion: "3.7.11"
 dependencies:
-  - repository: https://grafana.github.io/helm-charts
+  # grafana/loki (the repository below) stopped publishing OSS releases
+  # after chart 6.55.0: from 7.0.0 onward it's maintained for Grafana
+  # Enterprise Logs (GEL) users only. This chart follows the Loki team's own
+  # migration guidance and tracks the community-maintained fork instead.
+  # See https://grafana.com/docs/loki/latest/setup/upgrade/upgrade-to-community/
+  - repository: oci://ghcr.io/grafana-community/helm-charts
     name: loki
-    # Pinned: chart versions above 6.55.0 in this repository are maintained
-    # for Grafana Enterprise Logs (GEL) users only (see the chart's own
-    # CHANGELOG, 7.0.0). OSS users are directed to the community fork at
-    # https://github.com/grafana-community/helm-charts instead, which
-    # restarts its own versioning from 7.0.0 and has since diverged a lot
-    # (e.g. deploymentMode: SingleBinary was renamed to Monolithic at its
-    # 12.0.0). Migrating to that chart is a separate, bigger change than a
-    # routine dependency bump.
-    version: 6.55.0
+    version: 21.6.4
     condition: loki.enabled
     tags:
       - observability

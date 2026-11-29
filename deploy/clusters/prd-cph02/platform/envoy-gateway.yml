@@ -1,7 +1,3 @@
 chart:
   name: envoy-gateway
-  tag: 0.1.2
-  # `gateway-helm` ships the experimental Gateway API CRDs in its `crds/`
-  # directory, which can't be disabled via values. All CRDs are installed via
-  # `gateway-crds-helm` instead.
-  skipCrds: true
+  tag: 0.1.1

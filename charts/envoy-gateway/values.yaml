@@ -1,14 +1,2 @@
-gateway-crds-helm:
-  enabled: true
-  crds:
-    gatewayAPI:
-      enabled: true
-      # The standard channel is used, because the Gateway API `safe-upgrades`
-      # ValidatingAdmissionPolicy rejects installing experimental CRDs on top
-      # of existing standard channel CRDs.
-      channel: standard
-    envoyGateway:
-      enabled: true
-
 gateway-helm:
   enabled: true

@@ -20,8 +20,10 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/leaseprobe"
 )
 
+//nolint:gochecknoglobals // idiomatic controller-runtime manager scheme
 var scheme = runtime.NewScheme()
 
+//nolint:gochecknoinits // idiomatic controller-runtime scheme registration
 func init() {
 	// Registered even though nothing here uses core types directly yet:
 	// enabling --leader-elect creates a coordination.k8s.io Lease object
@@ -33,8 +35,11 @@ func init() {
 
 func main() {
 	var metricsAddr string
+
 	var probeAddr string
+
 	var leaderElect bool
+
 	var probeInterval time.Duration
 
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metrics endpoint binds to.")
@@ -63,22 +68,29 @@ func main() {
 	}
 
 	leaseController := &leaseprobe.Controller{Interval: probeInterval}
-	if err := leaseController.SetupWithManager(mgr); err != nil {
+
+	err = leaseController.SetupWithManager(mgr)
+	if err != nil {
 		setupLog.Error(err, "unable to create controller", "controller", "Lease")
 		os.Exit(1)
 	}
 
-	if err := mgr.AddHealthzCheck("healthz", healthz.Ping); err != nil {
+	err = mgr.AddHealthzCheck("healthz", healthz.Ping)
+	if err != nil {
 		setupLog.Error(err, "unable to set up health check")
 		os.Exit(1)
 	}
-	if err := mgr.AddReadyzCheck("readyz", healthz.Ping); err != nil {
+
+	err = mgr.AddReadyzCheck("readyz", healthz.Ping)
+	if err != nil {
 		setupLog.Error(err, "unable to set up ready check")
 		os.Exit(1)
 	}
 
 	setupLog.Info("starting manager")
-	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+
+	err = mgr.Start(ctrl.SetupSignalHandler())
+	if err != nil {
 		setupLog.Error(err, "problem running manager")
 		os.Exit(1)
 	}

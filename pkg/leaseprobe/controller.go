@@ -5,8 +5,10 @@ package leaseprobe
 
 import (
 	"context"
+	"fmt"
 	"time"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -40,8 +42,14 @@ type Controller struct {
 // Reconcile probes a single Lease's IP and updates its status.
 func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	var lease metalv1alpha1.Lease
-	if err := c.Get(ctx, req.NamespacedName, &lease); err != nil {
-		return ctrl.Result{}, client.IgnoreNotFound(err)
+
+	err := c.Get(ctx, req.NamespacedName, &lease)
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return ctrl.Result{}, nil
+		}
+
+		return ctrl.Result{}, fmt.Errorf("get lease %s: %w", req.NamespacedName, err)
 	}
 
 	probe := c.Probe
@@ -52,8 +60,10 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	if probe(ctx, lease.Spec.IP) {
 		now := metav1.Now()
 		lease.Status.LastSeenAt = &now
-		if err := c.Status().Update(ctx, &lease); err != nil {
-			return ctrl.Result{}, err
+
+		err = c.Status().Update(ctx, &lease)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("update lease %s status: %w", req.NamespacedName, err)
 		}
 	}
 
@@ -69,7 +79,12 @@ func (c *Controller) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 func (c *Controller) SetupWithManager(mgr ctrl.Manager) error {
 	c.Client = mgr.GetClient()
 
-	return ctrl.NewControllerManagedBy(mgr).
+	err := ctrl.NewControllerManagedBy(mgr).
 		For(&metalv1alpha1.Lease{}).
 		Complete(c)
+	if err != nil {
+		return fmt.Errorf("set up lease controller: %w", err)
+	}
+
+	return nil
 }

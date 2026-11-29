@@ -16,6 +16,10 @@ const icmpProtocolNumber = 1
 // icmpTimeout bounds how long IcmpProbe waits for an echo reply.
 const icmpTimeout = 2 * time.Second
 
+// icmpReadBufferSize is large enough for any ICMP echo reply this probe
+// could receive.
+const icmpReadBufferSize = 1500
+
 // IcmpProbe reports whether host responds to an ICMP echo request.
 //
 // It listens on an unprivileged "ping socket" (net.ipv4.ping_group_range on
@@ -36,16 +40,36 @@ func IcmpProbe(ctx context.Context, host string) bool {
 	if err != nil {
 		return false
 	}
-	defer conn.Close()
 
-	deadline := time.Now().Add(icmpTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	if err := conn.SetDeadline(deadline); err != nil {
+	defer func() { _ = conn.Close() }()
+
+	err = conn.SetDeadline(echoDeadline(ctx))
+	if err != nil {
 		return false
 	}
 
+	if !sendEchoRequest(conn, dst) {
+		return false
+	}
+
+	return awaitEchoReply(conn)
+}
+
+// echoDeadline is the earlier of icmpTimeout from now and ctx's own
+// deadline, if it has one.
+func echoDeadline(ctx context.Context) time.Time {
+	deadline := time.Now().Add(icmpTimeout)
+
+	ctxDeadline, ok := ctx.Deadline()
+	if ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+
+	return deadline
+}
+
+// sendEchoRequest marshals and sends a single ICMP echo request to dst.
+func sendEchoRequest(conn *icmp.PacketConn, dst *net.IPAddr) bool {
 	msg := icmp.Message{
 		Type: ipv4.ICMPTypeEcho,
 		Code: 0,
@@ -55,22 +79,28 @@ func IcmpProbe(ctx context.Context, host string) bool {
 			Data: []byte("kubedhcp"),
 		},
 	}
+
 	wb, err := msg.Marshal(nil)
 	if err != nil {
 		return false
 	}
 
-	if _, err := conn.WriteTo(wb, &net.UDPAddr{IP: dst.IP}); err != nil {
-		return false
-	}
+	_, err = conn.WriteTo(wb, &net.UDPAddr{IP: dst.IP})
 
-	rb := make([]byte, 1500)
-	n, _, err := conn.ReadFrom(rb)
+	return err == nil
+}
+
+// awaitEchoReply reads one packet from conn and reports whether it is an
+// ICMP echo reply.
+func awaitEchoReply(conn *icmp.PacketConn) bool {
+	readBuf := make([]byte, icmpReadBufferSize)
+
+	n, _, err := conn.ReadFrom(readBuf)
 	if err != nil {
 		return false
 	}
 
-	reply, err := icmp.ParseMessage(icmpProtocolNumber, rb[:n])
+	reply, err := icmp.ParseMessage(icmpProtocolNumber, readBuf[:n])
 	if err != nil {
 		return false
 	}

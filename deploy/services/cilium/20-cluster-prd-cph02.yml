@@ -1,0 +1,22 @@
+# Size the cilium daemonsets from cph02's historic usage so that they fit on
+# the 1GiB Raspberry Pi 3B+ workers (hyena, ibis) next to the monitoring
+# daemonsets.
+cilium:
+  # Steady state is ~135Mi anon + ~100Mi kernel (BPF maps) on the largest
+  # nodes, plus ~165Mi of reclaimable file cache. CPU sits around 220m on the
+  # Pi 4 workers.
+  resources:
+    requests:
+      cpu: 200m
+      memory: 300Mi
+    limits:
+      memory: 300Mi
+
+  envoy:
+    # Typically 16-30Mi with startup peaks of ~65Mi, under 20m CPU.
+    resources:
+      requests:
+        cpu: 25m
+        memory: 80Mi
+      limits:
+        memory: 80Mi

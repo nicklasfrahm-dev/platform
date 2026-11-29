@@ -10,3 +10,26 @@ k8s-monitoring:
       url: https://otel.nicklasfrahm.dev
       extraHeaders:
         X-Cluster: cph02
+
+  # Sized from cph02's historic usage so that the daemonsets fit on the 1GiB
+  # Raspberry Pi 3B+ workers (hyena, ibis) next to cilium.
+  telemetryServices:
+    node-exporter:
+      # Typically ~5Mi with peaks of ~21Mi, under 1m CPU.
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 32Mi
+
+  collectors:
+    alloy-logs:
+      configReloader:
+        # Typically ~7Mi with peaks of ~40Mi. The chart default sets no limit.
+        resources:
+          requests:
+            cpu: 10m
+            memory: 48Mi
+          limits:
+            memory: 48Mi

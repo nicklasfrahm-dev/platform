@@ -119,8 +119,7 @@ pod:
           type: Directory
 ---
 # Label the Pi 3B+ workers so that daemonsets which have no use on them, like
-# GPU feature discovery or Ceph disk discovery, can be kept off their scarce
-# memory.
+# Ceph disk discovery, can be kept off their scarce memory.
 apiVersion: v1alpha1
 kind: KubeNodeConfig
 labels:

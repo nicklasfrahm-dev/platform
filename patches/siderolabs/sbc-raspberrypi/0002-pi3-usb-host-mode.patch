@@ -1,0 +1,15 @@
+--- a/installers/rpi_generic/src/config.txt	2026-11-29 10:45:10.276945656 +0100
++++ b/installers/rpi_generic/src/config.txt	2026-11-29 10:45:10.278433804 +0100
+@@ -24,4 +24,12 @@
+ # where the default GPU split wastes a larger fraction of total memory.
+ [pi3]
+ gpu_mem=16
++# The firmware-shipped bcm2710-rpi-3-b-plus.dtb (unlike the newer
++# bcm2837-rpi-3-b-plus.dts) never sets dr_mode=host on the dwc2 USB
++# controller. Talos's kernel builds dwc2 as dual-role
++# (CONFIG_USB_DWC2_DUAL_ROLE=y), so without this the controller never
++# comes up as a host at all - no USB device enumerates, Ethernet
++# included (it hangs off the same controller via the LAN7515's
++# internal hub).
++dtoverlay=dwc2,dr_mode=host
+ [all]

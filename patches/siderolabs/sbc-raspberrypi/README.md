@@ -3,10 +3,14 @@
 Upstream: https://github.com/siderolabs/sbc-raspberrypi — the Talos overlay
 for Raspberry Pi (and RevolutionPi) SBCs.
 
-`package.nix` has four outputs:
+`package.nix` has five outputs:
 
 - `installer` — just the patched `rpi_generic` Go binary. A plain, pure Nix
   derivation.
+- `installerWithDashboard` — the same thing, plus re-enabling Talos's
+  on-node dashboard (upstream disables it by default on this overlay). Opt
+  in to it via `ENABLE_DASHBOARD=1` on `buildImage`/`publishInstaller` below
+  — see Known issues for why this isn't the default.
 - `hybridizeImage` — a function that fixes an *existing* Talos disk image's
   MBR. Also pure, but needs an image to operate on (there isn't one until
   `buildImage` below makes one).
@@ -20,6 +24,11 @@ for Raspberry Pi (and RevolutionPi) SBCs.
   and an ephemeral local registry it starts. That's an intentional
   trade-off, not an oversight — see Known issues for why this doesn't try
   to be a from-scratch Nix reimplementation of `imager` instead.
+
+**All of this is now verified against real hardware, not just in a
+sandbox**: a patched image built with `buildImage`, flashed to a Pi 3B+,
+boots Talos, brings up its onboard Ethernet, gets a DHCP lease, and is
+reachable with `talosctl`.
 
 ## Quickstart
 
@@ -62,7 +71,11 @@ maintenance mode; apply a machine config the normal Talos way
 part is unrelated to anything in this directory.
 
 Override `TALOS_VERSION`, `OUT_DIR`, or `REGISTRY_PORT` as environment
-variables if you need a different pin than `package.nix`'s defaults.
+variables if you need a different pin than `package.nix`'s defaults. Set
+`ENABLE_DASHBOARD=1` to build with Talos's on-node dashboard enabled
+instead of upstream's disabled-by-default — useful for debugging a board
+with no network and only an HDMI monitor attached, at the RAM cost
+explained in Known issues.
 
 ## Upgrading
 
@@ -100,7 +113,9 @@ nix-build -A publishInstaller -E '
 re-running it with a bumped `TALOS_VERSION` publishes a new tag; re-running
 it for the same Talos version, e.g. after a `config.txt` patch change,
 overwrites that tag. Override the destination with
-`SBC_RASPBERRYPI_INSTALLER_IMAGE` if you don't want the default above.)
+`SBC_RASPBERRYPI_INSTALLER_IMAGE` if you don't want the default above.
+`ENABLE_DASHBOARD=1` works here too, and pushes to a `-dashboard`-suffixed
+tag instead of overwriting the real one with a debug build.)
 
 This isn't wired into CI as a publish step — nothing currently pushes this
 automatically on merge. Run it yourself when you need a new tag published.
@@ -144,10 +159,32 @@ than a full firmware boot (unless SecureBoot is enabled, which the stock
 
 ## Motivation
 
-Running Talos on a Raspberry Pi 3B+ specifically runs into two problems
+Running Talos on a Raspberry Pi 3B+ specifically runs into three problems
 `rpi_generic`'s generic profile doesn't account for:
 
-1. **`gpu_mem` is too high for a 1 GiB board.** `config.txt` always reserves
+1. **USB — and therefore Ethernet — never comes up at all.** This was the
+   big one: a board that boots fine (Talos's own dashboard shows
+   `stage: maintenance`, `ready: true`) but with *no* USB device working,
+   Ethernet and even a USB keyboard alike, because they all hang off the
+   same controller. The firmware-shipped `bcm2710-rpi-3-b-plus.dtb` (the
+   only Pi 3B+ devicetree `raspberrypi/firmware`'s release actually ships —
+   confirmed directly in its `boot/` directory) never sets `dr_mode = "host"`
+   on the SoC's dwc2 USB controller anywhere in its include chain. A newer,
+   differently-named devicetree source (`bcm2837-rpi-3-b-plus.dts`, not
+   shipped by the firmware release) does set it, via a dedicated
+   `bcm283x-rpi-usb-host.dtsi` fragment — confirmed by diffing the two in
+   `raspberrypi/linux` directly. Talos's kernel builds dwc2 as dual-role
+   (`CONFIG_USB_DWC2_DUAL_ROLE=y`), so without an explicit `dr_mode`, the
+   controller never activates as a host and nothing downstream ever
+   enumerates. `0002-pi3-usb-host-mode.patch` adds the standard, official
+   RPi overlay for exactly this (`dtoverlay=dwc2,dr_mode=host`, bundled as
+   `dwc2.dtbo` in the firmware release already — no custom dtb needed)
+   under `[pi3]`. **Verified on real hardware**: before this patch, no link
+   LEDs at all and no USB device recognized on two different physical
+   boards; after it, the onboard NIC (`enu1u1u1`) comes up, gets a real DHCP
+   lease, and the node is reachable with `talosctl`.
+
+2. **`gpu_mem` is too high for a 1 GiB board.** `config.txt` always reserves
    32 MiB of RAM for the GPU, regardless of model. On boards with several
    GiB of RAM that's noise; on the Pi 3 family (3B, 3B+, 3A+, CM3), which
    top out at 1 GiB, it's a meaningfully larger fraction of what's left for
@@ -155,8 +192,8 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into two problems
    override dropping it to 16 MiB (the firmware minimum), without touching
    any other board profile.
 
-2. **Talos images aren't bootable on a Pi 3B+ at all via SD card.** This is
-   the bigger problem, and it isn't in `sbc-raspberrypi`'s source. Every
+3. **Talos images aren't bootable on a Pi 3B+ at all via SD card.** This
+   isn't in `sbc-raspberrypi`'s source either. Every
    Talos disk image is partitioned with GPT by `siderolabs/go-blockdevice`,
    which has no legacy-MBR support at all — it only ever writes a
    *protective* MBR (a single `0xEE` entry spanning the whole disk, per the
@@ -171,30 +208,42 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into two problems
    everything else. Because the partitioning happens in Talos's imager, in a
    different repo, this can't be a source patch to `sbc-raspberrypi` — it has
    to operate on the already-built disk image. That's what `hybridizeImage`
-   does, via `sgdisk --hybrid`. Verified against a *real* `imager`-produced
-   Talos image (not just a synthetic fixture): the hybridized MBR's entry 1
-   exactly matches the real EFI partition's start LBA and size, typed
-   `0x0c`, with the `0xEE` protective entry placed second, not first.
+   does, via `sgdisk --hybrid`. **Verified on real hardware**, not just
+   against a synthetic fixture or in isolation: the same image this produces
+   is the one that booted successfully above.
 
 ## Known issues / limitations
 
-- **Unverified on real hardware:** `sgdisk` derives the hybridized entry's
-  MBR type byte from the GPT type (Talos's boot partition is typed as an EFI
-  System Partition, so `sgdisk` would write `0xEF`), but Raspberry Pi
-  firmware has historically expected `0x0c` (FAT32, LBA), as stock Raspberry
-  Pi OS images use. `hybridizeImage` forces that byte to `0x0c`; if a given
-  firmware revision turns out to accept `0xEF` directly, dropping that step
-  is harmless. Everything about the Nix/MBR logic itself is now verified
-  (correct bytes against a real `imager`-produced image; a failed `sgdisk`
-  hybridization — which can report failure on stderr while still exiting
-  0 — is caught); what's unverified is only whether real Pi 3B+ firmware
-  needs exactly `0x0c`, which needs a physical board to confirm.
-- **Not an issue, investigated anyway:** the same old GitHub report that
-  flagged the boot problem above also mentioned the Pi 3B+'s onboard
-  USB-Ethernet chip not working. That chip uses the `lan78xx` driver, which
-  is already compiled directly into the kernel (`CONFIG_USB_LAN78XX=y` in
-  `siderolabs/pkgs`'s `kernel/build/config-arm64`, not even as a module) —
-  nothing to patch or ship as a system extension.
+- **The MBR type byte is proven to work, but only as the one combination
+  tested.** `sgdisk` derives the hybridized entry's MBR type byte from the
+  GPT type (Talos's boot partition is typed as an EFI System Partition, so
+  `sgdisk` would write `0xEF`), but Raspberry Pi firmware has historically
+  expected `0x0c` (FAT32, LBA), as stock Raspberry Pi OS images use.
+  `hybridizeImage` forces that byte to `0x0c`, and *that* combination is now
+  confirmed to boot on real Pi 3B+ hardware. Whether `0xEF` alone would also
+  have worked was never tested — not worth finding out now that something
+  works.
+- **The onboard USB-Ethernet chip's own driver was never the problem.** The
+  same old GitHub report that flagged the boot issue above also mentioned
+  the Pi 3B+'s Ethernet not working, which pointed at the chip's `lan78xx`
+  driver first. That driver is fine and was always compiled directly into
+  the kernel (`CONFIG_USB_LAN78XX=y`, confirmed in `siderolabs/pkgs`'s
+  `kernel/build/config-arm64`) — the actual blocker was the dwc2 USB host
+  controller never activating at all (see Motivation #1), which just also
+  happens to explain why Ethernet looked broken.
+- **The on-node dashboard (`ENABLE_DASHBOARD=1`) is opt-in, not the
+  default, because it isn't free on a 1 GiB board.** It's a genuine
+  separate process, not a goroutine sharing `machined`'s memory, confined
+  to its own cgroup with a hard 128 MiB memory cap
+  (`CgroupDashboardMaxMemory` in Talos's `constants.go`) and a ~102.4 MiB
+  soft `GOMEMLIMIT`. That's a ceiling, not a measured steady-state cost —
+  no real RSS figure is documented anywhere in Talos's source, docs, or
+  issue tracker — but up to ~12.5% of this board's total RAM is a real
+  enough risk that it shouldn't be on by default on the one board in this
+  repo where every MiB was worth patching for (`0001`). It's genuinely
+  useful for debugging without network access, though, which is how
+  `0002` above got found: `console=ttyAMA0,115200`/HDMI-only access made
+  "is this even booting" hard to tell without it.
 - **The installer binary's architecture is counter-intuitive.** It ends up
   inside an arm64-platform OCI image, but `imager` actually *executes* it
   as part of assembling the disk image — on whatever machine runs `imager`,

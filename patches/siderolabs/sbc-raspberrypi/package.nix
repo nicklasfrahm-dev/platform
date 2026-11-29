@@ -26,38 +26,51 @@ let
   };
 
   # The `rpi_generic` Talos SBC overlay installer, patched to free up more
-  # RAM on the Pi 3 family. Despite ending up in an arm64-platform OCI
-  # image, this binary is *executed by `imager`* as part of assembling the
-  # disk image (confirmed end to end: a cross-compiled aarch64 build made
-  # `imager` fail with "exec format error" when run on an amd64 host; a
-  # native build worked) — build it for whatever machine runs `imager`, not
-  # for the target Pi.
-  installer = buildGoModule {
-    pname = "sbc-raspberrypi-rpi-generic-installer";
-    inherit version src;
+  # RAM on the Pi 3 family and fix USB (see 0002). Despite ending up in an
+  # arm64-platform OCI image, this binary is *executed by `imager`* as part
+  # of assembling the disk image (confirmed end to end: a cross-compiled
+  # aarch64 build made `imager` fail with "exec format error" when run on
+  # an amd64 host; a native build worked) — build it for whatever machine
+  # runs `imager`, not for the target Pi.
+  #
+  # `installerWithDashboard` is the same thing plus 0003, which re-enables
+  # Talos's on-node dashboard that upstream disables by default on this
+  # overlay. It's a separate derivation (not a parameter on `installer`)
+  # so both stay plain buildable derivations `ci.nix` picks up automatically
+  # - see README's Known issues for why this is opt-in, not the default.
+  mkInstaller =
+    extraPatches:
+    buildGoModule {
+      pname = "sbc-raspberrypi-rpi-generic-installer";
+      inherit version src;
 
-    patches = [
-      ./0001-rpi3-reclaim-gpu-mem.patch
-    ];
+      patches = [
+        ./0001-rpi3-reclaim-gpu-mem.patch
+        ./0002-pi3-usb-host-mode.patch
+      ]
+      ++ extraPatches;
 
-    modRoot = "installers/rpi_generic/src";
-    vendorHash = "sha256-xvoCqeAFesVLYseqV3xKEHavP8b1OQR2diWdOgff+yE=";
+      modRoot = "installers/rpi_generic/src";
+      vendorHash = "sha256-xvoCqeAFesVLYseqV3xKEHavP8b1OQR2diWdOgff+yE=";
 
-    # Matches the CGO_ENABLED=0 build upstream performs in
-    # installers/rpi_generic/pkg.yaml. GOWORK=off is needed because the
-    # repo root's go.work would otherwise pull in all 3 installer modules.
-    env = {
-      CGO_ENABLED = 0;
-      GOWORK = "off";
+      # Matches the CGO_ENABLED=0 build upstream performs in
+      # installers/rpi_generic/pkg.yaml. GOWORK=off is needed because the
+      # repo root's go.work would otherwise pull in all 3 installer modules.
+      env = {
+        CGO_ENABLED = 0;
+        GOWORK = "off";
+      };
+
+      meta = {
+        description = "Talos rpi_generic SBC overlay installer, patched for the Raspberry Pi 3 family";
+        homepage = "https://github.com/siderolabs/sbc-raspberrypi";
+        license = lib.licenses.mpl20;
+        mainProgram = "rpi_generic";
+      };
     };
 
-    meta = {
-      description = "Talos rpi_generic SBC overlay installer, patched for the Raspberry Pi 3 family";
-      homepage = "https://github.com/siderolabs/sbc-raspberrypi";
-      license = lib.licenses.mpl20;
-      mainProgram = "rpi_generic";
-    };
-  };
+  installer = mkInstaller [ ];
+  installerWithDashboard = mkInstaller [ ./0003-enable-dashboard.patch ];
 
   # Rewrites a built Talos disk image's protective-only MBR into a hybrid
   # MBR, so Raspberry Pi 3-family GPU firmware (MBR-only) can find the boot
@@ -117,15 +130,21 @@ let
       };
     };
 
-  # Shared by buildImage and publishInstaller: splices the already-built,
-  # already-patched `installer` binary into upstream's published overlay
+  # Shared by buildImage and publishInstaller: splices an already-built,
+  # already-patched installer binary into upstream's published overlay
   # image, and pushes it to a throwaway local registry (started by whoever
   # calls this) so `imager` below has something real to pull `--overlay-image`
   # from. Not a Nix derivation — needs docker and the network, which can't
   # happen inside Nix's build sandbox (see README's Known issues) — so both
   # scripts below are plain shell, run outside any sandbox, not build-time
-  # pure. `${installer}` is still resolved and built by Nix ahead of time,
-  # the same as any other derivation.
+  # pure.
+  #
+  # Reads $installer_bin (a shell variable, not a Nix value) rather than
+  # interpolating ${installer} directly, so callers can pick between
+  # `installer` and `installerWithDashboard` at *runtime* via
+  # ENABLE_DASHBOARD - both get built and baked into the script either way,
+  # since the choice is made by a plain shell `if`, not by Nix.
+  #
   # Caller must set a trap cleaning up $workdir and $registry_container
   # itself - a second `trap ... EXIT` here would silently replace the
   # caller's instead of adding to it.
@@ -136,22 +155,33 @@ let
     FROM ghcr.io/siderolabs/sbc-raspberrypi:v${version}
     COPY rpi_generic /installers/rpi_generic
     EOF
-    cp ${installer}/bin/rpi_generic "$workdir/rpi_generic"
+    cp "$installer_bin" "$workdir/rpi_generic"
 
     docker run -d --name "$registry_container" -p "127.0.0.1:$registry_port:5000" registry:2 >/dev/null
     overlay_image="localhost:$registry_port/sbc-raspberrypi-patched:${version}"
     docker buildx build -t "$overlay_image" --load "$workdir"
     docker push "$overlay_image"
   '';
+
+  # Both scripts below set this the same way; factored out so the
+  # ENABLE_DASHBOARD contract can't drift between them.
+  selectInstallerBin = ''
+    if [ "''${ENABLE_DASHBOARD:-0}" = "1" ]; then
+      installer_bin="${installerWithDashboard}/bin/rpi_generic"
+    else
+      installer_bin="${installer}/bin/rpi_generic"
+    fi
+  '';
 in
 {
-  inherit installer hybridizeImage;
+  inherit installer installerWithDashboard hybridizeImage;
 
   # Produces a flashable Talos disk image for the Pi 3B+: splices
-  # `installer` into upstream's overlay, runs Talos's own `imager`, and
-  # hybridizes the result's MBR (inlined here rather than reusing
-  # `hybridizeImage` as a second build-time Nix call, which would need its
-  # own nixpkgs pin and is simpler to just not do - see README).
+  # `installer` (or `installerWithDashboard`, with ENABLE_DASHBOARD=1) into
+  # upstream's overlay, runs Talos's own `imager`, and hybridizes the
+  # result's MBR (inlined here rather than reusing `hybridizeImage` as a
+  # second build-time Nix call, which would need its own nixpkgs pin and
+  # is simpler to just not do - see README).
   buildImage = writeShellApplication {
     name = "sbc-raspberrypi-build-image";
     runtimeInputs = [
@@ -165,6 +195,7 @@ in
       registry_container="sbc-raspberrypi-build-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
+      ${selectInstallerBin}
 
       echo "==> Splicing the patched installer into upstream's overlay image"
       ${spliceOverlay}
@@ -199,17 +230,23 @@ in
   # Publishes the installer image (what machine.install.image /
   # talosctl upgrade --image actually need) to installerImage above,
   # tagged by Talos version. Same splice as buildImage, but runs `imager`
-  # with output kind `installer` instead of `image`.
+  # with output kind `installer` instead of `image`. With ENABLE_DASHBOARD=1
+  # this tags with a "-dashboard" suffix instead of overwriting the real tag
+  # with a debug build.
   publishInstaller = writeShellApplication {
     name = "sbc-raspberrypi-publish-installer";
     runtimeInputs = [ ];
     text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
       image="''${SBC_RASPBERRYPI_INSTALLER_IMAGE:-${installerImage}}:$talos_version"
+      if [ "''${ENABLE_DASHBOARD:-0}" = "1" ]; then
+        image="$image-dashboard"
+      fi
       registry_port="''${REGISTRY_PORT:-5050}"
       registry_container="sbc-raspberrypi-publish-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
+      ${selectInstallerBin}
 
       echo "==> Splicing the patched installer into upstream's overlay image"
       ${spliceOverlay}

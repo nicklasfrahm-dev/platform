@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	talosApplyTimeout   = 10 * time.Second
-	nodeReadyTimeout    = 5 * time.Minute
+	talosApplyTimeout   = 1 * time.Minute
+	nodeReadyTimeout    = 30 * time.Minute
 	nodePollingInterval = 5 * time.Second
 )
 

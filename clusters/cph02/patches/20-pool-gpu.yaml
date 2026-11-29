@@ -29,4 +29,4 @@ params:
 apiVersion: v1alpha1
 kind: KubeNodeConfig
 labels:
-  nicklasfrahm.dev/pool: gpu
+  platform.nicklasfrahm.dev/pool: gpu

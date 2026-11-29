@@ -9,6 +9,6 @@ nvidia-device-plugin:
           requiredDuringSchedulingIgnoredDuringExecution:
             nodeSelectorTerms:
               - matchExpressions:
-                  - key: nicklasfrahm.dev/pool
+                  - key: platform.nicklasfrahm.dev/pool
                     operator: In
                     values: [gpu]

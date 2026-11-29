@@ -2,8 +2,7 @@ nvidia-device-plugin:
   nfd:
     worker:
       # Only the GPU workers need node feature discovery, which the GPU
-      # workloads select on. Keep it off the others, especially the 1GiB
-      # Raspberry Pi 3B+ workers, which have no memory to spare for it.
+      # workloads select on, so keep it off the others.
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:

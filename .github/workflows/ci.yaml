@@ -73,6 +73,51 @@ jobs:
       - name: Build patches/*/*/package.nix outputs
         run: nix-build patches/ci.nix
 
+  publish-patches:
+    name: Publish patches
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check if patches changed
+        id: changed
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          # A brand-new ref has no "before" commit; treat that as changed.
+          if [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+            || git diff --name-only "$BEFORE" "$AFTER" -- patches/ | grep -q .; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Nix
+        if: steps.changed.outputs.changed == 'true'
+        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+
+      - name: Log in to GitHub Container Registry
+        if: steps.changed.outputs.changed == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish patches/*/*/package.nix publish* outputs
+        if: steps.changed.outputs.changed == 'true'
+        run: |
+          nix-build patches/publish.nix
+          ./result/bin/patches-publish
+
   report-coverage:
     name: Report coverage
     runs-on: ubuntu-latest

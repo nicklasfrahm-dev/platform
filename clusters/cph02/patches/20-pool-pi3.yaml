@@ -32,8 +32,9 @@ name: swap
 provisioning:
   diskSelector:
     match: disk.transport == "usb"
+  # Use the whole USB drive for swap.
   minSize: 1GiB
-  maxSize: 2GiB
+  grow: true
 ---
 apiVersion: v1alpha1
 kind: ZswapConfig

@@ -26,3 +26,8 @@ pools:
         host: 10.0.20.6
       - name: genet
         host: 10.0.20.7
+  - name: pi5
+    role: worker
+    nodes:
+      - name: elk
+        host: 10.0.20.5

@@ -1,0 +1,10 @@
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  # Image Factory installer with the sbc-raspberrypi rpi_5 overlay, which the
+  # Pi 5 needs to boot.
+  image: factory.talos.dev/installer/a636242df247ad4aad2e36d1026d8d4727b716a3061749bd7b19651e548f65e4:v1.14.7
+provisioning:
+  diskSelector:
+    # The Pi 5 boots from its SD card.
+    match: disk.transport == "mmc"

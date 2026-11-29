@@ -31,9 +31,9 @@ config:
   memorySwap:
     swapBehavior: LimitedSwap
 ---
-# Swap onto the rest of the USB system drive. zswap keeps most swapped pages
-# compressed in memory, so the drive is only written to once the zswap pool is
-# full.
+# Swap onto the rest of the USB system drive. zswap is left disabled: the
+# anonymous memory on these nodes only compresses ~1.1:1, so the pool would hold
+# on to RAM that the page cache needs more.
 apiVersion: v1alpha1
 kind: SwapVolumeConfig
 name: swap
@@ -44,14 +44,11 @@ provisioning:
   grow: true
 ---
 apiVersion: v1alpha1
-kind: ZswapConfig
-maxPoolPercent: 25
----
-apiVersion: v1alpha1
 kind: SysctlConfig
 params:
-  # Prefer swapping idle anonymous memory into zswap over evicting page cache.
-  vm.swappiness: "100"
+  # Strongly prefer swapping idle anonymous memory over evicting page cache,
+  # which holds the binaries every process on these nodes keeps re-reading.
+  vm.swappiness: "180"
 ---
 # With swap enabled, swap-ins count as memory stalls of kubelet and containerd,
 # which trips Talos' OOM controller. Its default ranking then kills the largest
@@ -120,3 +117,11 @@ pod:
         hostPath:
           path: /sys/fs/cgroup
           type: Directory
+---
+# Label the Pi 3B+ workers so that daemonsets which have no use on them, like
+# GPU feature discovery or Ceph disk discovery, can be kept off their scarce
+# memory.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+labels:
+  nicklasfrahm.dev/pool: pi3

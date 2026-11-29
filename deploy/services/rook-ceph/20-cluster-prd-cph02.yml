@@ -1,0 +1,11 @@
+rook-ceph:
+  # The 1GiB Raspberry Pi 3B+ workers hold no Ceph disks and have no memory to
+  # spare for the discovery daemon.
+  discover:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: nicklasfrahm.dev/pool
+                operator: NotIn
+                values: [pi3]

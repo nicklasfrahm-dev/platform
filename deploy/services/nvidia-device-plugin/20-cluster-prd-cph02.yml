@@ -1,0 +1,13 @@
+nvidia-device-plugin:
+  nfd:
+    worker:
+      # The 1GiB Raspberry Pi 3B+ workers have no GPU and no memory to spare for
+      # feature discovery.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: nicklasfrahm.dev/pool
+                    operator: NotIn
+                    values: [pi3]

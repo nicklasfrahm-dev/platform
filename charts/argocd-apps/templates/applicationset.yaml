@@ -32,12 +32,34 @@ spec:
       destination:
         server: https://kubernetes.default.svc
         namespace: '{{ $tenantName }}'
+      syncPolicy:
+        {{- if not $tenantConfig.disableAutoSync }}
+        automated:
+          prune: true
+          selfHeal: true
+        {{- end }}
+        syncOptions:
+          - ServerSideApply=true
+          - PruneLast=true
+        {{- if not ($tenantConfig.namespace).disableCreation }}
+          - CreateNamespace=true
+        {{- end }}
+        {{- if ($tenantConfig.namespace).labels }}
+        managedNamespaceMetadata:
+          labels: {{- $tenantConfig.namespace.labels | toYaml | nindent 12 }}
+        {{- end }}
+  # The sources are rendered via a patch, because only string fields can be
+  # templated in `template`. This allows apps to set `chart.skipCrds: true`
+  # in their deploy file to not install the CRDs from a chart's `crds/` dir.
+  templatePatch: |
+    spec:
       sources:
         - repoURL: {{ $.Values.chart.repository | quote }}
           chart: '{{`{{ .chart.name }}`}}'
           targetRevision: '{{`{{ .chart.tag }}`}}'
           helm:
             releaseName: '{{`{{ .values.release }}`}}'
+            skipCrds: {{`{{ dig "chart" "skipCrds" false . }}`}}
             ignoreMissingValueFiles: true
             valueFiles:
               - '$values/deploy/services/{{`{{ .values.release }}`}}/00-base.yml'
@@ -55,21 +77,5 @@ spec:
         - repoURL: {{ $.Values.config.repository | quote }}
           targetRevision: main
           ref: values
-      syncPolicy:
-        {{- if not $tenantConfig.disableAutoSync }}
-        automated:
-          prune: true
-          selfHeal: true
-        {{- end }}
-        syncOptions:
-          - ServerSideApply=true
-          - PruneLast=true
-        {{- if not ($tenantConfig.namespace).disableCreation }}
-          - CreateNamespace=true
-        {{- end }}
-        {{- if ($tenantConfig.namespace).labels }}
-        managedNamespaceMetadata:
-          labels: {{- $tenantConfig.namespace.labels | toYaml | nindent 12 }}
-        {{- end }}
 {{- end }}
 {{- end }}

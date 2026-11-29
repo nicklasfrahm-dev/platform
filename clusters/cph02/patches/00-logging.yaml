@@ -1,5 +1,5 @@
-machine:
-  kubelet:
-    extraArgs:
-      logging-format: json
-      v: "0"
+apiVersion: v1alpha1
+kind: KubeletConfig
+extraArgs:
+  logging-format: json
+  v: "0"

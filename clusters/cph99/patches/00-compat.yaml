@@ -1,0 +1,11 @@
+# Keep the pre-v1.14 behavior for defaults that `talosctl gen config` only
+# enables for new clusters using the v1.14 config contract.
+apiVersion: v1alpha1
+kind: SecurityProfileConfig
+workloadIsolation: false
+---
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+mount:
+  secure: false

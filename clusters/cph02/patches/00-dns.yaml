@@ -7,3 +7,16 @@ apiVersion: v1alpha1
 kind: KubeletConfig
 clusterDNS:
   - 172.30.0.10
+---
+# DHCP hands out the search domains srv.nicklasfrahm.dev and nicklasfrahm.dev,
+# which kubelet passes on to every pod. The zone is DNSSEC-signed on
+# Cloudflare, which answers non-existent names with NOERROR/NODATA instead of
+# NXDOMAIN. musl (e.g. alpine) treats that as a match and stops searching, so
+# external names such as dl-cdn.alpinelinux.org fail to resolve with ndots:5.
+# An explicitly empty list clears the DHCP search domains and the default one
+# derived from the hostname FQDN.
+apiVersion: v1alpha1
+kind: ResolverConfig
+searchDomains:
+  domains: []
+  disableDefault: true

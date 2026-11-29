@@ -164,7 +164,7 @@ func buildNodeConfig(configFile string, node Node, domain string) ([]byte, error
 
 	var buf bytes.Buffer
 
-	buf.Write(filterDocs(data, "HostnameConfig"))
+	buf.Write(stripTypedDocs(data))
 
 	if node.Name != "" {
 		hostname := node.Name
@@ -180,14 +180,24 @@ func buildNodeConfig(configFile string, node Node, domain string) ([]byte, error
 
 var docSepRe = regexp.MustCompile(`(?m)^---\s*$`)
 
-func filterDocs(data []byte, excludeKind string) []byte {
+// stripTypedDocs drops every standalone typed document (HostnameConfig,
+// KubeNetworkConfig, KubeProxyConfig, KubeFlannelCNIConfig, ...) that
+// `talosctl gen config` emits alongside the classic untyped v1alpha1
+// document on newer Talos versions, keeping only that untyped document.
+//
+// tman's patches only ever target the untyped document's fields (e.g.
+// cluster.network, cluster.proxy, machine.kubelet), so applying both
+// together trips Talos's own "already set in v1alpha1 config, use the new
+// document instead" conflict check. The caller re-adds a HostnameConfig
+// document with the node's actual name afterwards.
+func stripTypedDocs(data []byte) []byte {
 	parts := docSepRe.Split(string(data), -1)
 
 	var kept []string
 
 	for _, doc := range parts {
 		trimmed := strings.TrimSpace(doc)
-		if trimmed == "" || isDocKind([]byte(trimmed), excludeKind) {
+		if trimmed == "" || isTypedDoc([]byte(trimmed)) {
 			continue
 		}
 
@@ -201,14 +211,14 @@ func filterDocs(data []byte, excludeKind string) []byte {
 	return []byte(strings.Join(kept, "\n---\n") + "\n")
 }
 
-func isDocKind(doc []byte, kind string) bool {
+func isTypedDoc(doc []byte) bool {
 	var docHeader struct {
 		Kind string `yaml:"kind"`
 	}
 
 	_ = yaml.Unmarshal(doc, &docHeader)
 
-	return docHeader.Kind == kind
+	return docHeader.Kind != ""
 }
 
 func resolveTalosconfig(clusterDir, genDir string) (string, error) {

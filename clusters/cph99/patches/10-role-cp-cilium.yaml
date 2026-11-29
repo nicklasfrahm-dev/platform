@@ -150,8 +150,8 @@ cluster:
                           --set cilium.operator.replicas=1
                       fi
 
-machine:
-  nodeLabels:
-    # Allow cilium to use the node's IP address for external load balancers.
-    node.kubernetes.io/exclude-from-external-load-balancers:
-      "$patch": "delete"
+# No machine.nodeLabels $patch:delete here, unlike cph02's copy of this file:
+# Talos v1.14.7 (this cluster's pin) no longer sets
+# node.kubernetes.io/exclude-from-external-load-balancers by default the way
+# v1.12.6 (cph02's pin) still does, so there's nothing to delete — deleting
+# an absent key fails `talosctl gen config` with a "lookup failed" error.

@@ -5,5 +5,5 @@ pools:
   - name: controlplane
     role: controlplane
     nodes:
-      - name: ibis
+      - name: zebra
         host: 10.0.20.243

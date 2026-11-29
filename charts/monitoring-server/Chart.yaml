@@ -3,12 +3,12 @@ type: application
 name: monitoring-server
 description: A monolithic Loki log store, a Mimir metrics store, and an Alloy OTEL gateway.
 icon: https://grafana.com/static/assets/img/blog/loki_logo.png
-version: 0.2.3
-appVersion: "3.6.7"
+version: 0.2.4
+appVersion: "3.6.20"
 dependencies:
   - repository: https://grafana.github.io/helm-charts
     name: loki
-    version: 6.55.0
+    version: 7.7.0
     condition: loki.enabled
     tags:
       - observability
@@ -18,7 +18,7 @@ dependencies:
     name: mimir-distributed
     # Aliased so the chart is configured under the shorter "mimir" key.
     alias: mimir
-    version: 6.0.6
+    version: 6.2.2
     condition: mimir.enabled
     tags:
       - observability
@@ -28,7 +28,7 @@ dependencies:
     name: alloy
     # Aliased so the OTEL gateway is configured under the "otel-gateway" key.
     alias: otel-gateway
-    version: 1.10.0
+    version: 1.16.0
     condition: otel-gateway.enabled
     tags:
       - observability

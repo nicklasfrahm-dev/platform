@@ -13,11 +13,13 @@ pools:
         host: 10.0.20.2
       - name: camel
         host: 10.0.20.3
-  - name: gpu
-    role: worker
-    nodes:
-      - name: deer
-        host: 10.0.20.4
+  # deer is dead/unreachable; removed from the Kubernetes cluster too.
+  # Commented out rather than deleted in case it comes back.
+  # - name: gpu
+  #   role: worker
+  #   nodes:
+  #     - name: deer
+  #       host: 10.0.20.4
   - name: pi
     role: worker
     nodes:

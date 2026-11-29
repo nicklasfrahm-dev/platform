@@ -64,3 +64,14 @@ time). An output that's a function rather than a derivation — e.g. one
 parameterized over an artifact supplied elsewhere, like `hybridizeImage` —
 can't be built generically and is skipped; verify those yourself against a
 real input before relying on them.
+
+On pushes to `main` that touch `patches/`, CI also runs `publish.nix`, which
+collects every output whose name starts with `publish` (and is a
+derivation) across all `package.nix` files, and runs each one's
+`meta.mainProgram` in turn — `writeShellApplication` sets that
+automatically. CI logs in to GHCR first, so a publish script only has to
+push. Debug-only variants stay functions, so neither `ci.nix` nor
+`publish.nix` ever picks them up.
+
+Both files find `package.nix` files the same way, through `discover.nix`,
+and build against the same pinned nixpkgs, from `nixpkgs.nix`.

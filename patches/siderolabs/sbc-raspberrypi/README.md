@@ -37,10 +37,7 @@ reachable with `talosctl`.
 
 ```bash
 nix-build -A buildImage -E '
-  let pkgs = import (fetchTarball {
-    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
-    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
-  }) { };
+  let pkgs = import ./patches/nixpkgs.nix;
   in pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }
 '
 ./result/bin/sbc-raspberrypi-build-image
@@ -85,10 +82,7 @@ stage, readiness, and network state directly:
 
 ```bash
 nix-build -E '
-  let pkgs = import (fetchTarball {
-    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
-    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
-  }) { };
+  let pkgs = import ./patches/nixpkgs.nix;
   in (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).buildDebugImage { }
 '
 ./result/bin/sbc-raspberrypi-build-debug-image
@@ -113,8 +107,9 @@ Image Factory is not an option here for the same reason as Quickstart: its
 schematic's `overlay:` block only accepts an official overlay by name, not
 our patched image.
 
-Run `publishInstaller` whenever this directory changes or `TALOS_VERSION`
-bumps — it builds and pushes to:
+CI runs `publishInstaller` on every push to `main` that touches `patches/`
+(via `patches/publish.nix`, see `patches/README.md`), which builds and
+pushes to:
 
 ```
 ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
@@ -122,10 +117,7 @@ ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
 
 ```bash
 nix-build -A publishInstaller -E '
-  let pkgs = import (fetchTarball {
-    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
-    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
-  }) { };
+  let pkgs = import ./patches/nixpkgs.nix;
   in pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }
 '
 ./result/bin/sbc-raspberrypi-publish-installer
@@ -137,8 +129,8 @@ it for the same Talos version, e.g. after a `config.txt` patch change,
 overwrites that tag. Override the destination with
 `SBC_RASPBERRYPI_INSTALLER_IMAGE` if you don't want the default above.)
 
-This isn't wired into CI as a publish step — nothing currently pushes this
-automatically on merge. Run it yourself when you need a new tag published.
+You only need to run it yourself to publish something that hasn't merged
+yet, logged in to the destination registry first.
 
 Point `talosctl upgrade` or a machine config at the tag it pushes:
 

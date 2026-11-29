@@ -3,14 +3,10 @@
 Upstream: https://github.com/siderolabs/sbc-raspberrypi — the Talos overlay
 for Raspberry Pi (and RevolutionPi) SBCs.
 
-`package.nix` has five outputs:
+`package.nix` has these outputs:
 
 - `installer` — just the patched `rpi_generic` Go binary. A plain, pure Nix
   derivation.
-- `installerWithDashboard` — the same thing, plus re-enabling Talos's
-  on-node dashboard (upstream disables it by default on this overlay). Opt
-  in to it via `ENABLE_DASHBOARD=1` on `buildImage`/`publishInstaller` below
-  — see Known issues for why this isn't the default.
 - `hybridizeImage` — a function that fixes an *existing* Talos disk image's
   MBR. Also pure, but needs an image to operate on (there isn't one until
   `buildImage` below makes one).
@@ -24,6 +20,12 @@ for Raspberry Pi (and RevolutionPi) SBCs.
   and an ephemeral local registry it starts. That's an intentional
   trade-off, not an oversight — see Known issues for why this doesn't try
   to be a from-scratch Nix reimplementation of `imager` instead.
+- `installerWithDashboard { }` / `buildDebugImage { }` — **local debugging
+  only, never built in CI.** The same as `installer`/`buildImage`, plus
+  `0003`, which re-enables Talos's on-node dashboard (upstream disables it
+  on this overlay). They're functions rather than derivations so
+  `patches/ci.nix` skips them, and nothing CI does build references them.
+  See Debugging below.
 
 **All of this is now verified against real hardware, not just in a
 sandbox**: a patched image built with `buildImage`, flashed to a Pi 3B+,
@@ -71,11 +73,29 @@ maintenance mode; apply a machine config the normal Talos way
 part is unrelated to anything in this directory.
 
 Override `TALOS_VERSION`, `OUT_DIR`, or `REGISTRY_PORT` as environment
-variables if you need a different pin than `package.nix`'s defaults. Set
-`ENABLE_DASHBOARD=1` to build with Talos's on-node dashboard enabled
-instead of upstream's disabled-by-default — useful for debugging a board
-with no network and only an HDMI monitor attached, at the RAM cost
-explained in Known issues.
+variables if you need a different pin than `package.nix`'s defaults.
+
+### Debugging
+
+For a board that boots but you can't reach over the network, build a debug
+image with Talos's on-node dashboard enabled, so an HDMI monitor shows boot
+stage, readiness, and network state directly:
+
+```bash
+nix-build -E '
+  let pkgs = import (fetchTarball {
+    url = "https://github.com/NixOS/nixpkgs/archive/332be32d7d0c4a8958a51915e145e99171b16107.tar.gz";
+    sha256 = "0az5k06rxpdp5nbffimmdwh06pbm64jp5lgmxy1m1k9p14mpavhr";
+  }) { };
+  in (pkgs.callPackage ./patches/siderolabs/sbc-raspberrypi/package.nix { }).buildDebugImage { }
+'
+./result/bin/sbc-raspberrypi-build-debug-image
+```
+
+Same output path and env vars as `buildImage`. This is for local debugging
+only — don't flash it as a real node (see Known issues for the RAM cost),
+and there's deliberately no debug variant of `publishInstaller`, so a
+dashboard build can never end up as an upgrade image.
 
 ## Upgrading
 
@@ -113,9 +133,7 @@ nix-build -A publishInstaller -E '
 re-running it with a bumped `TALOS_VERSION` publishes a new tag; re-running
 it for the same Talos version, e.g. after a `config.txt` patch change,
 overwrites that tag. Override the destination with
-`SBC_RASPBERRYPI_INSTALLER_IMAGE` if you don't want the default above.
-`ENABLE_DASHBOARD=1` works here too, and pushes to a `-dashboard`-suffixed
-tag instead of overwriting the real one with a debug build.)
+`SBC_RASPBERRYPI_INSTALLER_IMAGE` if you don't want the default above.)
 
 This isn't wired into CI as a publish step — nothing currently pushes this
 automatically on merge. Run it yourself when you need a new tag published.
@@ -231,8 +249,8 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into three problems
   `kernel/build/config-arm64`) — the actual blocker was the dwc2 USB host
   controller never activating at all (see Motivation #1), which just also
   happens to explain why Ethernet looked broken.
-- **The on-node dashboard (`ENABLE_DASHBOARD=1`) is opt-in, not the
-  default, because it isn't free on a 1 GiB board.** It's a genuine
+- **The on-node dashboard is debug-only (`buildDebugImage`), never the
+  default and never in CI, because it isn't free on a 1 GiB board.** It's a genuine
   separate process, not a goroutine sharing `machined`'s memory, confined
   to its own cgroup with a hard 128 MiB memory cap
   (`CgroupDashboardMaxMemory` in Talos's `constants.go`) and a ~102.4 MiB

@@ -32,12 +32,6 @@ let
   # aarch64 build made `imager` fail with "exec format error" when run on
   # an amd64 host; a native build worked) — build it for whatever machine
   # runs `imager`, not for the target Pi.
-  #
-  # `installerWithDashboard` is the same thing plus 0003, which re-enables
-  # Talos's on-node dashboard that upstream disables by default on this
-  # overlay. It's a separate derivation (not a parameter on `installer`)
-  # so both stay plain buildable derivations `ci.nix` picks up automatically
-  # - see README's Known issues for why this is opt-in, not the default.
   mkInstaller =
     extraPatches:
     buildGoModule {
@@ -70,7 +64,11 @@ let
     };
 
   installer = mkInstaller [ ];
-  installerWithDashboard = mkInstaller [ ./0003-enable-dashboard.patch ];
+
+  # Debug-only, local-only: `installer` plus 0003, re-enabling Talos's
+  # on-node dashboard (upstream disables it on this overlay). A function
+  # rather than a derivation so `ci.nix` skips it - see README.
+  installerWithDashboard = { }: mkInstaller [ ./0003-enable-dashboard.patch ];
 
   # Rewrites a built Talos disk image's protective-only MBR into a hybrid
   # MBR, so Raspberry Pi 3-family GPU firmware (MBR-only) can find the boot
@@ -130,7 +128,7 @@ let
       };
     };
 
-  # Shared by buildImage and publishInstaller: splices an already-built,
+  # Shared by the image/installer scripts below: splices an already-built,
   # already-patched installer binary into upstream's published overlay
   # image, and pushes it to a throwaway local registry (started by whoever
   # calls this) so `imager` below has something real to pull `--overlay-image`
@@ -139,11 +137,8 @@ let
   # scripts below are plain shell, run outside any sandbox, not build-time
   # pure.
   #
-  # Reads $installer_bin (a shell variable, not a Nix value) rather than
-  # interpolating ${installer} directly, so callers can pick between
-  # `installer` and `installerWithDashboard` at *runtime* via
-  # ENABLE_DASHBOARD - both get built and baked into the script either way,
-  # since the choice is made by a plain shell `if`, not by Nix.
+  # Reads $installer_bin, which the caller sets to whichever installer
+  # derivation it was built with.
   #
   # Caller must set a trap cleaning up $workdir and $registry_container
   # itself - a second `trap ... EXIT` here would silently replace the
@@ -163,39 +158,27 @@ let
     docker push "$overlay_image"
   '';
 
-  # Both scripts below set this the same way; factored out so the
-  # ENABLE_DASHBOARD contract can't drift between them.
-  selectInstallerBin = ''
-    if [ "''${ENABLE_DASHBOARD:-0}" = "1" ]; then
-      installer_bin="${installerWithDashboard}/bin/rpi_generic"
-    else
-      installer_bin="${installer}/bin/rpi_generic"
-    fi
-  '';
-in
-{
-  inherit installer installerWithDashboard hybridizeImage;
-
-  # Produces a flashable Talos disk image for the Pi 3B+: splices
-  # `installer` (or `installerWithDashboard`, with ENABLE_DASHBOARD=1) into
-  # upstream's overlay, runs Talos's own `imager`, and hybridizes the
-  # result's MBR (inlined here rather than reusing `hybridizeImage` as a
-  # second build-time Nix call, which would need its own nixpkgs pin and
-  # is simpler to just not do - see README).
-  buildImage = writeShellApplication {
-    name = "sbc-raspberrypi-build-image";
-    runtimeInputs = [
-      gptfdisk
-      xz
-    ];
-    text = ''
+  # Produces a flashable Talos disk image for the Pi 3B+: splices the given
+  # installer into upstream's overlay, runs Talos's own `imager`, and
+  # hybridizes the result's MBR (inlined here rather than reusing
+  # `hybridizeImage` as a second build-time Nix call, which would need its
+  # own nixpkgs pin and is simpler to just not do - see README).
+  mkBuildImage =
+    { name, installerDrv }:
+    writeShellApplication {
+      inherit name;
+      runtimeInputs = [
+        gptfdisk
+        xz
+      ];
+      text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
       out_dir="$(mkdir -p "''${OUT_DIR:-$PWD/_out}" && cd "''${OUT_DIR:-$PWD/_out}" && pwd)"
       registry_port="''${REGISTRY_PORT:-5050}"
       registry_container="sbc-raspberrypi-build-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
-      ${selectInstallerBin}
+      installer_bin="${installerDrv}/bin/rpi_generic"
 
       echo "==> Splicing the patched installer into upstream's overlay image"
       ${spliceOverlay}
@@ -225,28 +208,42 @@ in
       echo "Done: $out_dir/metal-arm64-pi3bplus.raw"
       echo "Flash with: dd if=$out_dir/metal-arm64-pi3bplus.raw of=/dev/sdX bs=4M status=progress conv=fsync"
     '';
+    };
+in
+{
+  inherit installer installerWithDashboard hybridizeImage;
+
+  buildImage = mkBuildImage {
+    name = "sbc-raspberrypi-build-image";
+    installerDrv = installer;
   };
+
+  # Debug-only, local-only: same as buildImage but with the on-node
+  # dashboard enabled, for a board with no network and only HDMI attached.
+  # A function rather than a derivation so `ci.nix` skips it, and nothing
+  # CI builds references it - see README.
+  buildDebugImage =
+    { }:
+    mkBuildImage {
+      name = "sbc-raspberrypi-build-debug-image";
+      installerDrv = installerWithDashboard { };
+    };
 
   # Publishes the installer image (what machine.install.image /
   # talosctl upgrade --image actually need) to installerImage above,
   # tagged by Talos version. Same splice as buildImage, but runs `imager`
-  # with output kind `installer` instead of `image`. With ENABLE_DASHBOARD=1
-  # this tags with a "-dashboard" suffix instead of overwriting the real tag
-  # with a debug build.
+  # with output kind `installer` instead of `image`.
   publishInstaller = writeShellApplication {
     name = "sbc-raspberrypi-publish-installer";
     runtimeInputs = [ ];
     text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
       image="''${SBC_RASPBERRYPI_INSTALLER_IMAGE:-${installerImage}}:$talos_version"
-      if [ "''${ENABLE_DASHBOARD:-0}" = "1" ]; then
-        image="$image-dashboard"
-      fi
       registry_port="''${REGISTRY_PORT:-5050}"
       registry_container="sbc-raspberrypi-publish-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
-      ${selectInstallerBin}
+      installer_bin="${installer}/bin/rpi_generic"
 
       echo "==> Splicing the patched installer into upstream's overlay image"
       ${spliceOverlay}

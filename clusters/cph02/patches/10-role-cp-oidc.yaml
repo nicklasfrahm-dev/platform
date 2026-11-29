@@ -1,8 +1,16 @@
-cluster:
-  # Enable OIDC authentication.
-  apiServer:
-    extraArgs:
-      oidc-issuer-url: https://auth.nicklasfrahm.dev
-      oidc-client-id: kubernetes
-      oidc-username-claim: email
-      oidc-groups-claim: groups
+# Enable OIDC authentication.
+apiVersion: v1alpha1
+kind: KubeAuthenticationConfig
+configuration:
+  jwt:
+    - issuer:
+        url: https://auth.nicklasfrahm.dev
+        audiences:
+          - kubernetes
+      claimMappings:
+        username:
+          claim: email
+          prefix: ""
+        groups:
+          claim: groups
+          prefix: ""

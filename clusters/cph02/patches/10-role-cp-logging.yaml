@@ -1,13 +1,17 @@
-cluster:
-  apiServer:
-    extraArgs:
-      logging-format: json
-      v: "0"
-  controllerManager:
-    extraArgs:
-      logging-format: json
-      v: "0"
-  scheduler:
-    extraArgs:
-      logging-format: json
-      v: "0"
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+extraArgs:
+  logging-format: json
+  v: "0"
+---
+apiVersion: v1alpha1
+kind: KubeControllerManagerConfig
+extraArgs:
+  logging-format: json
+  v: "0"
+---
+apiVersion: v1alpha1
+kind: KubeSchedulerConfig
+extraArgs:
+  logging-format: json
+  v: "0"

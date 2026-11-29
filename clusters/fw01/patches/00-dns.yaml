@@ -1,4 +1,4 @@
-machine:
-  kubelet:
-    clusterDNS:
-      - 172.30.0.10
+apiVersion: v1alpha1
+kind: KubeletConfig
+clusterDNS:
+  - 172.30.0.10

@@ -1,2 +1,6 @@
-cluster:
-  allowSchedulingOnControlPlanes: true
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  # Allow scheduling workloads on the control plane.
+  node-role.kubernetes.io/control-plane:
+    "$patch": "delete"

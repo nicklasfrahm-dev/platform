@@ -23,10 +23,3 @@ apiVersion: v1alpha1
 kind: SysctlConfig
 params:
   net.core.bpf_jit_harden: "1"
----
-# Label the GPU workers so that GPU-only daemonsets, like node feature
-# discovery, only run where there is a GPU.
-apiVersion: v1alpha1
-kind: KubeNodeConfig
-labels:
-  platform.nicklasfrahm.dev/pool: gpu

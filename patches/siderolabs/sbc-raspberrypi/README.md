@@ -5,8 +5,9 @@ for Raspberry Pi (and RevolutionPi) SBCs.
 
 `package.nix` has these outputs:
 
-- `installer` — just the patched `rpi_generic` Go binary. A plain, pure Nix
-  derivation.
+- `installerAmd64` / `installerArm64` — just the patched `rpi_generic` Go
+  binary, statically linked, for each arch (see Known issues for why both
+  are needed). Plain, pure Nix derivations.
 - `hybridizeImage` — a function that fixes an *existing* Talos disk image's
   MBR. Also pure, but needs an image to operate on (there isn't one until
   `buildImage` below makes one).
@@ -20,8 +21,8 @@ for Raspberry Pi (and RevolutionPi) SBCs.
   and an ephemeral local registry it starts. That's an intentional
   trade-off, not an oversight — see Known issues for why this doesn't try
   to be a from-scratch Nix reimplementation of `imager` instead.
-- `installerWithDashboard { }` / `buildDebugImage { }` — **local debugging
-  only, never built in CI.** The same as `installer`/`buildImage`, plus
+- `installersWithDashboard { }` / `buildDebugImage { }` — **local debugging
+  only, never built in CI.** The same as the installers/`buildImage`, plus
   `0003`, which re-enables Talos's on-node dashboard (upstream disables it
   on this overlay). They're functions rather than derivations so
   `patches/ci.nix` skips them, and nothing CI does build references them.
@@ -49,8 +50,9 @@ Requires `nix` and `docker` (with `buildx`) on your `PATH`. Verified
 end-to-end in this repo's own dev environment, start to finish, against the
 real upstream images (not mocked). Running it:
 
-1. Splices the already-built `installer` binary into upstream's published
-   `sbc-raspberrypi` overlay image (no need to rebuild u-boot/firmware/dtb —
+1. Splices the already-built installer binaries into the matching arch of
+   upstream's published `sbc-raspberrypi` overlay image, as one multi-arch
+   image (no need to rebuild u-boot/firmware/dtb —
    see Known issues for why that'd be a much bigger undertaking, and when
    it would stop being optional).
 2. Pushes the patched overlay to a throwaway local registry it starts.
@@ -262,15 +264,28 @@ Running Talos on a Raspberry Pi 3B+ specifically runs into three problems
   useful for debugging without network access, though, which is how
   `0002` above got found: `console=ttyAMA0,115200`/HDMI-only access made
   "is this even booting" hard to tell without it.
-- **The installer binary's architecture is counter-intuitive.** It ends up
-  inside an arm64-platform OCI image, but `imager` actually *executes* it
-  as part of assembling the disk image — on whatever machine runs `imager`,
-  not on the Pi. Confirmed by testing both ways: a cross-compiled aarch64
-  build made `imager` fail with "exec format error" on an amd64 host; a
-  native build worked and produced a correct image end to end. If you run
-  `buildImage`/`publishInstaller` on an arm64 machine, `installer` in
-  `package.nix` will correctly build native arm64 automatically — nothing
-  to change.
+- **The overlay installer is needed for two architectures at once, so the
+  spliced overlay is multi-arch.** `imager` pulls `--overlay-image` twice
+  ([talos v1.14.7](https://github.com/siderolabs/talos/tree/v1.14.7/pkg/imager)):
+  `imager.go` pulls it for `runtime.GOARCH` to *execute* it on the machine
+  running `imager` while assembling a disk image, and `out.go` pulls it for
+  the target arch (`arm64`) to *embed* it in the installer image, where
+  Talos runs it on the Pi during install and upgrade. An earlier version of
+  this directory built only the host's arch: `buildImage` worked, but
+  `publishInstaller` produced an installer image whose
+  `overlay/installers/default` was x86-64, which would have failed with
+  `exec format error` on the node mid-upgrade. `package.nix` now builds
+  `installerAmd64` and `installerArm64` (natively, or cross-compiled when
+  the build machine differs) and publishes them as one manifest list, the
+  same shape upstream's own overlay image has. Verified: the installer
+  image embeds a static aarch64 binary, which answers `get-options`
+  correctly under `qemu-aarch64`, and `buildImage` still produces a
+  correctly hybridized disk image.
+- **The cross-compiled installer has to be forced to link internally.**
+  nixpkgs' cross Go toolchain otherwise links through the cross gcc even
+  with `CGO_ENABLED=0`, producing a binary that needs `libc.so.6` via a
+  `/nix/store/...` loader path that doesn't exist on a Talos node.
+  `-linkmode=internal` makes both arches fully static, like upstream's.
 - **Scope:** upstream builds this repo's u-boot, device-tree and firmware
   artifacts out-of-tree via Docker/`bldr` (see its `Pkgfile`) — rebuilding
   those with Nix would mean cross-compiling u-boot and a Linux kernel, well

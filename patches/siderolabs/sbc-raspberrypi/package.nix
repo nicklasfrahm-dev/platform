@@ -1,6 +1,8 @@
 {
   lib,
+  stdenv,
   buildGoModule,
+  pkgsCross,
   fetchFromGitHub,
   stdenvNoCC,
   gptfdisk,
@@ -26,15 +28,36 @@ let
   };
 
   # The `rpi_generic` Talos SBC overlay installer, patched to free up more
-  # RAM on the Pi 3 family and fix USB (see 0002). Despite ending up in an
-  # arm64-platform OCI image, this binary is *executed by `imager`* as part
-  # of assembling the disk image (confirmed end to end: a cross-compiled
-  # aarch64 build made `imager` fail with "exec format error" when run on
-  # an amd64 host; a native build worked) — build it for whatever machine
-  # runs `imager`, not for the target Pi.
+  # RAM on the Pi 3 family and fix USB (see 0002).
+  #
+  # It has to exist for *both* architectures, because `imager` pulls the
+  # overlay image twice (talos v1.14.7):
+  #  - pkg/imager/imager.go: for runtime.GOARCH, to *execute* it on the
+  #    machine running `imager` while assembling a disk image.
+  #  - pkg/imager/out.go: for the profile's arch (arm64), to *embed* it in
+  #    the installer image, where Talos runs it on the Pi during install
+  #    and upgrade.
+  # A single-arch amd64 overlay built a working disk image but an installer
+  # image with an x86-64 overlay/installers/default inside - which would
+  # fail with "exec format error" on the node mid-upgrade. Upstream ships a
+  # multi-arch overlay for exactly this reason; spliceOverlay below does
+  # the same.
+  #
+  # Each arch is built natively when the build machine matches and
+  # cross-compiled otherwise (CGO is off, so this is cheap). A plain
+  # GOARCH in `env` doesn't work - nixpkgs' Go setup hook resets it.
+  goFor = {
+    amd64 = if stdenv.buildPlatform.isx86_64 then buildGoModule else pkgsCross.gnu64.buildGoModule;
+    arm64 =
+      if stdenv.buildPlatform.isAarch64 then
+        buildGoModule
+      else
+        pkgsCross.aarch64-multiplatform.buildGoModule;
+  };
+
   mkInstaller =
-    extraPatches:
-    buildGoModule {
+    { arch, extraPatches }:
+    goFor.${arch} {
       pname = "sbc-raspberrypi-rpi-generic-installer";
       inherit version src;
 
@@ -55,6 +78,13 @@ let
         GOWORK = "off";
       };
 
+      # Force Go's internal linker. nixpkgs' cross toolchain otherwise links
+      # externally through the cross gcc even with CGO off, producing a
+      # binary that needs libc.so.6 at a /nix/store loader path - which
+      # doesn't exist on a Talos node. Internal + CGO off is fully static,
+      # matching upstream's own build.
+      ldflags = [ "-linkmode=internal" ];
+
       meta = {
         description = "Talos rpi_generic SBC overlay installer, patched for the Raspberry Pi 3 family";
         homepage = "https://github.com/siderolabs/sbc-raspberrypi";
@@ -63,12 +93,23 @@ let
       };
     };
 
-  installer = mkInstaller [ ];
+  mkInstallers = extraPatches: {
+    amd64 = mkInstaller {
+      arch = "amd64";
+      inherit extraPatches;
+    };
+    arm64 = mkInstaller {
+      arch = "arm64";
+      inherit extraPatches;
+    };
+  };
 
-  # Debug-only, local-only: `installer` plus 0003, re-enabling Talos's
+  installers = mkInstallers [ ];
+
+  # Debug-only, local-only: the installers plus 0003, re-enabling Talos's
   # on-node dashboard (upstream disables it on this overlay). A function
   # rather than a derivation so `ci.nix` skips it - see README.
-  installerWithDashboard = { }: mkInstaller [ ./0003-enable-dashboard.patch ];
+  installersWithDashboard = { }: mkInstallers [ ./0003-enable-dashboard.patch ];
 
   # Rewrites a built Talos disk image's protective-only MBR into a hybrid
   # MBR, so Raspberry Pi 3-family GPU firmware (MBR-only) can find the boot
@@ -128,34 +169,49 @@ let
       };
     };
 
-  # Shared by the image/installer scripts below: splices an already-built,
-  # already-patched installer binary into upstream's published overlay
-  # image, and pushes it to a throwaway local registry (started by whoever
-  # calls this) so `imager` below has something real to pull `--overlay-image`
-  # from. Not a Nix derivation — needs docker and the network, which can't
-  # happen inside Nix's build sandbox (see README's Known issues) — so both
-  # scripts below are plain shell, run outside any sandbox, not build-time
-  # pure.
+  # Shared by the image/installer scripts below: splices each arch's
+  # already-built, already-patched installer binary into the matching arch
+  # of upstream's published overlay image, and publishes the two as one
+  # multi-arch manifest to a throwaway local registry (started here) so
+  # `imager` has something real to pull `--overlay-image` from, and gets
+  # the right binary for each of its two pulls (see `goFor` above). Not a
+  # Nix derivation — needs docker and the network, which can't happen
+  # inside Nix's build sandbox (see README's Known issues).
   #
-  # Reads $installer_bin, which the caller sets to whichever installer
-  # derivation it was built with.
+  # Both per-arch builds are only a FROM + COPY, so no emulation is needed
+  # to build the foreign-arch one. --provenance=false keeps each push a
+  # plain image manifest; an attestation index would make
+  # `docker manifest create` refuse it.
   #
   # Caller must set a trap cleaning up $workdir and $registry_container
   # itself - a second `trap ... EXIT` here would silently replace the
   # caller's instead of adding to it.
-  spliceOverlay = ''
+  spliceOverlay = installerSet: ''
     workdir="$(mktemp -d)"
 
-    cat >"$workdir/Dockerfile" <<EOF
-    FROM ghcr.io/siderolabs/sbc-raspberrypi:v${version}
-    COPY rpi_generic /installers/rpi_generic
-    EOF
-    cp "$installer_bin" "$workdir/rpi_generic"
-
     docker run -d --name "$registry_container" -p "127.0.0.1:$registry_port:5000" registry:2 >/dev/null
-    overlay_image="localhost:$registry_port/sbc-raspberrypi-patched:${version}"
-    docker buildx build -t "$overlay_image" --load "$workdir"
-    docker push "$overlay_image"
+    # 127.0.0.1, not localhost: `docker manifest` resolves localhost to ::1
+    # first, and this registry only listens on IPv4.
+    overlay_image="127.0.0.1:$registry_port/sbc-raspberrypi-patched:${version}"
+
+    splice_arch() {
+      local arch="$1" bin="$2"
+      mkdir -p "$workdir/$arch"
+      cp "$bin" "$workdir/$arch/rpi_generic"
+      printf '%s\n' \
+        "FROM ghcr.io/siderolabs/sbc-raspberrypi:v${version}" \
+        "COPY rpi_generic /installers/rpi_generic" \
+        >"$workdir/$arch/Dockerfile"
+      docker buildx build --provenance=false --platform "linux/$arch" \
+        -t "$overlay_image-$arch" --load "$workdir/$arch"
+      docker push "$overlay_image-$arch"
+    }
+    splice_arch amd64 "${installerSet.amd64}/bin/rpi_generic"
+    splice_arch arm64 "${installerSet.arm64}/bin/rpi_generic"
+
+    docker manifest rm "$overlay_image" >/dev/null 2>&1 || true
+    docker manifest create --insecure "$overlay_image" "$overlay_image-amd64" "$overlay_image-arm64"
+    docker manifest push --insecure "$overlay_image"
   '';
 
   # Produces a flashable Talos disk image for the Pi 3B+: splices the given
@@ -164,7 +220,7 @@ let
   # `hybridizeImage` as a second build-time Nix call, which would need its
   # own nixpkgs pin and is simpler to just not do - see README).
   mkBuildImage =
-    { name, installerDrv }:
+    { name, installerSet }:
     writeShellApplication {
       inherit name;
       runtimeInputs = [
@@ -178,10 +234,9 @@ let
       registry_container="sbc-raspberrypi-build-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
-      installer_bin="${installerDrv}/bin/rpi_generic"
 
       echo "==> Splicing the patched installer into upstream's overlay image"
-      ${spliceOverlay}
+      ${spliceOverlay installerSet}
 
       echo "==> Running Talos's imager"
       docker run --rm -t --network host \
@@ -211,11 +266,15 @@ let
     };
 in
 {
-  inherit installer installerWithDashboard hybridizeImage;
+  inherit hybridizeImage installersWithDashboard;
+
+  # Plain derivations, so `ci.nix` builds (and cross-compiles) both.
+  installerAmd64 = installers.amd64;
+  installerArm64 = installers.arm64;
 
   buildImage = mkBuildImage {
     name = "sbc-raspberrypi-build-image";
-    installerDrv = installer;
+    installerSet = installers;
   };
 
   # Debug-only, local-only: same as buildImage but with the on-node
@@ -226,7 +285,7 @@ in
     { }:
     mkBuildImage {
       name = "sbc-raspberrypi-build-debug-image";
-      installerDrv = installerWithDashboard { };
+      installerSet = installersWithDashboard { };
     };
 
   # Publishes the installer image (what machine.install.image /
@@ -243,10 +302,9 @@ in
       registry_container="sbc-raspberrypi-publish-registry-$$"
       workdir=""
       trap '[ -n "$workdir" ] && rm -rf "$workdir"; docker rm -f "$registry_container" >/dev/null 2>&1 || true' EXIT
-      installer_bin="${installer}/bin/rpi_generic"
 
       echo "==> Splicing the patched installer into upstream's overlay image"
-      ${spliceOverlay}
+      ${spliceOverlay installers}
 
       echo "==> Building the installer image with Talos's imager"
       # Reuses $workdir (spliceOverlay is done with its contents by now) -

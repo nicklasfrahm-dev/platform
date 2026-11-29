@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Deploy service
-        uses: nicklasfrahm-dev/platform/.github/actions/deploy@main
+        uses: nicklasfrahm-dev/platform/actions/deploy@main
         with:
           service: my-service
           environment: prd

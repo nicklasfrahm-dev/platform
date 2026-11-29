@@ -4,8 +4,16 @@ installer:
   image: ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
 provisioning:
   diskSelector:
-    # The Pi 3B+ boots from its SD card, the only MMC disk.
-    match: disk.transport == "mmc"
+    # The Pi 3B+ boots from a USB drive, which reads several times faster than
+    # its SD card. Pull the SD card, as the boot ROM always tries it first.
+    match: disk.transport == "usb"
+---
+# Leave room for swap on the USB drive.
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+provisioning:
+  maxSize: 22GiB
 ---
 apiVersion: v1alpha1
 kind: KubeletConfig
@@ -23,16 +31,15 @@ config:
   memorySwap:
     swapBehavior: LimitedSwap
 ---
-# Swap onto a USB drive, if one is plugged in, to keep the writes off the SD
-# card. zswap keeps most swapped pages compressed in memory, so the drive is
-# only written to once the zswap pool is full.
+# Swap onto the rest of the USB system drive. zswap keeps most swapped pages
+# compressed in memory, so the drive is only written to once the zswap pool is
+# full.
 apiVersion: v1alpha1
 kind: SwapVolumeConfig
 name: swap
 provisioning:
   diskSelector:
-    match: disk.transport == "usb"
-  # Use the whole USB drive for swap.
+    match: system_disk
   minSize: 1GiB
   grow: true
 ---

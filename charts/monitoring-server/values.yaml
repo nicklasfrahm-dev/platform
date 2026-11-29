@@ -102,14 +102,15 @@ auth:
   clusters: {}
   # cph02: true
 
-# Values for the upstream grafana/loki subchart.
-# See https://github.com/grafana/loki/blob/main/production/helm/loki/values.yaml
+# Values for the grafana-community/loki subchart.
+# See https://github.com/grafana-community/helm-charts/blob/main/charts/loki/values.yaml
 loki:
   enabled: true
 
   # Run Loki as a monolith: every instance runs the full `-target=all` stack
   # and they coordinate via a memberlist ring backed by shared object storage.
-  deploymentMode: SingleBinary
+  # Named "SingleBinary" prior to chart 12.0.0.
+  deploymentMode: Monolithic
 
   # The "loki" block holds the rendered Loki application config.
   loki:

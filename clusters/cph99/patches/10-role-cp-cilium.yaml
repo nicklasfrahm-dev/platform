@@ -96,6 +96,8 @@ cluster:
                           fieldPath: status.podIP
                     - name: KUBERNETES_SERVICE_PORT
                       value: "6443"
+                    - name: GATEWAY_API_VERSION
+                      value: v1.7.0
                   volumeMounts:
                     - name: state
                       mountPath: /state
@@ -103,13 +105,13 @@ cluster:
                     - /bin/sh
                     - -c
                     - |
-                      echo "Installing Gateway API CRDs: 1.7.0"
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
+                      echo "Installing Gateway API CRDs: ${GATEWAY_API_VERSION}"
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
                       echo "Successfully installed Gateway API CRDs."
                       # alpine/helm (the main container's image) has no kubectl, so do the
                       # "is cilium already installed" check here and hand the result over.

@@ -1,11 +1,10 @@
 rook-ceph:
-  # The 1GiB Raspberry Pi 3B+ workers hold no Ceph disks and have no memory to
-  # spare for the discovery daemon.
+  # Only the control plane nodes hold Ceph disks, so only run the discovery
+  # daemon there.
   discover:
     nodeAffinity:
       requiredDuringSchedulingIgnoredDuringExecution:
         nodeSelectorTerms:
           - matchExpressions:
-              - key: nicklasfrahm.dev/pool
-                operator: NotIn
-                values: [pi3]
+              - key: node-role.kubernetes.io/control-plane
+                operator: Exists

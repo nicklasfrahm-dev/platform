@@ -117,10 +117,3 @@ pod:
         hostPath:
           path: /sys/fs/cgroup
           type: Directory
----
-# Label the Pi 3B+ workers so that daemonsets which have no use on them, like
-# Ceph disk discovery, can be kept off their scarce memory.
-apiVersion: v1alpha1
-kind: KubeNodeConfig
-labels:
-  nicklasfrahm.dev/pool: pi3

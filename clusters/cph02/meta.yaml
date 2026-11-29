@@ -2,7 +2,7 @@ name: cph02
 endpoint: https://cph02.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
 kubernetesVersion: v1.35.2
-talosVersion: v1.13.13
+talosVersion: v1.14.7
 pools:
   - name: controlplane
     role: controlplane

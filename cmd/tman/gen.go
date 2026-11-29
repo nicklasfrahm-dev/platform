@@ -7,9 +7,14 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
-const genDirPerm = 0o750
+const (
+	genDirPerm  = 0o750
+	genFilePerm = 0o600
+	patchFlag   = "--patch"
+)
 
 func (a *application) newGenCmd() *cobra.Command {
 	return &cobra.Command{
@@ -180,28 +185,71 @@ func generatePoolConfig(pool Pool, tmpDir, genDir string, poolPatchPaths map[str
 	src := filepath.Join(tmpDir, baseConfig)
 	dst := filepath.Join(genDir, pool.Name+".yaml")
 
+	labelPatch, err := poolLabelPatch(pool.Name)
+	if err != nil {
+		return fmt.Errorf("build label patch for pool %q: %w", pool.Name, err)
+	}
+
+	labelPatchFile := filepath.Join(tmpDir, "pool-label-"+pool.Name+".yaml")
+
+	err = os.WriteFile(labelPatchFile, labelPatch, genFilePerm)
+	if err != nil {
+		return fmt.Errorf("write label patch for pool %q: %w", pool.Name, err)
+	}
+
+	var patchFiles []string
+
 	patchFile, hasPatch := poolPatchPaths[pool.Name]
 	if hasPatch {
-		patchArgs := []string{
-			"machineconfig", "patch", src,
-			"--patch", "@" + patchFile,
-			"--output", dst,
-		}
+		patchFiles = append(patchFiles, patchFile)
+	}
 
-		err := execTalosctl(patchArgs...)
-		if err != nil {
-			return fmt.Errorf("patch pool %q: %w", pool.Name, err)
-		}
-	} else {
-		err := copyFile(src, dst)
-		if err != nil {
-			return fmt.Errorf("copy config for pool %q: %w", pool.Name, err)
-		}
+	// Apply the label last so the pool name always wins over a pool patch.
+	patchFiles = append(patchFiles, labelPatchFile)
+
+	err = execTalosctl(buildPoolPatchArgs(src, dst, patchFiles)...)
+	if err != nil {
+		return fmt.Errorf("patch pool %q: %w", pool.Name, err)
 	}
 
 	_, _ = fmt.Fprintf(os.Stdout, "  Generated gen/%s.yaml\n", pool.Name)
 
 	return nil
+}
+
+// PoolLabel is the node label that carries the name of a node's pool, so that
+// workloads can be scheduled onto or kept off specific pools.
+const PoolLabel = "platform.nicklasfrahm.dev/pool"
+
+type kubeNodeConfig struct {
+	APIVersion string            `yaml:"apiVersion"`
+	Kind       string            `yaml:"kind"`
+	Labels     map[string]string `yaml:"labels"`
+}
+
+// poolLabelPatch returns a Talos config patch that labels a pool's nodes with
+// the pool's name.
+func poolLabelPatch(pool string) ([]byte, error) {
+	patch, err := yaml.Marshal(kubeNodeConfig{
+		APIVersion: "v1alpha1",
+		Kind:       "KubeNodeConfig",
+		Labels:     map[string]string{PoolLabel: pool},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal KubeNodeConfig: %w", err)
+	}
+
+	return patch, nil
+}
+
+func buildPoolPatchArgs(src, dst string, patchFiles []string) []string {
+	args := []string{"machineconfig", "patch", src}
+
+	for _, patchFile := range patchFiles {
+		args = append(args, patchFlag, "@"+patchFile)
+	}
+
+	return append(args, "--output", dst)
 }
 
 func copyFile(src, dst string) error {

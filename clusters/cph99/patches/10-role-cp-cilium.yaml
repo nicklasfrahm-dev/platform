@@ -82,6 +82,9 @@ cluster:
               # can land on (and get stuck on) a worker node instead of a
               # control-plane one. Running it as an initContainer here
               # inherits this pod's own control-plane-only affinity instead.
+              volumes:
+                - name: state
+                  emptyDir: {}
               initContainers:
                 - name: gateway-api-crds
                   image: alpine/kubectl:1.37.3
@@ -93,21 +96,37 @@ cluster:
                           fieldPath: status.podIP
                     - name: KUBERNETES_SERVICE_PORT
                       value: "6443"
+                    - name: GATEWAY_API_VERSION
+                      value: v1.7.0
+                  volumeMounts:
+                    - name: state
+                      mountPath: /state
                   command:
                     - /bin/sh
                     - -c
                     - |
-                      echo "Installing Gateway API CRDs: 1.7.0"
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
-                      kubectl apply -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/v1.7.0/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
+                      echo "Installing Gateway API CRDs: ${GATEWAY_API_VERSION}"
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
+                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
                       echo "Successfully installed Gateway API CRDs."
+                      # alpine/helm (the main container's image) has no kubectl, so do the
+                      # "is cilium already installed" check here and hand the result over.
+                      # Checking for the daemonset directly (rather than `helm status`) matters
+                      # because ArgoCD's Helm support renders+applies manifests itself and never
+                      # creates the sh.helm.release.v1.* secret `helm status` looks for, so that
+                      # check would report "not found" even when ArgoCD already owns the install.
+                      if kubectl get daemonset cilium --namespace kube-system >/dev/null 2>&1; then
+                        echo "exists" > /state/cilium-daemonset
+                      else
+                        echo "missing" > /state/cilium-daemonset
+                      fi
               containers:
                 - name: cilium-install
-                  image: alpine/helm:3.12.3
+                  image: alpine/helm:4.3.2
                   env:
                     - name: KUBERNETES_SERVICE_HOST
                       valueFrom:
@@ -116,14 +135,20 @@ cluster:
                           fieldPath: status.podIP
                     - name: KUBERNETES_SERVICE_PORT
                       value: "6443"
+                  volumeMounts:
+                    - name: state
+                      mountPath: /state
                   command:
                     - /bin/sh
                     - -c
                     - |
-                      helm upgrade cilium oci://ghcr.io/nicklasfrahm-dev/charts/cilium \
-                        --install \
-                        --namespace kube-system \
-                        --set cilium.operator.replicas=1
+                      if [ "$(cat /state/cilium-daemonset)" = "exists" ]; then
+                        echo "cilium daemonset already exists, skipping install (lifecycle managed separately, e.g. by ArgoCD)"
+                      else
+                        helm install cilium oci://ghcr.io/nicklasfrahm-dev/charts/cilium \
+                          --namespace kube-system \
+                          --set cilium.operator.replicas=1
+                      fi
 
 machine:
   nodeLabels:

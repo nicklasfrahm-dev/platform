@@ -1,12 +1,12 @@
 gateway-crds-helm:
   enabled: true
   crds:
-    # The Gateway API CRDs are installed by the cilium-install job during
-    # cluster bootstrap (standard channel). Installing them here too would
-    # put experimental CRDs on top of them, which the Gateway API
-    # `safe-upgrades` ValidatingAdmissionPolicy rejects.
     gatewayAPI:
-      enabled: false
+      enabled: true
+      # The standard channel is used, because the Gateway API `safe-upgrades`
+      # ValidatingAdmissionPolicy rejects installing experimental CRDs on top
+      # of existing standard channel CRDs.
+      channel: standard
     envoyGateway:
       enabled: true
 

@@ -76,19 +76,11 @@ cluster:
               serviceAccount: cilium-install
               serviceAccountName: cilium-install
               hostNetwork: true
-              # Install the Gateway API CRDs ourselves instead of via the
-              # upstream `gateway-api` OCI chart: that chart's own
-              # pre-install/pre-upgrade hook Job has no nodeAffinity, so it
-              # can land on (and get stuck on) a worker node instead of a
-              # control-plane one — which is exactly what happened here
-              # (stuck on `deer` for 100 days). Running it as an
-              # initContainer inherits this pod's own control-plane-only
-              # affinity instead.
               volumes:
                 - name: state
                   emptyDir: {}
               initContainers:
-                - name: gateway-api-crds
+                - name: cilium-daemonset-check
                   image: alpine/kubectl:1.37.3
                   env:
                     - name: KUBERNETES_SERVICE_HOST
@@ -98,8 +90,6 @@ cluster:
                           fieldPath: status.podIP
                     - name: KUBERNETES_SERVICE_PORT
                       value: "6443"
-                    - name: GATEWAY_API_VERSION
-                      value: v1.7.0
                   volumeMounts:
                     - name: state
                       mountPath: /state
@@ -107,14 +97,6 @@ cluster:
                     - /bin/sh
                     - -c
                     - |
-                      echo "Installing Gateway API CRDs: ${GATEWAY_API_VERSION}"
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gatewayclasses.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_gateways.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_httproutes.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_referencegrants.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/standard/gateway.networking.k8s.io_grpcroutes.yaml
-                      kubectl apply --server-side --force-conflicts -f https://raw.githubusercontent.com/kubernetes-sigs/gateway-api/${GATEWAY_API_VERSION}/config/crd/experimental/gateway.networking.k8s.io_tlsroutes.yaml
-                      echo "Successfully installed Gateway API CRDs."
                       # alpine/helm (the main container's image) has no kubectl, so do the
                       # "is cilium already installed" check here and hand the result over.
                       # Checking for the daemonset directly (rather than `helm status`) matters

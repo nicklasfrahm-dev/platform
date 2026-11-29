@@ -6,10 +6,10 @@ A Helm umbrella chart for deploying Envoy Gateway as a Kubernetes-native API gat
 
 This chart deploys Envoy Gateway, a Kubernetes-native implementation of the Gateway API specification built on top of Envoy Proxy. It includes:
 
-- **gateway-crds-helm**: Envoy Gateway CRDs installed as Kubernetes resources
+- **gateway-crds-helm**: Gateway API (standard channel) and Envoy Gateway CRDs installed as Kubernetes resources
 - **gateway-helm**: The Envoy Gateway controller
 
-CRDs are managed via `gateway-crds-helm` as regular templated resources, enabling proper upgrades without the limitations of the Helm `crds/` directory. The Gateway API CRDs are not installed by this chart, as they are installed during cluster bootstrap. Install it with `--skip-crds`, because `gateway-helm` also ships the experimental Gateway API CRDs in its `crds/` directory.
+CRDs are managed via `gateway-crds-helm` as regular templated resources, enabling proper upgrades without the limitations of the Helm `crds/` directory. Install it with `--skip-crds`, because `gateway-helm` also ships the experimental Gateway API CRDs in its `crds/` directory.
 
 ## Prerequisites
 

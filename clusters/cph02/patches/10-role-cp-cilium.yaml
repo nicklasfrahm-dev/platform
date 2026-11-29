@@ -126,7 +126,7 @@ cluster:
                       fi
               containers:
                 - name: cilium-install
-                  image: alpine/helm:3.12.3
+                  image: alpine/helm:4.3.2
                   env:
                     - name: KUBERNETES_SERVICE_HOST
                       valueFrom:

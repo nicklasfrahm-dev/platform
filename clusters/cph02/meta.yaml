@@ -31,3 +31,5 @@ pools:
     nodes:
       - name: hyena
         host: 10.0.20.8
+      - name: ibis
+        host: 10.0.20.9

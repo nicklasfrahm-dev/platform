@@ -183,16 +183,22 @@ prometheus:
     kubernetes-pods-slow:
       enabled: false
 
-    # Label-based discovery of scaling metrics across all namespaces. A pod
-    # opts in with these labels:
+    # Discovers scaling metrics across all namespaces. A pod opts in with a
+    # label, and its endpoint comes from the same annotations Alloy's
+    # annotation autodiscovery already reads (see monitoring-client and the
+    # service chart's `metrics` block):
     #
-    #   keda.nicklasfrahm.dev/scrape: "true"   # required
-    #   keda.nicklasfrahm.dev/port: <name>     # optional, defaults to "metrics"
+    #   labels:
+    #     keda.nicklasfrahm.dev/scrape: "true"            # required
+    #   annotations:
+    #     k8s.grafana.com/metrics.portNumber: "8080"      # required
+    #     k8s.grafana.com/metrics.path: /metrics          # optional
+    #     k8s.grafana.com/metrics.scheme: https           # optional
     #
-    # The port label names a container port, so the metrics port must be
-    # declared in the pod spec. Label values cannot contain "/", so a
-    # non-default metrics path is set with the keda.nicklasfrahm.dev/path
-    # annotation instead (default: /metrics).
+    # The opt-in is a separate label rather than k8s.grafana.com/scrape so
+    # that this in-memory server only holds the metrics something scales on,
+    # not everything Alloy scrapes. k8s.grafana.com/metrics.scrapeInterval is
+    # ignored on purpose: scaling needs the 15s interval set above.
     keda:
       kubernetes_sd_configs:
         - role: pod
@@ -203,18 +209,31 @@ prometheus:
         - source_labels: [__meta_kubernetes_pod_phase]
           action: drop
           regex: Pending|Succeeded|Failed|Unknown
-        # Only keep the target of the named container port.
-        - target_label: __tmp_port
-          replacement: metrics
-        - source_labels: [__meta_kubernetes_pod_label_keda_nicklasfrahm_dev_port]
-          regex: (.+)
-          target_label: __tmp_port
-        - source_labels: [__meta_kubernetes_pod_container_port_name]
-          action: keepequal
-          target_label: __tmp_port
-        - source_labels: [__meta_kubernetes_pod_annotation_keda_nicklasfrahm_dev_path]
+        - source_labels: [__meta_kubernetes_pod_annotation_k8s_grafana_com_metrics_portNumber]
+          action: keep
+          regex: \d+
+        # Pod discovery emits one target per declared container port. Point
+        # them all at the annotated port, which need not be declared: their
+        # label sets then become identical and Prometheus merges them into a
+        # single target per pod.
+        - source_labels:
+            - __meta_kubernetes_pod_ip
+            - __meta_kubernetes_pod_annotation_k8s_grafana_com_metrics_portNumber
+          regex: ([^:]+);(\d+)
+          replacement: $1:$2
+          target_label: __address__
+        - source_labels:
+            - __meta_kubernetes_pod_ip
+            - __meta_kubernetes_pod_annotation_k8s_grafana_com_metrics_portNumber
+          regex: (.+:.+);(\d+)
+          replacement: "[$1]:$2"
+          target_label: __address__
+        - source_labels: [__meta_kubernetes_pod_annotation_k8s_grafana_com_metrics_path]
           regex: (.+)
           target_label: __metrics_path__
+        - source_labels: [__meta_kubernetes_pod_annotation_k8s_grafana_com_metrics_scheme]
+          regex: (https?)
+          target_label: __scheme__
         # Expose pod labels and identity so ScaledObject queries can select
         # on them, e.g. sum(rate(http_requests_total{namespace="x",app="y"}[2m])).
         - action: labelmap
@@ -223,5 +242,3 @@ prometheus:
           target_label: namespace
         - source_labels: [__meta_kubernetes_pod_name]
           target_label: pod
-        - source_labels: [__meta_kubernetes_pod_container_name]
-          target_label: container

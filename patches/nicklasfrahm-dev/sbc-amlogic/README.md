@@ -16,12 +16,16 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 
 - `installers/odroid-c4/src` — the overlay installer, on the current overlay
   API (`context` arguments, `talos/pkg/machinery` v1.14.5, the same
-  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). It copies the
-  DTB to the EFI
-  partition, where u-boot's EFI loader picks it up via `fdtfile`, and writes
-  u-boot to the install disk's eMMC boot1 and boot0 partitions, if it has
-  them (see Motivation and Upgrading). A table-driven test covers that
-  logic; `buildGoModule` runs it on the native build.
+  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). On install and
+  upgrade it relocates the GPT and writes the FIP at sector 1 for the
+  single-microSD layout (`gpt.go`, see Motivation; a no-op during the image
+  build, which runs it before the image is partitioned - the card is finalised
+  by `odroid-c4-flash` instead), copies the patched GRUB (`grubEfi`) over Talos'
+  `grub-install` output and the DTB to the EFI partition (where u-boot's EFI
+  loader picks it up via `fdtfile`), and writes u-boot to the install disk's
+  eMMC boot1 and boot0 partitions, if it has them (see Motivation and
+  Upgrading). Table-driven tests cover the GPT and boot-partition logic;
+  `buildGoModule` runs them on the native build.
 - `profiles/odroid-c4` — the `imager` profile, with `bootloader: grub` like
   every upstream SBC profile.
 
@@ -37,6 +41,16 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
   the same way Armbian and LibreELEC do.
 - `ubootSdImage` — a 4 MiB microSD image holding nothing but u-boot: an
   MBR without partitions, the FIP from sector 1 onwards. Pure, built in CI.
+- `grubEfi` — a GRUB arm64-efi `BOOTAA64.efi`, the same GRUB 2.14 and module
+  set Talos' `grub-install` uses, plus `siderolabs/pkgs`' grub patches and a
+  `part_gpt` patch that falls back to the backup GPT header. The overlay
+  installer copies it over Talos' own `grub-install` output; it's what makes
+  the single-microSD layout bootable (see Single microSD card). Pure, built in
+  CI (`grub/grub.nix`).
+- `flashCard` — `odroid-c4-flash`: writes a Talos image to a microSD card and
+  lays out the single-microSD GPT in place (relocates the primary header, writes
+  the FIP at sector 1, moves the backup GPT to the card's end). Pure to build,
+  needs a card to run (x86-64 only, as it embeds the `uboot` FIP).
 - `buildImage` / `publishInstaller` — like `sbc-raspberrypi`'s: drive
   Docker and Talos' `imager` to produce a flashable Talos disk image, and the
   installer image upgrades need. Pure to build, not to run. Unlike
@@ -57,13 +71,35 @@ nix-build -A buildImage -E '
 Requires `nix` and `docker` (with `buildx`) on your `PATH`, and an x86-64
 machine (see Known issues). Output in `$OUT_DIR` (default `./_out`):
 
-- `metal-arm64-odroid-c4.raw` — a stock GPT Talos disk image.
+- `metal-arm64-odroid-c4.raw` — a Talos disk image with a normal GPT, the
+  overlay's patched GRUB and the DTB already on its EFI partition. The other two
+  layouts flash it as-is; `odroid-c4-flash` turns it into a single-microSD card
+  (see below).
 - `odroid-c4-u-boot-sd.img` — the u-boot-only microSD image
-  (`ubootSdImage`).
+  (`ubootSdImage`), for the separate-card layout.
 
-u-boot and Talos can't live on the same disk (see Motivation), so pick one
-of the two layouts below. Either way, first boot comes up in Talos'
-maintenance mode; apply a machine config the normal Talos way.
+Pick one of the three layouts below. The single microSD card is the simplest
+and is what the overlay is now built for; the other two keep u-boot on separate
+media and predate it. Either way, first boot comes up in Talos' maintenance
+mode; apply a machine config the normal Talos way.
+
+### Single microSD card (u-boot and Talos on one card)
+
+```bash
+sudo odroid-c4-flash _out/metal-arm64-odroid-c4.raw /dev/sdX
+```
+
+`odroid-c4-flash` (the `flashCard` output) writes the image, then lays out the
+single-microSD GPT in place: it relocates the primary GPT header clear of the
+FIP, writes the signed FIP at sector 1, and moves the backup GPT to the card's
+real last LBA. Put the card in the board and boot; no second card or USB drive
+is needed.
+
+This works because the FIP stays where the BootROM expects it (sector 1) and the
+GPT moves out of its way, so every bootloader and Talos itself reach the
+partition table through the backup GPT header. See Motivation for the mechanism
+and `validation/` for what's checked in QEMU. **Not yet booted on a real
+ODROID-C4** - see Known issues.
 
 ### u-boot in eMMC boot0, Talos on the eMMC (needs an eMMC module)
 
@@ -129,44 +165,75 @@ with the installer image:
 
 ## Motivation
 
-**A single microSD card with both u-boot and Talos can't work**, and
-neither can the hybrid-MBR fix `sbc-raspberrypi` uses for the Pi 3. The
-Amlogic BootROM loads the FIP image (BL2, the DDR firmware, BL31 and
+The Amlogic BootROM loads the FIP image (BL2, the DDR firmware, BL31 and
 u-boot, ~1.2 MiB) from sector 1 of the SD card (u-boot's
-`doc/board/amlogic/boot-flow.rst`). Sector 1 is where the GPT header lives,
-and everything after it up to the first partition overlaps the GPT
-partition entries. The Pi 3's problem was only the MBR; here the GPT itself
-collides with the bootloader, and Talos can't do without GPT:
+`doc/board/amlogic/boot-flow.rst`) - exactly where a GPT primary header and its
+partition entries normally live. The hybrid-MBR fix `sbc-raspberrypi` uses for
+the Pi 3 doesn't help: there the collision was only in the MBR, here it is the
+GPT itself, and Talos can't do without GPT.
 
-- **GRUB can't find its partition.** Talos' arm64 GRUB image is built with
-  only `part_gpt` and a fixed `(hd0,gpt3)/grub` prefix, and GRUB 2.14's
-  `part_gpt` only ever reads the primary header (sectors 1/2/4/8 for
-  `EFI PART`), never the backup.
-- **Talos would overwrite u-boot at runtime.** go-blockdevice (v2.0.32)
-  writes the primary header to LBA 1 and its entries from LBA 2 every time
-  Talos changes the partition table, e.g. when it creates EPHEMERAL on first
-  boot. `PartitionOptions.Offset` (`WithSkipLBAs`) only moves the entries,
-  not the header.
-- **Linux would ignore the backup GPT** without `gpt` on the kernel command
-  line.
-- **sd-boot isn't an option**, as it needs writable EFI variables, which
-  u-boot doesn't provide at runtime. siderolabs doesn't support it on SBCs
-  (siderolabs/talos#14799).
+The overlay resolves the collision by keeping the FIP at sector 1 and relocating
+the GPT so nothing reads or writes a primary header there. Every consumer falls
+back to the backup GPT header at the last LBA instead:
 
-So u-boot goes somewhere no partition table touches: the eMMC's boot0
-hardware partition (checked by the BootROM after the eMMC's main area, which
-holds a GPT header rather than a FIP), or a microSD card of its own. The
-Talos disk is then a plain, unmodified GPT image.
+- **The partition entries move out of the FIP's way.** The overlay's
+  `PartitionOptions.Offset` (which Talos maps to `gpt.WithSkipLBAs`) makes the
+  imager place the entries at LBA 4097 and the first partition at 3 MiB, past
+  the ~1.2 MiB FIP.
+- **The primary header moves too.** `odroid-c4-flash` (when preparing a card)
+  and the overlay installer (on install/upgrade) copy the primary header to LBA
+  4096 (just before the entries), point the backup header's `alternate_lba` at
+  it, and write the FIP over sector 1. The header at LBA 1 is gone; readers use
+  the backup. (The imager runs the overlay installer before the image is
+  partitioned, so for a card this is done by `odroid-c4-flash`, not baked into
+  the image.)
+- **GRUB reads the backup.** Talos' arm64 GRUB is built with only `part_gpt` and
+  a fixed `(hd0,gpt3)/grub` prefix, and GRUB 2.14's `part_gpt` only probes near
+  sector 1. The overlay ships a GRUB (`grubEfi`) patched to fall back to the
+  backup header and copies it over Talos' `grub-install` output.
+- **Talos won't overwrite u-boot at runtime.** go-blockdevice (v2.0.32) writes
+  the primary header at the backup's `alternate_lba` - now LBA 4096, not 1 - and
+  never touches sector 1 or the FIP region (`writePMBR` rewrites only MBR bytes
+  446-461 and 510-511). So creating EPHEMERAL on first boot leaves the FIP
+  intact.
+- **Linux reads the backup** because the overlay adds `gpt` to the kernel
+  command line; without it the kernel ignores the backup GPT.
+- **u-boot reads the backup** already: its `part_efi` falls back to the backup
+  header and never checks `alternate_lba`.
+
+(sd-boot would sidestep GRUB but needs writable EFI variables, which u-boot
+doesn't provide at runtime, and siderolabs doesn't support it on SBCs anyway -
+siderolabs/talos#14799.)
+
+The two older layouts instead put u-boot where no partition table touches it -
+the eMMC's boot0 hardware partition (checked by the BootROM after the eMMC's
+main area), or a microSD card of its own - and keep the Talos disk a plain GPT.
+They still work (with the relocated GPT each disk simply becomes independently
+bootable through the backup header), but the single card needs none of it.
 
 ## Known issues / limitations
 
-- **Not verified on hardware yet.** Everything up to the disk image is
-  built and checked: u-boot compiles and signs, the microSD image carries
-  the FIP byte-for-byte from sector 1, the installer answers `get-options`,
-  and `buildImage` produces a Talos image with a clean GPT, the DTB at
+- **Not verified on hardware yet.** Everything up to the disk image is built
+  and checked: u-boot compiles and signs, the installer answers `get-options`,
+  and `buildImage` produces a Talos image with the DTB at
   `dtb/amlogic/meson-sm1-odroid-c4.dtb` on the EFI partition and
-  `console=ttyAML0,115200` in `grub.cfg`. Nothing has been booted on a real
-  ODROID-C4.
+  `console=ttyAML0,115200` in `grub.cfg`. The single-microSD mechanism is
+  validated in emulation (`validation/`): `go test` confirms, against the real
+  go-blockdevice, that Talos' first-boot partition rewrite leaves the FIP at
+  sector 1 and the MBR boot code byte-identical; and a QEMU run boots u-boot
+  qemu_arm64 and the overlay's patched GRUB through the relocated GPT into a
+  `grub.cfg` on gpt3. What's left for a real ODROID-C4 is the Amlogic BootROM
+  actually loading the FIP from sector 1 - no emulator covers it - and whether
+  it tolerates the GPT protective-MBR bytes 440-511 (bytes 0-439 are the FIP
+  boot code; see below), plus a full Talos first boot on the board. Nothing has
+  been booted on a real ODROID-C4.
+- **The BootROM's tolerance of MBR bytes 440-511 is unproven.** The FIP write
+  leaves bytes 440-511 as the imager/go-blockdevice wrote them (the GPT
+  protective-MBR entry at 446-461 and the 0x55AA signature), touching only the
+  FIP boot code at 0-439 and sector 1 on. u-boot's docs describe the FIP from
+  sector 1 but not what, if anything, the BootROM reads at 440-511; the
+  `ubootSdImage` layout makes the same assumption and isn't board-verified
+  either.
 - **The boot0/boot1 offset is inferred.** u-boot's docs say the BootROM
   checks boot0 and boot1 after the main area, and that the FIP sits at
   sector 1 on every other medium, but don't state the offset inside them.

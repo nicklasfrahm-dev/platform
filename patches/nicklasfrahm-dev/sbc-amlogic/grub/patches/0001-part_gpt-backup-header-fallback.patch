@@ -1,0 +1,39 @@
+--- a/grub-core/partmap/gpt.c
++++ b/grub-core/partmap/gpt.c
+@@ -88,9 +88,34 @@
+ 	break;
+     }
+   if (sector_log == MAX_SECTOR_LOG)
+-    return grub_error (GRUB_ERR_BAD_PART_TABLE, "no valid GPT header");
++    {
++      /* The primary header near sector 1 is unavailable - on an Amlogic SBC the
++	 BootROM firmware (FIP) occupies sector 1 and the sectors after it.  Fall
++	 back to the backup header at the last disk sector, as the UEFI spec
++	 requires readers to.  The backup header's partition entry array lives
++	 near the end of the disk, pointed to by its own partitions field.  */
++      grub_uint64_t last_sector;
+ 
+-  grub_dprintf ("gpt", "Read a valid GPT header\n");
++      if (disk->total_sectors == GRUB_DISK_SIZE_UNKNOWN
++	  || disk->total_sectors == 0)
++	return grub_error (GRUB_ERR_BAD_PART_TABLE, "no valid GPT header");
++
++      /* total_sectors is in native sectors; address grub_disk_read in 512-byte
++	 sectors.  */
++      last_sector = (disk->total_sectors
++		     << (disk->log_sector_size - GRUB_DISK_SECTOR_BITS)) - 1;
++
++      if (grub_disk_read (disk, last_sector, 0, sizeof (gpt), &gpt))
++	return grub_errno;
++
++      if (grub_memcmp (gpt.magic, grub_gpt_magic, sizeof (grub_gpt_magic)) != 0)
++	return grub_error (GRUB_ERR_BAD_PART_TABLE, "no valid GPT header");
++
++      sector_log = 0;
++      grub_dprintf ("gpt", "Read a valid backup GPT header\n");
++    }
++  else
++    grub_dprintf ("gpt", "Read a valid GPT header\n");
+ 
+   entries = grub_le_to_cpu64 (gpt.partitions) << sector_log;
+   for (i = 0; i < grub_le_to_cpu32 (gpt.maxpart); i++)

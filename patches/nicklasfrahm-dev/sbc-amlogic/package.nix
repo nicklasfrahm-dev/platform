@@ -3,9 +3,13 @@
   stdenv,
   buildGoModule,
   pkgsCross,
+  callPackage,
   fetchFromGitHub,
   runCommand,
   writeShellApplication,
+  coreutils,
+  gzip,
+  util-linux,
   xz,
 }:
 
@@ -131,15 +135,17 @@ let
       mkdir -p "$workdir/$arch"
       cp "$bin" "$workdir/$arch/odroid-c4"
       cp ${uboot}/u-boot.bin.sd.bin "$workdir/$arch/"
+      cp ${grubEfi}/BOOTAA64.efi "$workdir/$arch/"
       cp ${./profiles/odroid-c4/odroid-c4.yaml} "$workdir/$arch/odroid-c4.yaml"
-      # The DTB is an arm64 artifact for both arches' images, hence the
-      # constant --platform buildx would otherwise warn about.
+      # The DTB and GRUB image are arm64 artifacts for both arches' images,
+      # hence the constant --platform buildx would otherwise warn about.
       printf '%s\n' \
         "# check=skip=FromPlatformFlagConstDisallowed" \
         "FROM --platform=linux/arm64 ghcr.io/siderolabs/kernel:${pkgsVersion} AS kernel" \
         "FROM scratch" \
         "COPY --from=kernel /dtb/amlogic/meson-sm1-odroid-c4.dtb /artifacts/arm64/dtb/amlogic/meson-sm1-odroid-c4.dtb" \
         "COPY u-boot.bin.sd.bin /artifacts/arm64/u-boot/odroid-c4/u-boot.bin.sd.bin" \
+        "COPY BOOTAA64.efi /artifacts/arm64/grub/odroid-c4/BOOTAA64.efi" \
         "COPY odroid-c4.yaml /profiles/odroid-c4.yaml" \
         "COPY odroid-c4 /installers/odroid-c4" \
         >"$workdir/$arch/Dockerfile"
@@ -154,16 +160,21 @@ let
     docker manifest create --insecure "$overlay_image" "$overlay_image-amd64" "$overlay_image-arm64"
     docker manifest push --insecure "$overlay_image"
   '';
+  # A GRUB arm64-efi BOOTAA64.efi that falls back to the backup GPT header, for
+  # the single-microSD layout. The overlay installer copies it over Talos'
+  # grub-install output. See grub/grub.nix.
+  grubEfi = callPackage ./grub/grub.nix { };
 in
 {
-  inherit uboot ubootSdImage;
+  inherit uboot ubootSdImage grubEfi;
 
   # Plain derivations, so `ci.nix` builds (and cross-compiles) both.
   installerAmd64 = installers.amd64;
   installerArm64 = installers.arm64;
 
-  # Produces a flashable Talos disk image (plain GPT, nothing to fix up) and
-  # a copy of the u-boot-only microSD image next to it.
+  # Produces a Talos disk image (normal GPT, the patched GRUB and DTB on its EFI
+  # partition) and a copy of the u-boot-only microSD image next to it. For the
+  # single-microSD layout the image is finalised by flashCard, not here.
   buildImage = writeShellApplication {
     name = "odroid-c4-build-image";
     runtimeInputs = [ xz ];
@@ -195,6 +206,40 @@ in
       echo "Done:"
       echo "  Talos:  $out_dir/metal-arm64-odroid-c4.raw (eMMC, USB or microSD)"
       echo "  u-boot: $out_dir/odroid-c4-u-boot-sd.img (microSD only)"
+    '';
+  };
+
+  # Flashes a Talos image to a microSD card and lays it out for single-microSD
+  # boot: relocates the GPT primary header clear of the FIP, writes the signed
+  # FIP at sector 1, and moves the backup GPT to the card's real last LBA. The
+  # imager can't do this (it runs the overlay installer before the image is
+  # partitioned), so it happens here. See flash/single-sd-gpt.sh.
+  flashCard = writeShellApplication {
+    name = "odroid-c4-flash";
+    runtimeInputs = [
+      coreutils
+      gzip
+      util-linux
+    ];
+    text = ''
+      if [ "$#" -ne 2 ]; then
+        echo "usage: odroid-c4-flash <image> <device>" >&2
+        echo "  <image>  a metal-arm64-odroid-c4.raw built by buildImage" >&2
+        echo "  <device> the microSD card, e.g. /dev/sdX (written in full)" >&2
+        exit 2
+      fi
+
+      image="$1"
+      device="$2"
+
+      echo "==> Writing $image to $device"
+      dd if="$image" of="$device" bs=4M conv=fsync status=progress
+
+      echo "==> Laying out the single-microSD GPT and FIP on $device"
+      bash ${./flash/single-sd-gpt.sh} "$device" ${uboot}/u-boot.bin.sd.bin
+
+      echo
+      echo "Done. $device is ready for the ODROID-C4."
     '';
   };
 

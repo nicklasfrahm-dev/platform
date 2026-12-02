@@ -1,0 +1,227 @@
+# Values for the upstream kedacore/keda subchart.
+# See https://github.com/kedacore/charts/blob/main/keda/values.yaml
+keda:
+  enabled: true
+
+  # Only one operator and one metrics apiserver replica is active at a time
+  # (leader election), so a second replica only shortens failover. That is
+  # still worth it: while the metrics apiserver is down, every HPA backed by a
+  # ScaledObject stops scaling.
+  # Reference: https://keda.sh/docs/latest/operate/cluster/#high-availability
+  operator:
+    replicaCount: 2
+  metricsServer:
+    replicaCount: 2
+  webhooks:
+    replicaCount: 2
+
+  podDisruptionBudget:
+    operator:
+      minAvailable: 1
+    metricServer:
+      minAvailable: 1
+    webhooks:
+      minAvailable: 1
+
+  # Spread the replicas of each component across nodes.
+  topologySpreadConstraints:
+    operator:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: keda-operator
+    metricsServer:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: keda-operator-metrics-apiserver
+    webhooks:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app: keda-admission-webhooks
+
+  logging:
+    operator:
+      format: json
+    metricServer:
+      zapEncoder: json
+    webhooks:
+      format: json
+
+  # The upstream defaults set CPU limits, which only cause throttling, so
+  # they are removed with null. Helm ignores nulls in a parent chart's own
+  # values.yaml when coalescing subchart defaults and only honors them in
+  # user-supplied value files, so deploy/services/keda/00-base.yml repeats
+  # them to make them take effect.
+  resources:
+    operator:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: null
+        memory: 128Mi
+    metricServer:
+      requests:
+        cpu: 50m
+        memory: 128Mi
+      limits:
+        cpu: null
+        memory: 128Mi
+    webhooks:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        cpu: null
+        memory: 128Mi
+
+# Values for the upstream prometheus-community/prometheus subchart.
+# See https://github.com/prometheus-community/helm-charts/blob/main/charts/prometheus/values.yaml
+#
+# A small, short-lived Prometheus that only holds the metrics KEDA scales on.
+# It is not part of the observability stack (see monitoring-client for that):
+# it keeps samples for 1h in memory, so it needs no storage and loses nothing
+# of value on restart.
+#
+# Point a ScaledObject's prometheus trigger at it with:
+#   serverAddress: http://<release>-prometheus-server.<namespace>.svc
+prometheus:
+  enabled: true
+
+  # Only the server is needed.
+  alertmanager:
+    enabled: false
+  kube-state-metrics:
+    enabled: false
+  prometheus-node-exporter:
+    enabled: false
+  prometheus-pushgateway:
+    enabled: false
+
+  configmapReload:
+    prometheus:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 32Mi
+
+  server:
+    # Two identical replicas that scrape the same targets behind one Service.
+    # Their samples differ slightly in timing, but either answer is fine to
+    # scale on, so no deduplication layer is needed.
+    replicaCount: 2
+    statefulSet:
+      enabled: true
+      podManagementPolicy: Parallel
+    podAntiAffinity: soft
+    podDisruptionBudget:
+      enabled: true
+      maxUnavailable: 1
+
+    # Keep the TSDB on tmpfs instead of a PersistentVolume. tmpfs pages count
+    # towards the container's memory limit, so the limit below must leave room
+    # for sizeLimit on top of the head block.
+    persistentVolume:
+      enabled: false
+    emptyDir:
+      medium: Memory
+      sizeLimit: 128Mi
+
+    # Set the retention in the config file rather than with the deprecated
+    # --storage.tsdb.retention.time flag. Note that retention only deletes
+    # persisted blocks: the in-memory head can still hold up to ~3h of
+    # samples before it is cut into a block.
+    retention: ""
+    tsdb:
+      retention:
+        time: 1h
+
+    # Scaling decisions need fresh samples.
+    global:
+      scrape_interval: 15s
+      scrape_timeout: 10s
+      evaluation_interval: 1m
+
+    resources:
+      requests:
+        cpu: 50m
+        memory: 384Mi
+      limits:
+        memory: 384Mi
+
+  # Drop every upstream default job: this server only scrapes the pods that
+  # opt in via labels (see the keda job below).
+  scrapeConfigs:
+    prometheus:
+      enabled: false
+    kubernetes-api-servers:
+      enabled: false
+    kubernetes-nodes:
+      enabled: false
+    kubernetes-nodes-cadvisor:
+      enabled: false
+    kubernetes-service-endpoints:
+      enabled: false
+    kubernetes-service-endpoints-slow:
+      enabled: false
+    prometheus-pushgateway:
+      enabled: false
+    kubernetes-services:
+      enabled: false
+    kubernetes-pods:
+      enabled: false
+    kubernetes-pods-slow:
+      enabled: false
+
+    # Label-based discovery of scaling metrics across all namespaces. A pod
+    # opts in with these labels:
+    #
+    #   keda.nicklasfrahm.dev/scrape: "true"   # required
+    #   keda.nicklasfrahm.dev/port: <name>     # optional, defaults to "metrics"
+    #
+    # The port label names a container port, so the metrics port must be
+    # declared in the pod spec. Label values cannot contain "/", so a
+    # non-default metrics path is set with the keda.nicklasfrahm.dev/path
+    # annotation instead (default: /metrics).
+    keda:
+      kubernetes_sd_configs:
+        - role: pod
+      relabel_configs:
+        - source_labels: [__meta_kubernetes_pod_label_keda_nicklasfrahm_dev_scrape]
+          action: keep
+          regex: "true"
+        - source_labels: [__meta_kubernetes_pod_phase]
+          action: drop
+          regex: Pending|Succeeded|Failed|Unknown
+        # Only keep the target of the named container port.
+        - target_label: __tmp_port
+          replacement: metrics
+        - source_labels: [__meta_kubernetes_pod_label_keda_nicklasfrahm_dev_port]
+          regex: (.+)
+          target_label: __tmp_port
+        - source_labels: [__meta_kubernetes_pod_container_port_name]
+          action: keepequal
+          target_label: __tmp_port
+        - source_labels: [__meta_kubernetes_pod_annotation_keda_nicklasfrahm_dev_path]
+          regex: (.+)
+          target_label: __metrics_path__
+        # Expose pod labels and identity so ScaledObject queries can select
+        # on them, e.g. sum(rate(http_requests_total{namespace="x",app="y"}[2m])).
+        - action: labelmap
+          regex: __meta_kubernetes_pod_label_(.+)
+        - source_labels: [__meta_kubernetes_namespace]
+          target_label: namespace
+        - source_labels: [__meta_kubernetes_pod_name]
+          target_label: pod
+        - source_labels: [__meta_kubernetes_pod_container_name]
+          target_label: container

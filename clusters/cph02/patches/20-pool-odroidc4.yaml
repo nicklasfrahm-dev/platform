@@ -1,0 +1,11 @@
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  # Self-built sbc-amlogic ODROID-C4 overlay installer (single-microSD layout).
+  # Image Factory can't serve a self-built overlay; CI publishes this from
+  # patches/nicklasfrahm-dev/sbc-amlogic.
+  image: ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+provisioning:
+  diskSelector:
+    # The ODROID-C4 boots and installs on its microSD card (mmcblk0, mmc).
+    match: disk.transport == "mmc"

@@ -13,6 +13,9 @@ spec:
   template:
     metadata:
       labels: {{- include "service.labels" . | nindent 8 }}
+        {{- if and .Values.metrics.enabled .Values.metrics.keda }}
+        keda.nicklasfrahm.dev/scrape: "true"
+        {{- end }}
       {{- if .Values.metrics.enabled }}
       annotations:
         k8s.grafana.com/scrape: "true"

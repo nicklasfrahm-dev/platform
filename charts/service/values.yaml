@@ -116,3 +116,8 @@ metrics:
   # Defaults to the autodiscovery feature's own scrape interval/timeout when empty.
   scrapeInterval: ""
   scrapeTimeout: ""
+  # Also scrape these metrics into the keda chart's in-memory Prometheus, so
+  # a KEDA ScaledObject can scale on them. Sets the
+  # keda.nicklasfrahm.dev/scrape pod label; the endpoint is read from the
+  # k8s.grafana.com annotations above.
+  keda: false

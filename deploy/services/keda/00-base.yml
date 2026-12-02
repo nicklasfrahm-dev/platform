@@ -1,0 +1,14 @@
+# Remove the upstream KEDA CPU limits. These nulls are also set in the chart's
+# values.yaml, but Helm only honors nulls for subchart defaults when they come
+# from a user-supplied value file like this one.
+keda:
+  resources:
+    operator:
+      limits:
+        cpu: null
+    metricServer:
+      limits:
+        cpu: null
+    webhooks:
+      limits:
+        cpu: null

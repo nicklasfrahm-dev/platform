@@ -1,0 +1,21 @@
+apiVersion: v2
+name: keda
+description: KEDA with an HA, in-memory Prometheus that scrapes label-discovered pods for scaling metrics.
+type: application
+icon: https://raw.githubusercontent.com/kedacore/keda/main/images/keda-logo-500x500-white.png
+version: 0.1.0
+appVersion: "2.21.1"
+dependencies:
+  - name: keda
+    version: 2.21.1
+    repository: https://kedacore.github.io/charts
+    condition: keda.enabled
+    tags:
+      - autoscaling
+  - name: prometheus
+    version: 31.0.2
+    repository: https://prometheus-community.github.io/helm-charts
+    condition: prometheus.enabled
+    tags:
+      - autoscaling
+      - monitoring

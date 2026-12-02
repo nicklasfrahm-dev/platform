@@ -26,6 +26,21 @@ const (
 	// The signed Amlogic FIP image: a 512-byte stub followed by the FIP the
 	// BootROM expects at sector 1.
 	fip = "arm64/u-boot/odroid-c4/u-boot.bin.sd.bin"
+
+	// A GRUB arm64-efi image patched to read the backup GPT header (grub.nix),
+	// copied over Talos' grub-install output so GRUB can find its partition when
+	// the FIP sits on the primary header. The EFI partition is mounted at
+	// /boot/EFI; the UEFI removable-media path within it is EFI/boot/BOOTAA64.efi.
+	grubEFI    = "arm64/grub/odroid-c4/BOOTAA64.efi"
+	grubEFIDst = "/boot/EFI/EFI/boot/BOOTAA64.efi"
+
+	// LBAs to leave free before the partition entries, so the FIP at sector 1
+	// has room and the GPT can be relocated clear of it. Talos maps this to
+	// gpt.WithSkipLBAs, which puts the entries at LBA 1+1+partitionOffset
+	// (4097) and the first partition 1 MiB-aligned after (6144 = 3 MiB). The
+	// FIP (~1.2 MiB) ends well before the relocated header at LBA 4096. See
+	// gpt.go.
+	partitionOffset = 4095
 )
 
 // Where eMMC boot partitions show up; variables so tests can point them
@@ -62,12 +77,45 @@ func (i *OdroidC4Installer) GetOptions(_ context.Context, extra odroidC4ExtraOpt
 			"console=ttyAML0,115200",
 			"sysctl.kernel.kexec_load_disabled=1",
 			"talos.dashboard.disabled=1",
+			// The primary GPT header at LBA 1 is overwritten by the FIP, so the
+			// kernel must read the backup header to find its partitions. See gpt.go.
+			"gpt",
+		},
+		PartitionOptions: overlay.PartitionOptions{
+			Offset: partitionOffset,
 		},
 	}, nil
 }
 
 func (i *OdroidC4Installer) Install(_ context.Context, options overlay.InstallOptions[odroidC4ExtraOptions]) error {
-	if err := writeEMMCBootPartitions(options.InstallDisk, filepath.Join(options.ArtifactsPath, fip)); err != nil {
+	fipPath := filepath.Join(options.ArtifactsPath, fip)
+
+	// Write u-boot to the eMMC boot partitions if the install disk has them, so
+	// the eMMC-boot0 layout keeps working.
+	if err := writeEMMCBootPartitions(options.InstallDisk, fipPath); err != nil {
+		return err
+	}
+
+	// Lay out the single-microSD image: FIP at sector 1, GPT relocated clear of
+	// it. Tolerated by the other layouts (each disk just becomes independently
+	// bootable via the backup-GPT fallback). See gpt.go.
+	stub, err := os.ReadFile(fipPath)
+	if err != nil {
+		return err
+	}
+
+	if err := writeFIPAndRelocateGPT(options.InstallDisk, stub); err != nil {
+		return err
+	}
+
+	// Replace Talos' grub-install output with the backup-GPT-aware GRUB, so it
+	// can find (hd0,gpt3) once the FIP occupies the primary header.
+	grubDst := filepath.Join(options.MountPrefix, grubEFIDst)
+	if err := os.MkdirAll(filepath.Dir(grubDst), 0o700); err != nil {
+		return err
+	}
+
+	if err := copy.File(filepath.Join(options.ArtifactsPath, grubEFI), grubDst); err != nil {
 		return err
 	}
 

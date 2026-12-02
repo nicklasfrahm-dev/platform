@@ -1,0 +1,9 @@
+auth:
+  credentials:
+    t14gen1: true
+    t14gen3: true
+model:
+  name: qwen36-27b
+runtime:
+  vllm:
+    version: v0.27.1

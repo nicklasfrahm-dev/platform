@@ -3,6 +3,12 @@
 auth:
   clusters:
     cph02: true
+  # Long-lived API key for kontinuum (Cloud Run, no projected pod token
+  # available). Validated the same way as cph02's own pods, since the
+  # resulting SA token is signed by this cluster's issuer - see
+  # charts/monitoring-server's auth.credentials.
+  credentials:
+    kontinuum: true
 
 # Provision the Ceph object buckets backing Loki's log storage and Mimir's
 # block storage on this cluster.

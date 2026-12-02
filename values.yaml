@@ -1,0 +1,9 @@
+auth:
+  credentials:
+    t14gen1: true
+    t14gen3: true
+model:
+  name: gemma4-26b
+runtime:
+  vllm:
+    version: v0.23.0

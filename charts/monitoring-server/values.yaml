@@ -102,6 +102,17 @@ auth:
   clusters: {}
   # cph02: true
 
+  # Each enabled entry creates a ServiceAccount named "<release-name>-<key>"
+  # and a long-lived ServiceAccountToken Secret named
+  # "<release-name>-api-key-<key>", for senders that can't use a projected
+  # pod token (e.g. Cloud Run). The resulting token is a Kubernetes service
+  # account JWT, so it's only accepted on routes whose cluster is already
+  # admitted above via auth.clusters - the sender must still send the
+  # matching "X-Cluster" header. Mirrors the llm chart's identical
+  # auth.credentials pattern.
+  credentials: {}
+  # kontinuum: true
+
 # Values for the upstream grafana/loki subchart.
 # See https://github.com/grafana/loki/blob/main/production/helm/loki/values.yaml
 loki:

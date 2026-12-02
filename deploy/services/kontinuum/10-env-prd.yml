@@ -1,8 +1,21 @@
 expose:
   host: "console.nicklasfrahm.dev"
 env:
+  fromLiterals:
+    # Push logs straight to monitoring-server's public OTLP/HTTP receiver
+    # (see charts/monitoring-server's otel-gateway route), same endpoint
+    # in-cluster senders use - Cloud Run has no projected pod token, so this
+    # goes through the auth.credentials "kontinuum" API key instead (see
+    # deploy/services/monitoring-server/20-cluster-prd-cph02.yml).
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "https://otel.nicklasfrahm.dev/v1/logs"
   fromSecrets:
     KONTINUUM_SERVER_STORAGE:
       PRD_KONTINUUM_SERVER_STORAGE: latest
+    # Value is the full OTLP header string, e.g.
+    # "X-Cluster=cph02,Authorization=Bearer <token from
+    # monitoring-server-api-key-kontinuum>". Created out of band in Secret
+    # Manager once the token exists.
+    OTEL_EXPORTER_OTLP_LOGS_HEADERS:
+      PRD_KONTINUUM_OTEL_LOGS_HEADERS: latest
 image:
   tag: v0.37.3

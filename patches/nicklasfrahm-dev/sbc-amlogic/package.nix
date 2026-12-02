@@ -1,7 +1,6 @@
 {
   lib,
   stdenv,
-  applyPatches,
   buildGoModule,
   pkgsCross,
   fetchFromGitHub,
@@ -12,7 +11,7 @@
 
 # See README.md in this directory for why each of these exists.
 let
-  version = "0-unstable-2026-02-18";
+  version = "0.1.0";
   # The Talos release these artifacts are built against. Keep in sync with
   # ghcr.io/siderolabs/imager's tag.
   talosVersion = "v1.14.7";
@@ -22,19 +21,7 @@ let
   pkgsVersion = "v1.14.0-66-ga1a4897";
   # Where `publishInstaller` pushes to. Override at runtime with
   # ODROID_C4_INSTALLER_IMAGE if you don't want this one.
-  installerImage = "ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-template/odroid-c4";
-
-  # The template's `board` overlay, turned into the ODROID-C4 one.
-  src = applyPatches {
-    name = "sbc-template-odroid-c4-src";
-    src = fetchFromGitHub {
-      owner = "siderolabs";
-      repo = "sbc-template";
-      rev = "c9ac1386c86e37bcee0e5daf21ffaa958240e081";
-      hash = "sha256-+LWwxOM1GJNWwsBCBtDxlh5vtkORk/QUBRs3kwrMbMU=";
-    };
-    patches = [ ./0001-odroid-c4.patch ];
-  };
+  installerImage = "ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4";
 
   # Signed Amlogic BL2/BL30/BL31 blobs and the x86-64-only signing tool.
   amlogicBootFip = fetchFromGitHub {
@@ -60,24 +47,20 @@ let
   mkInstaller =
     arch:
     goFor.${arch} {
-      pname = "sbc-template-odroid-c4-installer";
-      inherit version src;
+      pname = "sbc-amlogic-odroid-c4-installer";
+      inherit version;
 
-      modRoot = "installers/board/src";
+      src = ./installers/odroid-c4/src;
       vendorHash = "sha256-9I93UUBj+AB59npSvZ/Lj7VGMXcigVVGkah0BnjZRjk=";
 
-      # GOWORK=off: the template's go.work still pins an older Go.
-      env = {
-        CGO_ENABLED = 0;
-        GOWORK = "off";
-      };
+      env.CGO_ENABLED = 0;
 
       # Fully static on both arches, see sbc-raspberrypi's package.nix.
       ldflags = [ "-linkmode=internal" ];
 
       meta = {
         description = "Talos SBC overlay installer for the Hardkernel ODROID-C4";
-        homepage = "https://github.com/siderolabs/sbc-template";
+        homepage = "https://github.com/nicklasfrahm-dev/platform/tree/main/patches/nicklasfrahm-dev/sbc-amlogic";
         license = lib.licenses.mpl20;
         mainProgram = "odroid-c4";
       };
@@ -141,13 +124,14 @@ let
     docker run -d --name "$registry_container" -p "127.0.0.1:$registry_port:5000" registry:2 >/dev/null
     # 127.0.0.1, not localhost: `docker manifest` resolves localhost to ::1
     # first, and this registry only listens on IPv4.
-    overlay_image="127.0.0.1:$registry_port/sbc-template-odroid-c4:${version}"
+    overlay_image="127.0.0.1:$registry_port/sbc-amlogic-odroid-c4:${version}"
 
     build_arch() {
       local arch="$1" bin="$2"
       mkdir -p "$workdir/$arch"
       cp "$bin" "$workdir/$arch/odroid-c4"
-      cp ${uboot}/u-boot.bin.sd.bin ${src}/profiles/board/board.yaml "$workdir/$arch/"
+      cp ${uboot}/u-boot.bin.sd.bin "$workdir/$arch/"
+      cp ${./profiles/odroid-c4/odroid-c4.yaml} "$workdir/$arch/odroid-c4.yaml"
       # The DTB is an arm64 artifact for both arches' images, hence the
       # constant --platform buildx would otherwise warn about.
       printf '%s\n' \
@@ -156,7 +140,7 @@ let
         "FROM scratch" \
         "COPY --from=kernel /dtb/amlogic/meson-sm1-odroid-c4.dtb /artifacts/arm64/dtb/amlogic/meson-sm1-odroid-c4.dtb" \
         "COPY u-boot.bin.sd.bin /artifacts/arm64/u-boot/odroid-c4/u-boot.bin.sd.bin" \
-        "COPY board.yaml /profiles/odroid-c4.yaml" \
+        "COPY odroid-c4.yaml /profiles/odroid-c4.yaml" \
         "COPY odroid-c4 /installers/odroid-c4" \
         >"$workdir/$arch/Dockerfile"
       docker buildx build --provenance=false --platform "linux/$arch" \
@@ -216,7 +200,7 @@ in
 
   # Publishes the installer image (what machine.install.image /
   # talosctl upgrade --image actually need) to installerImage above,
-  # tagged by Talos version. Also what writes u-boot to eMMC boot0.
+  # tagged by Talos version. Also what writes u-boot to eMMC boot0/boot1.
   publishInstaller = writeShellApplication {
     name = "odroid-c4-publish-installer";
     runtimeInputs = [ ];

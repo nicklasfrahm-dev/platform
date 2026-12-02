@@ -67,10 +67,10 @@ stdenv.mkDerivation {
 
   patches = [
     # siderolabs/pkgs @ a1a4897 grub patches.
-    ./patches/grub-2.14-revert-image-base.patch
-    ./patches/efi-fat-serial-number.patch
+    ./patches/0001-efi-fat-serial-number.patch
+    ./patches/0002-grub-2.14-revert-image-base.patch
     # Fall back to the backup GPT header when the primary is unavailable.
-    ./patches/0001-part_gpt-backup-header-fallback.patch
+    ./patches/0003-part_gpt-backup-header-fallback.patch
   ];
 
   nativeBuildInputs = [

@@ -34,6 +34,12 @@ upstream revision the patches were written against, so upgrading upstream is
 a matter of bumping the revision/hash and re-checking the patches still
 apply.
 
+Where there's no upstream to patch at all, e.g. a Talos overlay for a board
+siderolabs doesn't support, `<org>` is `nicklasfrahm-dev` and the directory
+holds the sources itself, laid out like the repository it would otherwise
+be (see `nicklasfrahm-dev/sbc-amlogic`). `package.nix` and `README.md` stay
+the same.
+
 Not every upstream repository can be rebuilt with Nix as-is (e.g. one driven
 by its own Docker/Make pipeline), and not every fix even lives in the
 upstream repo's source — the bug may be in how a *different* project's

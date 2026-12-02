@@ -1,29 +1,29 @@
-# siderolabs/sbc-template
+# nicklasfrahm-dev/sbc-amlogic
 
-Upstream: https://github.com/siderolabs/sbc-template — the template
-repository siderolabs generates new Talos SBC overlays from.
-
-There is no official Talos overlay for any Amlogic board (see the catalog in
-[siderolabs/overlays](https://github.com/siderolabs/overlays)), so this
-turns the template's placeholder `board` overlay into one for the Hardkernel
-ODROID-C4 (Amlogic S905X3 / SM1). Talos' own kernel already supports the
+No upstream: a Talos SBC overlay for Amlogic boards, kept here rather than
+in a repository of its own. There is no official Talos overlay for any
+Amlogic board (see the catalog in
+[siderolabs/overlays](https://github.com/siderolabs/overlays)), so this adds
+one for the Hardkernel ODROID-C4 (Amlogic S905X3 / SM1). Talos' own kernel already supports the
 board — `CONFIG_ARCH_MESON`, `CONFIG_MMC_MESON_GX`, `CONFIG_DWMAC_MESON`,
 `CONFIG_REALTEK_PHY` and the G12A USB/clock/pinctrl drivers are all enabled
 in `siderolabs/pkgs`' `config-arm64`, and its kernel image ships
 `dtb/amlogic/meson-sm1-odroid-c4.dtb` — so what's missing is just the
 overlay: u-boot, the DTB and an installer.
 
-`0001-odroid-c4.patch` keeps the template's paths (`installers/board`,
-`profiles/board`) to stay a small diff, and:
+The layout follows siderolabs' own `sbc-*` repositories, which it started
+from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 
-- rewrites the installer for the current overlay API (`context` arguments,
-  `talos/pkg/machinery` v1.14.5, the same `go.mod`/`go.sum` as
-  `sbc-allwinner`'s `pine64` installer). It copies the DTB to the EFI
+- `installers/odroid-c4/src` — the overlay installer, on the current overlay
+  API (`context` arguments, `talos/pkg/machinery` v1.14.5, the same
+  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). It copies the
+  DTB to the EFI
   partition, where u-boot's EFI loader picks it up via `fdtfile`, and writes
   u-boot to the install disk's eMMC boot1 and boot0 partitions, if it has
   them (see Motivation and Upgrading). A table-driven test covers that
   logic; `buildGoModule` runs it on the native build.
-- adds `bootloader: grub` to the profile, like every upstream SBC profile.
+- `profiles/odroid-c4` — the `imager` profile, with `bootloader: grub` like
+  every upstream SBC profile.
 
 `package.nix` has these outputs:
 
@@ -49,7 +49,7 @@ overlay: u-boot, the DTB and an installer.
 ```bash
 nix-build -A buildImage -E '
   let pkgs = import ./patches/nixpkgs.nix;
-  in pkgs.callPackage ./patches/siderolabs/sbc-template/package.nix { }
+  in pkgs.callPackage ./patches/nicklasfrahm-dev/sbc-amlogic/package.nix { }
 '
 ./result/bin/odroid-c4-build-image
 ```
@@ -105,12 +105,12 @@ self-built overlay. CI runs `publishInstaller` on every push to `main` that
 touches `patches/`, which pushes to:
 
 ```
-ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-template/odroid-c4:v1.14.7
+ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
 ```
 
 ```bash
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-template/odroid-c4:v1.14.7
+  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
 ```
 
 Override the destination with `ODROID_C4_INSTALLER_IMAGE`.

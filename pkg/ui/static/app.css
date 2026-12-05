@@ -547,6 +547,19 @@ body[data-connection="reconnecting"] .connection-dot {
   color: var(--text);
 }
 
+.tab .icon {
+  color: var(--faint);
+  transition: color 120ms var(--ease);
+}
+
+.tab:hover .icon {
+  color: var(--muted);
+}
+
+.tab.active .icon {
+  color: var(--accent);
+}
+
 .tab.active {
   border-bottom-color: var(--accent);
   color: var(--text);

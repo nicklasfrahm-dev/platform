@@ -1,11 +1,16 @@
 package components
 
-import "strconv"
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
 
 // Tab is an entry of a tab bar. Its ID is the value of the tab query parameter.
 type Tab struct {
 	ID    string
 	Label string
+	Icon  atoms.IconName
 	Count int
 }
 
@@ -36,6 +41,9 @@ templ Tabs(tabs []Tab, active string) {
 				aria-selected={ strconv.FormatBool(tab.ID == active) }
 				data-tab={ tab.ID }
 			>
+				if tab.Icon != "" {
+					@atoms.Icon(tab.Icon)
+				}
 				{ tab.Label }
 				<span class="tab-count">{ strconv.Itoa(tab.Count) }</span>
 			</a>

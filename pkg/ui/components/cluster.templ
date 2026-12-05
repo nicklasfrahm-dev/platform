@@ -191,8 +191,8 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 	}
 
 	return []Tab{
-		{ID: "nodes", Label: "Nodes", Count: c.Status.Nodes},
-		{ID: "releases", Label: "Releases", Count: releases},
+		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
+		{ID: "releases", Label: "Releases", Icon: atoms.IconRocket, Count: releases},
 	}
 }
 

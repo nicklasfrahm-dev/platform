@@ -19,6 +19,13 @@ type SubnetSpec struct {
 
 	// Router is the default gateway advertised to clients on this subnet.
 	Router string `json:"router"`
+
+	// Interface is the host network interface kubedhcp listens on to serve
+	// this subnet, e.g. "eth1". Leaving it empty means this Subnet is
+	// declared but not yet served: nothing binds to a live interface for it
+	// until this field names one.
+	// +optional
+	Interface string `json:"interface,omitempty"`
 }
 
 // Subnet is the Schema for the subnets API.
@@ -26,6 +33,7 @@ type SubnetSpec struct {
 // +kubebuilder:resource:scope=Namespaced
 // +kubebuilder:printcolumn:name="CIDR",type="string",JSONPath=".spec.cidr"
 // +kubebuilder:printcolumn:name="Router",type="string",JSONPath=".spec.router"
+// +kubebuilder:printcolumn:name="Interface",type="string",JSONPath=".spec.interface"
 type Subnet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

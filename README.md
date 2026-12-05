@@ -38,6 +38,7 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `envoy-gateway`        | Envoy Gateway                                                                                            |
 | `gateway`              | A Kubernetes Gateway for ingress traffic                                                                 |
 | `grafana`              | Grafana                                                                                                  |
+| `keda`                 | KEDA event-driven autoscaling, with an HA in-memory Prometheus for label-discovered scaling metrics      |
 | `kserve`               | KServe model serving                                                                                     |
 | `kubeconfig-server`    | Serves non-sensitive, OIDC-based kubeconfig files                                                        |
 | `llm`                  | A large language model served by vLLM on KServe                                                          |

@@ -91,10 +91,7 @@
   });
 
   // Timestamps are rendered as absolute times and shown relative to now.
-  var formatters = {
-    long: new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }),
-    short: new Intl.RelativeTimeFormat(undefined, { numeric: "auto", style: "short" }),
-  };
+  var formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   var units = [
     ["year", 31536000],
     ["month", 2592000],
@@ -105,8 +102,7 @@
     ["second", 1],
   ];
 
-  function relative(date, style) {
-    var formatter = formatters[style] || formatters.long;
+  function relative(date) {
     var seconds = (date.getTime() - Date.now()) / 1000;
     for (var i = 0; i < units.length; i++) {
       var unit = units[i];
@@ -123,7 +119,7 @@
         return;
       }
 
-      element.textContent = relative(date, element.dataset.relative);
+      element.textContent = relative(date);
       element.title = date.toLocaleString();
     });
   }

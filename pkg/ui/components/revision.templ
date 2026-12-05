@@ -12,15 +12,17 @@ templ Revision(revision configuration.Revision) {
 			@atoms.Icon(atoms.IconCommit)
 			<span class="mono">{ shortCommit(revision.Commit) }</span>
 			<span class="muted">on { revision.Branch }</span>
-			<span class="muted" aria-hidden="true">·</span>
-			<span class="muted">
-				@atoms.ShortTimestamp(revision.CommittedAt)
-			</span>
 		</div>
-		<div class="revision-synced">
-			Synced { " " }
-			@atoms.Timestamp(revision.FetchedAt)
-		</div>
+		<dl class="revision-times">
+			<dt>Committed</dt>
+			<dd>
+				@atoms.Timestamp(revision.CommittedAt)
+			</dd>
+			<dt>Synced</dt>
+			<dd>
+				@atoms.Timestamp(revision.FetchedAt)
+			</dd>
+		</dl>
 	</div>
 }
 

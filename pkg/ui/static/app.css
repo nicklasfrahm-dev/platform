@@ -360,9 +360,8 @@ body[data-connection="reconnecting"] .connection-dot {
 
 .revision-commit {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px 6px;
+  gap: 6px;
   color: var(--text-secondary);
 }
 
@@ -372,8 +371,18 @@ body[data-connection="reconnecting"] .connection-dot {
   color: var(--muted);
 }
 
-.revision-synced {
+.revision-times {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 10px;
+}
+
+.revision-times dt {
   color: var(--muted);
+}
+
+.revision-times dd {
+  color: var(--text-secondary);
 }
 
 .main {

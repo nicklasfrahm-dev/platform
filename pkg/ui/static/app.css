@@ -19,12 +19,12 @@
   --muted: #6b7280;
   --faint: #9ca3af;
 
-  /* Deep forest green. */
-  --brand: #2d6a4f;
-  --accent: #2d6a4f;
-  --accent-soft: rgba(45, 106, 79, 0.1);
-  --accent-text: #24573f;
-  --ring: rgba(45, 106, 79, 0.35);
+  /* Strong pink. */
+  --brand: #db2777;
+  --accent: #db2777;
+  --accent-soft: rgba(219, 39, 119, 0.1);
+  --accent-text: #be185d;
+  --ring: rgba(219, 39, 119, 0.35);
 
   --info-bg: #e6f0ff;
   --info-fg: #1d4ed8;
@@ -57,11 +57,11 @@
     --muted: #8c929f;
     --faint: #5d6370;
 
-    /* Lighter shades of the forest green stay readable on dark surfaces. */
-    --accent: #52b788;
-    --accent-soft: rgba(82, 183, 136, 0.14);
-    --accent-text: #74c69d;
-    --ring: rgba(82, 183, 136, 0.45);
+    /* Lighter shades of the pink stay readable on dark surfaces. */
+    --accent: #f472b6;
+    --accent-soft: rgba(244, 114, 182, 0.14);
+    --accent-text: #f9a8d4;
+    --ring: rgba(244, 114, 182, 0.45);
 
     --info-bg: rgba(59, 130, 246, 0.14);
     --info-fg: #93c5fd;

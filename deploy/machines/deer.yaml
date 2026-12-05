@@ -5,6 +5,6 @@ metadata:
 spec:
   hardware:
     vendor: "Custom"
-    model: "i3-7100"
+    model: "Core i3-7100"
   interfaces:
     - mac: "10:7b:44:17:b4:78"

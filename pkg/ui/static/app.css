@@ -37,6 +37,9 @@
   --neutral-bg: #eef0f3;
   --neutral-fg: #3f4651;
 
+  --scrollbar: #b4b9c3;
+  --scrollbar-hover: #8f95a1;
+
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
@@ -73,6 +76,9 @@
     --danger-fg: #fca5a5;
     --neutral-bg: #1f222a;
     --neutral-fg: #c3c7d0;
+
+    --scrollbar: #2e323d;
+    --scrollbar-hover: #464b58;
   }
 }
 
@@ -88,6 +94,46 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  /* Always show the scrollbar so that pages do not shift sideways. */
+  overflow-y: scroll;
+}
+
+/* Scrollbars show only their slider: no track, no buttons. Chrome and Safari
+   use the ::-webkit-scrollbar rules, which also hide the buttons; Chrome would
+   ignore them if scrollbar-color was set, so it is only set for others. */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar) transparent;
+  }
+
+  *:hover {
+    scrollbar-color: var(--scrollbar-hover) transparent;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar) padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-hover);
+}
+
+::-webkit-scrollbar-button {
+  display: none;
 }
 
 body {

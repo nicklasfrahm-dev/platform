@@ -177,6 +177,18 @@ func TestStatic(t *testing.T) {
 	if body := get(t, server.URL+"/app/static/app.css"); !strings.Contains(body, ":root") {
 		t.Fatal("stylesheet not served")
 	}
+
+	// The layout must reference the vendored scripts, which must be served.
+	page := get(t, server.URL+"/app/")
+	for _, script := range []string{"/app/static/vendor/htmx-2.0.4.min.js", "/app/static/vendor/htmx-ext-sse-2.2.2.js"} {
+		if !strings.Contains(page, `src="`+script+`"`) {
+			t.Fatalf("layout does not load %s", script)
+		}
+
+		if get(t, server.URL+script) == "" {
+			t.Fatalf("%s is empty", script)
+		}
+	}
 }
 
 func TestStreams(t *testing.T) {

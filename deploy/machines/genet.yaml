@@ -5,7 +5,7 @@ metadata:
 spec:
   hardware:
     vendor: "Raspberry Pi"
-    model: "Raspberry Pi 4 Model B"
+    model: "4B"
   interfaces:
     - name: "end0"
       mac: "e4:5f:01:29:42:02"

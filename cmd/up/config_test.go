@@ -1,0 +1,102 @@
+package main
+
+import (
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+const (
+	envLogLevel = "UP_LOG_LEVEL"
+	envMaxAge   = "UP_GIT_MAX_AGE"
+	envAppID    = "UP_GITHUB_APP_ID"
+)
+
+// lookup returns a getenv function backed by env.
+func lookup(env map[string]string) func(string) string {
+	return func(key string) string { return env[key] }
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(lookup(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := config{
+		Addr:      defaultAddr,
+		LogLevel:  slog.LevelInfo,
+		GitURL:    defaultGitURL,
+		GitBranch: defaultBranch,
+		GitMaxAge: defaultMaxAge,
+	}
+	if *cfg != want {
+		t.Fatalf("got %+v, want %+v", *cfg, want)
+	}
+}
+
+func TestLoadConfigOverrides(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(lookup(map[string]string{envLogLevel: "debug", envMaxAge: "5m", "UP_GIT_BRANCH": "dev"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.LogLevel != slog.LevelDebug || cfg.GitMaxAge != 5*time.Minute || cfg.GitBranch != "dev" {
+		t.Fatalf("unexpected overrides: %+v", cfg)
+	}
+}
+
+func TestLoadConfigGitHubApp(t *testing.T) {
+	t.Parallel()
+
+	keyFile := filepath.Join(t.TempDir(), "key.pem")
+
+	err := os.WriteFile(keyFile, []byte("key"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := loadConfig(lookup(map[string]string{
+		envAppID:                         "1",
+		"UP_GITHUB_APP_INSTALLATION_ID":  "2",
+		"UP_GITHUB_APP_PRIVATE_KEY_FILE": keyFile,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	app := cfg.GitHubApp
+	if app == nil || app.AppID != 1 || app.InstallationID != 2 || string(app.PrivateKey) != "key" {
+		t.Fatalf("unexpected GitHub App: %+v", app)
+	}
+}
+
+func TestLoadConfigErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+	}{
+		{name: "invalid log level", env: map[string]string{envLogLevel: "loud"}},
+		{name: "invalid max age", env: map[string]string{envMaxAge: "soon"}},
+		{name: "incomplete github app", env: map[string]string{envAppID: "1"}},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadConfig(lookup(testCase.env))
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+		})
+	}
+}

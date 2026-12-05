@@ -47,7 +47,17 @@ type gitHubAppConfig struct {
 	APIURL         string
 }
 
-func loadConfig() (*config, error) {
+// loadConfig reads the configuration via getenv, which is os.Getenv outside
+// of tests.
+func loadConfig(getenv func(string) string) (*config, error) {
+	envOr := func(key, fallback string) string {
+		if value := getenv(key); value != "" {
+			return value
+		}
+
+		return fallback
+	}
+
 	cfg := &config{
 		Addr:      envOr("UP_ADDR", defaultAddr),
 		GitURL:    envOr("UP_GIT_URL", defaultGitURL),
@@ -60,14 +70,14 @@ func loadConfig() (*config, error) {
 		return nil, fmt.Errorf("invalid UP_LOG_LEVEL: %w", err)
 	}
 
-	if value := os.Getenv("UP_GIT_MAX_AGE"); value != "" {
+	if value := getenv("UP_GIT_MAX_AGE"); value != "" {
 		cfg.GitMaxAge, err = time.ParseDuration(value)
 		if err != nil {
 			return nil, fmt.Errorf("invalid UP_GIT_MAX_AGE: %w", err)
 		}
 	}
 
-	cfg.GitHubApp, err = loadGitHubAppConfig()
+	cfg.GitHubApp, err = loadGitHubAppConfig(getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -77,10 +87,10 @@ func loadConfig() (*config, error) {
 
 // loadGitHubAppConfig returns nil if no GitHub App is configured, in which
 // case the repository is accessed anonymously.
-func loadGitHubAppConfig() (*gitHubAppConfig, error) {
-	appID := os.Getenv("UP_GITHUB_APP_ID")
-	installationID := os.Getenv("UP_GITHUB_APP_INSTALLATION_ID")
-	keyFile := os.Getenv("UP_GITHUB_APP_PRIVATE_KEY_FILE")
+func loadGitHubAppConfig(getenv func(string) string) (*gitHubAppConfig, error) {
+	appID := getenv("UP_GITHUB_APP_ID")
+	installationID := getenv("UP_GITHUB_APP_INSTALLATION_ID")
+	keyFile := getenv("UP_GITHUB_APP_PRIVATE_KEY_FILE")
 
 	if appID == "" && installationID == "" && keyFile == "" {
 		return nil, nil //nolint:nilnil // A missing GitHub App is valid.
@@ -90,7 +100,7 @@ func loadGitHubAppConfig() (*gitHubAppConfig, error) {
 		return nil, errIncompleteGitHubApp
 	}
 
-	cfg := &gitHubAppConfig{APIURL: os.Getenv("UP_GITHUB_API_URL")}
+	cfg := &gitHubAppConfig{APIURL: getenv("UP_GITHUB_API_URL")}
 
 	var err error
 
@@ -110,12 +120,4 @@ func loadGitHubAppConfig() (*gitHubAppConfig, error) {
 	}
 
 	return cfg, nil
-}
-
-func envOr(key, fallback string) string {
-	if value := os.Getenv(key); value != "" {
-		return value
-	}
-
-	return fallback
 }

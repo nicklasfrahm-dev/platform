@@ -1,0 +1,331 @@
+package ui_test
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+)
+
+const (
+	dex        = "dex"
+	charts     = "charts"
+	readme     = "README.md"
+	cluster    = "prd-cph02"
+	dexVersion = "1.2.0"
+	appVersion = "0.24.1"
+	evError    = "error"
+	evRevision = "revision"
+)
+
+var errNotFound = errors.New("not found")
+
+type fakeConfiguration struct {
+	events *pubsub.Broker[configuration.Revision]
+}
+
+func (f fakeConfiguration) Snapshot(context.Context) (*configuration.Snapshot, error) {
+	return &configuration.Snapshot{Revision: configuration.Revision{
+		Repository:  "https://example.com/platform.git",
+		Branch:      "main",
+		Commit:      "0123456789abcdef",
+		CommittedAt: time.Unix(0, 0),
+		FetchedAt:   time.Unix(0, 0),
+	}}, nil
+}
+
+func (f fakeConfiguration) Subscribe() (<-chan configuration.Revision, func()) {
+	return f.events.Subscribe()
+}
+
+func (f fakeConfiguration) List(_ context.Context, dir string) ([]configuration.Entry, error) {
+	if dir == "missing" {
+		return nil, errNotFound
+	}
+
+	return []configuration.Entry{
+		{Name: charts, Path: charts, Type: configuration.Directory},
+		{Name: readme, Path: readme, Type: configuration.File, Size: 3},
+	}, nil
+}
+
+type fakeServices struct{}
+
+func (fakeServices) List(ctx context.Context) ([]service.Resource, error) {
+	svc, _ := fakeServices{}.Get(ctx, dex)
+
+	return []service.Resource{svc}, nil
+}
+
+func (fakeServices) Get(_ context.Context, name string) (service.Resource, error) {
+	if name != dex {
+		return service.Resource{}, errNotFound
+	}
+
+	return service.Resource{
+		Metadata: service.ObjectMeta{Name: dex},
+		Spec:     service.ServiceSpec{ValueFiles: []string{"deploy/services/dex/00-base.yml"}},
+		Status:   service.ServiceStatus{Instances: 1, Clusters: []string{cluster}, Revision: "abc"},
+	}, nil
+}
+
+func (fakeServices) Instances(context.Context, string) ([]service.Instance, error) {
+	return []service.Instance{{
+		Metadata: service.ObjectMeta{Name: "prd-cph02/platform"},
+		Spec: service.InstanceSpec{
+			Service:     dex,
+			Cluster:     cluster,
+			Environment: "prd",
+			Location:    "cph02",
+			Tenant:      "platform",
+			Chart:       service.ChartReference{Name: dex, Tag: dexVersion},
+			ReleaseFile: "deploy/clusters/prd-cph02/platform/dex.yml",
+			ValueFiles:  []string{"deploy/clusters/prd-cph02/platform/dex.yml"},
+		},
+	}}, nil
+}
+
+type fakeCharts struct{}
+
+func (fakeCharts) List(ctx context.Context) ([]chart.Chart, error) {
+	c, _ := fakeCharts{}.Get(ctx, dex)
+
+	return []chart.Chart{c}, nil
+}
+
+func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
+	if name != dex {
+		return chart.Chart{}, errNotFound
+	}
+
+	return chart.Chart{
+		Metadata: chart.ObjectMeta{Name: dex},
+		Spec: chart.ChartSpec{
+			Name:         dex,
+			Version:      dexVersion,
+			AppVersion:   appVersion,
+			Type:         "application",
+			Description:  "Dex.",
+			Dependencies: []chart.Dependency{{Name: dex, Version: appVersion, Repository: "https://charts.dexidp.io"}},
+		},
+		Status: chart.ChartStatus{Path: "charts/dex", Revision: "abc"},
+	}, nil
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
+	t.Helper()
+
+	events := pubsub.NewBroker[configuration.Revision]()
+	router := ui.NewRouter(fakeConfiguration{events: events}, fakeServices{}, fakeCharts{},
+		slog.New(slog.DiscardHandler), time.Hour)
+
+	mux := http.NewServeMux()
+	router.Register(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	return server, events
+}
+
+func TestPages(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		path   string
+		stream string
+	}{
+		{path: "/app/", stream: "/app/events/overview"},
+		{path: "/app/services", stream: "/app/events/services"},
+		{path: "/app/services/dex", stream: "/app/events/services/dex"},
+		{path: "/app/charts", stream: "/app/events/charts"},
+		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
+		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			body := get(t, server.URL+testCase.path)
+			if !strings.Contains(body, `sse-connect="`+testCase.stream+`"`) {
+				t.Fatalf("page does not connect to %s:\n%s", testCase.stream, body)
+			}
+		})
+	}
+}
+
+func TestStatic(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	if body := get(t, server.URL+"/app/static/app.css"); !strings.Contains(body, ":root") {
+		t.Fatal("stylesheet not served")
+	}
+}
+
+func TestStreams(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		path   string
+		events []string
+		want   string
+	}{
+		{path: "/app/events/overview", events: []string{"overview"}, want: "main@0123456"},
+		{path: "/app/events/services", events: []string{"services"}, want: cluster},
+		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
+		{path: "/app/events/services/nope", events: []string{evError}, want: "not found"},
+		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
+		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "charts.dexidp.io"},
+		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
+		{path: "/app/events/configuration/missing", events: []string{evError}, want: "not found"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			stream := openStream(t, server.URL+testCase.path)
+
+			// Successful renders clear the error area; every stream ends
+			// with the revision shown in the header.
+			want := testCase.events
+			if want[0] != evError {
+				want = append(want, evError)
+			}
+
+			want = append(want, evRevision)
+
+			names, data := stream.next(t, len(want))
+			if strings.Join(names, ",") != strings.Join(want, ",") {
+				t.Fatalf("got events %v, want %v", names, want)
+			}
+
+			if !strings.Contains(data, testCase.want) {
+				t.Fatalf("events do not contain %q:\n%s", testCase.want, data)
+			}
+		})
+	}
+}
+
+func TestStreamRendersNewRevisions(t *testing.T) {
+	t.Parallel()
+
+	server, events := newTestServer(t)
+	stream := openStream(t, server.URL+"/app/events/charts")
+
+	stream.next(t, 3)
+	events.Publish(configuration.Revision{Commit: "def"})
+
+	names, _ := stream.next(t, 3)
+	if names[0] != charts {
+		t.Fatalf("got events %v after a new revision, want charts first", names)
+	}
+}
+
+func get(t *testing.T, url string) string {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("got status %d for %s", resp.StatusCode, url)
+	}
+
+	return string(body)
+}
+
+// eventStream reads server-sent events from a response.
+type eventStream struct {
+	scanner *bufio.Scanner
+}
+
+func openStream(t *testing.T, url string) *eventStream {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	t.Cleanup(cancel)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = resp.Body.Close() })
+
+	if got := resp.Header.Get("Content-Type"); got != "text/event-stream" {
+		t.Fatalf("got content type %q", got)
+	}
+
+	return &eventStream{scanner: bufio.NewScanner(resp.Body)}
+}
+
+// next reads count events and returns their names and concatenated data.
+func (s *eventStream) next(t *testing.T, count int) ([]string, string) {
+	t.Helper()
+
+	names := make([]string, 0, count)
+
+	var data strings.Builder
+
+	// An event is complete once the blank line terminating it was read.
+	pending := ""
+
+	for len(names) < count && s.scanner.Scan() {
+		line := s.scanner.Text()
+
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			pending = strings.TrimPrefix(line, "event: ")
+		case strings.HasPrefix(line, "data:"):
+			data.WriteString(strings.TrimPrefix(line, "data:"))
+		case line == "" && pending != "":
+			names = append(names, pending)
+			pending = ""
+		}
+	}
+
+	if len(names) < count {
+		t.Fatalf("got %d events, want %d: %v", len(names), count, s.scanner.Err())
+	}
+
+	return names, data.String()
+}

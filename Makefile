@@ -43,6 +43,7 @@ LDFLAGS := \
   -X $(MODULE)/pkg/probe.BuildTime=$(BUILD_TIME)
 
 SERVICES := $(notdir $(wildcard cmd/*))
+WATCHABLE := $(patsubst cmd/%/.air.toml,%,$(wildcard cmd/*/.air.toml))
 
 .DEFAULT_GOAL := help
 
@@ -69,6 +70,11 @@ dev: ## Start all services via Docker Compose (--profile dev)
 .PHONY: generate
 generate: ## Run go generate for all packages
 	go generate ./...
+
+##> watch/<name> ## Run a service with hot reload (needs cmd/<name>/.air.toml)
+.PHONY: $(addprefix watch/,$(WATCHABLE))
+$(addprefix watch/,$(WATCHABLE)): watch/%:
+	go tool air -c cmd/$*/.air.toml
 
 ##@ Build
 

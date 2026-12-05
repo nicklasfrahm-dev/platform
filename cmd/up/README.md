@@ -56,9 +56,19 @@ attribute matches the event name.
 
 ## Development
 
+Run up with hot reload:
+
 ```bash
-make run/up
+make watch/up
 ```
 
-Code generators run via `go generate ./...` and are pinned as `tool`
-dependencies in `go.mod`.
+[air](https://github.com/air-verse/air) regenerates the code, rebuilds and
+restarts up whenever Go code, templates, OpenAPI specs or static assets
+change. Open the UI at <http://localhost:8080/app/>: air's proxy serves it and
+reloads open pages after every restart, while up itself listens on `:8081`.
+The configuration is in [`.air.toml`](.air.toml).
+
+To build and run up once without watching, use `make run/up`.
+
+Code generators and air run via `go generate ./...` and `go tool` and are
+pinned as `tool` dependencies in `go.mod`.

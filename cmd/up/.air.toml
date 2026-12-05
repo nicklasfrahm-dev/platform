@@ -1,0 +1,39 @@
+# Hot reload for up. Run from the repository root with `make watch/up`.
+#
+# air rebuilds and restarts up whenever Go code, templates, OpenAPI specs or
+# static assets change. Its proxy serves the UI at http://localhost:8080 and
+# reloads open pages after every restart, while up itself listens on :8081.
+root = "."
+tmp_dir = "bin/air"
+
+[build]
+  # Regenerate the OpenAPI servers and templ components before every build.
+  cmd = "go generate ./pkg/... && go build -o ./bin/air/up ./cmd/up"
+  full_bin = "UP_ADDR=127.0.0.1:8081 ./bin/air/up"
+  include_dir = ["cmd/up", "pkg"]
+  include_ext = ["go", "templ", "css", "js", "yaml"]
+  # Generated files are written by the build itself and must not trigger it.
+  exclude_regex = ["_test\\.go$", "_templ\\.go$", "\\.gen\\.go$", "oapi-codegen\\.yaml$"]
+  exclude_dir = ["bin"]
+  log = "build-errors.log"
+  delay = 200
+  # Keep the last working binary running if a build fails.
+  stop_on_error = true
+  # Let up shut down gracefully, which also closes its event streams.
+  send_interrupt = true
+  kill_delay = "2s"
+
+[proxy]
+  enabled = true
+  proxy_port = 8080
+  app_port = 8081
+  # air applies this timeout to the whole proxied request, including the
+  # body, so a short timeout would cut the UI's event streams. It is also how
+  # long a request waits for up to come back after a rebuild.
+  app_start_timeout = 3600000
+
+[screen]
+  clear_on_rebuild = false
+
+[misc]
+  clean_on_exit = true

@@ -57,7 +57,7 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 - `buildImage` / `publishInstaller` — like `sbc-raspberrypi`'s: drive
   Docker and Talos' `imager`. Each builds the overlay in both modes: `buildImage`
   produces the `-sd` and `-usb` disk images, and `publishInstaller` pushes the
-  default and `-usb` installer tags upgrades need. Pure to build, not to run.
+  default (USB) and `-sd` installer tags upgrades need. Pure to build, not to run.
   Unlike `sbc-raspberrypi`, there's no upstream overlay image to splice into, so
   the overlay image is built from scratch, with the DTB copied from the
   `siderolabs/kernel` image matching the Talos release.
@@ -140,8 +140,8 @@ microSD, scans the USB drive and boots Talos from it. Upgrades leave the microSD
 alone; updating u-boot means reflashing it.
 
 This layout installs and upgrades to the USB disk, so its pool must target it
-(`diskSelector: disk.transport == "usb"`) and use the `-usb` installer image
-(see Upgrading) — that installer is built in `usb` mode, so its runtime
+(`diskSelector: disk.transport == "usb"`) and use the default (unsuffixed)
+installer image (see Upgrading) — it's built in `usb` mode, so its runtime
 installer leaves the USB disk's standard GPT alone instead of relocating it.
 
 Override `TALOS_VERSION`, `OUT_DIR`, or `REGISTRY_PORT` as environment
@@ -157,17 +157,17 @@ the installer and read back on upgrade, so the node must upgrade with the tag
 matching how it was installed:
 
 ```
-odroid-c4:v1.14.7       # single-microSD layout (default mode)
-odroid-c4:v1.14.7-usb   # off-disk-bootloader layout (USB / eMMC-main; usb mode)
+odroid-c4:v1.14.7       # off-disk-bootloader layout (USB / eMMC-main; usb mode)
+odroid-c4:v1.14.7-sd    # single-microSD layout (sd mode)
 ```
 
 ```bash
-# single microSD:
-talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
 # USB system disk:
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-usb
+  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+# single microSD:
+talosctl upgrade --nodes <node-ip> \
+  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-sd
 ```
 
 Using the wrong tag would make the installer treat the disk as the other

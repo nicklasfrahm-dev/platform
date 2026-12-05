@@ -265,9 +265,9 @@ in
   # Publishes the installer images (what machine.install.image / talosctl
   # upgrade --image need) to installerImage above, tagged by Talos version.
   # Two variants, because the overlay mode is baked into the installer and read
-  # back on upgrade: the default tag for the single-microSD layout, and a
-  # `-usb` tag for the USB-system-disk layout (so a USB node's upgrades don't
-  # relocate its GPT). Both also write u-boot to eMMC boot0/boot1 when present.
+  # back on upgrade: the default tag for the USB-system-disk layout, and a `-sd`
+  # tag for the single-microSD layout (whose installer relocates the GPT and
+  # writes the FIP). Both also write u-boot to eMMC boot0/boot1 when present.
   publishInstaller = writeShellApplication {
     name = "odroid-c4-publish-installer";
     runtimeInputs = [ ];
@@ -303,13 +303,13 @@ in
       }
 
       echo "==> Building and pushing the installer images"
-      build_push_installer "$image"
-      build_push_installer "$image-usb" --overlay-option mode=usb
+      build_push_installer "$image" --overlay-option mode=usb
+      build_push_installer "$image-sd"
 
       echo
       echo "Published:"
-      echo "  SD:  $image"
-      echo "  USB: $image-usb"
+      echo "  USB: $image"
+      echo "  SD:  $image-sd"
     '';
   };
 }

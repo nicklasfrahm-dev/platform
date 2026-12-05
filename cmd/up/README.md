@@ -72,6 +72,30 @@ rendered fragments on connect and again whenever a new commit of the
 configuration is loaded. htmx swaps them into the elements whose `sse-swap`
 attribute matches the event name.
 
+## Authentication
+
+If `UP_OIDC_ISSUER_URL` is set, users sign in with OpenID Connect against
+[Dex](https://auth.nicklasfrahm.dev), which delegates to GitHub and only lets
+members of the `nicklasfrahm-dev` organization in. up is registered as the
+public client `up` in [`deploy/services/dex`](../../deploy/services/dex), so
+it needs no client secret and uses PKCE instead (`pkg/auth`).
+
+- **Web interface:** Opening a page without a session redirects to Dex. After
+  signing in, the verified ID token is stored in an HTTP-only cookie and
+  verified again on every request, so the server keeps no sessions and they
+  survive restarts. Event streams end when the session expires, after which
+  the page signs in again.
+- **API:** Requests authenticate with the same session cookie or with an ID
+  token issued to the client `up` as a bearer token. Unauthenticated
+  requests are rejected with `401 Unauthorized`.
+- **Authorization:** With `UP_OIDC_ALLOWED_GROUPS`, the `groups` scope is
+  requested and only members of one of the groups are let in, such as
+  `nicklasfrahm-dev:platform`.
+
+The probes, static assets and the signed out page are public. Without
+`UP_OIDC_ISSUER_URL`, the web interface and the API are not authenticated,
+which is the default for local development.
+
 ## Configuration
 
 | Variable                         | Default                                            | Description                                         |
@@ -86,6 +110,10 @@ attribute matches the event name.
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
+| `UP_OIDC_ISSUER_URL`             |                                                    | OpenID Connect issuer. Omit to disable sign in.     |
+| `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
+| `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/app/callback`               | Absolute URL of `/app/callback`.                    |
+| `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
 
 ## Development
 
@@ -102,6 +130,13 @@ reloads open pages after every restart, while up itself listens on `:8081`.
 The configuration is in [`.air.toml`](.air.toml).
 
 To build and run up once without watching, use `make run/up`.
+
+To sign in locally against Dex, which accepts `http://localhost:8080/app/callback`
+as a redirect URL of the client `up`, start up with the issuer:
+
+```bash
+UP_OIDC_ISSUER_URL=https://auth.nicklasfrahm.dev make watch/up
+```
 
 Code generators and air run via `go generate ./...` and `go tool` and are
 pinned as `tool` dependencies in `go.mod`.

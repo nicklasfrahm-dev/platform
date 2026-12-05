@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -88,6 +89,9 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", http.FileServerFS(static)))
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
+	mux.HandleFunc("GET "+auth.SignedOutPath, page(func(req *http.Request) templ.Component {
+		return pages.SignedOut(req.URL.Query().Get(auth.ReasonParam))
+	}))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
 	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview))

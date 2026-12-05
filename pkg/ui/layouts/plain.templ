@@ -1,0 +1,21 @@
+package layouts
+
+// Plain is the frame of pages shown outside of a session, such as after
+// signing out. It has neither navigation nor an event stream.
+templ Plain(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<title>{ title } · up</title>
+			<link rel="stylesheet" href="/app/static/app.css"/>
+		</head>
+		<body>
+			<main class="plain">
+				{ children... }
+			</main>
+		</body>
+	</html>
+}

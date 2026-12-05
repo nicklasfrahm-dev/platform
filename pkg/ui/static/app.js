@@ -20,7 +20,15 @@
     setConnection("reconnecting");
 
     var source = event.detail && event.detail.source;
-    if (!source || watching) {
+    if (!source) {
+      return;
+    }
+
+    if (source.readyState === EventSource.CLOSED) {
+      checkSession();
+    }
+
+    if (watching) {
       return;
     }
 
@@ -35,6 +43,28 @@
       }
     }, 1000);
   });
+
+  // The server closes event streams when the session ends and rejects them
+  // afterwards. If the page is rejected too, reload it, which signs in again.
+  var checking = false;
+
+  function checkSession() {
+    if (checking) {
+      return;
+    }
+
+    checking = true;
+    fetch(location.href, { method: "HEAD", cache: "no-store" })
+      .then(function (response) {
+        if (response.status === 401) {
+          location.reload();
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        checking = false;
+      });
+  }
 
   // Search fields filter the table rows inside the element selected by
   // their data-filter attribute.

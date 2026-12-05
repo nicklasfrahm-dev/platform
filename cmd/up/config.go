@@ -6,8 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 )
 
@@ -16,6 +18,8 @@ const (
 	defaultGitURL   = "https://github.com/nicklasfrahm-dev/platform.git"
 	defaultBranch   = "main"
 	defaultMaxAge   = time.Minute
+	defaultClientID = "up"
+	defaultRedirect = "http://localhost:8080" + auth.CallbackPath
 	shutdownTimeout = 15 * time.Second
 	readTimeout     = 10 * time.Second
 	writeTimeout    = 30 * time.Second
@@ -42,6 +46,9 @@ type config struct {
 	GitHubApp *gitHubAppConfig
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
+	// OIDC holds the optional OpenID Connect configuration. Without it,
+	// the web interface and the API are not authenticated.
+	OIDC *auth.Config
 }
 
 type gitHubAppConfig struct {
@@ -87,7 +94,29 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		return nil, err
 	}
 
+	if issuer := getenv("UP_OIDC_ISSUER_URL"); issuer != "" {
+		cfg.OIDC = &auth.Config{
+			IssuerURL:     issuer,
+			ClientID:      envOr("UP_OIDC_CLIENT_ID", defaultClientID),
+			RedirectURL:   envOr("UP_OIDC_REDIRECT_URL", defaultRedirect),
+			AllowedGroups: splitList(getenv("UP_OIDC_ALLOWED_GROUPS")),
+		}
+	}
+
 	return cfg, nil
+}
+
+// splitList splits a comma-separated list and drops empty items.
+func splitList(value string) []string {
+	var items []string
+
+	for item := range strings.SplitSeq(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			items = append(items, item)
+		}
+	}
+
+	return items
 }
 
 // loadGitHubAppConfig returns nil if no GitHub App is configured, in which

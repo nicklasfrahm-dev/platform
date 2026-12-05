@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -19,6 +20,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
 const (
@@ -457,5 +459,61 @@ func TestBreadcrumbs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSignedOut(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		reason string
+		title  string
+	}{
+		{reason: "", title: "Signed out"},
+		{reason: auth.ReasonFailed, title: "Sign in failed"},
+		{reason: auth.ReasonDenied, title: "Access denied"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.title, func(t *testing.T) {
+			t.Parallel()
+
+			body := get(t, server.URL+auth.SignedOutPath+"?"+auth.ReasonParam+"="+testCase.reason)
+			if !strings.Contains(body, "<h1>"+testCase.title+"</h1>") ||
+				!strings.Contains(body, `href="`+auth.LoginPath+`"`) {
+				t.Fatalf("unexpected signed out page:\n%s", body)
+			}
+
+			if strings.Contains(body, "sse-connect") {
+				t.Fatal("signed out page connects to an event stream")
+			}
+		})
+	}
+}
+
+func TestAccount(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	if body := get(t, server.URL+"/app/"); strings.Contains(body, `class="account"`) {
+		t.Fatal("account shown without authentication")
+	}
+
+	var buf strings.Builder
+
+	ctx := auth.WithIdentity(t.Context(), auth.Identity{Name: "octocat", Email: "octocat@example.com"})
+
+	err := components.Account().Render(ctx, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"octocat@example.com", `action="` + auth.LogoutPath + `"`, `method="post"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Fatalf("account does not contain %s:\n%s", want, buf.String())
+		}
 	}
 }

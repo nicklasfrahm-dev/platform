@@ -1,0 +1,37 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// signedOutMessage explains why the user is signed out.
+func signedOutMessage(reason string) (string, string) {
+	switch reason {
+	case auth.ReasonFailed:
+		return "Sign in failed", "The identity provider did not sign you in. Try again or check the logs of up."
+	case auth.ReasonDenied:
+		return "Access denied", "Your account is not a member of a group that may use up."
+	default:
+		return "Signed out", "You have been signed out of up."
+	}
+}
+
+// SignedOut is shown after signing out or a failed sign in.
+templ SignedOut(reason string) {
+	{{ title, description := signedOutMessage(reason) }}
+	@layouts.Plain(title) {
+		<div class="signed-out">
+			<span class="brand-mark">
+				@atoms.Icon(atoms.IconLogo)
+			</span>
+			<h1>{ title }</h1>
+			<p class="muted">{ description }</p>
+			<a class="button" href={ templ.URL(auth.LoginPath) }>
+				@atoms.Icon(atoms.IconLogIn)
+				<span>Sign in</span>
+			</a>
+		</div>
+	}
+}

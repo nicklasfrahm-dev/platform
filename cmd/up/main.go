@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -80,18 +81,25 @@ func run() error {
 	registerProbes(mux, configService)
 	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))
 
-	server := &http.Server{
-		Addr:              cfg.Addr,
-		Handler:           logRequests(logger, mux),
+	handler, err := authenticate(ctx, cfg, logger, mux)
+	if err != nil {
+		return err
+	}
+
+	return serve(ctx, logger, newServer(ctx, cfg.Addr, logRequests(logger, handler)))
+}
+
+// newServer creates a server whose request contexts derive from ctx, so that
+// event streams end on shutdown instead of blocking it.
+func newServer(ctx context.Context, addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           handler,
 		ReadHeaderTimeout: readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
-		// Derive request contexts from ctx so that event streams end on
-		// shutdown instead of blocking it.
-		BaseContext: func(_ net.Listener) context.Context { return ctx },
+		BaseContext:       func(_ net.Listener) context.Context { return ctx },
 	}
-
-	return serve(ctx, logger, server)
 }
 
 // prewarm loads the configuration and then the external data derived from it
@@ -140,6 +148,25 @@ func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
 	}
 
 	return app, nil
+}
+
+// authenticate requires users to sign in to everything but the probes, the
+// static assets and the signed out page if OpenID Connect is configured.
+func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
+	if cfg.OIDC == nil {
+		logger.WarnContext(ctx, "Authentication is disabled, set UP_OIDC_ISSUER_URL to enable it")
+
+		return mux, nil
+	}
+
+	authenticator, err := auth.New(ctx, *cfg.OIDC, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure authentication: %w", err)
+	}
+
+	authenticator.Register(mux)
+
+	return authenticator.Require(mux, "/healthz", "/readyz", "/app/static/", auth.SignedOutPath), nil
 }
 
 func registerProbes(mux *http.ServeMux, configService *configuration.Service) {

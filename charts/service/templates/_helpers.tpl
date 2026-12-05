@@ -26,8 +26,9 @@ app.kubernetes.io/instance: {{ .Release.Name | quote }}
 
 {{/*
 PromQL query of the KEDA prometheus trigger. Every "{}" is replaced with the
-matchers enabled in autoscaling.prometheus.autoInject. Label names are
-sanitized the same way Prometheus maps pod labels to series labels.
+matchers enabled in autoscaling.prometheus.autoInject. The Deployment's pods
+are matched by name, <release>-<replicaset hash>-<suffix>; PromQL regexes are
+fully anchored, so this does not match other Deployments sharing the prefix.
 */}}
 {{- define "service.prometheusQuery" -}}
 {{- $autoInject := .Values.autoscaling.prometheus.autoInject -}}
@@ -36,10 +37,7 @@ sanitized the same way Prometheus maps pod labels to series labels.
 {{- $matchers = append $matchers (printf "namespace=%q" .Release.Namespace) -}}
 {{- end -}}
 {{- if $autoInject.deployment -}}
-{{- $selector := include "service.selectorLabels" . | fromYaml -}}
-{{- range $key := keys $selector | sortAlpha -}}
-{{- $matchers = append $matchers (printf "%s=%q" (regexReplaceAll "[^a-zA-Z0-9_]" $key "_") (get $selector $key)) -}}
-{{- end -}}
+{{- $matchers = append $matchers (printf "pod=~%q" (printf "%s(-[a-z0-9]+){2}" (regexQuoteMeta .Release.Name))) -}}
 {{- end -}}
 {{- .Values.autoscaling.prometheus.query | replace "{}" (printf "{%s}" (join "," $matchers)) -}}
 {{- end }}

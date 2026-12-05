@@ -6,7 +6,8 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
-// Base is the frame of every page. It connects to the page's event stream,
+// Base is the frame of every page: a sidebar with the navigation and the
+// current revision next to the page content. It connects to the page's event stream,
 // which fills every element with a matching sse-swap attribute. The
 // "revision" and "error" events are sent by every stream.
 templ Base(title string, stream string, active string) {
@@ -21,17 +22,19 @@ templ Base(title string, stream string, active string) {
 			<script src="/app/static/vendor/htmx-ext-sse-2.2.2.js"></script>
 		</head>
 		<body hx-ext="sse" sse-connect={ stream }>
-			<header class="topbar">
-				<a class="brand" href="/app/">up</a>
-				@components.Nav(active)
-				<span class="topbar-revision" sse-swap="revision">
-					@atoms.Placeholder("connecting…")
-				</span>
-			</header>
-			<main class="main">
-				<div sse-swap="error"></div>
-				{ children... }
-			</main>
+			<div class="shell">
+				<aside class="sidebar">
+					<a class="brand" href="/app/">up</a>
+					@components.Nav(active)
+					<div class="sidebar-footer" sse-swap="revision">
+						@atoms.Placeholder("connecting…")
+					</div>
+				</aside>
+				<main class="main">
+					<div sse-swap="error"></div>
+					{ children... }
+				</main>
+			</div>
 		</body>
 	</html>
 }

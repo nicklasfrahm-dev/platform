@@ -99,23 +99,31 @@ let
     };
   };
 
-  # A microSD card image holding nothing but u-boot: an MBR without
-  # partitions, with the FIP from sector 1 onwards. u-boot then boots Talos
-  # from another disk. The first partition offset Armbian uses (4 MiB) is
-  # kept as the image size, well above the FIP's size.
-  ubootSdImage = runCommand "odroid-c4-u-boot-sd.img" { } ''
-    fip=${uboot}/u-boot.bin.sd.bin
-    if [ "$(stat -c %s "$fip")" -gt $(( 4 * 1024 * 1024 )) ]; then
-      echo "$fip doesn't fit into 4 MiB" >&2
-      exit 1
-    fi
+  # The odroid-c4-validation tool, built here for its `carrier` subcommand (the
+  # rest of it is a `go test` harness). `carrier` writes an imager-shaped GPT -
+  # entries at LBA 4097, one empty ESP, no OS - the same geometry as the proven
+  # single-microSD card minus the Talos partitions. See validation/main.go.
+  carrierTool = buildGoModule {
+    pname = "odroid-c4-carrier-tool";
+    inherit version;
+    src = ./validation;
+    vendorHash = "sha256-c6/+RiWPhnFWrqHUreV/XrdUAttmyvJwKpPnmhW7sow=";
+    env.CGO_ENABLED = 0;
+    # The test files shell out to flash/single-sd-gpt.sh and qemu; only the
+    # carrier binary is wanted here, so don't run them at build time.
+    doCheck = false;
+    meta.mainProgram = "odroid-c4-validation";
+  };
 
-    truncate -s 4M "$out"
-    # The first 440 bytes are the MBR's boot code area; the disk signature
-    # and partition table after it are left alone.
-    dd if="$fip" of="$out" bs=1 count=440 conv=notrunc status=none
-    dd if="$fip" of="$out" bs=512 skip=1 seek=1 conv=notrunc status=none
-    printf '\x55\xaa' | dd of="$out" bs=1 seek=510 count=2 conv=notrunc status=none
+  # A microSD u-boot carrier for the USB (off-disk-bootloader) layout: a full
+  # GPT with the FIP at sector 1 and no OS, so the Amlogic BootROM loads u-boot,
+  # which then boots Talos from the USB system disk. Unlike a bare FIP+MBR image,
+  # this carries a real (relocated) GPT - the structure the board actually boots
+  # (the bare-MBR variant never booted on hardware). flashCarrier finalises it on
+  # the card (relocate + FIP + backup GPT at the card end), like flashCard does
+  # for a Talos image; this is the pre-flash, standard-GPT form.
+  carrierImage = runCommand "odroid-c4-u-boot-carrier.img" { } ''
+    ${lib.getExe carrierTool} carrier "$out"
   '';
 
   # Builds the overlay image from scratch (there is no upstream one to
@@ -170,20 +178,20 @@ let
   grubEfi = callPackage ./grub/grub.nix { };
 in
 {
-  inherit uboot ubootSdImage grubEfi;
+  inherit uboot grubEfi carrierImage;
 
   # Plain derivations, so `ci.nix` builds (and cross-compiles) both.
   installerAmd64 = installers.amd64;
   installerArm64 = installers.arm64;
 
-  # Produces two Talos disk images and a copy of the u-boot-only microSD image:
+  # Produces two Talos disk images and a copy of the u-boot carrier image:
   #
   #   - the SD image (single microSD): a normal GPT with the partition entries
   #     offset to leave room for the FIP; finalised by flashCard, which relocates
   #     the GPT and writes the FIP at sector 1.
   #   - the USB image (USB as the system disk): a plain standard GPT with no
   #     offset and no on-disk FIP - the bootloader lives off-disk, on a separate
-  #     microSD (odroid-c4-u-boot-sd.img) or the eMMC boot0 partition.
+  #     microSD (odroid-c4-u-boot-carrier.img) or the eMMC boot0 partition.
   #
   # Both carry the patched GRUB and the DTB on their EFI partition.
   buildImage = writeShellApplication {
@@ -222,13 +230,13 @@ in
       echo "==> Running Talos's imager (USB system disk)"
       build_disk metal-arm64-odroid-c4-usb.raw --overlay-option mode=usb
 
-      install -m 0644 ${ubootSdImage} "$out_dir/odroid-c4-u-boot-sd.img"
+      install -m 0644 ${carrierImage} "$out_dir/odroid-c4-u-boot-carrier.img"
 
       echo
       echo "Done:"
-      echo "  SD:     $out_dir/metal-arm64-odroid-c4-sd.raw  (single microSD; flash with odroid-c4-flash)"
-      echo "  USB:    $out_dir/metal-arm64-odroid-c4-usb.raw (dd to the USB system disk; u-boot from SD or eMMC boot0)"
-      echo "  u-boot: $out_dir/odroid-c4-u-boot-sd.img       (microSD u-boot carrier for the USB layout)"
+      echo "  SD:     $out_dir/metal-arm64-odroid-c4-sd.raw     (single microSD; flash with odroid-c4-flash)"
+      echo "  USB:    $out_dir/metal-arm64-odroid-c4-usb.raw    (dd to the USB system disk; u-boot from the carrier below or eMMC boot0)"
+      echo "  u-boot: $out_dir/odroid-c4-u-boot-carrier.img     (microSD u-boot carrier for the USB layout; flash with odroid-c4-flash-carrier)"
     '';
   };
 
@@ -263,6 +271,39 @@ in
 
       echo
       echo "Done. $device is ready for the ODROID-C4."
+    '';
+  };
+
+  # Flashes the u-boot carrier (carrierImage) to a microSD card for the USB
+  # layout: writes the standard-GPT carrier, then relocates the GPT, writes the
+  # FIP at sector 1 and moves the backup GPT to the card's real last LBA - the
+  # same finalise as flashCard, but onto a carrier with no OS. The card then
+  # boots u-boot, which falls through to the USB system disk. See
+  # flash/single-sd-gpt.sh.
+  flashCarrier = writeShellApplication {
+    name = "odroid-c4-flash-carrier";
+    runtimeInputs = [
+      coreutils
+      gzip
+      util-linux
+    ];
+    text = ''
+      if [ "$#" -ne 1 ]; then
+        echo "usage: odroid-c4-flash-carrier <device>" >&2
+        echo "  <device> the microSD u-boot carrier, e.g. /dev/sdX (written in full)" >&2
+        exit 2
+      fi
+
+      device="$1"
+
+      echo "==> Writing the u-boot carrier to $device"
+      dd if=${carrierImage} of="$device" bs=4M conv=fsync status=progress
+
+      echo "==> Laying out the carrier GPT and FIP on $device"
+      bash ${./flash/single-sd-gpt.sh} "$device" ${uboot}/u-boot.bin.sd.bin
+
+      echo
+      echo "Done. $device is a u-boot carrier; boot Talos from the USB system disk."
     '';
   };
 

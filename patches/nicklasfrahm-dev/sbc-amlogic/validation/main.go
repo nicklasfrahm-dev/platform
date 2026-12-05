@@ -30,8 +30,23 @@ var (
 // flash/single-sd-gpt.sh over it (relocate + FIP) before formatting, so the
 // QEMU test exercises the actual flash transform.
 func main() {
+	// `carrier <img>` builds a u-boot-only microSD carrier: an imager-shaped GPT
+	// (entries at LBA 4097, like the proven single-microSD card) with a single
+	// empty ESP and no OS. flash/single-sd-gpt.sh then relocates it and writes
+	// the FIP, giving u-boot the exact on-card layout it boots from, after which
+	// u-boot's distro boot falls through to the USB system disk. Unlike a bare
+	// FIP+MBR image, this carries a full GPT - the structure the board boots.
+	if len(os.Args) == 3 && os.Args[1] == "carrier" {
+		if err := buildCarrier(os.Args[2]); err != nil {
+			fail(err)
+		}
+
+		return
+	}
+
 	if len(os.Args) != 2 {
 		fmt.Fprintln(os.Stderr, "usage: odroid-c4-validation <disk.img>")
+		fmt.Fprintln(os.Stderr, "       odroid-c4-validation carrier <carrier.img>")
 		os.Exit(2)
 	}
 
@@ -64,6 +79,38 @@ func main() {
 	fmt.Printf("ESP_SIZE=%d\n", (esp.LastLBA-esp.FirstLBA+1)*sectorSize)
 	fmt.Printf("BOOT_OFFSET=%d\n", boot.FirstLBA*sectorSize)
 	fmt.Printf("BOOT_SIZE=%d\n", (boot.LastLBA-boot.FirstLBA+1)*sectorSize)
+}
+
+// carrierSize is the pre-flash carrier image size. The flash helper moves the
+// backup GPT to the card's real last LBA, so this only needs to hold the GPT
+// structures, the 3 MiB-aligned first partition and a small ESP.
+const carrierSize = 64 * 1024 * 1024
+
+// buildCarrier writes a u-boot-only carrier image: an imager-shaped GPT (one
+// empty ESP) with a standard primary header at LBA 1, left for
+// flash/single-sd-gpt.sh to relocate and overlay the FIP onto, exactly as it
+// finalises a real Talos single-microSD image.
+func buildCarrier(path string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+
+	if err := f.Truncate(carrierSize); err != nil {
+		f.Close() //nolint:errcheck,gosec
+
+		return err
+	}
+
+	if err := f.Close(); err != nil {
+		return err
+	}
+
+	_, err = imagerTable(path, []partSpec{
+		{name: "EFI", size: 32 * 1024 * 1024, typeGUID: typeESP},
+	})
+
+	return err
 }
 
 func fail(err error) {

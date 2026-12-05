@@ -38,18 +38,28 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
   for the same reason as `sbc-raspberrypi`'s (`imager` runs one and embeds
   the other).
 - `uboot` — mainline u-boot (nixpkgs' default version) built with
-  `odroid-c4_defconfig`, signed into an Amlogic FIP image
-  (`u-boot.bin.sd.bin`) with the blobs from
+  `odroid-c4_defconfig` and a patch that powers the VL817 USB hub's 5V rail in
+  `misc_init_r` (so u-boot can enumerate and boot from USB; see
+  `uboot/0001-odroid-c4-power-usb-hub-regulator.patch`), signed into an Amlogic
+  FIP image (`u-boot.bin.sd.bin`) with the blobs from
   [LibreELEC/amlogic-boot-fip](https://github.com/LibreELEC/amlogic-boot-fip),
   the same way Armbian and LibreELEC do.
-- `ubootSdImage` — a 4 MiB microSD image holding nothing but u-boot: an
-  MBR without partitions, the FIP from sector 1 onwards. Pure, built in CI.
+- `carrierImage` — a microSD u-boot carrier for the USB layout: a full GPT
+  (entries at LBA 4097, one empty ESP) with no OS, built by the `validation`
+  tool's `carrier` subcommand. `flashCarrier` finalises it on the card (relocate
+  + FIP at sector 1 + backup GPT at the card end), after which the BootROM loads
+  u-boot and u-boot boots Talos from the USB system disk. It carries a real GPT,
+  the structure the board actually boots — a bare FIP+MBR image never did. Pure,
+  built in CI.
 - `grubEfi` — a GRUB arm64-efi `BOOTAA64.efi`, the same GRUB 2.14 and module
   set Talos' `grub-install` uses, plus `siderolabs/pkgs`' grub patches and a
-  `part_gpt` patch that falls back to the backup GPT header. The overlay
-  installer copies it over Talos' own `grub-install` output; it's what makes
-  the single-microSD layout bootable (see Single microSD card). Pure, built in
-  CI (`grub/grub.nix`).
+  `part_gpt` patch that falls back to the backup GPT header. It also embeds an
+  early config that finds the BOOT partition by filesystem label
+  (`search --label BOOT`) instead of a fixed `(hd0,gpt3)`, so it boots the
+  system on whatever disk it lives on — needed when u-boot and the system are on
+  different disks (the USB layout), and backward-compatible with single microSD.
+  The overlay installer copies it over Talos' own `grub-install` output. Pure,
+  built in CI (`grub/grub.nix`).
 - `flashCard` — `odroid-c4-flash`: writes a Talos image to a microSD card and
   lays out the single-microSD GPT in place (relocates the primary header, writes
   the FIP at sector 1, moves the backup GPT to the card's end). Pure to build,
@@ -82,8 +92,9 @@ machine (see Known issues). Output in `$OUT_DIR` (default `./_out`):
   standard GPT (primary header at LBA 1, no on-disk FIP), for when the
   bootloader lives elsewhere — a USB/second-SD system disk, or the eMMC main
   area with u-boot in boot0. Flash it as-is.
-- `odroid-c4-u-boot-sd.img` — the u-boot-only microSD image (`ubootSdImage`),
-  the bootloader carrier for the off-disk layouts.
+- `odroid-c4-u-boot-carrier.img` — the u-boot carrier microSD image
+  (`carrierImage`), the bootloader carrier for the off-disk layouts;
+  `odroid-c4-flash-carrier` finalises it (see below).
 
 Pick a layout below. The single microSD card is the simplest (one card does
 everything); the others keep u-boot off the data disk so that disk is a stock
@@ -105,8 +116,8 @@ is needed.
 This works because the FIP stays where the BootROM expects it (sector 1) and the
 GPT moves out of its way, so every bootloader and Talos itself reach the
 partition table through the backup GPT header. See Motivation for the mechanism
-and `validation/` for what's checked in QEMU. **Not yet booted on a real
-ODROID-C4** - see Known issues.
+and `validation/` for what's checked in QEMU. **Booted on a real ODROID-C4** -
+see Known issues.
 
 ### u-boot in eMMC boot0, Talos on the eMMC (needs an eMMC module)
 
@@ -116,8 +127,8 @@ boot0 can't be written from a USB eMMC adapter, so the first boot borrows the
 microSD image:
 
 1. Flash `metal-arm64-odroid-c4-usb.raw` (the plain standard-GPT image) to the
-   eMMC module (e.g. with Hardkernel's USB adapter), and
-   `odroid-c4-u-boot-sd.img` to a microSD card.
+   eMMC module (e.g. with Hardkernel's USB adapter), and the u-boot carrier to a
+   microSD card with `odroid-c4-flash-carrier /dev/sdX`.
 2. Boot with both inserted; u-boot from the microSD boots Talos from the
    eMMC. Apply the machine config.
 3. Run `talosctl upgrade` once with the installer image (see Upgrading),
@@ -129,7 +140,7 @@ microSD image:
 ### u-boot on microSD, Talos on USB (USB is the system disk)
 
 ```bash
-dd if=_out/odroid-c4-u-boot-sd.img    of=/dev/sdX bs=4M conv=fsync          # microSD: u-boot
+odroid-c4-flash-carrier /dev/sdX                                            # microSD: u-boot carrier
 dd if=_out/metal-arm64-odroid-c4-usb.raw of=/dev/sdY bs=4M conv=fsync status=progress  # USB: Talos
 ```
 
@@ -237,27 +248,22 @@ bootable through the backup header), but the single card needs none of it.
 
 ## Known issues / limitations
 
-- **Not verified on hardware yet.** Everything up to the disk image is built
-  and checked: u-boot compiles and signs, the installer answers `get-options`,
-  and `buildImage` produces a Talos image with the DTB at
-  `dtb/amlogic/meson-sm1-odroid-c4.dtb` on the EFI partition and
-  `console=ttyAML0,115200` in `grub.cfg`. The single-microSD mechanism is
-  validated in emulation (`validation/`): `go test` confirms, against the real
-  go-blockdevice, that Talos' first-boot partition rewrite leaves the FIP at
-  sector 1 and the MBR boot code byte-identical; and a QEMU run boots u-boot
-  qemu_arm64 and the overlay's patched GRUB through the relocated GPT into a
-  `grub.cfg` on gpt3. What's left for a real ODROID-C4 is the Amlogic BootROM
-  actually loading the FIP from sector 1 - no emulator covers it - and whether
-  it tolerates the GPT protective-MBR bytes 440-511 (bytes 0-439 are the FIP
-  boot code; see below), plus a full Talos first boot on the board. Nothing has
-  been booted on a real ODROID-C4.
-- **The BootROM's tolerance of MBR bytes 440-511 is unproven.** The FIP write
-  leaves bytes 440-511 as the imager/go-blockdevice wrote them (the GPT
-  protective-MBR entry at 446-461 and the 0x55AA signature), touching only the
-  FIP boot code at 0-439 and sector 1 on. u-boot's docs describe the FIP from
-  sector 1 but not what, if anything, the BootROM reads at 440-511; the
-  `ubootSdImage` layout makes the same assumption and isn't board-verified
-  either.
+- **Verified on a real ODROID-C4.** Both layouts booted on hardware and joined
+  the cph02 cluster: the single-microSD image (Amlogic BootROM loads the FIP
+  from sector 1, the relocated GPT with its protective-MBR bytes 440-511 is
+  tolerated, Talos' first boot rewrites the primary GPT clear of the FIP), and
+  the USB layout (u-boot carrier on microSD → u-boot powers the VL817 hub,
+  enumerates the USB disk, and the label-search GRUB boots Talos from it). The
+  emulation checks in `validation/` still back the mechanism: `go test` confirms,
+  against the real go-blockdevice, that Talos' first-boot partition rewrite
+  leaves the FIP at sector 1 and the MBR boot code byte-identical, and a QEMU run
+  boots u-boot qemu_arm64 and the patched GRUB through the relocated GPT into a
+  `grub.cfg` found by label.
+- **Debugging needs a UART adapter.** Mainline u-boot on this board logs to
+  serial (`ttyAML0`), not HDMI, and the blue SYS LED is kernel-driven, so a
+  u-boot-stage failure shows as a blank screen with no other signal. A USB-UART
+  on the 3-pin debug header is the only way to see u-boot, `usb start`, or a
+  GRUB prompt.
 - **The boot0/boot1 offset is inferred.** u-boot's docs say the BootROM
   checks boot0 and boot1 after the main area, and that the FIP sits at
   sector 1 on every other medium, but don't state the offset inside them.
@@ -269,10 +275,11 @@ bootable through the backup header), but the single card needs none of it.
   u-boot stays new. u-boot only changes when `package.nix` bumps u-boot
   (nixpkgs) or the amlogic-boot-fip blobs. A failed boot partition write
   fails the upgrade with an error.
-- **USB boot goes through the board's VL817 hub**, which u-boot has to
-  power up through `usb2_phy1`'s `phy-supply`. `odroid-c4_defconfig`
-  enables USB and the meson64 boot targets include `usb`, but this path
-  isn't tested.
+- **USB boot goes through the board's VL817 hub**, whose 5V rail u-boot must
+  power on (the `uboot` patch enables the `5V` regulator in `misc_init_r`, before
+  USB enumeration). Without it the kernel still powers the hub but u-boot can't,
+  so u-boot never sees a USB disk. With it, u-boot boots Talos from USB on
+  hardware.
 - **`uboot` only builds on x86-64.** `aml_encrypt_g12a`, Amlogic's signing
   tool, is a statically linked x86-64 binary (marked `broken` elsewhere, as
   nixpkgs does for `ubootLibreTechCC`). gxlimg is an open-source

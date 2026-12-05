@@ -127,7 +127,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconLayers, "Services", len(services), "in deploy/services", templ.URL("/app/services")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -135,7 +135,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconServer, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -160,7 +160,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(clusters) == 0 {
-				templ_7745c5c3_Err = Empty(atoms.IconServer, "No clusters", "No release files were found in deploy/clusters.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -174,7 +174,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = atoms.Icon(atoms.IconServer).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = atoms.Icon(atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

@@ -165,7 +165,7 @@ func checkFailed(c chart.Chart) bool {
 
 // updatesBadge summarizes the upstream versions of a chart's dependencies.
 templ updatesBadge(c chart.Chart) {
-	switch {
+	switch  {
 		case c.Status.Updates > 0:
 			@atoms.Badge(plural(c.Status.Updates, "update"), atoms.ToneWarning)
 		case checkFailed(c):
@@ -181,7 +181,7 @@ templ updatesBadge(c chart.Chart) {
 
 // latestVersion shows the latest upstream version of a dependency.
 templ latestVersion(status chart.DependencyStatus) {
-	switch {
+	switch  {
 		case status.Error != "":
 			<span title={ status.Error }>
 				@atoms.Badge("unknown", atoms.ToneNeutral)

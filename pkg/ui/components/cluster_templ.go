@@ -155,7 +155,7 @@ func ClusterTable(clusters []cluster.Cluster) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(clusters) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconServer, "No clusters", "Add a cluster with a meta.yaml to clusters/.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconKubernetes, "No clusters", "Add a cluster with a meta.yaml to clusters/.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -182,7 +182,7 @@ func ClusterTable(clusters []cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.AvatarIcon(c.Metadata.Name, atoms.IconServer).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(c.Metadata.Name, atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

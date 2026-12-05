@@ -10,7 +10,7 @@ import (
 // ServiceTable lists services.
 templ ServiceTable(services []service.Resource) {
 	if len(services) == 0 {
-		@Empty(atoms.IconLayers, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.")
+		@Empty(atoms.IconBox, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">
@@ -28,7 +28,7 @@ templ ServiceTable(services []service.Resource) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ServiceURL(svc.Metadata.Name) }>
-									@atoms.Avatar(svc.Metadata.Name)
+									@atoms.AvatarIcon(svc.Metadata.Name, atoms.IconBox)
 									<span>{ svc.Metadata.Name }</span>
 								</a>
 							</td>
@@ -104,14 +104,14 @@ templ layerList(files []string) {
 // InstanceGrid shows the instances of a service as cards.
 templ InstanceGrid(instances []service.Instance) {
 	if len(instances) == 0 {
-		@Empty(atoms.IconServer, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.")
+		@Empty(atoms.IconKubernetes, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.")
 	} else {
 		<div class="instances">
 			for _, instance := range instances {
 				<article class="instance">
 					<header class="instance-header">
 						<span class="instance-title">
-							@atoms.Icon(atoms.IconServer)
+							@atoms.Icon(atoms.IconKubernetes)
 							<span class="mono">{ instance.Spec.Cluster }</span>
 						</span>
 						@atoms.Badge(instance.Spec.Environment, environmentTone(instance.Spec.Environment))

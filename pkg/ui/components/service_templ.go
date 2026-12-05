@@ -35,7 +35,7 @@ func ServiceTable(services []service.Resource) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(services) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconLayers, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconBox, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -62,7 +62,7 @@ func ServiceTable(services []service.Resource) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Avatar(svc.Metadata.Name).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(svc.Metadata.Name, atoms.IconBox).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -414,7 +414,7 @@ func InstanceGrid(instances []service.Instance) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(instances) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconServer, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconKubernetes, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -428,7 +428,7 @@ func InstanceGrid(instances []service.Instance) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Icon(atoms.IconServer).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.Icon(atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

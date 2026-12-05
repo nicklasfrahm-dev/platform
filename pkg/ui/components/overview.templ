@@ -27,21 +27,21 @@ templ Stat(icon atoms.IconName, label string, value int, hint string, href templ
 templ Overview(revision configuration.Revision, services []service.Resource, charts []chart.Chart) {
 	{{ clusters := clusterSummaries(services) }}
 	<div class="stats">
-		@Stat(atoms.IconLayers, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
+		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
 		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services"))
-		@Stat(atoms.IconServer, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
+		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>
 	<div class="grid-2">
 		@Panel("Clusters", nil) {
 			if len(clusters) == 0 {
-				@Empty(atoms.IconServer, "No clusters", "No release files were found in deploy/clusters.")
+				@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
 			} else {
 				<ul class="cluster-list">
 					for _, cluster := range clusters {
 						<li class="cluster">
 							<span class="cluster-icon">
-								@atoms.Icon(atoms.IconServer)
+								@atoms.Icon(atoms.IconKubernetes)
 							</span>
 							<span class="cluster-name">
 								<span class="mono">{ cluster.Name }</span>

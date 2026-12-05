@@ -90,7 +90,7 @@ templ Lifecycle(lifecycle cluster.Lifecycle) {
 // ClusterTable lists clusters.
 templ ClusterTable(clusters []cluster.Cluster) {
 	if len(clusters) == 0 {
-		@Empty(atoms.IconServer, "No clusters", "Add a cluster with a meta.yaml to clusters/.")
+		@Empty(atoms.IconKubernetes, "No clusters", "Add a cluster with a meta.yaml to clusters/.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">
@@ -110,7 +110,7 @@ templ ClusterTable(clusters []cluster.Cluster) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ClusterURL(c.Metadata.Name) }>
-									@atoms.AvatarIcon(c.Metadata.Name, atoms.IconServer)
+									@atoms.AvatarIcon(c.Metadata.Name, atoms.IconKubernetes)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										<span class="cell-description mono">{ c.Spec.Endpoint }</span>

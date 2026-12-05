@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
 const (
@@ -217,6 +219,17 @@ func TestServiceUnavailable(t *testing.T) {
 	}
 }
 
+// entry builds the entry expected at commit "a".
+func entry(name, path string, kind configuration.EntryType, size int64) configuration.Entry {
+	return configuration.Entry{
+		APIVersion: meta.APIVersion,
+		Kind:       configuration.KindEntry,
+		Metadata:   meta.Object(name, "a"),
+		Spec:       configuration.EntrySpec{Path: path, Type: kind},
+		Status:     configuration.EntryStatus{Size: size},
+	}
+}
+
 func TestServiceList(t *testing.T) {
 	t.Parallel()
 
@@ -236,15 +249,15 @@ func TestServiceList(t *testing.T) {
 			name: "root",
 			dir:  "",
 			want: []configuration.Entry{
-				{Name: readmeFile, Path: readmeFile, Type: configuration.File, Size: 6},
-				{Name: "charts", Path: "charts", Type: configuration.Directory},
+				entry(readmeFile, readmeFile, configuration.File, 6),
+				entry("charts", "charts", configuration.Directory, 0),
 			},
 		},
 		{
 			name: "nested with slashes",
 			dir:  "/charts/dex/",
 			want: []configuration.Entry{
-				{Name: "Chart.yaml", Path: chartFile, Type: configuration.File, Size: 9},
+				entry("Chart.yaml", chartFile, configuration.File, 9),
 			},
 		},
 		{name: "missing", dir: "nope", wantErr: configuration.ErrNotFound},
@@ -256,19 +269,17 @@ func TestServiceList(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := svc.List(t.Context(), testCase.dir)
+			list, err := svc.List(t.Context(), testCase.dir)
 			if !errors.Is(err, testCase.wantErr) {
 				t.Fatalf("got error %v, want %v", err, testCase.wantErr)
 			}
 
-			if len(got) != len(testCase.want) {
-				t.Fatalf("got %d entries, want %d: %v", len(got), len(testCase.want), got)
+			if testCase.wantErr == nil && (list.Kind != configuration.KindEntryList || list.Metadata.ResourceVersion != "a") {
+				t.Fatalf("unexpected list: %s %+v", list.Kind, list.Metadata)
 			}
 
-			for i := range got {
-				if got[i] != testCase.want[i] {
-					t.Errorf("entry %d: got %+v, want %+v", i, got[i], testCase.want[i])
-				}
+			if !reflect.DeepEqual(list.Items, testCase.want) && len(list.Items)+len(testCase.want) > 0 {
+				t.Errorf("got %+v, want %+v", list.Items, testCase.want)
 			}
 		})
 	}

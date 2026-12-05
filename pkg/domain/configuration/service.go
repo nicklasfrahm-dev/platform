@@ -14,11 +14,21 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 )
 
-// fetchTimeout bounds a single refresh of the snapshot.
-const fetchTimeout = 2 * time.Minute
+const (
+	// KindRevision is the kind of revision resources.
+	KindRevision = "Revision"
+	// KindEntry is the kind of entry resources.
+	KindEntry = "Entry"
+	// KindEntryList is the kind of lists of entries.
+	KindEntryList = "EntryList"
+
+	// fetchTimeout bounds a single refresh of the snapshot.
+	fetchTimeout = 2 * time.Minute
+)
 
 var (
 	// ErrUnavailable is returned if no snapshot has been loaded yet.
@@ -114,50 +124,82 @@ func (s *Service) Revision(ctx context.Context) (Revision, error) {
 	return snapshot.Revision, nil
 }
 
+// Resource returns the revision of the current snapshot as a resource.
+func (s *Service) Resource(ctx context.Context) (RevisionResource, error) {
+	revision, err := s.Revision(ctx)
+	if err != nil {
+		return RevisionResource{}, err
+	}
+
+	return RevisionResource{
+		APIVersion: meta.APIVersion,
+		Kind:       KindRevision,
+		Metadata:   meta.Object(revision.Branch, revision.Commit),
+		Spec:       RevisionSpec{Repository: revision.Repository, Branch: revision.Branch},
+		Status: RevisionStatus{
+			Commit:      revision.Commit,
+			CommittedAt: revision.CommittedAt,
+			FetchedAt:   revision.FetchedAt,
+		},
+	}, nil
+}
+
 // List returns the files and folders of a directory. An empty path denotes
 // the repository root.
-func (s *Service) List(ctx context.Context, dir string) ([]Entry, error) {
+func (s *Service) List(ctx context.Context, dir string) (EntryList, error) {
 	name, err := cleanPath(dir)
 	if err != nil {
-		return nil, err
+		return EntryList{}, err
 	}
 
 	snapshot, err := s.Snapshot(ctx)
 	if err != nil {
-		return nil, err
+		return EntryList{}, err
 	}
 
 	info, err := fs.Stat(snapshot.FS, name)
 	if err != nil {
-		return nil, pathError(name, err)
+		return EntryList{}, pathError(name, err)
 	}
 
 	if !info.IsDir() {
-		return nil, fmt.Errorf("%w: %s is not a directory", ErrInvalidPath, name)
+		return EntryList{}, fmt.Errorf("%w: %s is not a directory", ErrInvalidPath, name)
 	}
 
 	dirEntries, err := fs.ReadDir(snapshot.FS, name)
 	if err != nil {
-		return nil, pathError(name, err)
+		return EntryList{}, pathError(name, err)
 	}
 
+	commit := snapshot.Revision.Commit
 	entries := make([]Entry, 0, len(dirEntries))
 
 	for _, dirEntry := range dirEntries {
 		info, err := dirEntry.Info()
 		if err != nil {
-			return nil, pathError(name, err)
+			return EntryList{}, pathError(name, err)
 		}
 
-		entry := Entry{Name: dirEntry.Name(), Path: path.Join(name, dirEntry.Name()), Type: File, Size: info.Size()}
+		entry := Entry{
+			APIVersion: meta.APIVersion,
+			Kind:       KindEntry,
+			Metadata:   meta.Object(dirEntry.Name(), commit),
+			Spec:       EntrySpec{Path: path.Join(name, dirEntry.Name()), Type: File},
+			Status:     EntryStatus{Size: info.Size()},
+		}
 		if dirEntry.IsDir() {
-			entry.Type, entry.Size = Directory, 0
+			entry.Spec.Type, entry.Status.Size = Directory, 0
 		}
 
 		entries = append(entries, entry)
 	}
 
-	return entries, nil
+	return EntryList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindEntryList,
+		Metadata:   meta.List(commit),
+		Items:      entries,
+	}, nil
 }
 
 // ReadFile returns the content of a file.

@@ -16,6 +16,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 )
@@ -54,23 +55,30 @@ func (f fakeConfiguration) Subscribe() (<-chan configuration.Revision, func()) {
 	return f.events.Subscribe()
 }
 
-func (f fakeConfiguration) List(_ context.Context, dir string) ([]configuration.Entry, error) {
+func (f fakeConfiguration) List(_ context.Context, dir string) (configuration.EntryList, error) {
 	if dir == "missing" {
-		return nil, errNotFound
+		return configuration.EntryList{}, errNotFound
 	}
 
-	return []configuration.Entry{
-		{Name: charts, Path: charts, Type: configuration.Directory},
-		{Name: readme, Path: readme, Type: configuration.File, Size: 3},
-	}, nil
+	return configuration.EntryList{Items: []configuration.Entry{
+		{
+			Metadata: meta.ObjectMeta{Name: charts},
+			Spec:     configuration.EntrySpec{Path: charts, Type: configuration.Directory},
+		},
+		{
+			Metadata: meta.ObjectMeta{Name: readme},
+			Spec:     configuration.EntrySpec{Path: readme, Type: configuration.File},
+			Status:   configuration.EntryStatus{Size: 3},
+		},
+	}}, nil
 }
 
 type fakeServices struct{}
 
-func (fakeServices) List(ctx context.Context) ([]service.Resource, error) {
+func (fakeServices) List(ctx context.Context) (service.ServiceList, error) {
 	svc, _ := fakeServices{}.Get(ctx, dex)
 
-	return []service.Resource{svc}, nil
+	return service.ServiceList{Items: []service.Resource{svc}}, nil
 }
 
 func (fakeServices) Get(_ context.Context, name string) (service.Resource, error) {
@@ -79,34 +87,36 @@ func (fakeServices) Get(_ context.Context, name string) (service.Resource, error
 	}
 
 	return service.Resource{
-		Metadata: service.ObjectMeta{Name: dex},
+		Metadata: meta.Object(dex, "abc"),
 		Spec:     service.ServiceSpec{ValueFiles: []string{"deploy/services/dex/00-base.yml"}},
-		Status:   service.ServiceStatus{Instances: 1, Clusters: []string{clusterName}, Revision: "abc"},
+		Status:   service.ServiceStatus{Instances: 1, Clusters: []string{clusterName}},
 	}, nil
 }
 
-func (fakeServices) Instances(context.Context, string) ([]service.Instance, error) {
-	return []service.Instance{{
-		Metadata: service.ObjectMeta{Name: "prd-cph02/platform"},
+func (fakeServices) Instances(context.Context, string) (service.InstanceList, error) {
+	return service.InstanceList{Items: []service.Instance{{
+		Metadata: meta.ObjectMeta{Name: "prd-cph02.platform"},
 		Spec: service.InstanceSpec{
 			Service:     dex,
 			Cluster:     clusterName,
-			Environment: "prd",
-			Location:    location,
 			Tenant:      "platform",
 			Chart:       service.ChartReference{Name: dex, Tag: dexVersion},
 			ReleaseFile: dexRelease,
+		},
+		Status: service.InstanceStatus{
+			Environment: "prd",
+			Location:    location,
 			ValueFiles:  []string{dexRelease},
 		},
-	}}, nil
+	}}}, nil
 }
 
 type fakeCharts struct{}
 
-func (fakeCharts) List(ctx context.Context) ([]chart.Chart, error) {
+func (fakeCharts) List(ctx context.Context) (chart.ChartList, error) {
 	c, _ := fakeCharts{}.Get(ctx, dex)
 
-	return []chart.Chart{c}, nil
+	return chart.ChartList{Items: []chart.Chart{c}}, nil
 }
 
 func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
@@ -115,7 +125,7 @@ func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
 	}
 
 	return chart.Chart{
-		Metadata: chart.ObjectMeta{Name: dex},
+		Metadata: meta.ObjectMeta{Name: dex},
 		Spec: chart.ChartSpec{
 			Name:         dex,
 			Version:      dexVersion,
@@ -125,9 +135,8 @@ func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
 			Dependencies: []chart.Dependency{{Name: dex, Version: appVersion, Repository: "https://charts.dexidp.io"}},
 		},
 		Status: chart.ChartStatus{
-			Path:     "charts/dex",
-			Revision: "abc",
-			Updates:  1,
+			Path:    "charts/dex",
+			Updates: 1,
 			Dependencies: []chart.DependencyStatus{
 				{Name: dex, Version: appVersion, LatestVersion: "0.25.0", UpdateAvailable: true},
 			},
@@ -137,10 +146,10 @@ func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
 
 type fakeClusters struct{}
 
-func (fakeClusters) List(ctx context.Context) ([]cluster.Cluster, error) {
+func (fakeClusters) List(ctx context.Context) (cluster.ClusterList, error) {
 	c, _ := fakeClusters{}.Get(ctx, location)
 
-	return []cluster.Cluster{c}, nil
+	return cluster.ClusterList{Items: []cluster.Cluster{c}}, nil
 }
 
 func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error) {
@@ -149,7 +158,7 @@ func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error)
 	}
 
 	return cluster.Cluster{
-		Metadata: cluster.ObjectMeta{Name: location},
+		Metadata: meta.ObjectMeta{Name: location},
 		Spec: cluster.ClusterSpec{
 			Endpoint:          "https://cph02.example.com:6443",
 			KubernetesVersion: "v1.37.3",

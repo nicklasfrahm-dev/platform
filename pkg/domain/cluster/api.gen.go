@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
+	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -86,7 +87,14 @@ type ChartReference struct {
 
 // Cluster defines model for Cluster.
 type Cluster struct {
-	Metadata ObjectMeta `json:"metadata"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: Cluster
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
 
 	// Spec The content of the cluster's meta.yaml.
 	Spec   ClusterSpec   `json:"spec"`
@@ -95,7 +103,15 @@ type Cluster struct {
 
 // ClusterList defines model for ClusterList.
 type ClusterList struct {
-	Items []Cluster `json:"items"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string    `json:"apiVersion"`
+	Items      []Cluster `json:"items"`
+
+	// Kind Example: ClusterList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
 }
 
 // ClusterSpec The content of the cluster's meta.yaml.
@@ -121,9 +137,6 @@ type ClusterStatus struct {
 
 	// Nodes Number of nodes across all pools.
 	Nodes int `json:"nodes"`
-
-	// Revision Commit of the configuration the cluster was read from.
-	Revision string `json:"revision"`
 
 	// Talos Whether the cluster runs the latest Talos release, according to the tags of siderolabs/talos.
 	Talos TalosStatus `json:"talos"`
@@ -187,11 +200,6 @@ type NodePool struct {
 
 // NodeRole defines model for NodeRole.
 type NodeRole string
-
-// ObjectMeta defines model for ObjectMeta.
-type ObjectMeta struct {
-	Name string `json:"name"`
-}
 
 // Problem defines model for Problem.
 type Problem struct {

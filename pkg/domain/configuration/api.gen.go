@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"time"
 
+	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -35,21 +36,44 @@ func (e EntryType) Valid() bool {
 	}
 }
 
-// Entry defines model for Entry.
+// Entry A file or folder of the repository. Its name is unique within its directory.
 type Entry struct {
-	Name string `json:"name"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
 
-	// Path Path relative to the repository root.
-	Path string `json:"path"`
+	// Kind Example: Entry
+	Kind string `json:"kind"`
 
-	// Size Size in bytes. Zero for directories.
-	Size int64     `json:"size"`
-	Type EntryType `json:"type"`
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Spec     EntrySpec               `json:"spec"`
+	Status   EntryStatus             `json:"status"`
 }
 
 // EntryList defines model for EntryList.
 type EntryList struct {
-	Items []Entry `json:"items"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string  `json:"apiVersion"`
+	Items      []Entry `json:"items"`
+
+	// Kind Example: EntryList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
+}
+
+// EntrySpec defines model for EntrySpec.
+type EntrySpec struct {
+	// Path Path relative to the repository root.
+	Path string    `json:"path"`
+	Type EntryType `json:"type"`
+}
+
+// EntryStatus defines model for EntryStatus.
+type EntryStatus struct {
+	// Size Size in bytes. Zero for directories.
+	Size int64 `json:"size"`
 }
 
 // EntryType defines model for EntryType.
@@ -63,19 +87,41 @@ type Problem struct {
 	Type   string `json:"type,omitempty"`
 }
 
-// Revision defines model for Revision.
-type Revision struct {
+// RevisionResource The revision of the configuration that is served. Its name is the
+// branch and its resource version the commit.
+type RevisionResource struct {
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: Revision
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
+
+	// Spec The repository and branch that are served.
+	Spec RevisionSpec `json:"spec"`
+
+	// Status The commit that was last fetched.
+	Status RevisionStatus `json:"status"`
+}
+
+// RevisionSpec The repository and branch that are served.
+type RevisionSpec struct {
 	Branch string `json:"branch"`
 
+	// Repository URL of the Git repository.
+	Repository string `json:"repository"`
+}
+
+// RevisionStatus The commit that was last fetched.
+type RevisionStatus struct {
 	// Commit Hash of the commit the snapshot was taken from.
 	Commit      string    `json:"commit"`
 	CommittedAt time.Time `json:"committedAt"`
 
 	// FetchedAt Time the snapshot was last validated against the remote.
 	FetchedAt time.Time `json:"fetchedAt"`
-
-	// Repository URL of the Git repository.
-	Repository string `json:"repository"`
 }
 
 // ListEntriesParams defines parameters for ListEntries.
@@ -412,7 +458,7 @@ type GetRevisionResponseObject interface {
 	VisitGetRevisionResponse(w http.ResponseWriter) error
 }
 
-type GetRevision200JSONResponse Revision
+type GetRevision200JSONResponse RevisionResource
 
 func (response GetRevision200JSONResponse) VisitGetRevisionResponse(w http.ResponseWriter) error {
 

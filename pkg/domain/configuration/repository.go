@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
@@ -16,6 +17,21 @@ import (
 
 // ErrBranchNotFound is returned if the remote does not have the configured branch.
 var ErrBranchNotFound = errors.New("branch not found")
+
+// Revision identifies the commit of the configuration repository a snapshot
+// was taken from.
+type Revision struct {
+	// Repository is the URL of the Git repository.
+	Repository string
+	// Branch is the branch that is served.
+	Branch string
+	// Commit is the hash of the commit.
+	Commit string
+	// CommittedAt is the time of the commit.
+	CommittedAt time.Time
+	// FetchedAt is the time the snapshot was last validated against the remote.
+	FetchedAt time.Time
+}
 
 // Snapshot is an immutable view of the configuration repository at a single
 // commit. Reading all data for an operation from one snapshot guarantees

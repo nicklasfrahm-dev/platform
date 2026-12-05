@@ -9,7 +9,21 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
+
+// revision is the commit of the test configuration.
+const revision = "abc"
+
+// checkType fails if a resource or list has an unexpected type or version.
+func checkType(t *testing.T, apiVersion, kind, resourceVersion, wantKind string) {
+	t.Helper()
+
+	if apiVersion != meta.APIVersion || kind != wantKind || resourceVersion != revision {
+		t.Fatalf("got %s %s at %q, want %s %s at %q",
+			apiVersion, kind, resourceVersion, meta.APIVersion, wantKind, revision)
+	}
+}
 
 // staticSource serves a fixed snapshot.
 type staticSource struct {
@@ -17,7 +31,7 @@ type staticSource struct {
 }
 
 func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
-	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: "abc"}}, nil
+	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: revision}}, nil
 }
 
 const dexChart = `apiVersion: v2
@@ -106,13 +120,17 @@ func TestServiceDependencyUpdates(t *testing.T) {
 func TestServiceList(t *testing.T) {
 	t.Parallel()
 
-	charts, err := newTestService().List(t.Context())
+	list, err := newTestService().List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	names := make([]string, 0, len(charts))
-	for _, c := range charts {
+	checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, chart.KindChartList)
+
+	names := make([]string, 0, len(list.Items))
+	for _, c := range list.Items {
+		checkType(t, c.APIVersion, c.Kind, c.Metadata.ResourceVersion, chart.KindChart)
+
 		names = append(names, c.Metadata.Name)
 	}
 
@@ -160,7 +178,7 @@ func TestServiceGet(t *testing.T) {
 				t.Errorf("got %d dependencies, want %d", len(got.Spec.Dependencies), testCase.deps)
 			}
 
-			if got.Status.Path != "charts/"+testCase.chart || got.Status.Revision != "abc" {
+			if got.Status.Path != "charts/"+testCase.chart || got.Metadata.ResourceVersion != revision {
 				t.Errorf("got status %+v", got.Status)
 			}
 		})

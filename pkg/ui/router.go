@@ -26,25 +26,25 @@ const DefaultHeartbeat = 15 * time.Second
 type ConfigurationService interface {
 	Snapshot(ctx context.Context) (*configuration.Snapshot, error)
 	Subscribe() (<-chan configuration.Revision, func())
-	List(ctx context.Context, dir string) ([]configuration.Entry, error)
+	List(ctx context.Context, dir string) (configuration.EntryList, error)
 }
 
 // ServiceService provides services.
 type ServiceService interface {
-	List(ctx context.Context) ([]service.Resource, error)
+	List(ctx context.Context) (service.ServiceList, error)
 	Get(ctx context.Context, name string) (service.Resource, error)
-	Instances(ctx context.Context, name string) ([]service.Instance, error)
+	Instances(ctx context.Context, name string) (service.InstanceList, error)
 }
 
 // ChartService provides charts.
 type ChartService interface {
-	List(ctx context.Context) ([]chart.Chart, error)
+	List(ctx context.Context) (chart.ChartList, error)
 	Get(ctx context.Context, name string) (chart.Chart, error)
 }
 
 // ClusterService provides clusters.
 type ClusterService interface {
-	List(ctx context.Context) ([]cluster.Cluster, error)
+	List(ctx context.Context) (cluster.ClusterList, error)
 	Get(ctx context.Context, name string) (cluster.Cluster, error)
 }
 
@@ -148,7 +148,10 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 
 	links := r.clusterLinks(ctx)
 
-	return []fragment{{event: "overview", component: components.Overview(snapshot.Revision, services, charts, links)}}, nil
+	return []fragment{{
+		event:     "overview",
+		component: components.Overview(snapshot.Revision, services.Items, charts.Items, links),
+	}}, nil
 }
 
 func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {
@@ -157,7 +160,7 @@ func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, 
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "services", component: components.ServiceTable(services, r.clusterLinks(ctx))}}, nil
+	return []fragment{{event: "services", component: components.ServiceTable(services.Items, r.clusterLinks(ctx))}}, nil
 }
 
 func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
@@ -177,7 +180,7 @@ func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragme
 
 	return []fragment{
 		{event: "service", component: components.ServiceSummary(svc, links)},
-		{event: "instances", component: components.InstanceGrid(instances, links)},
+		{event: "instances", component: components.InstanceGrid(instances.Items, links)},
 	}, nil
 }
 
@@ -191,7 +194,7 @@ func (r *Router) clusterLinks(ctx context.Context) components.ClusterLinks {
 		return components.ClusterLinks{}
 	}
 
-	return components.NewClusterLinks(clusters)
+	return components.NewClusterLinks(clusters.Items)
 }
 
 func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, error) {
@@ -200,7 +203,7 @@ func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, 
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "clusters", component: components.ClusterTable(clusters)}}, nil
+	return []fragment{{event: "clusters", component: components.ClusterTable(clusters.Items)}}, nil
 }
 
 func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
@@ -218,7 +221,7 @@ func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, er
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "charts", component: components.ChartTable(charts)}}, nil
+	return []fragment{{event: "charts", component: components.ChartTable(charts.Items)}}, nil
 }
 
 func (r *Router) chartDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
@@ -236,5 +239,5 @@ func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragme
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "entries", component: components.EntryTable(entries)}}, nil
+	return []fragment{{event: "entries", component: components.EntryTable(entries.Items)}}, nil
 }

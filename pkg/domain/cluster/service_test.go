@@ -10,6 +10,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
 const (
@@ -19,12 +20,25 @@ const (
 
 var errUnavailable = errors.New("unavailable")
 
+// revision is the commit of the test configuration.
+const revision = "abc"
+
+// checkType fails if a resource or list has an unexpected type or version.
+func checkType(t *testing.T, apiVersion, kind, resourceVersion, wantKind string) {
+	t.Helper()
+
+	if apiVersion != meta.APIVersion || kind != wantKind || resourceVersion != revision {
+		t.Fatalf("got %s %s at %q, want %s %s at %q",
+			apiVersion, kind, resourceVersion, meta.APIVersion, wantKind, revision)
+	}
+}
+
 type staticSource struct {
 	files fstest.MapFS
 }
 
 func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
-	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: "abc"}}, nil
+	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: revision}}, nil
 }
 
 type staticLifecycles struct {
@@ -51,7 +65,7 @@ func day(value string) endoflife.Milestone {
 	return endoflife.Milestone{Date: date}
 }
 
-func meta(version string) *fstest.MapFile {
+func metaYAML(version string) *fstest.MapFile {
 	return metaWithTalos(version, talosPinned)
 }
 
@@ -78,7 +92,7 @@ pools:
 }
 
 func newService(version string, lifecycles cluster.LifecycleSource) *cluster.Service {
-	return newServiceWith(meta(version), lifecycles, staticReleases{tags: []string{talosPinned}})
+	return newServiceWith(metaYAML(version), lifecycles, staticReleases{tags: []string{talosPinned}})
 }
 
 func newServiceWith(
@@ -111,7 +125,9 @@ func TestServiceGet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Status.Revision != "abc" {
+	checkType(t, got.APIVersion, got.Kind, got.Metadata.ResourceVersion, cluster.KindCluster)
+
+	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Metadata.Name != "cph02" {
 		t.Fatalf("unexpected cluster: %+v", got)
 	}
 
@@ -158,16 +174,18 @@ func TestServiceLifecycle(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			clusters, err := newService(testCase.version, testCase.source).List(t.Context())
+			list, err := newService(testCase.version, testCase.source).List(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if len(clusters) != 1 {
-				t.Fatalf("got %d clusters, want 1", len(clusters))
+			checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, cluster.KindClusterList)
+
+			if len(list.Items) != 1 {
+				t.Fatalf("got %d clusters, want 1", len(list.Items))
 			}
 
-			lifecycle := clusters[0].Status.Kubernetes
+			lifecycle := list.Items[0].Status.Kubernetes
 			if lifecycle.Phase != testCase.phase || lifecycle.PatchAvailable != testCase.patch {
 				t.Fatalf("got %+v, want phase %s and patch %t", lifecycle, testCase.phase, testCase.patch)
 			}

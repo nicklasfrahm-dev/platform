@@ -10,6 +10,26 @@ import (
 	"path"
 	"slices"
 	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+)
+
+const (
+	// KindService is the kind of service resources.
+	KindService = "Service"
+	// KindServiceList is the kind of lists of services.
+	KindServiceList = "ServiceList"
+	// KindInstance is the kind of instance resources.
+	KindInstance = "Instance"
+	// KindInstanceList is the kind of lists of instances.
+	KindInstanceList = "InstanceList"
+
+	// LabelService labels an instance with its service.
+	LabelService = "up.nicklasfrahm.dev/service"
+	// LabelCluster labels an instance with its cluster.
+	LabelCluster = "up.nicklasfrahm.dev/cluster"
+	// LabelTenant labels an instance with its tenant.
+	LabelTenant = "up.nicklasfrahm.dev/tenant"
 )
 
 // ErrNotFound is returned if a service does not exist.
@@ -27,10 +47,10 @@ func NewService(repo *Repository) *Service {
 
 // List returns all services sorted by name. A service exists if it has value
 // files or at least one release file, as ArgoCD ignores missing value files.
-func (s *Service) List(ctx context.Context) ([]Resource, error) {
+func (s *Service) List(ctx context.Context) (ServiceList, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
-		return nil, err
+		return ServiceList{}, err
 	}
 
 	releases := releasesByService(state.Releases)
@@ -52,7 +72,12 @@ func (s *Service) List(ctx context.Context) ([]Resource, error) {
 		resources = append(resources, newResource(name, state, releases[name]))
 	}
 
-	return resources, nil
+	return ServiceList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindServiceList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      resources,
+	}, nil
 }
 
 // Get returns a single service.
@@ -72,25 +97,30 @@ func (s *Service) Get(ctx context.Context, name string) (Resource, error) {
 }
 
 // Instances returns the instances of a service sorted by cluster and tenant.
-func (s *Service) Instances(ctx context.Context, name string) ([]Instance, error) {
+func (s *Service) Instances(ctx context.Context, name string) (InstanceList, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
-		return nil, err
+		return InstanceList{}, err
 	}
 
 	valueFiles, defined := state.ValueFiles[name]
 	releases := releasesByService(state.Releases)[name]
 
 	if !defined && len(releases) == 0 {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, name)
+		return InstanceList{}, fmt.Errorf("%w: %s", ErrNotFound, name)
 	}
 
 	instances := make([]Instance, 0, len(releases))
 	for _, release := range releases {
-		instances = append(instances, newInstance(release, valueFiles))
+		instances = append(instances, newInstance(release, valueFiles, state.Revision.Commit))
 	}
 
-	return instances, nil
+	return InstanceList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindInstanceList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      instances,
+	}, nil
 }
 
 // releasesByService groups releases by service, sorted by cluster and tenant.
@@ -121,19 +151,20 @@ func newResource(name string, state *State, releases []Release) Resource {
 	}
 
 	return Resource{
-		Metadata: ObjectMeta{Name: name},
-		Spec:     ServiceSpec{ValueFiles: valueFiles},
+		APIVersion: meta.APIVersion,
+		Kind:       KindService,
+		Metadata:   meta.Object(name, state.Revision.Commit),
+		Spec:       ServiceSpec{ValueFiles: valueFiles},
 		Status: ServiceStatus{
 			Instances: len(releases),
 			Clusters:  slices.Compact(clusters),
-			Revision:  state.Revision.Commit,
 		},
 	}
 }
 
 // newInstance resolves the value files of a release in the same order as
 // the ArgoCD ApplicationSet in charts/argocd-apps, skipping missing files.
-func newInstance(release Release, valueFiles []string) Instance {
+func newInstance(release Release, valueFiles []string, revision string) Instance {
 	environment, location := splitCluster(release.Cluster)
 	dir := path.Join(servicesDir, release.Service)
 
@@ -154,16 +185,27 @@ func newInstance(release Release, valueFiles []string) Instance {
 
 	applied = append(applied, release.Path)
 
+	metadata := meta.Object(release.Cluster+"."+release.Tenant, revision)
+	metadata.Labels = map[string]string{
+		LabelService: release.Service,
+		LabelCluster: release.Cluster,
+		LabelTenant:  release.Tenant,
+	}
+
 	return Instance{
-		Metadata: ObjectMeta{Name: release.Cluster + "/" + release.Tenant},
+		APIVersion: meta.APIVersion,
+		Kind:       KindInstance,
+		Metadata:   metadata,
 		Spec: InstanceSpec{
 			Service:     release.Service,
 			Cluster:     release.Cluster,
-			Environment: environment,
-			Location:    location,
 			Tenant:      release.Tenant,
 			Chart:       release.Chart,
 			ReleaseFile: release.Path,
+		},
+		Status: InstanceStatus{
+			Environment: environment,
+			Location:    location,
 			ValueFiles:  applied,
 		},
 	}

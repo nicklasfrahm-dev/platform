@@ -46,7 +46,7 @@ func (r *Router) ListCharts(ctx context.Context, _ ListChartsRequestObject) (Lis
 		return ListChartsdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
 	}
 
-	return ListCharts200JSONResponse{Items: charts}, nil
+	return ListCharts200JSONResponse(charts), nil
 }
 
 // GetChart implements StrictServerInterface.

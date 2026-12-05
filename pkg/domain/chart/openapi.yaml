@@ -46,26 +46,36 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
-    ObjectMeta:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
     ChartList:
       type: object
-      required: [items]
+      required: [apiVersion, kind, metadata, items]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ChartList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
         items:
           type: array
           items:
             $ref: "#/components/schemas/Chart"
     Chart:
       type: object
-      required: [metadata, spec, status]
+      required: [apiVersion, kind, metadata, spec, status]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Chart
         metadata:
-          $ref: "#/components/schemas/ObjectMeta"
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
         spec:
           $ref: "#/components/schemas/ChartSpec"
         status:
@@ -105,14 +115,11 @@ components:
           type: string
     ChartStatus:
       type: object
-      required: [path, revision, dependencies, updates]
+      required: [path, dependencies, updates]
       properties:
         path:
           type: string
           description: Directory of the chart, relative to the repository root.
-        revision:
-          type: string
-          description: Commit of the configuration the chart was read from.
         dependencies:
           type: array
           description: Upstream versions of the dependencies, in the order of the spec.

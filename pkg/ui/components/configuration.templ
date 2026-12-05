@@ -41,13 +41,13 @@ templ EntryTable(entries []configuration.Entry) {
 				<tbody>
 					for _, entry := range entries {
 						<tr class="row-link">
-							if entry.Type == configuration.Directory {
+							if entry.Spec.Type == configuration.Directory {
 								<td>
-									<a class="cell-title entry" href={ ConfigurationURL(entry.Path) }>
+									<a class="cell-title entry" href={ ConfigurationURL(entry.Spec.Path) }>
 										<span class="entry-icon entry-directory">
 											@atoms.Icon(atoms.IconFolder)
 										</span>
-										<span>{ entry.Name }</span>
+										<span>{ entry.Metadata.Name }</span>
 									</a>
 								</td>
 								<td class="num muted">—</td>
@@ -56,14 +56,14 @@ templ EntryTable(entries []configuration.Entry) {
 								</td>
 							} else {
 								<td>
-									<a class="cell-title entry" href={ FileURL(entry.Path) } target="_blank" rel="noopener noreferrer">
+									<a class="cell-title entry" href={ FileURL(entry.Spec.Path) } target="_blank" rel="noopener noreferrer">
 										<span class="entry-icon">
 											@atoms.Icon(atoms.IconFile)
 										</span>
-										<span>{ entry.Name }</span>
+										<span>{ entry.Metadata.Name }</span>
 									</a>
 								</td>
-								<td class="num muted">{ humanBytes(entry.Size) }</td>
+								<td class="num muted">{ humanBytes(entry.Status.Size) }</td>
 								<td class="shrink row-chevron">
 									@atoms.Icon(atoms.IconExternal)
 								</td>

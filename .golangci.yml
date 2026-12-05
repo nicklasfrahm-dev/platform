@@ -32,8 +32,8 @@ linters:
       - path: pkg/domain/.*/router\.go
         linters:
           - ireturn
-      # oapi-codegen emits its own package comment into api.gen.go.
-      - path: pkg/domain/
+      # oapi-codegen emits its own package comment into generated files.
+      - path: pkg/(domain|meta)/
         text: package has more than one godoc
         linters:
           - godoclint

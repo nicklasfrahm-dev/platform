@@ -74,7 +74,7 @@ templ ServiceSummary(svc service.Resource, links ClusterLinks) {
 				</span>
 			}
 			@Field("Revision") {
-				@atoms.Code(shortCommit(svc.Status.Revision))
+				@atoms.Code(shortCommit(svc.Metadata.ResourceVersion))
 			}
 		}
 	}
@@ -118,7 +118,7 @@ templ InstanceGrid(instances []service.Instance, links ClusterLinks) {
 								<span class="mono">{ instance.Spec.Cluster }</span>
 							}
 						</span>
-						@atoms.Badge(instance.Spec.Environment, environmentTone(instance.Spec.Environment))
+						@atoms.Badge(instance.Status.Environment, environmentTone(instance.Status.Environment))
 					</header>
 					<dl class="instance-meta">
 						<div>
@@ -127,7 +127,7 @@ templ InstanceGrid(instances []service.Instance, links ClusterLinks) {
 						</div>
 						<div>
 							<dt>Location</dt>
-							<dd>{ instance.Spec.Location }</dd>
+							<dd>{ instance.Status.Location }</dd>
 						</div>
 						<div>
 							<dt>Chart</dt>
@@ -139,7 +139,7 @@ templ InstanceGrid(instances []service.Instance, links ClusterLinks) {
 					</dl>
 					<div class="instance-layers">
 						<p class="instance-layers-title">Value files, in order of precedence</p>
-						@layerList(instance.Spec.ValueFiles)
+						@layerList(instance.Status.ValueFiles)
 					</div>
 				</article>
 			}

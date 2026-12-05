@@ -12,11 +12,17 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"golang.org/x/mod/semver"
 )
 
 const (
+	// KindCluster is the kind of cluster resources.
+	KindCluster = "Cluster"
+	// KindClusterList is the kind of lists of clusters.
+	KindClusterList = "ClusterList"
+
 	// kubernetesProduct is the name of Kubernetes on endoflife.date.
 	kubernetesProduct = "kubernetes"
 	// TalosRepository is the Git repository whose tags are Talos releases.
@@ -51,20 +57,25 @@ func NewService(repo *Repository, lifecycles LifecycleSource, releases ReleaseSo
 }
 
 // List returns all clusters sorted by directory name.
-func (s *Service) List(ctx context.Context) ([]Cluster, error) {
+func (s *Service) List(ctx context.Context) (ClusterList, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
-		return nil, err
+		return ClusterList{}, err
 	}
 
 	data := s.external(ctx)
 
 	clusters := make([]Cluster, 0, len(state.Clusters))
-	for _, meta := range state.Clusters {
-		clusters = append(clusters, s.newCluster(meta, state, data))
+	for _, definition := range state.Clusters {
+		clusters = append(clusters, s.newCluster(definition, state, data))
 	}
 
-	return clusters, nil
+	return ClusterList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindClusterList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      clusters,
+	}, nil
 }
 
 // Get returns the cluster in the directory with the given name.
@@ -74,9 +85,9 @@ func (s *Service) Get(ctx context.Context, name string) (Cluster, error) {
 		return Cluster{}, err
 	}
 
-	for _, meta := range state.Clusters {
-		if meta.Dir == name {
-			return s.newCluster(meta, state, s.external(ctx)), nil
+	for _, definition := range state.Clusters {
+		if definition.Dir == name {
+			return s.newCluster(definition, state, s.external(ctx)), nil
 		}
 	}
 
@@ -99,19 +110,19 @@ func (s *Service) external(ctx context.Context) external {
 	return external{cycles: cycles, cyclesErr: cyclesErr, talos: talos, talosErr: talosErr}
 }
 
-func (s *Service) newCluster(meta Meta, state *State, data external) Cluster {
-	cluster := newCluster(meta, state.Revision.Commit, s.lifecycle(meta, data.cycles, data.cyclesErr))
-	cluster.Status.Talos = talosStatus(meta.TalosVersion, data.talos, data.talosErr)
-	cluster.Status.Deployment = deployment(meta, state.Deployed)
+func (s *Service) newCluster(definition Meta, state *State, data external) Cluster {
+	cluster := newCluster(definition, state.Revision.Commit, s.lifecycle(definition, data.cycles, data.cyclesErr))
+	cluster.Status.Talos = talosStatus(definition.TalosVersion, data.talos, data.talosErr)
+	cluster.Status.Deployment = deployment(definition, state.Deployed)
 
 	return cluster
 }
 
 // deployment links a cluster to the directory in deploy/clusters with the
 // same location, such as prd-cph02 for cph02.
-func deployment(meta Meta, deployed []DeployedCluster) *Deployment {
+func deployment(definition Meta, deployed []DeployedCluster) *Deployment {
 	for _, candidate := range deployed {
-		if candidate.Location != meta.Dir {
+		if candidate.Location != definition.Dir {
 			continue
 		}
 
@@ -186,14 +197,14 @@ func canonical(version string) string {
 }
 
 // lifecycle determines the lifecycle phase of the cluster's Kubernetes version.
-func (s *Service) lifecycle(meta Meta, cycles []endoflife.Cycle, cyclesErr error) Lifecycle {
-	if meta.KubernetesVersion == "" {
+func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr error) Lifecycle {
+	if definition.KubernetesVersion == "" {
 		return Lifecycle{Phase: Unknown, Message: "No Kubernetes version is pinned in meta.yaml."}
 	}
 
-	version := canonical(meta.KubernetesVersion)
+	version := canonical(definition.KubernetesVersion)
 	if !semver.IsValid(version) {
-		return Lifecycle{Phase: Unknown, Message: fmt.Sprintf("%q is not a valid version.", meta.KubernetesVersion)}
+		return Lifecycle{Phase: Unknown, Message: fmt.Sprintf("%q is not a valid version.", definition.KubernetesVersion)}
 	}
 
 	name := strings.TrimPrefix(semver.MajorMinor(version), "v")
@@ -241,17 +252,17 @@ func date(milestone endoflife.Milestone) *openapi_types.Date {
 	return &openapi_types.Date{Time: milestone.Date}
 }
 
-func newCluster(meta Meta, revision string, lifecycle Lifecycle) Cluster {
-	pools := make([]NodePool, 0, len(meta.Pools))
+func newCluster(definition Meta, revision string, lifecycle Lifecycle) Cluster {
+	pools := make([]NodePool, 0, len(definition.Pools))
 	total := 0
 
-	for _, pool := range meta.Pools {
+	for _, pool := range definition.Pools {
 		nodes := make([]Node, 0, len(pool.Nodes))
 
 		for _, node := range pool.Nodes {
 			hostname := node.Name
-			if meta.Domain != "" {
-				hostname += "." + meta.Domain
+			if definition.Domain != "" {
+				hostname += "." + definition.Domain
 			}
 
 			nodes = append(nodes, Node{Name: node.Name, Host: node.Host, Hostname: hostname})
@@ -262,14 +273,16 @@ func newCluster(meta Meta, revision string, lifecycle Lifecycle) Cluster {
 	}
 
 	return Cluster{
-		Metadata: ObjectMeta{Name: meta.Dir},
+		APIVersion: meta.APIVersion,
+		Kind:       KindCluster,
+		Metadata:   meta.Object(definition.Dir, revision),
 		Spec: ClusterSpec{
-			Endpoint:          meta.Endpoint,
-			Domain:            meta.Domain,
-			KubernetesVersion: meta.KubernetesVersion,
-			TalosVersion:      meta.TalosVersion,
+			Endpoint:          definition.Endpoint,
+			Domain:            definition.Domain,
+			KubernetesVersion: definition.KubernetesVersion,
+			TalosVersion:      definition.TalosVersion,
 			Pools:             pools,
 		},
-		Status: ClusterStatus{Nodes: total, Kubernetes: lifecycle, Revision: revision},
+		Status: ClusterStatus{Nodes: total, Kubernetes: lifecycle},
 	}
 }

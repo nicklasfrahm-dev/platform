@@ -13,6 +13,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
 const (
@@ -24,13 +25,26 @@ const (
 	cph02       = "prd-cph02"
 )
 
+// revision is the commit of the test configuration.
+const revision = "abc"
+
+// checkType fails if a resource or list has an unexpected type or version.
+func checkType(t *testing.T, apiVersion, kind, resourceVersion, wantKind string) {
+	t.Helper()
+
+	if apiVersion != meta.APIVersion || kind != wantKind || resourceVersion != revision {
+		t.Fatalf("got %s %s at %q, want %s %s at %q",
+			apiVersion, kind, resourceVersion, meta.APIVersion, wantKind, revision)
+	}
+}
+
 // staticSource serves a fixed snapshot.
 type staticSource struct {
 	files fstest.MapFS
 }
 
 func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
-	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: "abc"}}, nil
+	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: revision}}, nil
 }
 
 func newTestService() *service.Service {
@@ -53,7 +67,7 @@ func newTestService() *service.Service {
 func TestServiceList(t *testing.T) {
 	t.Parallel()
 
-	services, err := newTestService().List(t.Context())
+	list, err := newTestService().List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,6 +83,9 @@ func TestServiceList(t *testing.T) {
 		{name: "unused", instances: 0, clusters: []string{}, valueFiles: 1},
 	}
 
+	checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, service.KindServiceList)
+
+	services := list.Items
 	if len(services) != len(tests) {
 		t.Fatalf("got %d services, want %d", len(services), len(tests))
 	}
@@ -94,63 +111,87 @@ func TestServiceList(t *testing.T) {
 				t.Errorf("got value files %v, want %d", got.Spec.ValueFiles, testCase.valueFiles)
 			}
 
-			if got.Status.Revision != "abc" {
-				t.Errorf("got revision %q, want %q", got.Status.Revision, "abc")
-			}
+			checkType(t, got.APIVersion, got.Kind, got.Metadata.ResourceVersion, service.KindService)
 		})
+	}
+}
+
+// expectedInstance is an instance of the dex service in the test configuration.
+type expectedInstance struct {
+	name   string
+	spec   service.InstanceSpec
+	status service.InstanceStatus
+}
+
+func expectedInstances() []expectedInstance {
+	return []expectedInstance{
+		{
+			name: "prd-cph02.platform",
+			spec: service.InstanceSpec{
+				Service:     dex,
+				Cluster:     cph02,
+				Tenant:      "platform",
+				Chart:       service.ChartReference{Name: dex, Tag: "1.2.0"},
+				ReleaseFile: dexCPH02,
+			},
+			status: service.InstanceStatus{
+				Environment: "prd",
+				Location:    "cph02",
+				ValueFiles:  []string{dexBase, "deploy/services/dex/10-env-prd.yml", dexCPH02},
+			},
+		},
+		{
+			name: "stg-hel01.platform",
+			spec: service.InstanceSpec{
+				Service:     dex,
+				Cluster:     "stg-hel01",
+				Tenant:      "platform",
+				Chart:       service.ChartReference{Name: dex, Tag: "1.3.0"},
+				ReleaseFile: dexHEL01,
+			},
+			status: service.InstanceStatus{
+				Environment: "stg",
+				Location:    "hel01",
+				ValueFiles:  []string{dexBase, "deploy/services/dex/20-cluster-stg-hel01.yml", dexHEL01},
+			},
+		},
 	}
 }
 
 func TestServiceInstances(t *testing.T) {
 	t.Parallel()
 
-	instances, err := newTestService().Instances(t.Context(), dex)
+	list, err := newTestService().Instances(t.Context(), dex)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := []service.InstanceSpec{
-		{
-			Service:     dex,
-			Cluster:     cph02,
-			Environment: "prd",
-			Location:    "cph02",
-			Tenant:      "platform",
-			Chart:       service.ChartReference{Name: dex, Tag: "1.2.0"},
-			ReleaseFile: dexCPH02,
-			ValueFiles: []string{
-				dexBase,
-				"deploy/services/dex/10-env-prd.yml",
-				dexCPH02,
-			},
-		},
-		{
-			Service:     dex,
-			Cluster:     "stg-hel01",
-			Environment: "stg",
-			Location:    "hel01",
-			Tenant:      "platform",
-			Chart:       service.ChartReference{Name: dex, Tag: "1.3.0"},
-			ReleaseFile: dexHEL01,
-			ValueFiles: []string{
-				dexBase,
-				"deploy/services/dex/20-cluster-stg-hel01.yml",
-				dexHEL01,
-			},
-		},
+	checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, service.KindInstanceList)
+
+	if len(list.Items) != 2 {
+		t.Fatalf("got %d instances, want 2", len(list.Items))
 	}
 
-	if len(instances) != len(want) {
-		t.Fatalf("got %d instances, want %d", len(instances), len(want))
-	}
+	tests := expectedInstances()
 
-	for index, instance := range instances {
-		if !reflect.DeepEqual(instance.Spec, want[index]) {
-			t.Errorf("instance %d: got %+v, want %+v", index, instance.Spec, want[index])
+	for index, testCase := range tests {
+		instance := list.Items[index]
+
+		checkType(t, instance.APIVersion, instance.Kind, instance.Metadata.ResourceVersion, service.KindInstance)
+
+		if instance.Metadata.Name != testCase.name {
+			t.Errorf("instance %d: got name %q, want %q", index, instance.Metadata.Name, testCase.name)
 		}
 
-		if instance.Metadata.Name != instance.Spec.Cluster+"/"+instance.Spec.Tenant {
-			t.Errorf("instance %d: got name %q", index, instance.Metadata.Name)
+		if instance.Metadata.Labels[service.LabelCluster] != testCase.spec.Cluster ||
+			instance.Metadata.Labels[service.LabelTenant] != testCase.spec.Tenant ||
+			instance.Metadata.Labels[service.LabelService] != dex {
+			t.Errorf("instance %d: unexpected labels %v", index, instance.Metadata.Labels)
+		}
+
+		if !reflect.DeepEqual(instance.Spec, testCase.spec) || !reflect.DeepEqual(instance.Status, testCase.status) {
+			t.Errorf("instance %d: got %+v %+v, want %+v %+v",
+				index, instance.Spec, instance.Status, testCase.spec, testCase.status)
 		}
 	}
 }

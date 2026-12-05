@@ -270,7 +270,7 @@ func ServiceSummary(svc service.Resource, links ClusterLinks) templ.Component {
 						}()
 					}
 					ctx = templ.InitializeContext(ctx)
-					templ_7745c5c3_Err = atoms.Code(shortCommit(svc.Status.Revision)).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = atoms.Code(shortCommit(svc.Metadata.ResourceVersion)).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -486,7 +486,7 @@ func InstanceGrid(instances []service.Instance, links ClusterLinks) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Badge(instance.Spec.Environment, environmentTone(instance.Spec.Environment)).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.Badge(instance.Status.Environment, environmentTone(instance.Status.Environment)).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -508,9 +508,9 @@ func InstanceGrid(instances []service.Instance, links ClusterLinks) templ.Compon
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var22 string
-				templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(instance.Spec.Location)
+				templ_7745c5c3_Var22, templ_7745c5c3_Err = templ.JoinStringErrs(instance.Status.Location)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/service.templ`, Line: 130, Col: 35}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/service.templ`, Line: 130, Col: 37}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var22))
 				if templ_7745c5c3_Err != nil {
@@ -532,7 +532,7 @@ func InstanceGrid(instances []service.Instance, links ClusterLinks) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = layerList(instance.Spec.ValueFiles).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = layerList(instance.Status.ValueFiles).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

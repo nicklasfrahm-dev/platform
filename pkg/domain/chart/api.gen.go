@@ -11,12 +11,20 @@ import (
 	"fmt"
 	"net/http"
 
+	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
 // Chart defines model for Chart.
 type Chart struct {
-	Metadata ObjectMeta `json:"metadata"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: Chart
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
 
 	// Spec The content of the chart's Chart.yaml.
 	Spec   ChartSpec   `json:"spec"`
@@ -25,7 +33,15 @@ type Chart struct {
 
 // ChartList defines model for ChartList.
 type ChartList struct {
-	Items []Chart `json:"items"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string  `json:"apiVersion"`
+	Items      []Chart `json:"items"`
+
+	// Kind Example: ChartList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
 }
 
 // ChartSpec The content of the chart's Chart.yaml.
@@ -46,9 +62,6 @@ type ChartStatus struct {
 
 	// Path Directory of the chart, relative to the repository root.
 	Path string `json:"path"`
-
-	// Revision Commit of the configuration the chart was read from.
-	Revision string `json:"revision"`
 
 	// Updates Number of dependencies with an update available.
 	Updates int `json:"updates"`
@@ -74,11 +87,6 @@ type DependencyStatus struct {
 
 	// Version Version required by the chart.
 	Version string `json:"version"`
-}
-
-// ObjectMeta defines model for ObjectMeta.
-type ObjectMeta struct {
-	Name string `json:"name"`
 }
 
 // Problem defines model for Problem.

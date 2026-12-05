@@ -38,6 +38,27 @@ The domains are:
   linked to the directory in `deploy/clusters` with the same location, such
   as `prd-cph02` for `cph02`, to show the releases deployed to it.
 
+### API resources
+
+All API resources follow the shape of Kubernetes resources:
+
+```json
+{
+  "apiVersion": "up.nicklasfrahm.dev/v1",
+  "kind": "Cluster",
+  "metadata": { "name": "cph02", "resourceVersion": "<commit>" },
+  "spec": {},
+  "status": {}
+}
+```
+
+`spec` holds what the repository declares, `status` what is derived or
+observed, such as resolved value files or upstream versions. Lists have the
+kind `<Kind>List` and hold their resources in `items`. The `resourceVersion`
+is the commit of the configuration the resource was read from. `ObjectMeta`
+and `ListMeta` are defined once in `pkg/meta` and referenced by the OpenAPI
+specification of every domain. Errors are RFC 9457 problem details.
+
 The web interface in `pkg/ui` is built with [templ](https://templ.guide) and
 [htmx](https://htmx.org) following the atoms and components paradigm:
 

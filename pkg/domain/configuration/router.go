@@ -36,7 +36,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 // GetRevision implements StrictServerInterface.
 func (r *Router) GetRevision(ctx context.Context, _ GetRevisionRequestObject) (GetRevisionResponseObject, error) {
-	revision, err := r.service.Revision(ctx)
+	revision, err := r.service.Resource(ctx)
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
@@ -61,7 +61,7 @@ func (r *Router) ListEntries(ctx context.Context, req ListEntriesRequestObject) 
 		return ListEntriesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
 	}
 
-	return ListEntries200JSONResponse{Items: entries}, nil
+	return ListEntries200JSONResponse(entries), nil
 }
 
 // GetFile implements StrictServerInterface.

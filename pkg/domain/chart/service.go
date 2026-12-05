@@ -10,10 +10,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"golang.org/x/sync/errgroup"
 )
 
 const (
+	// KindChart is the kind of chart resources.
+	KindChart = "Chart"
+	// KindChartList is the kind of lists of charts.
+	KindChartList = "ChartList"
+
 	// lookupConcurrency bounds the number of parallel upstream lookups.
 	lookupConcurrency = 8
 	// lookupTimeout bounds a single upstream lookup.
@@ -45,10 +51,10 @@ func NewService(repo *Repository, upstream UpstreamSource, newer Newer) *Service
 }
 
 // List returns all charts sorted by directory name.
-func (s *Service) List(ctx context.Context) ([]Chart, error) {
+func (s *Service) List(ctx context.Context) (ChartList, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
-		return nil, err
+		return ChartList{}, err
 	}
 
 	upstream := s.resolve(ctx, state.Charts)
@@ -58,7 +64,12 @@ func (s *Service) List(ctx context.Context) ([]Chart, error) {
 		charts = append(charts, s.newChart(definition, state.Revision.Commit, upstream))
 	}
 
-	return charts, nil
+	return ChartList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindChartList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      charts,
+	}, nil
 }
 
 // Get returns the chart in the directory with the given name.
@@ -165,7 +176,9 @@ func (s *Service) newChart(definition Definition, revision string, upstream map[
 	}
 
 	return Chart{
-		Metadata: ObjectMeta{Name: path.Base(definition.Path)},
+		APIVersion: meta.APIVersion,
+		Kind:       KindChart,
+		Metadata:   meta.Object(path.Base(definition.Path), revision),
 		Spec: ChartSpec{
 			Name:         definition.Name,
 			Version:      definition.Version,
@@ -177,7 +190,6 @@ func (s *Service) newChart(definition Definition, revision string, upstream map[
 		},
 		Status: ChartStatus{
 			Path:         definition.Path,
-			Revision:     revision,
 			Dependencies: statuses,
 			Updates:      updates,
 		},

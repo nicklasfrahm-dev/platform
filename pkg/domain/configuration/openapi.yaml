@@ -67,14 +67,41 @@ components:
             $ref: "#/components/schemas/Problem"
   schemas:
     Revision:
+      x-go-name: RevisionResource
       type: object
-      required: [repository, branch, commit, committedAt, fetchedAt]
+      description: |
+        The revision of the configuration that is served. Its name is the
+        branch and its resource version the commit.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Revision
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/RevisionSpec"
+        status:
+          $ref: "#/components/schemas/RevisionStatus"
+    RevisionSpec:
+      type: object
+      description: The repository and branch that are served.
+      required: [repository, branch]
       properties:
         repository:
           type: string
           description: URL of the Git repository.
         branch:
           type: string
+    RevisionStatus:
+      type: object
+      description: The commit that was last fetched.
+      required: [commit, committedAt, fetchedAt]
+      properties:
         commit:
           type: string
           description: Hash of the commit the snapshot was taken from.
@@ -87,23 +114,52 @@ components:
           description: Time the snapshot was last validated against the remote.
     EntryList:
       type: object
-      required: [items]
+      required: [apiVersion, kind, metadata, items]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: EntryList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
         items:
           type: array
           items:
             $ref: "#/components/schemas/Entry"
     Entry:
       type: object
-      required: [name, path, type, size]
+      description: A file or folder of the repository. Its name is unique within its directory.
+      required: [apiVersion, kind, metadata, spec, status]
       properties:
-        name:
+        apiVersion:
           type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Entry
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/EntrySpec"
+        status:
+          $ref: "#/components/schemas/EntryStatus"
+    EntrySpec:
+      type: object
+      required: [path, type]
+      properties:
         path:
           type: string
           description: Path relative to the repository root.
         type:
           $ref: "#/components/schemas/EntryType"
+    EntryStatus:
+      type: object
+      required: [size]
+      properties:
         size:
           type: integer
           format: int64

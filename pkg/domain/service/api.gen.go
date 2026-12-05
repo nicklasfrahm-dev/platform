@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
+	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -20,25 +21,44 @@ type ChartReference struct {
 	Tag  string `json:"tag"`
 }
 
-// Instance defines model for Instance.
+// Instance A release of a service to a tenant of a cluster. Its name is
+// <cluster>.<tenant>, such as prd-cph02.platform.
 type Instance struct {
-	Metadata ObjectMeta   `json:"metadata"`
-	Spec     InstanceSpec `json:"spec"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: Instance
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
+
+	// Spec The release as declared by its release file.
+	Spec InstanceSpec `json:"spec"`
+
+	// Status The release as resolved from the repository.
+	Status InstanceStatus `json:"status"`
 }
 
 // InstanceList defines model for InstanceList.
 type InstanceList struct {
-	Items []Instance `json:"items"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string     `json:"apiVersion"`
+	Items      []Instance `json:"items"`
+
+	// Kind Example: InstanceList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
 }
 
-// InstanceSpec defines model for InstanceSpec.
+// InstanceSpec The release as declared by its release file.
 type InstanceSpec struct {
 	Chart ChartReference `json:"chart"`
 
 	// Cluster Cluster name in the form <environment>-<location>.
-	Cluster     string `json:"cluster"`
-	Environment string `json:"environment"`
-	Location    string `json:"location"`
+	Cluster string `json:"cluster"`
 
 	// ReleaseFile Release file of the instance, relative to the repository root.
 	ReleaseFile string `json:"releaseFile"`
@@ -46,14 +66,15 @@ type InstanceSpec struct {
 
 	// Tenant Tenant, which is also the namespace of the instance.
 	Tenant string `json:"tenant"`
+}
+
+// InstanceStatus The release as resolved from the repository.
+type InstanceStatus struct {
+	Environment string `json:"environment"`
+	Location    string `json:"location"`
 
 	// ValueFiles Existing value files applied to the instance, in order of precedence.
 	ValueFiles []string `json:"valueFiles"`
-}
-
-// ObjectMeta defines model for ObjectMeta.
-type ObjectMeta struct {
-	Name string `json:"name"`
 }
 
 // Problem defines model for Problem.
@@ -66,14 +87,29 @@ type Problem struct {
 
 // Resource defines model for Service.
 type Resource struct {
-	Metadata ObjectMeta    `json:"metadata"`
-	Spec     ServiceSpec   `json:"spec"`
-	Status   ServiceStatus `json:"status"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: Service
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Spec     ServiceSpec             `json:"spec"`
+	Status   ServiceStatus           `json:"status"`
 }
 
 // ServiceList defines model for ServiceList.
 type ServiceList struct {
-	Items []Resource `json:"items"`
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string     `json:"apiVersion"`
+	Items      []Resource `json:"items"`
+
+	// Kind Example: ServiceList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
 }
 
 // ServiceSpec defines model for ServiceSpec.
@@ -89,9 +125,6 @@ type ServiceStatus struct {
 
 	// Instances Number of instances across all clusters.
 	Instances int `json:"instances"`
-
-	// Revision Commit of the configuration the service was read from.
-	Revision string `json:"revision"`
 }
 
 // Name defines model for Name.

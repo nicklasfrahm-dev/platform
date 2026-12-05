@@ -46,7 +46,7 @@ func (r *Router) ListClusters(ctx context.Context, _ ListClustersRequestObject) 
 		return ListClustersdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
 	}
 
-	return ListClusters200JSONResponse{Items: clusters}, nil
+	return ListClusters200JSONResponse(clusters), nil
 }
 
 // GetCluster implements StrictServerInterface.

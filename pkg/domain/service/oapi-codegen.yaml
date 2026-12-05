@@ -6,3 +6,5 @@ generate:
   strict-server: true
 output-options:
   prefer-skip-optional-pointer: true
+import-mapping:
+  ../../meta/openapi.yaml: github.com/nicklasfrahm-dev/platform/pkg/meta

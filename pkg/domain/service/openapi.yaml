@@ -67,16 +67,19 @@ components:
           schema:
             $ref: "#/components/schemas/Problem"
   schemas:
-    ObjectMeta:
-      type: object
-      required: [name]
-      properties:
-        name:
-          type: string
     ServiceList:
       type: object
-      required: [items]
+      required: [apiVersion, kind, metadata, items]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ServiceList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
         items:
           type: array
           items:
@@ -84,10 +87,17 @@ components:
     Service:
       x-go-name: Resource
       type: object
-      required: [metadata, spec, status]
+      required: [apiVersion, kind, metadata, spec, status]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Service
         metadata:
-          $ref: "#/components/schemas/ObjectMeta"
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
         spec:
           $ref: "#/components/schemas/ServiceSpec"
         status:
@@ -103,7 +113,7 @@ components:
             type: string
     ServiceStatus:
       type: object
-      required: [instances, clusters, revision]
+      required: [instances, clusters]
       properties:
         instances:
           type: integer
@@ -113,38 +123,53 @@ components:
           description: Clusters the service is deployed to.
           items:
             type: string
-        revision:
-          type: string
-          description: Commit of the configuration the service was read from.
     InstanceList:
       type: object
-      required: [items]
+      required: [apiVersion, kind, metadata, items]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: InstanceList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
         items:
           type: array
           items:
             $ref: "#/components/schemas/Instance"
     Instance:
       type: object
-      required: [metadata, spec]
+      description: |
+        A release of a service to a tenant of a cluster. Its name is
+        <cluster>.<tenant>, such as prd-cph02.platform.
+      required: [apiVersion, kind, metadata, spec, status]
       properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Instance
         metadata:
-          $ref: "#/components/schemas/ObjectMeta"
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
         spec:
           $ref: "#/components/schemas/InstanceSpec"
+        status:
+          $ref: "#/components/schemas/InstanceStatus"
     InstanceSpec:
       type: object
-      required: [service, cluster, environment, location, tenant, chart, releaseFile, valueFiles]
+      description: The release as declared by its release file.
+      required: [service, cluster, tenant, chart, releaseFile]
       properties:
         service:
           type: string
         cluster:
           type: string
           description: Cluster name in the form <environment>-<location>.
-        environment:
-          type: string
-        location:
-          type: string
         tenant:
           type: string
           description: Tenant, which is also the namespace of the instance.
@@ -153,6 +178,15 @@ components:
         releaseFile:
           type: string
           description: Release file of the instance, relative to the repository root.
+    InstanceStatus:
+      type: object
+      description: The release as resolved from the repository.
+      required: [environment, location, valueFiles]
+      properties:
+        environment:
+          type: string
+        location:
+          type: string
         valueFiles:
           type: array
           description: Existing value files applied to the instance, in order of precedence.

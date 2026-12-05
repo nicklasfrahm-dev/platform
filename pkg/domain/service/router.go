@@ -46,7 +46,7 @@ func (r *Router) ListServices(ctx context.Context, _ ListServicesRequestObject) 
 		return ListServicesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
 	}
 
-	return ListServices200JSONResponse{Items: services}, nil
+	return ListServices200JSONResponse(services), nil
 }
 
 // GetService implements StrictServerInterface.
@@ -79,7 +79,7 @@ func (r *Router) ListInstances(
 		return ListInstancesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
 	}
 
-	return ListInstances200JSONResponse{Items: instances}, nil
+	return ListInstances200JSONResponse(instances), nil
 }
 
 // errorStatus maps domain errors to HTTP status codes. Unknown errors are

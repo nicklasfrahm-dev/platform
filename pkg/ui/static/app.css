@@ -745,6 +745,23 @@ body[data-connection="reconnecting"] .connection-dot {
   border-bottom: none;
 }
 
+/* Node pools are separate tables. Fixed percentages align their columns. */
+.node-table {
+  table-layout: fixed;
+}
+
+.node-table th:nth-child(1) {
+  width: 25%;
+}
+
+.node-table th:nth-child(2) {
+  width: 45%;
+}
+
+.node-table th:nth-child(3) {
+  width: 30%;
+}
+
 .table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;

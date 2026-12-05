@@ -21,11 +21,12 @@ dex:
   podDisruptionBudget:
     enabled: true
     minAvailable: 1
-  # Sized from the 30-day p95 of usage: CPU at 100% of p95 (~1.7m),
-  # memory at 110% of the p95 working set (~99Mi).
+  # Sized from the 30-day usage: CPU above the p95 (~1.7m) so short login
+  # bursts don't immediately trip the HPA, memory at 110% of the p95
+  # working set (~99Mi).
   resources:
     requests:
-      cpu: 2m
+      cpu: 5m
       memory: 110Mi
     limits:
       memory: 110Mi

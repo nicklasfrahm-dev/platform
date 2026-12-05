@@ -1,0 +1,31 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Clusters lists all clusters.
+templ Clusters() {
+	@layouts.Base("Clusters", streamURL("clusters"), "clusters") {
+		@components.PageHeader("Platform", "Clusters", "Kubernetes clusters defined in the clusters directory, with the lifecycle of their Kubernetes version.") {
+			@atoms.Search("Search clusters", "#clusters")
+		}
+		@components.Panel("", nil) {
+			<div id="clusters" sse-swap="clusters">
+				@atoms.Skeleton(4)
+			</div>
+		}
+	}
+}
+
+// Cluster shows a cluster with its node pools.
+templ Cluster(name string) {
+	@layouts.Base(name, streamURL("clusters", name), "clusters") {
+		@components.PageHeader("Cluster", name, "")
+		<div sse-swap="cluster">
+			@atoms.Skeleton(6)
+		</div>
+	}
+}

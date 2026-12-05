@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
@@ -20,17 +21,19 @@ import (
 )
 
 const (
-	dex        = "dex"
-	charts     = "charts"
-	readme     = "README.md"
-	cluster    = "prd-cph02"
-	dexVersion = "1.2.0"
-	appVersion = "0.24.1"
-	evError    = "error"
-	evRevision = "revision"
+	dex         = "dex"
+	charts      = "charts"
+	readme      = "README.md"
+	clusterName = "prd-cph02"
+	dexVersion  = "1.2.0"
+	appVersion  = "0.24.1"
+	evError     = "error"
+	evRevision  = "revision"
+	notFound    = "not found"
+	location    = "cph02"
 )
 
-var errNotFound = errors.New("not found")
+var errNotFound = errors.New(notFound)
 
 type fakeConfiguration struct {
 	events *pubsub.Broker[configuration.Revision]
@@ -77,7 +80,7 @@ func (fakeServices) Get(_ context.Context, name string) (service.Resource, error
 	return service.Resource{
 		Metadata: service.ObjectMeta{Name: dex},
 		Spec:     service.ServiceSpec{ValueFiles: []string{"deploy/services/dex/00-base.yml"}},
-		Status:   service.ServiceStatus{Instances: 1, Clusters: []string{cluster}, Revision: "abc"},
+		Status:   service.ServiceStatus{Instances: 1, Clusters: []string{clusterName}, Revision: "abc"},
 	}, nil
 }
 
@@ -86,9 +89,9 @@ func (fakeServices) Instances(context.Context, string) ([]service.Instance, erro
 		Metadata: service.ObjectMeta{Name: "prd-cph02/platform"},
 		Spec: service.InstanceSpec{
 			Service:     dex,
-			Cluster:     cluster,
+			Cluster:     clusterName,
 			Environment: "prd",
-			Location:    "cph02",
+			Location:    location,
 			Tenant:      "platform",
 			Chart:       service.ChartReference{Name: dex, Tag: dexVersion},
 			ReleaseFile: "deploy/clusters/prd-cph02/platform/dex.yml",
@@ -120,7 +123,51 @@ func (fakeCharts) Get(_ context.Context, name string) (chart.Chart, error) {
 			Description:  "Dex.",
 			Dependencies: []chart.Dependency{{Name: dex, Version: appVersion, Repository: "https://charts.dexidp.io"}},
 		},
-		Status: chart.ChartStatus{Path: "charts/dex", Revision: "abc"},
+		Status: chart.ChartStatus{
+			Path:     "charts/dex",
+			Revision: "abc",
+			Updates:  1,
+			Dependencies: []chart.DependencyStatus{
+				{Name: dex, Version: appVersion, LatestVersion: "0.25.0", UpdateAvailable: true},
+			},
+		},
+	}, nil
+}
+
+type fakeClusters struct{}
+
+func (fakeClusters) List(ctx context.Context) ([]cluster.Cluster, error) {
+	c, _ := fakeClusters{}.Get(ctx, location)
+
+	return []cluster.Cluster{c}, nil
+}
+
+func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error) {
+	if name != location {
+		return cluster.Cluster{}, errNotFound
+	}
+
+	return cluster.Cluster{
+		Metadata: cluster.ObjectMeta{Name: location},
+		Spec: cluster.ClusterSpec{
+			Endpoint:          "https://cph02.example.com:6443",
+			KubernetesVersion: "v1.37.3",
+			TalosVersion:      "v1.14.7",
+			Pools: []cluster.NodePool{{
+				Name:  "controlplane",
+				Role:  cluster.Controlplane,
+				Nodes: []cluster.Node{{Name: "alpaca", Host: "10.0.20.1", Hostname: "alpaca.example.com"}},
+			}},
+		},
+		Status: cluster.ClusterStatus{
+			Nodes: 1,
+			Kubernetes: cluster.Lifecycle{
+				Phase:          cluster.Maintenance,
+				Cycle:          "1.37",
+				LatestPatch:    "1.37.5",
+				PatchAvailable: true,
+			},
+		},
 	}, nil
 }
 
@@ -128,8 +175,12 @@ func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration
 	t.Helper()
 
 	events := pubsub.NewBroker[configuration.Revision]()
-	router := ui.NewRouter(fakeConfiguration{events: events}, fakeServices{}, fakeCharts{},
-		slog.New(slog.DiscardHandler), time.Hour)
+	router := ui.NewRouter(ui.Services{
+		Configuration: fakeConfiguration{events: events},
+		Services:      fakeServices{},
+		Charts:        fakeCharts{},
+		Clusters:      fakeClusters{},
+	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
 	router.Register(mux)
@@ -152,6 +203,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/", stream: "/app/events/overview"},
 		{path: "/app/services", stream: "/app/events/services"},
 		{path: "/app/services/dex", stream: "/app/events/services/dex"},
+		{path: "/app/clusters", stream: "/app/events/clusters"},
+		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
@@ -202,13 +255,16 @@ func TestStreams(t *testing.T) {
 		want   string
 	}{
 		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
-		{path: "/app/events/services", events: []string{"services"}, want: cluster},
+		{path: "/app/events/services", events: []string{"services"}, want: clusterName},
 		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
-		{path: "/app/events/services/nope", events: []string{evError}, want: "not found"},
+		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},
+		{path: "/app/events/clusters", events: []string{"clusters"}, want: "Maintenance"},
+		{path: "/app/events/clusters/cph02", events: []string{"cluster"}, want: "alpaca.example.com"},
+		{path: "/app/events/clusters/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
-		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "charts.dexidp.io"},
+		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
-		{path: "/app/events/configuration/missing", events: []string{evError}, want: "not found"},
+		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
 
 	for _, testCase := range tests {

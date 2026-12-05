@@ -1,0 +1,82 @@
+package cluster
+
+import (
+	"context"
+	"errors"
+	"net/http"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/problem"
+)
+
+var _ StrictServerInterface = (*Router)(nil)
+
+// Router exposes the cluster domain via HTTP.
+type Router struct {
+	service *Service
+}
+
+// NewRouter creates a router for the service.
+func NewRouter(service *Service) *Router {
+	return &Router{service: service}
+}
+
+// Register registers the API routes on mux.
+func (r *Router) Register(mux *http.ServeMux) {
+	strict := NewStrictHandlerWithOptions(r, nil, StrictHTTPServerOptions{
+		RequestErrorHandlerFunc:  problem.BadRequest,
+		ResponseErrorHandlerFunc: problem.InternalError,
+	})
+
+	HandlerWithOptions(strict, StdHTTPServerOptions{
+		BaseRouter:       mux,
+		ErrorHandlerFunc: problem.BadRequest,
+	})
+}
+
+// ListClusters implements StrictServerInterface.
+func (r *Router) ListClusters(ctx context.Context, _ ListClustersRequestObject) (ListClustersResponseObject, error) {
+	clusters, err := r.service.List(ctx)
+	if err != nil {
+		status, ok := errorStatus(err)
+		if !ok {
+			return nil, err
+		}
+
+		return ListClustersdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
+	}
+
+	return ListClusters200JSONResponse{Items: clusters}, nil
+}
+
+// GetCluster implements StrictServerInterface.
+func (r *Router) GetCluster(ctx context.Context, req GetClusterRequestObject) (GetClusterResponseObject, error) {
+	cluster, err := r.service.Get(ctx, req.Name)
+	if err != nil {
+		status, ok := errorStatus(err)
+		if !ok {
+			return nil, err
+		}
+
+		return GetClusterdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
+	}
+
+	return GetCluster200JSONResponse(cluster), nil
+}
+
+// errorStatus maps domain errors to HTTP status codes. Unknown errors are
+// reported as internal errors by the caller.
+func errorStatus(err error) (int, bool) {
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return http.StatusNotFound, true
+	case errors.Is(err, configuration.ErrUnavailable):
+		return http.StatusServiceUnavailable, true
+	default:
+		return 0, false
+	}
+}
+
+func newProblem(status int, err error) Problem {
+	return Problem{Title: http.StatusText(status), Status: status, Detail: err.Error()}
+}

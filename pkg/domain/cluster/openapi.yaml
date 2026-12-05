@@ -1,0 +1,181 @@
+openapi: 3.0.3
+info:
+  title: Up Cluster API
+  version: v1
+  description: |
+    Kubernetes clusters defined by clusters/<name>/meta.yaml, together with the
+    lifecycle of their Kubernetes version as reported by endoflife.date.
+paths:
+  /api/v1/clusters:
+    get:
+      operationId: listClusters
+      summary: List all clusters.
+      responses:
+        "200":
+          description: The clusters, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/clusters/{name}:
+    get:
+      operationId: getCluster
+      summary: Get a cluster.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cluster directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The cluster.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cluster"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ObjectMeta:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    ClusterList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Cluster"
+    Cluster:
+      type: object
+      required: [metadata, spec, status]
+      properties:
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ClusterSpec"
+        status:
+          $ref: "#/components/schemas/ClusterStatus"
+    ClusterSpec:
+      type: object
+      description: The content of the cluster's meta.yaml.
+      required: [endpoint, pools]
+      properties:
+        endpoint:
+          type: string
+          description: Endpoint of the Kubernetes API.
+        domain:
+          type: string
+          description: Domain that qualifies the hostnames of the nodes.
+        kubernetesVersion:
+          type: string
+          description: Pinned Kubernetes version. Empty if Talos' default is used.
+        talosVersion:
+          type: string
+        pools:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodePool"
+    NodePool:
+      type: object
+      required: [name, role, nodes]
+      properties:
+        name:
+          type: string
+        role:
+          $ref: "#/components/schemas/NodeRole"
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+    NodeRole:
+      type: string
+      enum: [controlplane, worker]
+    Node:
+      type: object
+      required: [name, host, hostname]
+      properties:
+        name:
+          type: string
+        host:
+          type: string
+          description: Address the node is reached at.
+        hostname:
+          type: string
+          description: Fully qualified hostname of the node.
+    ClusterStatus:
+      type: object
+      required: [nodes, kubernetes, revision]
+      properties:
+        nodes:
+          type: integer
+          description: Number of nodes across all pools.
+        kubernetes:
+          $ref: "#/components/schemas/Lifecycle"
+        revision:
+          type: string
+          description: Commit of the configuration the cluster was read from.
+    Lifecycle:
+      type: object
+      description: Lifecycle of the cluster's Kubernetes version according to endoflife.date.
+      required: [phase]
+      properties:
+        phase:
+          $ref: "#/components/schemas/LifecyclePhase"
+        cycle:
+          type: string
+          description: Release cycle of the version, such as 1.37.
+        supportEndsAt:
+          type: string
+          format: date
+          x-go-type-skip-optional-pointer: false
+          description: End of active support. Only critical fixes are made afterwards.
+        endOfLifeAt:
+          type: string
+          format: date
+          x-go-type-skip-optional-pointer: false
+          description: End of all support.
+        latestPatch:
+          type: string
+          description: Latest patch release of the cycle.
+        patchAvailable:
+          type: boolean
+          description: Whether a newer patch release of the cycle exists.
+        message:
+          type: string
+          description: Why the phase is unknown, if it is.
+    LifecyclePhase:
+      type: string
+      description: |
+        supported: in active support. maintenance: only critical fixes until
+        the end of life. unsupported: past the end of life. unknown: no
+        version pinned or no lifecycle data available.
+      enum: [supported, maintenance, unsupported, unknown]
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

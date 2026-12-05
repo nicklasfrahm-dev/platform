@@ -30,7 +30,7 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 		@Stat(atoms.IconLayers, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
 		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services"))
 		@Stat(atoms.IconServer, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
-		@Stat(atoms.IconHelm, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts"))
+		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>
 	<div class="grid-2">
 		@Panel("Clusters", nil) {
@@ -58,4 +58,21 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 			@Source(revision)
 		}
 	</div>
+}
+
+// chartsHint summarizes how many charts have dependency updates.
+func chartsHint(charts []chart.Chart) string {
+	outdated := 0
+
+	for _, c := range charts {
+		if c.Status.Updates > 0 {
+			outdated++
+		}
+	}
+
+	if outdated == 0 {
+		return "dependencies up to date"
+	}
+
+	return plural(outdated, "chart") + " with dependency updates"
 }

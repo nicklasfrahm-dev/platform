@@ -20,6 +20,7 @@ templ ChartTable(charts []chart.Chart) {
 						<th>Version</th>
 						<th class="hide-sm">App version</th>
 						<th class="num hide-sm">Dependencies</th>
+						<th>Updates</th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
@@ -46,6 +47,9 @@ templ ChartTable(charts []chart.Chart) {
 								}
 							</td>
 							<td class="num hide-sm">{ strconv.Itoa(len(c.Spec.Dependencies)) }</td>
+							<td>
+								@updatesBadge(c)
+							</td>
 							<td class="shrink row-chevron">
 								@atoms.Icon(atoms.IconChevron)
 							</td>
@@ -72,16 +76,20 @@ templ ChartDetail(c chart.Chart) {
 								<tr>
 									<th>Name</th>
 									<th>Version</th>
+									<th>Latest</th>
 									<th>Repository</th>
 									<th>Condition</th>
 								</tr>
 							</thead>
 							<tbody>
-								for _, dep := range c.Spec.Dependencies {
+								for i, dep := range c.Spec.Dependencies {
 									<tr>
 										<td class="strong">{ dep.Name }</td>
 										<td>
 											@atoms.Chip(dep.Version)
+										</td>
+										<td>
+											@latestVersion(dependencyStatus(c, i))
 										</td>
 										<td>
 											@atoms.Code(dep.Repository)
@@ -132,4 +140,61 @@ templ ChartDetail(c chart.Chart) {
 			}
 		</aside>
 	</div>
+}
+
+// dependencyStatus returns the upstream status of the dependency at index i.
+func dependencyStatus(c chart.Chart, i int) chart.DependencyStatus {
+	if i < len(c.Status.Dependencies) {
+		return c.Status.Dependencies[i]
+	}
+
+	return chart.DependencyStatus{}
+}
+
+// checkFailed reports whether the upstream version of any dependency could
+// not be determined.
+func checkFailed(c chart.Chart) bool {
+	for _, status := range c.Status.Dependencies {
+		if status.Error != "" {
+			return true
+		}
+	}
+
+	return false
+}
+
+// updatesBadge summarizes the upstream versions of a chart's dependencies.
+templ updatesBadge(c chart.Chart) {
+	switch {
+		case c.Status.Updates > 0:
+			@atoms.Badge(plural(c.Status.Updates, "update"), atoms.ToneWarning)
+		case checkFailed(c):
+			<span title="The upstream version of a dependency could not be determined.">
+				@atoms.Badge("unknown", atoms.ToneNeutral)
+			</span>
+		case len(c.Spec.Dependencies) > 0:
+			@atoms.Badge("up to date", atoms.ToneSuccess)
+		default:
+			@atoms.Muted("no dependencies")
+	}
+}
+
+// latestVersion shows the latest upstream version of a dependency.
+templ latestVersion(status chart.DependencyStatus) {
+	switch {
+		case status.Error != "":
+			<span title={ status.Error }>
+				@atoms.Badge("unknown", atoms.ToneNeutral)
+			</span>
+		case status.UpdateAvailable:
+			<span class="update">
+				@atoms.Chip(status.LatestVersion)
+				@atoms.Badge("update", atoms.ToneWarning)
+			</span>
+		default:
+			<span class="update">
+				@atoms.Chip(status.LatestVersion)
+				@atoms.Badge("current", atoms.ToneSuccess)
+			</span>
+	}
 }

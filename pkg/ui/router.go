@@ -12,6 +12,7 @@ import (
 
 	"github.com/a-h/templ"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
@@ -41,24 +42,40 @@ type ChartService interface {
 	Get(ctx context.Context, name string) (chart.Chart, error)
 }
 
+// ClusterService provides clusters.
+type ClusterService interface {
+	List(ctx context.Context) ([]cluster.Cluster, error)
+	Get(ctx context.Context, name string) (cluster.Cluster, error)
+}
+
+// Services are the domain services the web interface renders.
+type Services struct {
+	Configuration ConfigurationService
+	Services      ServiceService
+	Charts        ChartService
+	Clusters      ClusterService
+}
+
 // Router serves the web interface.
 type Router struct {
 	config    ConfigurationService
 	services  ServiceService
 	charts    ChartService
+	clusters  ClusterService
 	logger    *slog.Logger
 	heartbeat time.Duration
 }
 
 // NewRouter creates a router for the web interface.
-func NewRouter(
-	config ConfigurationService,
-	services ServiceService,
-	charts ChartService,
-	logger *slog.Logger,
-	heartbeat time.Duration,
-) *Router {
-	return &Router{config: config, services: services, charts: charts, logger: logger, heartbeat: heartbeat}
+func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) *Router {
+	return &Router{
+		config:    services.Configuration,
+		services:  services.Services,
+		charts:    services.Charts,
+		clusters:  services.Clusters,
+		logger:    logger,
+		heartbeat: heartbeat,
+	}
 }
 
 // Register registers the pages, event streams and assets on mux.
@@ -82,6 +99,14 @@ func (r *Router) Register(mux *http.ServeMux) {
 		return pages.Service(req.PathValue("name"))
 	}))
 	mux.HandleFunc("GET /app/events/services/{name}", r.stream(r.serviceDetail))
+
+	mux.HandleFunc("GET /app/clusters", page(func(*http.Request) templ.Component { return pages.Clusters() }))
+	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList))
+
+	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Cluster(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail))
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
 	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList))
@@ -150,6 +175,24 @@ func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragme
 		{event: "service", component: components.ServiceSummary(svc)},
 		{event: "instances", component: components.InstanceGrid(instances)},
 	}, nil
+}
+
+func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "clusters", component: components.ClusterTable(clusters)}}, nil
+}
+
+func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	c, err := r.clusters.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "cluster", component: components.ClusterDetail(c)}}, nil
 }
 
 func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, error) {

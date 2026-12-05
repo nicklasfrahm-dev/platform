@@ -1,0 +1,147 @@
+package cluster_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+)
+
+var errUnavailable = errors.New("unavailable")
+
+type staticSource struct {
+	files fstest.MapFS
+}
+
+func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
+	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: "abc"}}, nil
+}
+
+type staticLifecycles struct {
+	cycles []endoflife.Cycle
+	err    error
+}
+
+func (s staticLifecycles) Cycles(context.Context, string) ([]endoflife.Cycle, error) {
+	return s.cycles, s.err
+}
+
+func day(value string) endoflife.Milestone {
+	date, _ := time.Parse(time.DateOnly, value)
+
+	return endoflife.Milestone{Date: date}
+}
+
+func meta(version string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(`name: cph02
+endpoint: https://cph02.example.com:6443
+domain: example.com
+kubernetesVersion: ` + version + `
+talosVersion: v1.14.7
+pools:
+  - name: controlplane
+    role: controlplane
+    nodes:
+      - name: alpaca
+        host: 10.0.20.1
+  - name: pi4
+    role: worker
+    nodes:
+      - name: fox
+        host: 10.0.20.6
+      - name: genet
+        host: 10.0.20.7
+`)}
+}
+
+func newService(version string, lifecycles cluster.LifecycleSource) *cluster.Service {
+	svc := cluster.NewService(cluster.NewRepository(staticSource{files: fstest.MapFS{
+		"clusters/cph02/meta.yaml": meta(version),
+		"clusters/cph02/README.md": {Data: []byte("ignored")},
+		"clusters/empty/README.md": {Data: []byte("no meta.yaml")},
+	}}), lifecycles)
+	cluster.SetClock(svc, func() time.Time { return time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC) })
+
+	return svc
+}
+
+func TestServiceGet(t *testing.T) {
+	t.Parallel()
+
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Status.Revision != "abc" {
+		t.Fatalf("unexpected cluster: %+v", got)
+	}
+
+	worker := got.Spec.Pools[1]
+	if worker.Role != cluster.Worker || worker.Nodes[0].Hostname != "fox.example.com" {
+		t.Fatalf("unexpected pool: %+v", worker)
+	}
+
+	_, err = newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "empty")
+	if !errors.Is(err, cluster.ErrNotFound) {
+		t.Fatalf("got error %v, want %v", err, cluster.ErrNotFound)
+	}
+}
+
+func TestServiceLifecycle(t *testing.T) {
+	t.Parallel()
+
+	cycles := []endoflife.Cycle{
+		{Cycle: "1.37", Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: "1.37.5"},
+		{Cycle: "1.36", Support: day("2027-04-28"), EOL: day("2027-06-28"), Latest: "1.36.3"},
+		{Cycle: "1.35", Support: day("2026-12-28"), EOL: day("2027-02-28"), Latest: "1.35.11"},
+	}
+
+	known := staticLifecycles{cycles: cycles}
+	unavailable := staticLifecycles{err: errUnavailable}
+
+	tests := []struct {
+		name    string
+		version string
+		source  staticLifecycles
+		phase   cluster.LifecyclePhase
+		patch   bool
+	}{
+		{name: "supported with patch", version: "v1.37.3", source: known, phase: cluster.Supported, patch: true},
+		{name: "maintenance", version: "1.36.3", source: known, phase: cluster.Maintenance},
+		{name: "unsupported", version: "v1.35.11", source: known, phase: cluster.Unsupported},
+		{name: "unknown cycle", version: "v1.20.0", source: known, phase: cluster.Unknown},
+		{name: "not pinned", version: `""`, source: known, phase: cluster.Unknown},
+		{name: "invalid", version: "latest", source: known, phase: cluster.Unknown},
+		{name: "source unavailable", version: "v1.37.3", source: unavailable, phase: cluster.Unknown},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			clusters, err := newService(testCase.version, testCase.source).List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(clusters) != 1 {
+				t.Fatalf("got %d clusters, want 1", len(clusters))
+			}
+
+			lifecycle := clusters[0].Status.Kubernetes
+			if lifecycle.Phase != testCase.phase || lifecycle.PatchAvailable != testCase.patch {
+				t.Fatalf("got %+v, want phase %s and patch %t", lifecycle, testCase.phase, testCase.patch)
+			}
+
+			if lifecycle.Phase == cluster.Unknown && lifecycle.Message == "" {
+				t.Fatal("unknown phase without a message")
+			}
+		})
+	}
+}

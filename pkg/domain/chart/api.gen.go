@@ -41,11 +41,17 @@ type ChartSpec struct {
 
 // ChartStatus defines model for ChartStatus.
 type ChartStatus struct {
+	// Dependencies Upstream versions of the dependencies, in the order of the spec.
+	Dependencies []DependencyStatus `json:"dependencies"`
+
 	// Path Directory of the chart, relative to the repository root.
 	Path string `json:"path"`
 
 	// Revision Commit of the configuration the chart was read from.
 	Revision string `json:"revision"`
+
+	// Updates Number of dependencies with an update available.
+	Updates int `json:"updates"`
 }
 
 // Dependency defines model for Dependency.
@@ -54,6 +60,20 @@ type Dependency struct {
 	Name       string `json:"name"`
 	Repository string `json:"repository"`
 	Version    string `json:"version"`
+}
+
+// DependencyStatus defines model for DependencyStatus.
+type DependencyStatus struct {
+	// Error Why the upstream version could not be determined.
+	Error string `json:"error,omitempty"`
+
+	// LatestVersion Latest stable version published upstream, if known.
+	LatestVersion   string `json:"latestVersion,omitempty"`
+	Name            string `json:"name"`
+	UpdateAvailable bool   `json:"updateAvailable"`
+
+	// Version Version required by the chart.
+	Version string `json:"version"`
 }
 
 // ObjectMeta defines model for ObjectMeta.

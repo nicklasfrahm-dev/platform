@@ -25,7 +25,15 @@ The domains are:
 - **service**: Services defined in `deploy/services/<name>` and their instances
   in `deploy/clusters/<cluster>/<tenant>/<name>.yml`, with value files resolved
   in the same order as the ArgoCD `ApplicationSet`.
-- **chart**: Helm charts in `charts/`.
+- **chart**: Helm charts in `charts/`. The latest stable version of every
+  dependency is looked up upstream, in the `index.yaml` of classic Helm
+  repositories or in the tags of OCI registries (`pkg/helmrepo`), to show
+  available updates. Results are cached for an hour.
+- **cluster**: Kubernetes clusters defined by `clusters/<name>/meta.yaml`, with
+  their node pools and nodes. The lifecycle of each cluster's Kubernetes
+  version comes from [endoflife.date](https://endoflife.date/kubernetes)
+  (`pkg/endoflife`): supported, maintenance (critical fixes only) or end of
+  life.
 
 The web interface in `pkg/ui` is built with [templ](https://templ.guide) and
 [htmx](https://htmx.org) following the atoms and components paradigm:
@@ -53,6 +61,7 @@ attribute matches the event name.
 | `UP_GITHUB_APP_INSTALLATION_ID`  |                                                    | Installation ID of the GitHub App.                  |
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
+| `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
 
 ## Development
 

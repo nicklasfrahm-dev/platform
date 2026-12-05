@@ -105,7 +105,7 @@ components:
           type: string
     ChartStatus:
       type: object
-      required: [path, revision]
+      required: [path, revision, dependencies, updates]
       properties:
         path:
           type: string
@@ -113,6 +113,31 @@ components:
         revision:
           type: string
           description: Commit of the configuration the chart was read from.
+        dependencies:
+          type: array
+          description: Upstream versions of the dependencies, in the order of the spec.
+          items:
+            $ref: "#/components/schemas/DependencyStatus"
+        updates:
+          type: integer
+          description: Number of dependencies with an update available.
+    DependencyStatus:
+      type: object
+      required: [name, version, updateAvailable]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+          description: Version required by the chart.
+        latestVersion:
+          type: string
+          description: Latest stable version published upstream, if known.
+        updateAvailable:
+          type: boolean
+        error:
+          type: string
+          description: Why the upstream version could not be determined.
     Problem:
       type: object
       required: [title, status]

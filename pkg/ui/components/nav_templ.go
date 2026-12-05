@@ -23,6 +23,7 @@ func navItems() []navItem {
 	return []navItem{
 		{ID: "overview", Label: "Overview", Href: "/app/", Icon: atoms.IconGrid},
 		{ID: "services", Label: "Services", Href: "/app/services", Icon: atoms.IconLayers},
+		{ID: "clusters", Label: "Clusters", Href: "/app/clusters", Icon: atoms.IconServer},
 		{ID: "charts", Label: "Charts", Href: "/app/charts", Icon: atoms.IconHelm},
 		{ID: "configuration", Label: "Configuration", Href: "/app/configuration/", Icon: atoms.IconFolder},
 	}
@@ -80,7 +81,7 @@ func Nav(active string) templ.Component {
 				var templ_7745c5c3_Var4 string
 				templ_7745c5c3_Var4, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.URL(item.Href)).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/nav.templ`, Line: 29, Col: 31}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/nav.templ`, Line: 30, Col: 31}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var4)
 				if templ_7745c5c3_Err != nil {
@@ -121,7 +122,7 @@ func Nav(active string) templ.Component {
 			var templ_7745c5c3_Var5 string
 			templ_7745c5c3_Var5, templ_7745c5c3_Err = templ.JoinStringErrs(item.Label)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/nav.templ`, Line: 35, Col: 22}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/nav.templ`, Line: 36, Col: 22}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var5))
 			if templ_7745c5c3_Err != nil {

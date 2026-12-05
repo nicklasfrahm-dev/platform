@@ -28,11 +28,12 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 
 	want := config{
-		Addr:      defaultAddr,
-		LogLevel:  slog.LevelInfo,
-		GitURL:    defaultGitURL,
-		GitBranch: defaultBranch,
-		GitMaxAge: defaultMaxAge,
+		Addr:         defaultAddr,
+		LogLevel:     slog.LevelInfo,
+		GitURL:       defaultGitURL,
+		GitBranch:    defaultBranch,
+		GitMaxAge:    defaultMaxAge,
+		EndOfLifeURL: "https://endoflife.date",
 	}
 	if *cfg != want {
 		t.Fatalf("got %+v, want %+v", *cfg, want)

@@ -139,7 +139,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconHelm, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -269,6 +269,23 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		}
 		return nil
 	})
+}
+
+// chartsHint summarizes how many charts have dependency updates.
+func chartsHint(charts []chart.Chart) string {
+	outdated := 0
+
+	for _, c := range charts {
+		if c.Status.Updates > 0 {
+			outdated++
+		}
+	}
+
+	if outdated == 0 {
+		return "dependencies up to date"
+	}
+
+	return plural(outdated, "chart") + " with dependency updates"
 }
 
 var _ = templruntime.GeneratedTemplate

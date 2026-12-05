@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 )
 
 const (
@@ -38,6 +40,8 @@ type config struct {
 	GitMaxAge time.Duration
 	// GitHubApp holds the optional GitHub App credentials.
 	GitHubApp *gitHubAppConfig
+	// EndOfLifeURL is the base URL of the endoflife.date API.
+	EndOfLifeURL string
 }
 
 type gitHubAppConfig struct {
@@ -59,10 +63,11 @@ func loadConfig(getenv func(string) string) (*config, error) {
 	}
 
 	cfg := &config{
-		Addr:      envOr("UP_ADDR", defaultAddr),
-		GitURL:    envOr("UP_GIT_URL", defaultGitURL),
-		GitBranch: envOr("UP_GIT_BRANCH", defaultBranch),
-		GitMaxAge: defaultMaxAge,
+		Addr:         envOr("UP_ADDR", defaultAddr),
+		GitURL:       envOr("UP_GIT_URL", defaultGitURL),
+		GitBranch:    envOr("UP_GIT_BRANCH", defaultBranch),
+		GitMaxAge:    defaultMaxAge,
+		EndOfLifeURL: envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
 	}
 
 	err := cfg.LogLevel.UnmarshalText([]byte(envOr("UP_LOG_LEVEL", "info")))

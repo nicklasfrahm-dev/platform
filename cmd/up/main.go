@@ -13,8 +13,11 @@ import (
 	"syscall"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 )
 
@@ -49,22 +52,29 @@ func run() error {
 		cfg.GitMaxAge,
 	)
 	serviceService := service.NewService(service.NewRepository(configService))
-	chartService := chart.NewService(chart.NewRepository(configService))
+	chartService := chart.NewService(
+		chart.NewRepository(configService),
+		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
+		helmrepo.Newer,
+	)
+	clusterService := cluster.NewService(
+		cluster.NewRepository(configService),
+		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+	)
 
-	// Pre-warm the configuration without blocking startup. Readiness is
-	// reported once the first snapshot has been loaded.
-	go func() {
-		err := configService.Warm(ctx)
-		if err != nil {
-			logger.ErrorContext(ctx, "Failed to pre-warm configuration", slog.Any("error", err))
-		}
-	}()
+	go prewarm(ctx, logger, configService, chartService, clusterService)
 
 	mux := http.NewServeMux()
 	configuration.NewRouter(configService).Register(mux)
 	service.NewRouter(serviceService).Register(mux)
 	chart.NewRouter(chartService).Register(mux)
-	ui.NewRouter(configService, serviceService, chartService, logger, ui.DefaultHeartbeat).Register(mux)
+	cluster.NewRouter(clusterService).Register(mux)
+	ui.NewRouter(ui.Services{
+		Configuration: configService,
+		Services:      serviceService,
+		Charts:        chartService,
+		Clusters:      clusterService,
+	}, logger, ui.DefaultHeartbeat).Register(mux)
 	registerProbes(mux, configService)
 	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))
 
@@ -80,6 +90,35 @@ func run() error {
 	}
 
 	return serve(ctx, logger, server)
+}
+
+// prewarm loads the configuration and then the external data derived from it
+// without blocking startup, so that the first requests are fast. Readiness is
+// reported once the configuration has been loaded.
+func prewarm(
+	ctx context.Context,
+	logger *slog.Logger,
+	configService *configuration.Service,
+	chartService *chart.Service,
+	clusterService *cluster.Service,
+) {
+	err := configService.Warm(ctx)
+	if err != nil {
+		logger.ErrorContext(ctx, "Failed to pre-warm configuration", slog.Any("error", err))
+
+		return
+	}
+
+	// Upstream versions and lifecycles are cached by their clients.
+	_, err = chartService.List(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "Failed to pre-warm charts", slog.Any("error", err))
+	}
+
+	_, err = clusterService.List(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "Failed to pre-warm clusters", slog.Any("error", err))
+	}
 }
 
 //nolint:ireturn // The implementation depends on the configuration.

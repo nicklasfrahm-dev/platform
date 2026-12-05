@@ -1280,3 +1280,59 @@ body[data-connection="reconnecting"] .connection-dot {
     transition: none !important;
   }
 }
+
+/* ==========================================================================
+   Lifecycle
+   ========================================================================== */
+
+.lifecycle-summary {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 500;
+}
+
+.lifecycle-supported {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.lifecycle-maintenance {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.lifecycle-unsupported {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.lifecycle-unknown {
+  color: var(--muted);
+}
+
+.panel-footnote {
+  padding: 10px 18px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.panel-footnote .link-external {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.update {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.date {
+  display: grid;
+  line-height: 1.4;
+}
+
+.date .muted {
+  font-size: 12px;
+}

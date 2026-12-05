@@ -1,0 +1,8 @@
+apiVersion: cloud.nicklasfrahm.dev/v1
+kind: Machine
+metadata:
+  name: alpaca
+spec:
+  interfaces:
+    - name: "enp1s0"
+      mac: "60:be:b4:19:ef:f4"

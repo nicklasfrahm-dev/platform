@@ -1,0 +1,8 @@
+apiVersion: cloud.nicklasfrahm.dev/v1
+kind: Machine
+metadata:
+  name: hyena
+spec:
+  interfaces:
+    - name: "end0"
+      mac: "00:1e:06:48:b5:11"

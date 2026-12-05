@@ -183,6 +183,19 @@ templ Releases(c cluster.Cluster) {
 	}
 }
 
+// ClusterTabs are the tabs of the cluster page. Nodes is the default.
+func ClusterTabs(c cluster.Cluster) []Tab {
+	releases := 0
+	if c.Status.Deployment != nil {
+		releases = len(c.Status.Deployment.Releases)
+	}
+
+	return []Tab{
+		{ID: "nodes", Label: "Nodes", Count: c.Status.Nodes},
+		{ID: "releases", Label: "Releases", Count: releases},
+	}
+}
+
 // ClusterTable lists clusters.
 templ ClusterTable(clusters []cluster.Cluster) {
 	if len(clusters) == 0 {
@@ -248,41 +261,48 @@ templ ClusterTable(clusters []cluster.Cluster) {
 }
 
 // ClusterDetail describes a cluster, its node pools and its lifecycle.
-templ ClusterDetail(c cluster.Cluster) {
+templ ClusterDetail(c cluster.Cluster, tab string) {
+	{{ tabs := ClusterTabs(c) }}
+	{{ active := SelectTab(tabs, tab) }}
 	<div class="detail">
 		<div class="detail-main">
-			@Panel(deploymentTitle(c), nil) {
-				@Releases(c)
+			@Tabs(tabs, active)
+			@TabPanel("releases", active) {
+				@Panel(deploymentTitle(c), nil) {
+					@Releases(c)
+				}
 			}
-			for _, pool := range c.Spec.Pools {
-				@Panel(pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
-					if len(pool.Nodes) == 0 {
-						@Empty(atoms.IconServer, "No nodes", "This pool has no nodes.")
-					} else {
-						<div class="table-wrap">
-							<table class="table">
-								<thead>
-									<tr>
-										<th>Node</th>
-										<th>Hostname</th>
-										<th>Address</th>
-									</tr>
-								</thead>
-								<tbody>
-									for _, node := range pool.Nodes {
+			@TabPanel("nodes", active) {
+				for _, pool := range c.Spec.Pools {
+					@Panel(pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
+						if len(pool.Nodes) == 0 {
+							@Empty(atoms.IconServer, "No nodes", "This pool has no nodes.")
+						} else {
+							<div class="table-wrap">
+								<table class="table">
+									<thead>
 										<tr>
-											<td class="strong">{ node.Name }</td>
-											<td>
-												@atoms.Code(node.Hostname)
-											</td>
-											<td>
-												@atoms.Code(node.Host)
-											</td>
+											<th>Node</th>
+											<th>Hostname</th>
+											<th>Address</th>
 										</tr>
-									}
-								</tbody>
-							</table>
-						</div>
+									</thead>
+									<tbody>
+										for _, node := range pool.Nodes {
+											<tr>
+												<td class="strong">{ node.Name }</td>
+												<td>
+													@atoms.Code(node.Hostname)
+												</td>
+												<td>
+													@atoms.Code(node.Host)
+												</td>
+											</tr>
+										}
+									</tbody>
+								</table>
+							</div>
+						}
 					}
 				}
 			}

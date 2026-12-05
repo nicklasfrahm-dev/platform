@@ -124,11 +124,55 @@
     });
   }
 
+  // Tabs are links that set the tab query parameter. They are switched
+  // without a reload and the URL is updated, so that reloads, links and the
+  // back button keep the selected tab.
+  function selectTab(group, id) {
+    var tabs = group.querySelectorAll("[data-tab]");
+    if (!group.querySelector('[data-tab="' + id + '"]')) {
+      id = tabs.length ? tabs[0].dataset.tab : id;
+    }
+
+    tabs.forEach(function (tab) {
+      var active = tab.dataset.tab === id;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+
+    group.parentElement.querySelectorAll("[data-tab-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.tabPanel !== id;
+    });
+  }
+
+  function syncTabs() {
+    var id = new URLSearchParams(location.search).get("tab");
+    document.querySelectorAll("[data-tabs]").forEach(function (group) {
+      selectTab(group, id);
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var tab = event.target.closest("[data-tabs] [data-tab]");
+    if (!tab || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+
+    var url = new URL(location.href);
+    url.searchParams.set("tab", tab.dataset.tab);
+    history.pushState(null, "", url);
+    selectTab(tab.closest("[data-tabs]"), tab.dataset.tab);
+  });
+
+  window.addEventListener("popstate", syncTabs);
+
   // Re-apply enhancements whenever the server swaps in new content.
   document.addEventListener("htmx:sseMessage", function () {
     setConnection("live");
     applyFilters();
     updateTimestamps();
+    syncTabs();
   });
 
   setInterval(updateTimestamps, 15000);

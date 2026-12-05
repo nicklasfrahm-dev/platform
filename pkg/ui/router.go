@@ -104,7 +104,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList))
 
 	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
-		return pages.Cluster(req.PathValue("name"))
+		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
 	}))
 	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail))
 
@@ -207,12 +207,14 @@ func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, 
 }
 
 func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
-	c, err := r.clusters.Get(ctx, req.PathValue("name"))
+	detail, err := r.clusters.Get(ctx, req.PathValue("name"))
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "cluster", component: components.ClusterDetail(c)}}, nil
+	tab := req.URL.Query().Get(components.TabParam)
+
+	return []fragment{{event: "cluster", component: components.ClusterDetail(detail, tab)}}, nil
 }
 
 func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, error) {

@@ -33,6 +33,9 @@ const (
 	notFound    = "not found"
 	location    = "cph02"
 	dexRelease  = "deploy/clusters/prd-cph02/platform/dex.yml"
+	evCluster   = "cluster"
+	// releasesHidden marks the releases tab as inactive.
+	releasesHidden = `data-tab-panel="releases" hidden`
 )
 
 var errNotFound = errors.New(notFound)
@@ -225,7 +228,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/services", stream: "/app/events/services"},
 		{path: "/app/services/dex", stream: "/app/events/services/dex"},
 		{path: "/app/clusters", stream: "/app/events/clusters"},
-		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02"},
+		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02?tab="},
+		{path: "/app/clusters/cph02?tab=releases", stream: "/app/events/clusters/cph02?tab=releases"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
@@ -280,7 +284,9 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/clusters", events: []string{"clusters"}, want: "Maintenance"},
-		{path: "/app/events/clusters/cph02", events: []string{"cluster"}, want: "Releases in prd-cph02"},
+		{path: "/app/events/clusters/cph02", events: []string{evCluster}, want: releasesHidden},
+		{path: "/app/events/clusters/cph02?tab=releases", events: []string{evCluster}, want: `data-tab-panel="nodes" hidden`},
+		{path: "/app/events/clusters/cph02?tab=unknown", events: []string{evCluster}, want: releasesHidden},
 		{path: "/app/events/clusters/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},

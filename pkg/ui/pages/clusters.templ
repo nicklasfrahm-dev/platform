@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"net/url"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
@@ -20,9 +22,10 @@ templ Clusters() {
 	}
 }
 
-// Cluster shows a cluster with its node pools.
-templ Cluster(name string) {
-	@layouts.Base(name, streamURL("clusters", name), "clusters") {
+// Cluster shows a cluster with its node pools and releases. The tab query
+// parameter selects the tab, which the stream renders as active.
+templ Cluster(name string, tab string) {
+	@layouts.Base(name, streamURL("clusters", name)+"?"+url.Values{components.TabParam: {tab}}.Encode(), "clusters") {
 		@components.PageHeader("Cluster", name, "")
 		<div sse-swap="cluster">
 			@atoms.Skeleton(6)

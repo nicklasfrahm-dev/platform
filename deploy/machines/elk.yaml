@@ -3,6 +3,9 @@ kind: Machine
 metadata:
   name: elk
 spec:
+  hardware:
+    vendor: "Raspberry Pi"
+    model: "5"
   interfaces:
     - name: "end0"
       mac: "88:a2:9e:37:3c:af"

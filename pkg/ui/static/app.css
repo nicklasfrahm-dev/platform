@@ -19,19 +19,19 @@
   --muted: #6b7280;
   --faint: #9ca3af;
 
-  /* Strong pink. */
-  --brand: #db2777;
-  --accent: #db2777;
-  --accent-soft: rgba(219, 39, 119, 0.1);
-  --accent-text: #be185d;
-  --ring: rgba(219, 39, 119, 0.35);
+  /* Strong orange. */
+  --brand: #ea580c;
+  --accent: #ea580c;
+  --accent-soft: rgba(234, 88, 12, 0.1);
+  --accent-text: #c2410c;
+  --ring: rgba(234, 88, 12, 0.35);
 
   --info-bg: #e6f0ff;
   --info-fg: #1d4ed8;
   --success-bg: #e3f7ec;
   --success-fg: #15803d;
-  --warning-bg: #fff1dc;
-  --warning-fg: #b45309;
+  --warning-bg: #fef6c7;
+  --warning-fg: #a16207;
   --danger-bg: #fde8e8;
   --danger-fg: #b91c1c;
   --neutral-bg: #eef0f3;
@@ -57,18 +57,18 @@
     --muted: #8c929f;
     --faint: #5d6370;
 
-    /* Lighter shades of the pink stay readable on dark surfaces. */
-    --accent: #f472b6;
-    --accent-soft: rgba(244, 114, 182, 0.14);
-    --accent-text: #f9a8d4;
-    --ring: rgba(244, 114, 182, 0.45);
+    /* Lighter shades of the orange stay readable on dark surfaces. */
+    --accent: #fb923c;
+    --accent-soft: rgba(251, 146, 60, 0.14);
+    --accent-text: #fdba74;
+    --ring: rgba(251, 146, 60, 0.45);
 
     --info-bg: rgba(59, 130, 246, 0.14);
     --info-fg: #93c5fd;
     --success-bg: rgba(34, 197, 94, 0.14);
     --success-fg: #86efac;
-    --warning-bg: rgba(245, 158, 11, 0.14);
-    --warning-fg: #fcd34d;
+    --warning-bg: rgba(234, 179, 8, 0.14);
+    --warning-fg: #fde047;
     --danger-bg: rgba(239, 68, 68, 0.14);
     --danger-fg: #fca5a5;
     --neutral-bg: #1f222a;

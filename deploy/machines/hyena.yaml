@@ -5,7 +5,7 @@ metadata:
 spec:
   hardware:
     vendor: "Hardkernel"
-    model: "ODROID-C4"
+    model: "ODROID C4"
   interfaces:
     - name: "end0"
       mac: "00:1e:06:48:b5:11"

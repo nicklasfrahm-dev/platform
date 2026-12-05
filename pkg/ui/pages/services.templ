@@ -9,24 +9,32 @@ import (
 // Services lists all services.
 templ Services() {
 	@layouts.Base("Services", streamURL("services"), "services") {
-		@atoms.Heading("Services")
-		<div sse-swap="services">
-			@atoms.Placeholder("Loading services…")
-		</div>
+		@components.PageHeader("Platform", "Services", "Services defined in deploy/services and released to clusters in deploy/clusters.") {
+			@atoms.Search("Search services", "#services")
+		}
+		@components.Panel("", nil) {
+			<div id="services" sse-swap="services">
+				@atoms.Skeleton(8)
+			</div>
+		}
 	}
 }
 
 // Service shows a service and its instances.
 templ Service(name string) {
 	@layouts.Base(name, streamURL("services", name), "services") {
-		@atoms.Heading(name)
-		<div sse-swap="service">
-			@atoms.Placeholder("Loading service…")
-		</div>
-		@components.Card("Instances") {
-			<div sse-swap="instances">
-				@atoms.Placeholder("Loading instances…")
+		@components.PageHeader("Service", name, "")
+		<div class="detail">
+			<div class="detail-main">
+				@components.Panel("Instances", nil) {
+					<div class="panel-body" sse-swap="instances">
+						@atoms.Skeleton(4)
+					</div>
+				}
 			</div>
-		}
+			<aside class="detail-aside" sse-swap="service">
+				@atoms.Skeleton(5)
+			</aside>
+		</div>
 	}
 }

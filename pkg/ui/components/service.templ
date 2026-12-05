@@ -10,95 +10,135 @@ import (
 // ServiceTable lists services.
 templ ServiceTable(services []service.Resource) {
 	if len(services) == 0 {
-		@atoms.Muted("No services found.")
+		@Empty(atoms.IconLayers, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.")
 	} else {
-		<table class="table">
-			<thead>
-				<tr>
-					<th>Name</th>
-					<th>Instances</th>
-					<th>Clusters</th>
-					<th>Value files</th>
-				</tr>
-			</thead>
-			<tbody>
-				for _, svc := range services {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
 					<tr>
-						<td>
-							@atoms.Link(ServiceURL(svc.Metadata.Name), svc.Metadata.Name)
-						</td>
-						<td>{ strconv.Itoa(svc.Status.Instances) }</td>
-						<td>
-							for _, cluster := range svc.Status.Clusters {
-								@atoms.Badge(cluster, atoms.ToneNeutral)
-							}
-						</td>
-						<td>{ strconv.Itoa(len(svc.Spec.ValueFiles)) }</td>
+						<th>Service</th>
+						<th>Clusters</th>
+						<th class="num">Instances</th>
+						<th class="num hide-sm">Value files</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
-				}
-			</tbody>
-		</table>
+				</thead>
+				<tbody>
+					for _, svc := range services {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ ServiceURL(svc.Metadata.Name) }>
+									@atoms.Avatar(svc.Metadata.Name)
+									<span>{ svc.Metadata.Name }</span>
+								</a>
+							</td>
+							<td>
+								<span class="chips">
+									for _, cluster := range svc.Status.Clusters {
+										@atoms.Chip(cluster)
+									}
+									if len(svc.Status.Clusters) == 0 {
+										@atoms.Muted("not deployed")
+									}
+								</span>
+							</td>
+							<td class="num">{ strconv.Itoa(svc.Status.Instances) }</td>
+							<td class="num hide-sm">{ strconv.Itoa(len(svc.Spec.ValueFiles)) }</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			@FilterEmpty("services")
+		</div>
 	}
 }
 
 // ServiceSummary describes the definition of a service.
 templ ServiceSummary(svc service.Resource) {
-	@Card("Value files") {
+	@Panel("Summary", nil) {
+		@Fields() {
+			@Field("Instances") {
+				{ strconv.Itoa(svc.Status.Instances) }
+			}
+			@Field("Clusters") {
+				<span class="chips">
+					for _, cluster := range svc.Status.Clusters {
+						@atoms.Chip(cluster)
+					}
+					if len(svc.Status.Clusters) == 0 {
+						@atoms.Muted("not deployed")
+					}
+				</span>
+			}
+			@Field("Revision") {
+				@atoms.Code(shortCommit(svc.Status.Revision))
+			}
+		}
+	}
+	@Panel("Shared value files", nil) {
 		if len(svc.Spec.ValueFiles) == 0 {
-			@atoms.Muted("This service has no shared value files.")
+			@Empty(atoms.IconFile, "No shared values", "Instances are configured by their release files only.")
 		} else {
-			<ul class="list">
-				for _, file := range svc.Spec.ValueFiles {
-					<li>
-						@atoms.Link(FileURL(file), file)
-					</li>
-				}
-			</ul>
+			@layerList(svc.Spec.ValueFiles)
 		}
 	}
 }
 
-// InstanceTable lists the instances of a service.
-templ InstanceTable(instances []service.Instance) {
+// layerList lists value files in order of precedence with their layer.
+templ layerList(files []string) {
+	<ol class="layers">
+		for _, file := range files {
+			<li class="layer">
+				<span class="layer-tag">{ layerName(file) }</span>
+				<span title={ file }>
+					@atoms.ExternalLink(FileURL(file), valueFileLabel(file))
+				</span>
+			</li>
+		}
+	</ol>
+}
+
+// InstanceGrid shows the instances of a service as cards.
+templ InstanceGrid(instances []service.Instance) {
 	if len(instances) == 0 {
-		@atoms.Muted("This service is not deployed to any cluster.")
+		@Empty(atoms.IconServer, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.")
 	} else {
-		<table class="table">
-			<thead>
-				<tr>
-					<th>Cluster</th>
-					<th>Tenant</th>
-					<th>Environment</th>
-					<th>Chart</th>
-					<th>Value files</th>
-				</tr>
-			</thead>
-			<tbody>
-				for _, instance := range instances {
-					<tr>
-						<td>
-							@atoms.Badge(instance.Spec.Cluster, atoms.ToneNeutral)
-						</td>
-						<td>
-							@atoms.Code(instance.Spec.Tenant)
-						</td>
-						<td>{ instance.Spec.Environment }</td>
-						<td>
-							@atoms.Link(ChartURL(instance.Spec.Chart.Name), instance.Spec.Chart.Name)
-							@atoms.Badge(instance.Spec.Chart.Tag, atoms.ToneInfo)
-						</td>
-						<td>
-							<ol class="list compact">
-								for _, file := range instance.Spec.ValueFiles {
-									<li>
-										@atoms.Link(FileURL(file), file)
-									</li>
-								}
-							</ol>
-						</td>
-					</tr>
-				}
-			</tbody>
-		</table>
+		<div class="instances">
+			for _, instance := range instances {
+				<article class="instance">
+					<header class="instance-header">
+						<span class="instance-title">
+							@atoms.Icon(atoms.IconServer)
+							<span class="mono">{ instance.Spec.Cluster }</span>
+						</span>
+						@atoms.Badge(instance.Spec.Environment, environmentTone(instance.Spec.Environment))
+					</header>
+					<dl class="instance-meta">
+						<div>
+							<dt>Tenant</dt>
+							<dd class="mono">{ instance.Spec.Tenant }</dd>
+						</div>
+						<div>
+							<dt>Location</dt>
+							<dd>{ instance.Spec.Location }</dd>
+						</div>
+						<div>
+							<dt>Chart</dt>
+							<dd>
+								@atoms.Link(ChartURL(instance.Spec.Chart.Name), instance.Spec.Chart.Name)
+								@atoms.Chip(instance.Spec.Chart.Tag)
+							</dd>
+						</div>
+					</dl>
+					<div class="instance-layers">
+						<p class="instance-layers-title">Value files, in order of precedence</p>
+						@layerList(instance.Spec.ValueFiles)
+					</div>
+				</article>
+			}
+		</div>
 	}
 }

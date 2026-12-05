@@ -201,7 +201,7 @@ func TestStreams(t *testing.T) {
 		events []string
 		want   string
 	}{
-		{path: "/app/events/overview", events: []string{"overview"}, want: "main@0123456"},
+		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
 		{path: "/app/events/services", events: []string{"services"}, want: cluster},
 		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: "not found"},

@@ -1,13 +1,61 @@
 package components
 
-import "github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Stat highlights a single number and links to its details.
+templ Stat(icon atoms.IconName, label string, value int, hint string, href templ.SafeURL) {
+	<a class="stat" href={ href }>
+		<span class="stat-header">
+			<span class="stat-label">{ label }</span>
+			<span class="stat-icon">
+				@atoms.Icon(icon)
+			</span>
+		</span>
+		<span class="stat-value">{ strconv.Itoa(value) }</span>
+		<span class="stat-hint">{ hint }</span>
+	</a>
+}
 
 // Overview summarizes the platform.
-templ Overview(revision configuration.Revision, services, instances, charts int) {
+templ Overview(revision configuration.Revision, services []service.Resource, charts []chart.Chart) {
+	{{ clusters := clusterSummaries(services) }}
 	<div class="stats">
-		@Stat("Services", services, templ.URL("/app/services"))
-		@Stat("Instances", instances, templ.URL("/app/services"))
-		@Stat("Charts", charts, templ.URL("/app/charts"))
+		@Stat(atoms.IconLayers, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
+		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services"))
+		@Stat(atoms.IconServer, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
+		@Stat(atoms.IconPackage, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts"))
 	</div>
-	@RevisionCard(revision)
+	<div class="grid-2">
+		@Panel("Clusters", nil) {
+			if len(clusters) == 0 {
+				@Empty(atoms.IconServer, "No clusters", "No release files were found in deploy/clusters.")
+			} else {
+				<ul class="cluster-list">
+					for _, cluster := range clusters {
+						<li class="cluster">
+							<span class="cluster-icon">
+								@atoms.Icon(atoms.IconServer)
+							</span>
+							<span class="cluster-name">
+								<span class="mono">{ cluster.Name }</span>
+								<span class="muted">{ cluster.Location }</span>
+							</span>
+							@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
+							<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
+						</li>
+					}
+				</ul>
+			}
+		}
+		@Panel("Source", nil) {
+			@Source(revision)
+		}
+	</div>
 }

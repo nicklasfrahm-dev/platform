@@ -2,7 +2,8 @@ package atoms
 
 import "time"
 
-// Timestamp renders a machine-readable point in time.
+// Timestamp renders a point in time. The client replaces the text with a
+// relative time, such as "3 minutes ago", and keeps it up to date.
 templ Timestamp(at time.Time) {
-	<time class="timestamp" datetime={ at.UTC().Format(time.RFC3339) }>{ at.UTC().Format("2006-01-02 15:04 UTC") }</time>
+	<time class="timestamp" datetime={ at.UTC().Format(time.RFC3339) } data-relative>{ at.UTC().Format("2006-01-02 15:04 UTC") }</time>
 }

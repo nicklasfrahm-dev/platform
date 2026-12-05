@@ -1,0 +1,79 @@
+package atoms
+
+// IconName selects an icon.
+type IconName string
+
+const (
+	IconLogo     IconName = "logo"
+	IconGrid     IconName = "grid"
+	IconLayers   IconName = "layers"
+	IconPackage  IconName = "package"
+	IconFolder   IconName = "folder"
+	IconFile     IconName = "file"
+	IconCommit   IconName = "commit"
+	IconServer   IconName = "server"
+	IconSearch   IconName = "search"
+	IconChevron  IconName = "chevron"
+	IconExternal IconName = "external"
+	IconAlert    IconName = "alert"
+	IconTag      IconName = "tag"
+	IconGlobe    IconName = "globe"
+)
+
+// Icon renders a stroked 24×24 icon that inherits the current text color.
+templ Icon(name IconName) {
+	<svg class={ "icon icon-" + string(name) } viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+		switch name {
+			case IconLogo:
+				<path d="M12 18V6"></path>
+				<path d="M6.5 11.5 12 6l5.5 5.5"></path>
+			case IconGrid:
+				<rect x="3.5" y="3.5" width="7" height="7" rx="1.75"></rect>
+				<rect x="13.5" y="3.5" width="7" height="7" rx="1.75"></rect>
+				<rect x="3.5" y="13.5" width="7" height="7" rx="1.75"></rect>
+				<rect x="13.5" y="13.5" width="7" height="7" rx="1.75"></rect>
+			case IconLayers:
+				<path d="M12 3.5 3.5 8 12 12.5 20.5 8 12 3.5Z"></path>
+				<path d="m3.5 12 8.5 4.5 8.5-4.5"></path>
+				<path d="m3.5 16 8.5 4.5 8.5-4.5"></path>
+			case IconPackage:
+				<path d="M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z"></path>
+				<path d="M4 7.5 12 12l8-4.5"></path>
+				<path d="M12 12v9"></path>
+			case IconFolder:
+				<path d="M3.5 7a2 2 0 0 1 2-2h3.75l2 2.5h7.25a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2V7Z"></path>
+			case IconFile:
+				<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5Z"></path>
+				<path d="M14 3v5h5"></path>
+			case IconCommit:
+				<circle cx="12" cy="12" r="3.5"></circle>
+				<path d="M3 12h5.5"></path>
+				<path d="M15.5 12H21"></path>
+			case IconServer:
+				<rect x="3.5" y="4" width="17" height="6.5" rx="1.75"></rect>
+				<rect x="3.5" y="13.5" width="17" height="6.5" rx="1.75"></rect>
+				<path d="M7.5 7.25h.01"></path>
+				<path d="M7.5 16.75h.01"></path>
+			case IconSearch:
+				<circle cx="11" cy="11" r="6.5"></circle>
+				<path d="m20 20-4.25-4.25"></path>
+			case IconChevron:
+				<path d="m9.5 6 6 6-6 6"></path>
+			case IconExternal:
+				<path d="M14 4h6v6"></path>
+				<path d="M20 4 11 13"></path>
+				<path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"></path>
+			case IconAlert:
+				<circle cx="12" cy="12" r="9"></circle>
+				<path d="M12 7.5v5"></path>
+				<path d="M12 16.25h.01"></path>
+			case IconTag:
+				<path d="M3.5 12.5V5A1.5 1.5 0 0 1 5 3.5h7.5l8 8a1.5 1.5 0 0 1 0 2.12l-6.88 6.88a1.5 1.5 0 0 1-2.12 0l-8-8Z"></path>
+				<circle cx="8" cy="8" r="1.25"></circle>
+			case IconGlobe:
+				<circle cx="12" cy="12" r="9"></circle>
+				<path d="M3 12h18"></path>
+				<path d="M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3Z"></path>
+		}
+	</svg>
+}

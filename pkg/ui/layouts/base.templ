@@ -7,8 +7,8 @@ import (
 )
 
 // Base is the frame of every page: a sidebar with the navigation and the
-// current revision next to the page content. It connects to the page's event stream,
-// which fills every element with a matching sse-swap attribute. The
+// current revision next to the page content. It connects to the page's event
+// stream, which fills every element with a matching sse-swap attribute. The
 // "revision" and "error" events are sent by every stream.
 templ Base(title string, stream string, active string) {
 	<!DOCTYPE html>
@@ -16,23 +16,43 @@ templ Base(title string, stream string, active string) {
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
 			<title>{ title } · up</title>
 			<link rel="stylesheet" href="/app/static/app.css"/>
 			<script src="/app/static/vendor/htmx-2.0.4.min.js"></script>
 			<script src="/app/static/vendor/htmx-ext-sse-2.2.2.js"></script>
+			<script src="/app/static/app.js" defer></script>
 		</head>
-		<body hx-ext="sse" sse-connect={ stream }>
+		<body hx-ext="sse" sse-connect={ stream } data-connection="connecting">
 			<div class="shell">
 				<aside class="sidebar">
-					<a class="brand" href="/app/">up</a>
+					<a class="brand" href="/app/">
+						<span class="brand-mark">
+							@atoms.Icon(atoms.IconLogo)
+						</span>
+						<span class="brand-text">
+							<span class="brand-name">up</span>
+							<span class="brand-tagline">control plane</span>
+						</span>
+					</a>
 					@components.Nav(active)
-					<div class="sidebar-footer" sse-swap="revision">
-						@atoms.Placeholder("connecting…")
+					<div class="sidebar-footer">
+						<div class="connection" role="status">
+							<span class="connection-dot"></span>
+							<span class="connection-label connection-connecting">Connecting</span>
+							<span class="connection-label connection-live">Live</span>
+							<span class="connection-label connection-reconnecting">Reconnecting</span>
+						</div>
+						<div sse-swap="revision">
+							@atoms.Skeleton(2)
+						</div>
 					</div>
 				</aside>
 				<main class="main">
-					<div sse-swap="error"></div>
-					{ children... }
+					<div class="content">
+						<div sse-swap="error"></div>
+						{ children... }
+					</div>
 				</main>
 			</div>
 		</body>

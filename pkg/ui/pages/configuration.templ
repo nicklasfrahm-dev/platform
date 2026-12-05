@@ -9,10 +9,13 @@ import (
 // Configuration browses a directory of the configuration repository.
 templ Configuration(dir string) {
 	@layouts.Base("Configuration", "/app/events/configuration/"+dir, "configuration") {
-		@atoms.Heading("Configuration")
-		@components.Breadcrumbs(dir)
-		<div sse-swap="entries">
-			@atoms.Placeholder("Loading entries…")
-		</div>
+		@components.PageHeader("Repository", "Configuration", "Browse the GitOps repository at the revision the control plane is serving.") {
+			@atoms.Search("Filter files", "#entries")
+		}
+		@components.Panel("", components.Breadcrumbs(dir)) {
+			<div id="entries" sse-swap="entries">
+				@atoms.Skeleton(8)
+			</div>
+		}
 	}
 }

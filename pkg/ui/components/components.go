@@ -3,15 +3,24 @@
 package components
 
 import (
+	"cmp"
 	"net/url"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
-// shortCommitLength is the number of characters shown of a commit hash.
-const shortCommitLength = 7
+const (
+	// shortCommitLength is the number of characters shown of a commit hash.
+	shortCommitLength = 7
+	// bytesPerUnit is the factor between two units of file sizes.
+	bytesPerUnit = 1024
+)
 
 // ServiceURL returns the UI page of a service.
 func ServiceURL(name string) templ.SafeURL {
@@ -37,6 +46,123 @@ func shortCommit(commit string) string {
 	return commit[:min(len(commit), shortCommitLength)]
 }
 
+// plural returns "<count> <noun>" with a naive English plural.
+func plural(count int, noun string) string {
+	if count == 1 {
+		return "1 " + noun
+	}
+
+	return strconv.Itoa(count) + " " + noun + "s"
+}
+
+// humanBytes formats a file size, such as "1.5 KiB".
+func humanBytes(size int64) string {
+	if size < bytesPerUnit {
+		return strconv.FormatInt(size, 10) + " B"
+	}
+
+	value := float64(size)
+	units := []string{"KiB", "MiB", "GiB"}
+
+	unit := ""
+	for _, unit = range units {
+		value /= bytesPerUnit
+		if value < bytesPerUnit {
+			break
+		}
+	}
+
+	return strconv.FormatFloat(value, 'f', 1, 64) + " " + unit
+}
+
+// environmentTone highlights production environments.
+func environmentTone(environment string) atoms.Tone {
+	switch environment {
+	case "prd", "prod", "production":
+		return atoms.ToneWarning
+	case "stg", "staging":
+		return atoms.ToneInfo
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
+// layerName names the layer a value file belongs to, following the
+// <order>-<layer>[-<name>].yml convention of deploy/services.
+func layerName(file string) string {
+	if strings.HasPrefix(file, "deploy/clusters/") {
+		return "release"
+	}
+
+	base := strings.TrimSuffix(path.Base(file), path.Ext(file))
+
+	// Skip the order prefix, then drop the optional name suffix.
+	_, rest, ok := strings.Cut(base, "-")
+	if !ok {
+		return base
+	}
+
+	layer, _, _ := strings.Cut(rest, "-")
+
+	return layer
+}
+
+// valueFileLabel shortens the path of a value file to the part that differs
+// between layers: the file name for service layers and the cluster, tenant
+// and file name for release files.
+func valueFileLabel(file string) string {
+	if rest, ok := strings.CutPrefix(file, "deploy/clusters/"); ok {
+		return rest
+	}
+
+	return path.Base(file)
+}
+
+// clusterSummary aggregates the services deployed to a cluster.
+type clusterSummary struct {
+	Name        string
+	Environment string
+	Location    string
+	Services    int
+}
+
+func clusterSummaries(services []service.Resource) []clusterSummary {
+	counts := make(map[string]int)
+
+	for _, svc := range services {
+		for _, cluster := range svc.Status.Clusters {
+			counts[cluster]++
+		}
+	}
+
+	summaries := make([]clusterSummary, 0, len(counts))
+
+	for name, count := range counts {
+		parts := strings.Split(name, "-")
+		summaries = append(summaries, clusterSummary{
+			Name:        name,
+			Environment: parts[0],
+			Location:    parts[len(parts)-1],
+			Services:    count,
+		})
+	}
+
+	slices.SortFunc(summaries, func(a, b clusterSummary) int {
+		return cmp.Or(cmp.Compare(b.Services, a.Services), cmp.Compare(a.Name, b.Name))
+	})
+
+	return summaries
+}
+
+func instanceCount(services []service.Resource) int {
+	total := 0
+	for _, svc := range services {
+		total += svc.Status.Instances
+	}
+
+	return total
+}
+
 // crumb is a segment of a breadcrumb trail.
 type crumb struct {
 	Label string
@@ -44,15 +170,16 @@ type crumb struct {
 }
 
 func crumbs(dir string) []crumb {
-	trail := []crumb{{Label: "root", Dir: ""}}
+	trail := []crumb{{Label: "repository", Dir: ""}}
 
 	dir = strings.Trim(dir, "/")
 	if dir == "" {
 		return trail
 	}
 
-	for i, segment := range strings.Split(dir, "/") {
-		trail = append(trail, crumb{Label: segment, Dir: strings.Join(strings.Split(dir, "/")[:i+1], "/")})
+	segments := strings.Split(dir, "/")
+	for i, segment := range segments {
+		trail = append(trail, crumb{Label: segment, Dir: strings.Join(segments[:i+1], "/")})
 	}
 
 	return trail

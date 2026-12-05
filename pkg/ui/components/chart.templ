@@ -1,6 +1,8 @@
 package components
 
 import (
+	"strconv"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
@@ -8,101 +10,126 @@ import (
 // ChartTable lists charts.
 templ ChartTable(charts []chart.Chart) {
 	if len(charts) == 0 {
-		@atoms.Muted("No charts found.")
+		@Empty(atoms.IconPackage, "No charts", "Add a chart with a Chart.yaml to charts/.")
 	} else {
-		<table class="table">
-			<thead>
-				<tr>
-					<th>Name</th>
-					<th>Version</th>
-					<th>App version</th>
-					<th>Description</th>
-				</tr>
-			</thead>
-			<tbody>
-				for _, c := range charts {
-					<tr>
-						<td>
-							@atoms.Link(ChartURL(c.Metadata.Name), c.Metadata.Name)
-						</td>
-						<td>
-							@atoms.Badge(c.Spec.Version, atoms.ToneInfo)
-						</td>
-						<td>
-							if c.Spec.AppVersion != "" {
-								@atoms.Code(c.Spec.AppVersion)
-							}
-						</td>
-						<td>{ c.Spec.Description }</td>
-					</tr>
-				}
-			</tbody>
-		</table>
-	}
-}
-
-// ChartDetail describes a chart and its dependencies.
-templ ChartDetail(c chart.Chart) {
-	@Card("Chart") {
-		<dl class="fields">
-			@Field("Name") {
-				@atoms.Code(c.Spec.Name)
-			}
-			@Field("Version") {
-				@atoms.Badge(c.Spec.Version, atoms.ToneInfo)
-			}
-			if c.Spec.AppVersion != "" {
-				@Field("App version") {
-					@atoms.Code(c.Spec.AppVersion)
-				}
-			}
-			if c.Spec.Type != "" {
-				@Field("Type") {
-					{ c.Spec.Type }
-				}
-			}
-			if c.Spec.Description != "" {
-				@Field("Description") {
-					{ c.Spec.Description }
-				}
-			}
-			@Field("Source") {
-				@atoms.Link(ConfigurationURL(c.Status.Path), c.Status.Path)
-			}
-		</dl>
-	}
-	@Card("Dependencies") {
-		if len(c.Spec.Dependencies) == 0 {
-			@atoms.Muted("This chart has no dependencies.")
-		} else {
+		<div class="table-wrap">
 			<table class="table">
 				<thead>
 					<tr>
-						<th>Name</th>
+						<th>Chart</th>
 						<th>Version</th>
-						<th>Repository</th>
-						<th>Condition</th>
+						<th class="hide-sm">App version</th>
+						<th class="num hide-sm">Dependencies</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
 				<tbody>
-					for _, dep := range c.Spec.Dependencies {
-						<tr>
-							<td>{ dep.Name }</td>
+					for _, c := range charts {
+						<tr class="row-link">
 							<td>
-								@atoms.Badge(dep.Version, atoms.ToneNeutral)
+								<a class="cell-title" href={ ChartURL(c.Metadata.Name) }>
+									@atoms.Avatar(c.Metadata.Name)
+									<span class="cell-stack">
+										<span>{ c.Metadata.Name }</span>
+										if c.Spec.Description != "" {
+											<span class="cell-description">{ c.Spec.Description }</span>
+										}
+									</span>
+								</a>
 							</td>
 							<td>
-								@atoms.Code(dep.Repository)
+								@atoms.Chip(c.Spec.Version)
 							</td>
-							<td>
-								if dep.Condition != "" {
-									@atoms.Code(dep.Condition)
+							<td class="hide-sm">
+								if c.Spec.AppVersion != "" {
+									<span class="mono muted">{ c.Spec.AppVersion }</span>
 								}
+							</td>
+							<td class="num hide-sm">{ strconv.Itoa(len(c.Spec.Dependencies)) }</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
 							</td>
 						</tr>
 					}
 				</tbody>
 			</table>
-		}
+			@FilterEmpty("charts")
+		</div>
 	}
+}
+
+// ChartDetail describes a chart and its dependencies.
+templ ChartDetail(c chart.Chart) {
+	<div class="detail">
+		<div class="detail-main">
+			@Panel("Dependencies", nil) {
+				if len(c.Spec.Dependencies) == 0 {
+					@Empty(atoms.IconPackage, "No dependencies", "This chart does not depend on other charts.")
+				} else {
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
+								<tr>
+									<th>Name</th>
+									<th>Version</th>
+									<th>Repository</th>
+									<th>Condition</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, dep := range c.Spec.Dependencies {
+									<tr>
+										<td class="strong">{ dep.Name }</td>
+										<td>
+											@atoms.Chip(dep.Version)
+										</td>
+										<td>
+											@atoms.Code(dep.Repository)
+										</td>
+										<td>
+											if dep.Condition != "" {
+												@atoms.Code(dep.Condition)
+											} else {
+												@atoms.Muted("always")
+											}
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+		</div>
+		<aside class="detail-aside">
+			@Panel("Details", nil) {
+				@Fields() {
+					@Field("Name") {
+						<span class="mono">{ c.Spec.Name }</span>
+					}
+					@Field("Version") {
+						@atoms.Chip(c.Spec.Version)
+					}
+					if c.Spec.AppVersion != "" {
+						@Field("App version") {
+							<span class="mono">{ c.Spec.AppVersion }</span>
+						}
+					}
+					if c.Spec.Type != "" {
+						@Field("Type") {
+							{ c.Spec.Type }
+						}
+					}
+					if c.Spec.Description != "" {
+						@Field("Description") {
+							{ c.Spec.Description }
+						}
+					}
+					@Field("Source") {
+						<a class="link" href={ ConfigurationURL(c.Status.Path) }>{ c.Status.Path }/</a>
+					}
+				}
+			}
+		</aside>
+	</div>
 }

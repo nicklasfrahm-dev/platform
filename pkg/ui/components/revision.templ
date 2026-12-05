@@ -7,30 +7,36 @@ import (
 
 // Revision shows which commit of the configuration the UI is displaying.
 templ Revision(revision configuration.Revision) {
-	<span class="revision" title={ revision.Commit }>
-		@atoms.Badge(revision.Branch+"@"+shortCommit(revision.Commit), atoms.ToneInfo)
-	</span>
+	<div class="revision" title={ revision.Commit }>
+		<div class="revision-commit">
+			@atoms.Icon(atoms.IconCommit)
+			<span class="mono">{ shortCommit(revision.Commit) }</span>
+			<span class="muted">on { revision.Branch }</span>
+		</div>
+		<div class="revision-synced">
+			Synced { " " }
+			@atoms.Timestamp(revision.FetchedAt)
+		</div>
+	</div>
 }
 
-// RevisionCard describes the configuration snapshot in detail.
-templ RevisionCard(revision configuration.Revision) {
-	@Card("Configuration") {
-		<dl class="fields">
-			@Field("Repository") {
-				@atoms.Code(revision.Repository)
-			}
-			@Field("Branch") {
-				@atoms.Code(revision.Branch)
-			}
-			@Field("Commit") {
-				@atoms.Code(revision.Commit)
-			}
-			@Field("Committed") {
-				@atoms.Timestamp(revision.CommittedAt)
-			}
-			@Field("Last synced") {
-				@atoms.Timestamp(revision.FetchedAt)
-			}
-		</dl>
+// Source describes the configuration snapshot in detail.
+templ Source(revision configuration.Revision) {
+	@Fields() {
+		@Field("Repository") {
+			@atoms.ExternalLink(templ.URL(revision.Repository), revision.Repository)
+		}
+		@Field("Branch") {
+			@atoms.Chip(revision.Branch)
+		}
+		@Field("Commit") {
+			@atoms.Code(revision.Commit)
+		}
+		@Field("Committed") {
+			@atoms.Timestamp(revision.CommittedAt)
+		}
+		@Field("Last synced") {
+			@atoms.Timestamp(revision.FetchedAt)
+		}
 	}
 }

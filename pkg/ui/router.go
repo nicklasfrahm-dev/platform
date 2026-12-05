@@ -121,14 +121,7 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	instances := 0
-	for _, svc := range services {
-		instances += svc.Status.Instances
-	}
-
-	return []fragment{
-		{event: "overview", component: components.Overview(snapshot.Revision, len(services), instances, len(charts))},
-	}, nil
+	return []fragment{{event: "overview", component: components.Overview(snapshot.Revision, services, charts)}}, nil
 }
 
 func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {
@@ -155,7 +148,7 @@ func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragme
 
 	return []fragment{
 		{event: "service", component: components.ServiceSummary(svc)},
-		{event: "instances", component: components.InstanceTable(instances)},
+		{event: "instances", component: components.InstanceGrid(instances)},
 	}, nil
 }
 

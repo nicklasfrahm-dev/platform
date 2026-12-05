@@ -1,0 +1,31 @@
+package atoms
+
+import (
+	"hash/fnv"
+	"strconv"
+	"strings"
+)
+
+// avatarHues is the number of avatar color variants defined in the stylesheet.
+const avatarHues = 8
+
+func avatarClass(name string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(name))
+
+	return "avatar avatar-" + strconv.Itoa(int(h.Sum32()%avatarHues))
+}
+
+func initial(name string) string {
+	if name == "" {
+		return "?"
+	}
+
+	return strings.ToUpper(name[:1])
+}
+
+// Avatar renders the initial of a name on a color derived from the name, so
+// that the same name always looks the same.
+templ Avatar(name string) {
+	<span class={ avatarClass(name) } aria-hidden="true">{ initial(name) }</span>
+}

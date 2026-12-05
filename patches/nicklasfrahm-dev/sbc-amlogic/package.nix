@@ -80,6 +80,10 @@ let
   # u-boot's own doc/board/amlogic/odroid-c4.rst.
   uboot = pkgsCross.aarch64-multiplatform.buildUBoot {
     defconfig = "odroid-c4_defconfig";
+    # Power the ODROID-C4's VL817 USB hub 5V rail early so u-boot can enumerate
+    # and boot from a USB disk (the 4 Type-A ports hang off that hub). See the
+    # patch header and README (USB layout).
+    extraPatches = [ ./uboot/0001-odroid-c4-power-usb-hub-regulator.patch ];
     filesToInstall = [ "fip-out/u-boot.bin.sd.bin" ];
     postBuild = ''
       cp -r ${amlogicBootFip}/odroid-c4 fip

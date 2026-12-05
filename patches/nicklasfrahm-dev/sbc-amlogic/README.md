@@ -16,11 +16,14 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 
 - `installers/odroid-c4/src` — the overlay installer, on the current overlay
   API (`context` arguments, `talos/pkg/machinery` v1.14.5, the same
-  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). On install and
-  upgrade it relocates the GPT and writes the FIP at sector 1 for the
-  single-microSD layout (`gpt.go`, see Motivation; a no-op during the image
-  build, which runs it before the image is partitioned - the card is finalised
-  by `odroid-c4-flash` instead), copies the patched GRUB (`grubEfi`) over Talos'
+  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). It reads a `mode`
+  overlay option: in the default single-microSD mode it offsets the partitions,
+  adds the `gpt` kernel arg, and on install/upgrade relocates the GPT and writes
+  the FIP at sector 1 (`gpt.go`, see Motivation; a no-op during the image build,
+  which runs it before the image is partitioned - the card is finalised by
+  `odroid-c4-flash` instead); in `usb` mode the install disk is a plain standard
+  GPT and it does none of that. Either way it copies the patched GRUB (`grubEfi`)
+  over Talos'
   `grub-install` output and the DTB to the EFI partition (where u-boot's EFI
   loader picks it up via `fdtfile`), and writes u-boot to the install disk's
   eMMC boot1 and boot0 partitions, if it has them (see Motivation and
@@ -52,9 +55,10 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
   the FIP at sector 1, moves the backup GPT to the card's end). Pure to build,
   needs a card to run (x86-64 only, as it embeds the `uboot` FIP).
 - `buildImage` / `publishInstaller` — like `sbc-raspberrypi`'s: drive
-  Docker and Talos' `imager` to produce a flashable Talos disk image, and the
-  installer image upgrades need. Pure to build, not to run. Unlike
-  `sbc-raspberrypi`, there's no upstream overlay image to splice into, so
+  Docker and Talos' `imager`. Each builds the overlay in both modes: `buildImage`
+  produces the `-sd` and `-usb` disk images, and `publishInstaller` pushes the
+  default and `-usb` installer tags upgrades need. Pure to build, not to run.
+  Unlike `sbc-raspberrypi`, there's no upstream overlay image to splice into, so
   the overlay image is built from scratch, with the DTB copied from the
   `siderolabs/kernel` image matching the Talos release.
 
@@ -71,22 +75,25 @@ nix-build -A buildImage -E '
 Requires `nix` and `docker` (with `buildx`) on your `PATH`, and an x86-64
 machine (see Known issues). Output in `$OUT_DIR` (default `./_out`):
 
-- `metal-arm64-odroid-c4.raw` — a Talos disk image with a normal GPT, the
-  overlay's patched GRUB and the DTB already on its EFI partition. The other two
-  layouts flash it as-is; `odroid-c4-flash` turns it into a single-microSD card
-  (see below).
-- `odroid-c4-u-boot-sd.img` — the u-boot-only microSD image
-  (`ubootSdImage`), for the separate-card layout.
+- `metal-arm64-odroid-c4-sd.raw` — the **single-microSD** image: a GPT with the
+  partition entries offset to leave room for the FIP, the patched GRUB and the
+  DTB on its EFI partition. `odroid-c4-flash` finalises it (see below).
+- `metal-arm64-odroid-c4-usb.raw` — the **off-disk-bootloader** image: a plain
+  standard GPT (primary header at LBA 1, no on-disk FIP), for when the
+  bootloader lives elsewhere — a USB/second-SD system disk, or the eMMC main
+  area with u-boot in boot0. Flash it as-is.
+- `odroid-c4-u-boot-sd.img` — the u-boot-only microSD image (`ubootSdImage`),
+  the bootloader carrier for the off-disk layouts.
 
-Pick one of the three layouts below. The single microSD card is the simplest
-and is what the overlay is now built for; the other two keep u-boot on separate
-media and predate it. Either way, first boot comes up in Talos' maintenance
-mode; apply a machine config the normal Talos way.
+Pick a layout below. The single microSD card is the simplest (one card does
+everything); the others keep u-boot off the data disk so that disk is a stock
+standard GPT. Either way, first boot comes up in Talos' maintenance mode; apply
+a machine config the normal Talos way.
 
 ### Single microSD card (u-boot and Talos on one card)
 
 ```bash
-sudo odroid-c4-flash _out/metal-arm64-odroid-c4.raw /dev/sdX
+sudo odroid-c4-flash _out/metal-arm64-odroid-c4-sd.raw /dev/sdX
 ```
 
 `odroid-c4-flash` (the `flashCard` output) writes the image, then lays out the
@@ -108,9 +115,9 @@ the microSD card, so u-boot can live in boot0, outside any partition table.
 boot0 can't be written from a USB eMMC adapter, so the first boot borrows the
 microSD image:
 
-1. Flash `metal-arm64-odroid-c4.raw` to the eMMC module (e.g. with
-   Hardkernel's USB adapter), and `odroid-c4-u-boot-sd.img` to a microSD
-   card.
+1. Flash `metal-arm64-odroid-c4-usb.raw` (the plain standard-GPT image) to the
+   eMMC module (e.g. with Hardkernel's USB adapter), and
+   `odroid-c4-u-boot-sd.img` to a microSD card.
 2. Boot with both inserted; u-boot from the microSD boots Talos from the
    eMMC. Apply the machine config.
 3. Run `talosctl upgrade` once with the installer image (see Upgrading),
@@ -119,16 +126,23 @@ microSD image:
 4. Remove the microSD card. Later upgrades update both again whenever
    u-boot changes.
 
-### u-boot on microSD, Talos on USB
+### u-boot on microSD, Talos on USB (USB is the system disk)
 
 ```bash
-dd if=_out/odroid-c4-u-boot-sd.img of=/dev/sdX bs=4M conv=fsync
-dd if=_out/metal-arm64-odroid-c4.raw of=/dev/sdY bs=4M status=progress conv=fsync
+dd if=_out/odroid-c4-u-boot-sd.img    of=/dev/sdX bs=4M conv=fsync          # microSD: u-boot
+dd if=_out/metal-arm64-odroid-c4-usb.raw of=/dev/sdY bs=4M conv=fsync status=progress  # USB: Talos
 ```
 
-Put the microSD card in the board and attach the USB drive. u-boot scans
-the USB drive and boots Talos from it. Upgrades leave the microSD card
+The USB image is a **plain standard GPT** (primary header at LBA 1) — no
+relocation, no backup-header trick — because the FIP isn't on it; it lives on
+the microSD. The BootROM can't boot from USB itself, so u-boot comes up from the
+microSD, scans the USB drive and boots Talos from it. Upgrades leave the microSD
 alone; updating u-boot means reflashing it.
+
+This layout installs and upgrades to the USB disk, so its pool must target it
+(`diskSelector: disk.transport == "usb"`) and use the `-usb` installer image
+(see Upgrading) — that installer is built in `usb` mode, so its runtime
+installer leaves the USB disk's standard GPT alone instead of relocating it.
 
 Override `TALOS_VERSION`, `OUT_DIR`, or `REGISTRY_PORT` as environment
 variables if you need a different pin than `package.nix`'s defaults.
@@ -138,18 +152,28 @@ variables if you need a different pin than `package.nix`'s defaults.
 Same as `sbc-raspberrypi` (see its README): `talosctl upgrade` needs an
 installer image with the overlay baked in, and Image Factory can't serve a
 self-built overlay. CI runs `publishInstaller` on every push to `main` that
-touches `patches/`, which pushes to:
+touches `patches/`, which pushes **two** tags — the overlay mode is baked into
+the installer and read back on upgrade, so the node must upgrade with the tag
+matching how it was installed:
 
 ```
-ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+odroid-c4:v1.14.7       # single-microSD layout (default mode)
+odroid-c4:v1.14.7-usb   # off-disk-bootloader layout (USB / eMMC-main; usb mode)
 ```
 
 ```bash
+# single microSD:
 talosctl upgrade --nodes <node-ip> \
   --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+# USB system disk:
+talosctl upgrade --nodes <node-ip> \
+  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-usb
 ```
 
-Override the destination with `ODROID_C4_INSTALLER_IMAGE`.
+Using the wrong tag would make the installer treat the disk as the other
+layout (e.g. relocate a USB disk's standard GPT), so pin the right one in the
+pool's `machine.install.image`. Override the destination with
+`ODROID_C4_INSTALLER_IMAGE`.
 
 On a node whose Talos disk is the eMMC, Talos runs the overlay installer
 during every upgrade too (GRUB's upgrade calls it after `grub-install`, in a

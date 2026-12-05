@@ -172,9 +172,16 @@ in
   installerAmd64 = installers.amd64;
   installerArm64 = installers.arm64;
 
-  # Produces a Talos disk image (normal GPT, the patched GRUB and DTB on its EFI
-  # partition) and a copy of the u-boot-only microSD image next to it. For the
-  # single-microSD layout the image is finalised by flashCard, not here.
+  # Produces two Talos disk images and a copy of the u-boot-only microSD image:
+  #
+  #   - the SD image (single microSD): a normal GPT with the partition entries
+  #     offset to leave room for the FIP; finalised by flashCard, which relocates
+  #     the GPT and writes the FIP at sector 1.
+  #   - the USB image (USB as the system disk): a plain standard GPT with no
+  #     offset and no on-disk FIP - the bootloader lives off-disk, on a separate
+  #     microSD (odroid-c4-u-boot-sd.img) or the eMMC boot0 partition.
+  #
+  # Both carry the patched GRUB and the DTB on their EFI partition.
   buildImage = writeShellApplication {
     name = "odroid-c4-build-image";
     runtimeInputs = [ xz ];
@@ -189,23 +196,35 @@ in
       echo "==> Building the overlay image"
       ${buildOverlay}
 
-      echo "==> Running Talos's imager"
-      docker run --rm -t --network host \
-        -v "$out_dir:/out" \
-        "ghcr.io/siderolabs/imager:$talos_version" \
-        odroid-c4 \
-        --arch arm64 \
-        --overlay-image "$overlay_image" \
-        --overlay-name=odroid-c4
+      # imager always writes /out/metal-arm64.raw.xz, so build each mode in turn
+      # and rename. Extra args (e.g. --overlay-option mode=usb) select the mode.
+      build_disk() {
+        local out_name="$1"
+        shift
+        docker run --rm -t --network host \
+          -v "$out_dir:/out" \
+          "ghcr.io/siderolabs/imager:$talos_version" \
+          odroid-c4 \
+          --arch arm64 \
+          --overlay-image "$overlay_image" \
+          --overlay-name=odroid-c4 \
+          "$@"
+        xz -d -f "$out_dir/metal-arm64.raw.xz"
+        mv -f "$out_dir/metal-arm64.raw" "$out_dir/$out_name"
+      }
 
-      xz -d -f "$out_dir/metal-arm64.raw.xz"
-      mv -f "$out_dir/metal-arm64.raw" "$out_dir/metal-arm64-odroid-c4.raw"
+      echo "==> Running Talos's imager (SD, single microSD)"
+      build_disk metal-arm64-odroid-c4-sd.raw
+      echo "==> Running Talos's imager (USB system disk)"
+      build_disk metal-arm64-odroid-c4-usb.raw --overlay-option mode=usb
+
       install -m 0644 ${ubootSdImage} "$out_dir/odroid-c4-u-boot-sd.img"
 
       echo
       echo "Done:"
-      echo "  Talos:  $out_dir/metal-arm64-odroid-c4.raw (eMMC, USB or microSD)"
-      echo "  u-boot: $out_dir/odroid-c4-u-boot-sd.img (microSD only)"
+      echo "  SD:     $out_dir/metal-arm64-odroid-c4-sd.raw  (single microSD; flash with odroid-c4-flash)"
+      echo "  USB:    $out_dir/metal-arm64-odroid-c4-usb.raw (dd to the USB system disk; u-boot from SD or eMMC boot0)"
+      echo "  u-boot: $out_dir/odroid-c4-u-boot-sd.img       (microSD u-boot carrier for the USB layout)"
     '';
   };
 
@@ -224,7 +243,7 @@ in
     text = ''
       if [ "$#" -ne 2 ]; then
         echo "usage: odroid-c4-flash <image> <device>" >&2
-        echo "  <image>  a metal-arm64-odroid-c4.raw built by buildImage" >&2
+        echo "  <image>  a metal-arm64-odroid-c4-sd.raw built by buildImage" >&2
         echo "  <device> the microSD card, e.g. /dev/sdX (written in full)" >&2
         exit 2
       fi
@@ -243,9 +262,12 @@ in
     '';
   };
 
-  # Publishes the installer image (what machine.install.image /
-  # talosctl upgrade --image actually need) to installerImage above,
-  # tagged by Talos version. Also what writes u-boot to eMMC boot0/boot1.
+  # Publishes the installer images (what machine.install.image / talosctl
+  # upgrade --image need) to installerImage above, tagged by Talos version.
+  # Two variants, because the overlay mode is baked into the installer and read
+  # back on upgrade: the default tag for the single-microSD layout, and a
+  # `-usb` tag for the USB-system-disk layout (so a USB node's upgrades don't
+  # relocate its GPT). Both also write u-boot to eMMC boot0/boot1 when present.
   publishInstaller = writeShellApplication {
     name = "odroid-c4-publish-installer";
     runtimeInputs = [ ];
@@ -260,22 +282,34 @@ in
       echo "==> Building the overlay image"
       ${buildOverlay}
 
-      echo "==> Building the installer image with Talos's imager"
-      docker run --rm -t --network host \
-        -v "$workdir:/out" \
-        "ghcr.io/siderolabs/imager:$talos_version" \
-        installer \
-        --arch arm64 \
-        --overlay-image "$overlay_image" \
-        --overlay-name=odroid-c4
+      # Build the installer in the given overlay mode and push it to image_ref.
+      # Extra args (e.g. --overlay-option mode=usb) select the mode, which imager
+      # bakes into the installer for the runtime installer to read on upgrade.
+      build_push_installer() {
+        local image_ref="$1"
+        shift
+        docker run --rm -t --network host \
+          -v "$workdir:/out" \
+          "ghcr.io/siderolabs/imager:$talos_version" \
+          installer \
+          --arch arm64 \
+          --overlay-image "$overlay_image" \
+          --overlay-name=odroid-c4 \
+          "$@"
+        docker load -i "$workdir/installer-arm64.tar"
+        docker tag "ghcr.io/siderolabs/installer-base:$talos_version" "$image_ref"
+        docker push "$image_ref"
+        echo "Published: $image_ref"
+      }
 
-      echo "==> Pushing $image"
-      docker load -i "$workdir/installer-arm64.tar"
-      docker tag "ghcr.io/siderolabs/installer-base:$talos_version" "$image"
-      docker push "$image"
+      echo "==> Building and pushing the installer images"
+      build_push_installer "$image"
+      build_push_installer "$image-usb" --overlay-option mode=usb
 
       echo
-      echo "Published: $image"
+      echo "Published:"
+      echo "  SD:  $image"
+      echo "  USB: $image-usb"
     '';
   };
 }

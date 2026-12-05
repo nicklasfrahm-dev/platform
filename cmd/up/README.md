@@ -78,7 +78,10 @@ If `UP_OIDC_ISSUER_URL` is set, users sign in with OpenID Connect against
 [Dex](https://auth.nicklasfrahm.dev), which delegates to GitHub and only lets
 members of the `nicklasfrahm-dev` organization in. up is registered as the
 public client `up` in [`deploy/services/dex`](../../deploy/services/dex), so
-it needs no client secret and uses PKCE instead (`pkg/auth`).
+it needs no client secret and uses PKCE instead (`pkg/auth`). Dex redirects
+back to the root of up, such as `https://up.nicklasfrahm.dev/`, where requests
+carrying an authorization response complete the sign in; all other requests
+to the root redirect to `/app/`.
 
 - **Web interface:** Opening a page without a session redirects to Dex. After
   signing in, the verified ID token is stored in an HTTP-only cookie and
@@ -112,7 +115,7 @@ which is the default for local development.
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
 | `UP_OIDC_ISSUER_URL`             |                                                    | OpenID Connect issuer. Omit to disable sign in.     |
 | `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
-| `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/app/callback`               | Absolute URL of `/app/callback`.                    |
+| `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
 
 ## Development
@@ -131,8 +134,8 @@ The configuration is in [`.air.toml`](.air.toml).
 
 To build and run up once without watching, use `make run/up`.
 
-To sign in locally against Dex, which accepts `http://localhost:8080/app/callback`
-as a redirect URL of the client `up`, start up with the issuer:
+To sign in locally against Dex, which accepts `http://localhost:8080/` as a
+redirect URL of the client `up`, start up with the issuer:
 
 ```bash
 UP_OIDC_ISSUER_URL=https://auth.nicklasfrahm.dev make watch/up

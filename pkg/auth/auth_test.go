@@ -25,8 +25,9 @@ import (
 
 const (
 	clientID     = "up"
-	redirectURL  = "http://up.test" + auth.CallbackPath
+	redirectURL  = "http://up.test" + callbackPath
 	keyID        = "test"
+	callbackPath = "/"
 	authCode     = "secret"
 	paramCode    = "code"
 	paramState   = "state"
@@ -283,7 +284,7 @@ func signIn(t *testing.T, prov *provider, handler http.Handler, groups []string)
 	state := prov.authorize(t, res.location(), groups)
 	flow := cookie(t, res, "up_login_")
 
-	callback := auth.CallbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
+	callback := callbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
 
 	return serve(handler, http.MethodGet, callback, nil, flow)
 }
@@ -362,7 +363,7 @@ func TestCallbackFailures(t *testing.T) {
 
 			prov := newProvider(t)
 
-			res := serve(newHandler(t, prov), http.MethodGet, auth.CallbackPath+"?"+test.query.Encode(), nil)
+			res := serve(newHandler(t, prov), http.MethodGet, callbackPath+"?"+test.query.Encode(), nil)
 			if res.status != http.StatusFound || res.location() != failed {
 				t.Fatalf("got %d to %q, want %d to %q",
 					res.status, res.location(), http.StatusFound, failed)
@@ -388,7 +389,7 @@ func TestCallbackRejectsNonceMismatch(t *testing.T) {
 	prov.authorize(t, second.location(), nil)
 	prov.challenge = challenge
 
-	callback := auth.CallbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
+	callback := callbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
 
 	res = serve(handler, http.MethodGet, callback, nil, flow)
 	if !strings.Contains(res.location(), auth.ReasonFailed) {
@@ -413,6 +414,13 @@ func TestRequire(t *testing.T) {
 		{name: "public path", path: "/healthz", status: http.StatusOK},
 		{name: "public prefix", path: "/app/static/app.css", status: http.StatusOK},
 		{name: "sign in route", path: auth.LoginPath, status: http.StatusFound},
+		{
+			name:     "redirect URL without authorization response",
+			path:     "/?tab=nodes",
+			accept:   acceptHTML,
+			status:   http.StatusFound,
+			location: auth.LoginPath + "?" + url.Values{auth.RedirectParam: {"/?tab=nodes"}}.Encode(),
+		},
 		{name: "page", path: pagePath, accept: acceptHTML, status: http.StatusFound, location: login},
 		{name: "event stream", path: "/app/events/overview", accept: "text/event-stream", status: http.StatusUnauthorized},
 		{name: "api", path: apiPath, accept: "application/json", status: http.StatusUnauthorized},
@@ -529,7 +537,7 @@ func TestLogin(t *testing.T) {
 			res := serve(handler, http.MethodGet, login, nil)
 			state := prov.authorize(t, res.location(), nil)
 
-			callback := auth.CallbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
+			callback := callbackPath + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
 
 			res = serve(handler, http.MethodGet, callback, nil, cookie(t, res, "up_login_"))
 			if res.location() != test.want {

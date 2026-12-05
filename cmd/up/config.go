@@ -19,7 +19,7 @@ const (
 	defaultBranch   = "main"
 	defaultMaxAge   = time.Minute
 	defaultClientID = "up"
-	defaultRedirect = "http://localhost:8080" + auth.CallbackPath
+	defaultRedirect = "http://localhost:8080/"
 	shutdownTimeout = 15 * time.Second
 	readTimeout     = 10 * time.Second
 	writeTimeout    = 30 * time.Second

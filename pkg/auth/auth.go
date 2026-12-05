@@ -32,8 +32,6 @@ const (
 	// LoginPath starts the sign in. Its redirect parameter is the local path
 	// to return to afterwards.
 	LoginPath = "/app/login"
-	// CallbackPath completes the sign in. The redirect URL must point here.
-	CallbackPath = "/app/callback"
 	// LogoutPath ends the session.
 	LogoutPath = "/app/logout"
 	// SignedOutPath is where users land after signing out or a failed sign
@@ -60,6 +58,9 @@ const (
 	scopeProfile  = "profile"
 	scopeEmail    = "email"
 	scopeGroups   = "groups"
+	paramCode     = "code"
+	paramState    = "state"
+	paramError    = "error"
 )
 
 var (
@@ -78,7 +79,9 @@ type Config struct {
 	IssuerURL string
 	// ClientID is the client registered with the issuer.
 	ClientID string
-	// RedirectURL is the absolute URL of CallbackPath.
+	// RedirectURL is the absolute URL the issuer sends users back to, such
+	// as the root of up. Requests to its path that carry an authorization
+	// response complete the sign in, all others are served as usual.
 	RedirectURL string
 	// AllowedGroups restricts access to members of these groups. Any
 	// authenticated user is allowed if it is empty.
@@ -104,7 +107,7 @@ type claims struct {
 	Groups            []string `json:"groups"`
 }
 
-// loginFlow is the state of a sign in between LoginPath and CallbackPath.
+// loginFlow is the state of a sign in between LoginPath and the redirect URL.
 type loginFlow struct {
 	Verifier string `json:"verifier"`
 	Nonce    string `json:"nonce"`
@@ -127,11 +130,12 @@ func FromContext(ctx context.Context) (Identity, bool) {
 
 // Authenticator signs users in and authenticates requests.
 type Authenticator struct {
-	oauth    *oauth2.Config
-	verifier *oidc.IDTokenVerifier
-	allowed  []string
-	secure   bool
-	logger   *slog.Logger
+	callbackPath string
+	oauth        *oauth2.Config
+	verifier     *oidc.IDTokenVerifier
+	allowed      []string
+	secure       bool
+	logger       *slog.Logger
 }
 
 // New discovers the issuer and creates an authenticator. ctx must outlive the
@@ -157,6 +161,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
 
 	return &Authenticator{
+		callbackPath: cmp.Or(redirect.Path, "/"),
 		oauth: &oauth2.Config{
 			ClientID:    cfg.ClientID,
 			Endpoint:    endpoint,
@@ -173,21 +178,27 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 // Register registers the sign in and sign out routes on mux.
 func (a *Authenticator) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+LoginPath, a.login)
-	mux.HandleFunc("GET "+CallbackPath, a.callback)
 	mux.HandleFunc("POST "+LogoutPath, a.logout)
 }
 
 // Require only passes authenticated requests to next. Requests to public
 // paths and to the sign in and sign out routes pass without authentication.
-// A public path ending in a slash matches all paths below it.
+// A public path ending in a slash matches all paths below it. Authorization
+// responses sent to the redirect URL complete the sign in.
 //
 // Browsers navigating to a page are sent to sign in, all other requests are
 // rejected. The context of authenticated requests carries the identity and
 // ends with the session, which also ends long-lived event streams.
 func (a *Authenticator) Require(next http.Handler, public ...string) http.Handler {
-	public = slices.Concat(public, []string{LoginPath, CallbackPath, LogoutPath})
+	public = slices.Concat(public, []string{LoginPath, LogoutPath})
 
 	return http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		if a.isCallback(req) {
+			a.complete(writer, req)
+
+			return
+		}
+
 		if isPublic(req.URL.Path, public) {
 			next.ServeHTTP(writer, req)
 
@@ -292,15 +303,23 @@ func (a *Authenticator) login(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	a.setCookie(writer, loginCookiePrefix+state, base64.RawURLEncoding.EncodeToString(value), CallbackPath, loginTimeout)
+	a.setCookie(writer, loginCookiePrefix+state, base64.RawURLEncoding.EncodeToString(value), a.callbackPath, loginTimeout)
 
 	target := a.oauth.AuthCodeURL(state, oidc.Nonce(flow.Nonce), oauth2.S256ChallengeOption(flow.Verifier))
 	http.Redirect(writer, req, target, http.StatusFound)
 }
 
-// callback exchanges the authorization code for an ID token and stores it as
+// isCallback reports whether req is an authorization response of the issuer.
+func (a *Authenticator) isCallback(req *http.Request) bool {
+	query := req.URL.Query()
+
+	return req.Method == http.MethodGet && req.URL.Path == a.callbackPath &&
+		(query.Has(paramCode) || query.Has(paramState) || query.Has(paramError))
+}
+
+// complete exchanges the authorization code for an ID token and stores it as
 // the session.
-func (a *Authenticator) callback(writer http.ResponseWriter, req *http.Request) {
+func (a *Authenticator) complete(writer http.ResponseWriter, req *http.Request) {
 	signedIn, err := a.exchange(writer, req)
 	if err != nil {
 		reason := ReasonFailed
@@ -328,16 +347,16 @@ type session struct {
 // exchange completes the sign in and returns the raw ID token.
 func (a *Authenticator) exchange(writer http.ResponseWriter, req *http.Request) (session, error) {
 	query := req.URL.Query()
-	if code := query.Get("error"); code != "" {
+	if code := query.Get(paramError); code != "" {
 		return session{}, fmt.Errorf("%w: %s: %s", errProvider, code, query.Get("error_description"))
 	}
 
-	flow, err := a.takeFlow(writer, req, query.Get("state"))
+	flow, err := a.takeFlow(writer, req, query.Get(paramState))
 	if err != nil {
 		return session{}, err
 	}
 
-	token, err := a.oauth.Exchange(req.Context(), query.Get("code"), oauth2.VerifierOption(flow.Verifier))
+	token, err := a.oauth.Exchange(req.Context(), query.Get(paramCode), oauth2.VerifierOption(flow.Verifier))
 	if err != nil {
 		return session{}, fmt.Errorf("failed to exchange code: %w", err)
 	}
@@ -375,7 +394,7 @@ func (a *Authenticator) takeFlow(writer http.ResponseWriter, req *http.Request, 
 		return loginFlow{}, errLoginExpired
 	}
 
-	a.setCookie(writer, cookie.Name, "", CallbackPath, 0)
+	a.setCookie(writer, cookie.Name, "", a.callbackPath, 0)
 
 	value, err := base64.RawURLEncoding.DecodeString(cookie.Value)
 	if err != nil {

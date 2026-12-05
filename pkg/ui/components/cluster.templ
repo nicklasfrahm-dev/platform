@@ -260,8 +260,9 @@ templ ClusterTable(clusters []cluster.Cluster) {
 	}
 }
 
-// ClusterDetail describes a cluster, its node pools and its lifecycle.
-templ ClusterDetail(c cluster.Cluster, tab string) {
+// ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
+// link to the machines they run on.
+templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 	{{ tabs := ClusterTabs(c) }}
 	{{ active := SelectTab(tabs, tab) }}
 	<div class="detail">
@@ -290,7 +291,9 @@ templ ClusterDetail(c cluster.Cluster, tab string) {
 									<tbody>
 										for _, node := range pool.Nodes {
 											<tr>
-												<td class="strong">{ node.Name }</td>
+												<td>
+													@NodeName(node.Name, machines)
+												</td>
 												<td>
 													@atoms.Code(node.Hostname)
 												</td>

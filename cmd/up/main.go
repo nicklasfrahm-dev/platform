@@ -16,6 +16,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
@@ -65,6 +66,8 @@ func run() error {
 		releases.NewTags(releases.DefaultTTL),
 	)
 
+	machineService := machine.NewService(machine.NewRepository(configService))
+
 	go prewarm(ctx, logger, configService, chartService, clusterService)
 
 	mux := http.NewServeMux()
@@ -72,11 +75,13 @@ func run() error {
 	service.NewRouter(serviceService).Register(mux)
 	chart.NewRouter(chartService).Register(mux)
 	cluster.NewRouter(clusterService).Register(mux)
+	machine.NewRouter(machineService).Register(mux)
 	ui.NewRouter(ui.Services{
 		Configuration: configService,
 		Services:      serviceService,
 		Charts:        chartService,
 		Clusters:      clusterService,
+		Machines:      machineService,
 	}, logger, ui.DefaultHeartbeat).Register(mux)
 	registerProbes(mux, configService)
 	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))

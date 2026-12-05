@@ -16,6 +16,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
@@ -36,6 +37,8 @@ const (
 	location    = "cph02"
 	dexRelease  = "deploy/clusters/prd-cph02/platform/dex.yml"
 	evCluster   = "cluster"
+	alpaca      = "alpaca"
+	poolCP      = "controlplane"
 	// releasesHidden marks the releases tab as inactive.
 	releasesHidden = `data-tab-panel="releases" hidden`
 )
@@ -169,9 +172,9 @@ func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error)
 			KubernetesVersion: "v1.37.3",
 			TalosVersion:      "v1.14.7",
 			Pools: []cluster.NodePool{{
-				Name:  "controlplane",
+				Name:  poolCP,
 				Role:  cluster.Controlplane,
-				Nodes: []cluster.Node{{Name: "alpaca", Host: "10.0.20.1", Hostname: "alpaca.example.com"}},
+				Nodes: []cluster.Node{{Name: alpaca, Host: "10.0.20.1", Hostname: "alpaca.example.com"}},
 			}},
 		},
 		Status: cluster.ClusterStatus{
@@ -197,6 +200,38 @@ func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error)
 	}, nil
 }
 
+type fakeMachines struct{}
+
+func (fakeMachines) List(ctx context.Context) (machine.MachineList, error) {
+	m, _ := fakeMachines{}.Get(ctx, alpaca)
+
+	return machine.MachineList{Items: []machine.Machine{m}}, nil
+}
+
+func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error) {
+	if name != alpaca {
+		return machine.Machine{}, errNotFound
+	}
+
+	return machine.Machine{
+		Metadata: meta.ObjectMeta{Name: alpaca},
+		Spec: machine.MachineSpec{
+			Hardware:   &machine.Hardware{Vendor: "Lenovo", Model: "M720q"},
+			Interfaces: []machine.NetworkInterface{{Name: "enp1s0", MAC: "60:be:b4:19:ef:f4"}},
+		},
+		Status: machine.MachineStatus{
+			File: "deploy/machines/alpaca.yaml",
+			Nodes: []machine.NodeReference{{
+				Cluster:  location,
+				Pool:     poolCP,
+				Role:     poolCP,
+				Host:     "10.0.20.1",
+				Hostname: "alpaca.example.com",
+			}},
+		},
+	}, nil
+}
+
 func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
@@ -206,6 +241,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration
 		Services:      fakeServices{},
 		Charts:        fakeCharts{},
 		Clusters:      fakeClusters{},
+		Machines:      fakeMachines{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -232,6 +268,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/clusters", stream: "/app/events/clusters"},
 		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02?tab="},
 		{path: "/app/clusters/cph02?tab=releases", stream: "/app/events/clusters/cph02?tab=releases"},
+		{path: "/app/machines", stream: "/app/events/machines"},
+		{path: "/app/machines/alpaca", stream: "/app/events/machines/alpaca"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
@@ -290,6 +328,14 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/clusters/cph02?tab=releases", events: []string{evCluster}, want: `data-tab-panel="nodes" hidden`},
 		{path: "/app/events/clusters/cph02?tab=unknown", events: []string{evCluster}, want: releasesHidden},
 		{path: "/app/events/clusters/nope", events: []string{evError}, want: notFound},
+		{
+			path:   "/app/events/clusters/cph02?tab=nodes",
+			events: []string{evCluster},
+			want:   `href="/app/machines/alpaca">alpaca`,
+		},
+		{path: "/app/events/machines", events: []string{"machines"}, want: "Lenovo M720q"},
+		{path: "/app/events/machines/alpaca", events: []string{"machine"}, want: "60:be:b4:19:ef:f4"},
+		{path: "/app/events/machines/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},

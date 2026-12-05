@@ -38,18 +38,30 @@ type Meta struct {
 	Domain            string     `yaml:"domain"`
 	KubernetesVersion string     `yaml:"kubernetesVersion"`
 	TalosVersion      string     `yaml:"talosVersion"`
-	Pools             []metaPool `yaml:"pools"`
+	Pools             []MetaPool `yaml:"pools"`
 }
 
-type metaPool struct {
+// MetaPool is a node pool in a meta.yaml file.
+type MetaPool struct {
 	Name  string     `yaml:"name"`
 	Role  string     `yaml:"role"`
-	Nodes []metaNode `yaml:"nodes"`
+	Nodes []MetaNode `yaml:"nodes"`
 }
 
-type metaNode struct {
+// MetaNode is a node in a meta.yaml file. Its name is the name of the
+// machine in deploy/machines.
+type MetaNode struct {
 	Name string `yaml:"name"`
 	Host string `yaml:"host"`
+}
+
+// Hostname returns the fully qualified hostname of a node of the cluster.
+func (m Meta) Hostname(node string) string {
+	if m.Domain == "" {
+		return node
+	}
+
+	return node + "." + m.Domain
 }
 
 // DeployedCluster is a directory in deploy/clusters.
@@ -93,7 +105,7 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("failed to get configuration: %w", err)
 	}
 
-	clusters, err := readMetas(snapshot.FS)
+	clusters, err := ReadMetas(snapshot.FS)
 	if err != nil {
 		return nil, err
 	}
@@ -106,7 +118,9 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed}, nil
 }
 
-func readMetas(fsys fs.FS) ([]Meta, error) {
+// ReadMetas reads the meta.yaml of every cluster in fsys, sorted by directory.
+// Directories without a meta.yaml are ignored.
+func ReadMetas(fsys fs.FS) ([]Meta, error) {
 	dirs, err := fs.ReadDir(fsys, clustersDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

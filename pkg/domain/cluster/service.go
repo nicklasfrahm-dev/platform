@@ -260,12 +260,7 @@ func newCluster(definition Meta, revision string, lifecycle Lifecycle) Cluster {
 		nodes := make([]Node, 0, len(pool.Nodes))
 
 		for _, node := range pool.Nodes {
-			hostname := node.Name
-			if definition.Domain != "" {
-				hostname += "." + definition.Domain
-			}
-
-			nodes = append(nodes, Node{Name: node.Name, Host: node.Host, Hostname: hostname})
+			nodes = append(nodes, Node{Name: node.Name, Host: node.Host, Hostname: definition.Hostname(node.Name)})
 		}
 
 		total += len(nodes)

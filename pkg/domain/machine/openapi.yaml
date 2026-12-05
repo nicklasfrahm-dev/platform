@@ -1,0 +1,159 @@
+openapi: 3.0.3
+info:
+  title: Up Machine API
+  version: v1
+  description: |
+    Machines defined by deploy/machines/<name>.yaml, together with the cluster
+    nodes that run on them according to clusters/<name>/meta.yaml.
+paths:
+  /api/v1/machines:
+    get:
+      operationId: listMachines
+      summary: List all machines.
+      responses:
+        "200":
+          description: The machines, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/machines/{name}:
+    get:
+      operationId: getMachine
+      summary: Get a machine.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the machine.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    MachineList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: MachineList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
+    Machine:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Machine
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/MachineSpec"
+        status:
+          $ref: "#/components/schemas/MachineStatus"
+    MachineSpec:
+      type: object
+      description: The spec of the machine's file in deploy/machines.
+      required: [interfaces]
+      properties:
+        hardware:
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/Hardware"
+        interfaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkInterface"
+    Hardware:
+      type: object
+      properties:
+        vendor:
+          type: string
+          example: FriendlyElec
+        model:
+          type: string
+          example: NanoPiR5S
+    NetworkInterface:
+      type: object
+      required: [mac]
+      properties:
+        name:
+          type: string
+          description: Name of the interface in the operating system, such as end0.
+        mac:
+          type: string
+          x-go-name: MAC
+          description: MAC address of the interface.
+    MachineStatus:
+      type: object
+      required: [file, nodes]
+      properties:
+        file:
+          type: string
+          description: File that defines the machine, relative to the repository root.
+        nodes:
+          type: array
+          description: The cluster nodes that run on the machine. Empty if the machine is unassigned.
+          items:
+            $ref: "#/components/schemas/NodeReference"
+    NodeReference:
+      type: object
+      description: A node of a cluster in clusters/<cluster>/meta.yaml.
+      required: [cluster, pool, role, host, hostname]
+      properties:
+        cluster:
+          type: string
+        pool:
+          type: string
+        role:
+          type: string
+          example: controlplane
+        host:
+          type: string
+          description: Address the node is reached at.
+        hostname:
+          type: string
+          description: Fully qualified hostname of the node.
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

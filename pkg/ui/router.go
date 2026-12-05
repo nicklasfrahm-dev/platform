@@ -15,6 +15,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
@@ -49,12 +50,19 @@ type ClusterService interface {
 	Get(ctx context.Context, name string) (cluster.Cluster, error)
 }
 
+// MachineService provides machines.
+type MachineService interface {
+	List(ctx context.Context) (machine.MachineList, error)
+	Get(ctx context.Context, name string) (machine.Machine, error)
+}
+
 // Services are the domain services the web interface renders.
 type Services struct {
 	Configuration ConfigurationService
 	Services      ServiceService
 	Charts        ChartService
 	Clusters      ClusterService
+	Machines      MachineService
 }
 
 // Router serves the web interface.
@@ -63,6 +71,7 @@ type Router struct {
 	services  ServiceService
 	charts    ChartService
 	clusters  ClusterService
+	machines  MachineService
 	logger    *slog.Logger
 	heartbeat time.Duration
 }
@@ -74,6 +83,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		services:  services.Services,
 		charts:    services.Charts,
 		clusters:  services.Clusters,
+		machines:  services.Machines,
 		logger:    logger,
 		heartbeat: heartbeat,
 	}
@@ -111,6 +121,14 @@ func (r *Router) Register(mux *http.ServeMux) {
 		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
 	}))
 	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail))
+
+	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
+	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList))
+
+	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Machine(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail))
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
 	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList))
@@ -218,7 +236,38 @@ func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragme
 
 	tab := req.URL.Query().Get(components.TabParam)
 
-	return []fragment{{event: "cluster", component: components.ClusterDetail(detail, tab)}}, nil
+	return []fragment{{event: "cluster", component: components.ClusterDetail(detail, tab, r.machineNames(ctx))}}, nil
+}
+
+// machineNames lists the defined machines to link cluster nodes to. Pages
+// still render without links if the machines cannot be loaded.
+func (r *Router) machineNames(ctx context.Context) components.MachineNames {
+	machines, err := r.machines.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to link machines", slog.Any("error", err))
+
+		return components.MachineNames{}
+	}
+
+	return components.NewMachineNames(machines.Items)
+}
+
+func (r *Router) machineList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	machines, err := r.machines.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "machines", component: components.MachineTable(machines.Items)}}, nil
+}
+
+func (r *Router) machineDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	m, err := r.machines.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "machine", component: components.MachineDetail(m)}}, nil
 }
 
 func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, error) {

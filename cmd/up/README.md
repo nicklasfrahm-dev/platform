@@ -37,6 +37,10 @@ The domains are:
   read from the tags of its Git repository (`pkg/releases`). Each cluster is
   linked to the directory in `deploy/clusters` with the same location, such
   as `prd-cph02` for `cph02`, to show the releases deployed to it.
+- **machine**: Physical machines defined in `deploy/machines/<name>.yaml`,
+  with their hardware and network interfaces. Each machine is linked to the
+  cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
+  without a node are unassigned.
 
 ### API resources
 

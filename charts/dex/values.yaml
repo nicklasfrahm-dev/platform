@@ -7,10 +7,17 @@ dex:
   # Changing this annotation is what forces that restart.
   podAnnotations:
     dex.nicklasfrahm.dev/chart-version: "1.3.0"
-  # Two replicas keep SSO available while a node is drained or a rollout
-  # is in progress. The kubernetes storage backend keeps all state in CRDs,
-  # so replicas share it without extra coordination.
-  replicaCount: 2
+  # At least two replicas keep SSO available while a node is drained or a
+  # rollout is in progress. The kubernetes storage backend keeps all state
+  # in CRDs, so replicas share it without extra coordination. The chart
+  # drops the Deployment's replicas field when autoscaling is enabled, so
+  # minReplicas is the floor.
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 100
+    targetMemoryUtilizationPercentage: 90
   podDisruptionBudget:
     enabled: true
     minAvailable: 1

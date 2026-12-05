@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +138,36 @@ func TestWriteEMMCBootPartitions(t *testing.T) {
 				if string(forceRO) != "1" {
 					t.Errorf("%s force_ro = %q, want it restored to \"1\"", name, forceRO)
 				}
+			}
+		})
+	}
+}
+
+func TestGetOptionsMode(t *testing.T) {
+	inst := &OdroidC4Installer{}
+
+	for _, tc := range []struct {
+		name       string
+		mode       string
+		wantGPTArg bool
+		wantOffset uint64
+	}{
+		{name: "default is single-sd", mode: "", wantGPTArg: true, wantOffset: partitionOffset},
+		{name: "explicit sd", mode: "sd", wantGPTArg: true, wantOffset: partitionOffset},
+		{name: "usb is plain gpt", mode: "usb", wantGPTArg: false, wantOffset: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := inst.GetOptions(context.Background(), odroidC4ExtraOptions{Mode: tc.mode})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := slices.Contains(opts.KernelArgs, "gpt"); got != tc.wantGPTArg {
+				t.Errorf("gpt kernel arg = %v, want %v", got, tc.wantGPTArg)
+			}
+
+			if opts.PartitionOptions.Offset != tc.wantOffset {
+				t.Errorf("offset = %d, want %d", opts.PartitionOptions.Offset, tc.wantOffset)
 			}
 		})
 	}

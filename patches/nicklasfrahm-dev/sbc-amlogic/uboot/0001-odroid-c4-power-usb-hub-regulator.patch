@@ -1,0 +1,28 @@
+--- a/board/amlogic/odroid-n2/odroid-n2.c
++++ b/board/amlogic/odroid-n2/odroid-n2.c
+@@ -9,6 +9,7 @@
+ #include <env.h>
+ #include <init.h>
+ #include <net.h>
++#include <power/regulator.h>
+ #include <asm/io.h>
+ #include <asm/arch/boot.h>
+ #include <asm/arch/sm.h>
+@@ -109,6 +110,17 @@
+ 	u8 mac_addr[MAC_ADDR_LEN + 1];
+ 	char efuse_mac_addr[EFUSE_MAC_SIZE], tmp[3];
+ 	ssize_t len;
++	struct udevice *vcc5v = NULL;
++
++	/*
++	 * Power the ODROID-C4's VL817 USB hub 5V supply (the "5V" regulator,
++	 * vcc_5v, gated by GPIOH_8) so the four Type-A ports enumerate and the
++	 * board can boot from a USB disk. The hub's vdd-supply is referenced
++	 * only by the onboard-hub DT nodes, which u-boot has no driver for, so
++	 * nothing else turns it on. A no-op on variants without that regulator.
++	 */
++	if (!regulator_get_by_platname("5V", &vcc5v))
++		regulator_set_enable(vcc5v, true);
+ 
+ 	if (IS_ENABLED(CONFIG_ENV_VARS_UBOOT_RUNTIME_CONFIG) &&
+ 	    meson_get_soc_rev(tmp, sizeof(tmp)) > 0)

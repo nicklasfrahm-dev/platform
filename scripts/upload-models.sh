@@ -8,7 +8,16 @@ K="kubectl --context ${CONTEXT}"
 
 # 1. Apply the OBC
 echo "==> Applying ObjectBucketClaim..."
-${K} apply -f "$(dirname "$0")/../deploy/manifests/llm/bucket.yaml"
+${K} apply -f - <<EOF
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: models
+  namespace: llm
+spec:
+  generateBucketName: models
+  storageClassName: ceph-bucket
+EOF
 
 # 2. Wait for the OBC to be Bound
 echo "==> Waiting for OBC to be Bound..."

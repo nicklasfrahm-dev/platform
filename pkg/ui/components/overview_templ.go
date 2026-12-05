@@ -139,7 +139,7 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconPackage, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconHelm, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

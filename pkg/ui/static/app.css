@@ -968,6 +968,11 @@ body[data-connection="reconnecting"] .connection-dot {
   font-weight: 700;
 }
 
+.avatar .icon {
+  width: 18px;
+  height: 18px;
+}
+
 .avatar-0 { background: #4f46e5; }
 .avatar-1 { background: #0284c7; }
 .avatar-2 { background: #059669; }

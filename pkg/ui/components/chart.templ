@@ -10,7 +10,7 @@ import (
 // ChartTable lists charts.
 templ ChartTable(charts []chart.Chart) {
 	if len(charts) == 0 {
-		@Empty(atoms.IconPackage, "No charts", "Add a chart with a Chart.yaml to charts/.")
+		@Empty(atoms.IconHelm, "No charts", "Add a chart with a Chart.yaml to charts/.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">
@@ -28,7 +28,7 @@ templ ChartTable(charts []chart.Chart) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ChartURL(c.Metadata.Name) }>
-									@atoms.Avatar(c.Metadata.Name)
+									@atoms.AvatarIcon(c.Metadata.Name, atoms.IconHelm)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										if c.Spec.Description != "" {
@@ -64,7 +64,7 @@ templ ChartDetail(c chart.Chart) {
 		<div class="detail-main">
 			@Panel("Dependencies", nil) {
 				if len(c.Spec.Dependencies) == 0 {
-					@Empty(atoms.IconPackage, "No dependencies", "This chart does not depend on other charts.")
+					@Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.")
 				} else {
 					<div class="table-wrap">
 						<table class="table">

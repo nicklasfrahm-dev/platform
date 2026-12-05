@@ -35,7 +35,7 @@ func ChartTable(charts []chart.Chart) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(charts) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconPackage, "No charts", "Add a chart with a Chart.yaml to charts/.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconHelm, "No charts", "Add a chart with a Chart.yaml to charts/.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -62,7 +62,7 @@ func ChartTable(charts []chart.Chart) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Avatar(c.Metadata.Name).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(c.Metadata.Name, atoms.IconHelm).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -211,7 +211,7 @@ func ChartDetail(c chart.Chart) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(c.Spec.Dependencies) == 0 {
-				templ_7745c5c3_Err = Empty(atoms.IconPackage, "No dependencies", "This chart does not depend on other charts.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

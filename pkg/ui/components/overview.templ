@@ -30,7 +30,7 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 		@Stat(atoms.IconLayers, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
 		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services"))
 		@Stat(atoms.IconServer, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
-		@Stat(atoms.IconPackage, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts"))
+		@Stat(atoms.IconHelm, "Charts", len(charts), "maintained in charts/", templ.URL("/app/charts"))
 	</div>
 	<div class="grid-2">
 		@Panel("Clusters", nil) {

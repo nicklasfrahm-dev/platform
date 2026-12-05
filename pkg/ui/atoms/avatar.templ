@@ -29,3 +29,11 @@ func initial(name string) string {
 templ Avatar(name string) {
 	<span class={ avatarClass(name) } aria-hidden="true">{ initial(name) }</span>
 }
+
+// AvatarIcon renders an icon on a color derived from the name, for objects
+// whose kind is more telling than their initial.
+templ AvatarIcon(name string, icon IconName) {
+	<span class={ avatarClass(name) } aria-hidden="true">
+		@Icon(icon)
+	</span>
+}

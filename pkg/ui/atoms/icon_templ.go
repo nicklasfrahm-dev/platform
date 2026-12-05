@@ -16,7 +16,7 @@ const (
 	IconLogo     IconName = "logo"
 	IconGrid     IconName = "grid"
 	IconLayers   IconName = "layers"
-	IconPackage  IconName = "package"
+	IconHelm     IconName = "helm"
 	IconFolder   IconName = "folder"
 	IconFile     IconName = "file"
 	IconCommit   IconName = "commit"
@@ -103,8 +103,8 @@ func Icon(name IconName) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		case IconPackage:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<path d=\"M12 3 20 7.5v9L12 21l-8-4.5v-9L12 3Z\"></path> <path d=\"M4 7.5 12 12l8-4.5\"></path> <path d=\"M12 12v9\"></path>")
+		case IconHelm:
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "  <circle cx=\"12\" cy=\"12\" r=\"6.5\"></circle> <circle cx=\"12\" cy=\"12\" r=\"2\"></circle> <path d=\"M12 10V2.5\"></path> <path d=\"M12 14v7.5\"></path> <path d=\"M10 12H2.5\"></path> <path d=\"M14 12h7.5\"></path> <path d=\"m13.41 10.59 5.31-5.31\"></path> <path d=\"m10.59 13.41-5.31 5.31\"></path> <path d=\"m13.41 13.41 5.31 5.31\"></path> <path d=\"m10.59 10.59-5.31-5.31\"></path>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -23,3 +23,23 @@ app.nicklasfrahm.dev/tenant: {{ .Values.platform.tenant | quote }}
 app.kubernetes.io/name: {{ .Release.Name | quote }}
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
+
+{{/*
+PromQL query of the KEDA prometheus trigger. Every "{}" is replaced with the
+matchers enabled in autoscaling.prometheus.autoInject. Label names are
+sanitized the same way Prometheus maps pod labels to series labels.
+*/}}
+{{- define "service.prometheusQuery" -}}
+{{- $autoInject := .Values.autoscaling.prometheus.autoInject -}}
+{{- $matchers := list -}}
+{{- if $autoInject.namespace -}}
+{{- $matchers = append $matchers (printf "namespace=%q" .Release.Namespace) -}}
+{{- end -}}
+{{- if $autoInject.deployment -}}
+{{- $selector := include "service.selectorLabels" . | fromYaml -}}
+{{- range $key := keys $selector | sortAlpha -}}
+{{- $matchers = append $matchers (printf "%s=%q" (regexReplaceAll "[^a-zA-Z0-9_]" $key "_") (get $selector $key)) -}}
+{{- end -}}
+{{- end -}}
+{{- .Values.autoscaling.prometheus.query | replace "{}" (printf "{%s}" (join "," $matchers)) -}}
+{{- end }}

@@ -13,7 +13,7 @@ spec:
   template:
     metadata:
       labels: {{- include "service.labels" . | nindent 8 }}
-        {{- if and .Values.metrics.enabled .Values.metrics.keda }}
+        {{- if and .Values.autoscaling.enabled .Values.autoscaling.prometheus.query }}
         keda.nicklasfrahm.dev/scrape: "true"
         {{- end }}
       {{- if .Values.metrics.enabled }}

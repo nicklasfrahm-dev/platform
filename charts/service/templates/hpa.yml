@@ -1,4 +1,5 @@
-{{- if .Values.autoscaling.enabled }}
+{{- /* With a Prometheus query, the KEDA ScaledObject owns the HPA instead. */}}
+{{- if and .Values.autoscaling.enabled (not .Values.autoscaling.prometheus.query) }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

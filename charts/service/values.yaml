@@ -63,6 +63,25 @@ autoscaling:
     memory:
       enabled: true
       targetUtilizationPercentage: 90
+  # Scale on a PromQL query through KEDA. When query is set, the chart
+  # renders a KEDA ScaledObject instead of the HorizontalPodAutoscaler (KEDA
+  # then owns the HPA), with this trigger next to the resource triggers
+  # above. It also labels the pods with keda.nicklasfrahm.dev/scrape, so the
+  # keda chart's in-memory Prometheus scrapes the endpoint from the `metrics`
+  # block below, which therefore must be enabled.
+  prometheus:
+    query: ""
+    # Target value of the query per replica (KEDA's AverageValue).
+    threshold: ""
+    serverAddress: http://keda-prometheus-server.platform.svc
+    # Replace every "{}" in query with matchers that select this service's
+    # own series, e.g. sum(rate(http_requests_total{}[2m])).
+    autoInject:
+      # Adds namespace="<release namespace>".
+      namespace: true
+      # Adds pod=~"<release name>(-[a-z0-9]+){2}", the names of the
+      # Deployment's pods.
+      deployment: true
 
 env:
   # Add environment variables from hardcoded values.

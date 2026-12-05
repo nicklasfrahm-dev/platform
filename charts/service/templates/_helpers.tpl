@@ -23,3 +23,21 @@ app.nicklasfrahm.dev/tenant: {{ .Values.platform.tenant | quote }}
 app.kubernetes.io/name: {{ .Release.Name | quote }}
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
+
+{{/*
+PromQL query of the KEDA prometheus trigger. Every "{}" is replaced with the
+matchers enabled in autoscaling.prometheus.autoInject. The Deployment's pods
+are matched by name, <release>-<replicaset hash>-<suffix>; PromQL regexes are
+fully anchored, so this does not match other Deployments sharing the prefix.
+*/}}
+{{- define "service.prometheusQuery" -}}
+{{- $autoInject := .Values.autoscaling.prometheus.autoInject -}}
+{{- $matchers := list -}}
+{{- if $autoInject.namespace -}}
+{{- $matchers = append $matchers (printf "namespace=%q" .Release.Namespace) -}}
+{{- end -}}
+{{- if $autoInject.deployment -}}
+{{- $matchers = append $matchers (printf "pod=~%q" (printf "%s(-[a-z0-9]+){2}" (regexQuoteMeta .Release.Name))) -}}
+{{- end -}}
+{{- .Values.autoscaling.prometheus.query | replace "{}" (printf "{%s}" (join "," $matchers)) -}}
+{{- end }}

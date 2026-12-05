@@ -1,0 +1,39 @@
+{{- if and .Values.autoscaling.enabled .Values.autoscaling.prometheus.query }}
+{{- if not .Values.metrics.enabled }}
+{{- fail "autoscaling.prometheus.query requires metrics.enabled: the keda chart's Prometheus reads the scrape endpoint from the metrics annotations" }}
+{{- end }}
+{{- if not .Values.autoscaling.prometheus.threshold }}
+{{- fail "autoscaling.prometheus.threshold is required when autoscaling.prometheus.query is set" }}
+{{- end }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Release.Name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "service.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ .Release.Name | quote }}
+  minReplicaCount: {{ .Values.autoscaling.minReplicas }}
+  maxReplicaCount: {{ .Values.autoscaling.maxReplicas }}
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.autoscaling.prometheus.serverAddress | quote }}
+        query: {{ include "service.prometheusQuery" . | quote }}
+        threshold: {{ .Values.autoscaling.prometheus.threshold | toString | quote }}
+    {{- if .Values.autoscaling.resource.cpu.enabled }}
+    - type: cpu
+      metricType: Utilization
+      metadata:
+        value: {{ .Values.autoscaling.resource.cpu.targetUtilizationPercentage | toString | quote }}
+    {{- end }}
+    {{- if .Values.autoscaling.resource.memory.enabled }}
+    - type: memory
+      metricType: Utilization
+      metadata:
+        value: {{ .Values.autoscaling.resource.memory.targetUtilizationPercentage | toString | quote }}
+    {{- end }}
+{{- end }}

@@ -1,0 +1,7 @@
+apiVersion: cloud.nicklasfrahm.dev/v1
+kind: Machine
+metadata:
+  name: deer
+spec:
+  interfaces:
+    - mac: "10:7b:44:17:b4:78"

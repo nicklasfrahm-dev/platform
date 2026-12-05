@@ -1,0 +1,7 @@
+apiVersion: cloud.nicklasfrahm.dev/v1
+kind: Machine
+metadata:
+  name: zebra
+spec:
+  interfaces:
+    - mac: "2c:f7:f1:1b:e8:4e"

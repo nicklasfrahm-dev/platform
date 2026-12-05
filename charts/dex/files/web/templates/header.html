@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
@@ -8,7 +8,6 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Jersey+10&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
-    <link href="{{ url .ReqPath "static/main.css" }}" rel="stylesheet">
     <link href="{{ url .ReqPath "theme/styles.css" }}" rel="stylesheet">
     <link rel="icon" href="{{ url .ReqPath "theme/favicon.png" }}">
     <script src="https://cdn.tailwindcss.com"></script>
@@ -31,7 +30,7 @@
     </script>
   </head>
 
-  <body class="theme-body bg-neutral-950 text-neutral-100 min-h-screen font-sans antialiased flex items-center justify-center px-4 py-12 relative overflow-x-hidden">
+  <body class="bg-neutral-950 text-neutral-100 min-h-screen font-sans antialiased flex items-center justify-center px-4 py-12 relative overflow-x-hidden">
     <canvas id="life-canvas" aria-hidden="true" class="fixed inset-0 z-0 block w-full h-full"></canvas>
     <script>
     (() => {
@@ -186,8 +185,8 @@
     </script>
 
     <div class="relative z-10 flex w-full max-w-sm flex-col items-center gap-8">
-      <div class="theme-wordmark-wrap">
-        <span class="theme-wordmark block font-pixel text-white font-normal text-3xl leading-none lowercase">nicklasfrahm.dev</span>
+      <div>
+        <span class="block font-pixel text-white font-normal text-3xl leading-none lowercase">nicklasfrahm.dev</span>
       </div>
-      <div class="dex-container m-0 w-full min-w-0 rounded-xl border border-neutral-800 bg-neutral-900 p-6 sm:p-8 text-left text-neutral-100">
+      <div class="w-full rounded-xl border border-neutral-800 bg-neutral-900 p-6 sm:p-8 text-left text-neutral-100">
       <main class="w-full">

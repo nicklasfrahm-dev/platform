@@ -1,0 +1,180 @@
+{{ template "header.html" . }}
+
+<div class="w-full">
+  {{ if eq .Mode "register" }}
+  <h2 class="text-2xl font-semibold tracking-tight text-white mb-2">Register security key</h2>
+  <p class="text-sm text-neutral-400 mb-8">Register a security key for two-factor authentication.</p>
+  {{ else }}
+  <h2 class="text-2xl font-semibold tracking-tight text-white mb-2">Two-factor authentication</h2>
+  <p class="text-sm text-neutral-400 mb-8">Use your security key to verify your identity.</p>
+  {{ end }}
+
+  <div id="webauthn-error" class="hidden flex items-start gap-3 rounded-lg border border-red-400/25 bg-red-400/[0.07] px-3 py-2.5 text-sm text-red-100 mb-6" role="alert">
+    <span class="flex h-5 w-5 shrink-0 items-center justify-center text-red-300">
+      <svg class="lucide lucide-circle-alert h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+    </span>
+    <span id="webauthn-error-text"></span>
+  </div>
+  <div id="webauthn-working" class="hidden flex h-11 items-center justify-center gap-2 rounded-md border border-neutral-800 text-sm text-neutral-300" role="status">
+    <svg class="lucide lucide-loader-circle h-4 w-4 animate-spin" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+    Waiting for security key…
+  </div>
+
+  <button id="webauthn-btn" type="button" class="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-neutral-950 transition-colors hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900" onclick="startWebAuthn()">
+    <svg class="lucide lucide-key-round h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></svg>
+    {{ if eq .Mode "register" }}Register security key{{ else }}Use security key{{ end }}
+  </button>
+</div>
+
+<script>
+(function() {
+  const mode = {{ .Mode }};
+  const basePath = window.location.pathname.replace(/\/mfa\/webauthn$/, "");
+
+  const params = new URLSearchParams(window.location.search);
+  const reqID = params.get("req");
+  const hmacVal = params.get("hmac");
+  const authenticator = params.get("authenticator");
+
+  function apiParams() {
+    return "req=" + encodeURIComponent(reqID) +
+           "&hmac=" + encodeURIComponent(hmacVal) +
+           "&authenticator=" + encodeURIComponent(authenticator);
+  }
+
+  function showError(msg) {
+    document.getElementById("webauthn-error-text").textContent = msg;
+    document.getElementById("webauthn-error").classList.remove("hidden");
+    document.getElementById("webauthn-working").classList.add("hidden");
+    document.getElementById("webauthn-btn").classList.remove("hidden");
+  }
+
+  function bufferToBase64url(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let str = "";
+    for (let i = 0; i < bytes.length; i++) {
+      str += String.fromCharCode(bytes[i]);
+    }
+    return btoa(str).replace(/\+/g, "-").replace(/\//g, "_").replace(/=/g, "");
+  }
+
+  function base64urlToBuffer(value) {
+    let base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+    while (base64.length % 4) { base64 += "="; }
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
+  function handleFetchError(resp, fallbackMsg) {
+    if (resp.ok) { return resp.json(); }
+    return resp.json()
+      .then(function(j) { throw new Error(j.error || fallbackMsg); })
+      .catch(function() { throw new Error(fallbackMsg + " (status " + resp.status + ")"); });
+  }
+
+  function decodeCredentialIDs(list) {
+    if (!list) { return; }
+    for (let i = 0; i < list.length; i++) {
+      list[i].id = base64urlToBuffer(list[i].id);
+    }
+  }
+
+  function formatError(err) {
+    if (err.name === "NotAllowedError") {
+      return "Request was cancelled or timed out. Please try again.";
+    }
+    if (err.name === "SecurityError") {
+      return "Security key operation not allowed on this domain.";
+    }
+    return err.message || "An unexpected error occurred.";
+  }
+
+  window.startWebAuthn = function() {
+    document.getElementById("webauthn-error").classList.add("hidden");
+    document.getElementById("webauthn-working").classList.remove("hidden");
+    document.getElementById("webauthn-btn").classList.add("hidden");
+
+    if (mode === "register") {
+      doRegister();
+    } else {
+      doLogin();
+    }
+  };
+
+  function doRegister() {
+    fetch(basePath + "/mfa/webauthn/register/begin?" + apiParams(), {method: "POST"})
+      .then(function(resp) { return handleFetchError(resp, "Registration failed"); })
+      .then(function(options) {
+        options.publicKey.challenge = base64urlToBuffer(options.publicKey.challenge);
+        options.publicKey.user.id = base64urlToBuffer(options.publicKey.user.id);
+        decodeCredentialIDs(options.publicKey.excludeCredentials);
+        return navigator.credentials.create(options);
+      })
+      .then(function(credential) {
+        const body = JSON.stringify({
+          id: credential.id,
+          rawId: bufferToBase64url(credential.rawId),
+          type: credential.type,
+          response: {
+            attestationObject: bufferToBase64url(credential.response.attestationObject),
+            clientDataJSON: bufferToBase64url(credential.response.clientDataJSON)
+          }
+        });
+        return fetch(basePath + "/mfa/webauthn/register/finish?" + apiParams(), {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: body
+        });
+      })
+      .then(function(resp) { return handleFetchError(resp, "Registration failed"); })
+      .then(function(result) {
+        if (result.redirect) { window.location.href = result.redirect; }
+      })
+      .catch(function(err) { showError(formatError(err)); });
+  }
+
+  function doLogin() {
+    fetch(basePath + "/mfa/webauthn/login/begin?" + apiParams(), {method: "POST"})
+      .then(function(resp) { return handleFetchError(resp, "Authentication failed"); })
+      .then(function(options) {
+        options.publicKey.challenge = base64urlToBuffer(options.publicKey.challenge);
+        decodeCredentialIDs(options.publicKey.allowCredentials);
+        return navigator.credentials.get(options);
+      })
+      .then(function(assertion) {
+        const body = JSON.stringify({
+          id: assertion.id,
+          rawId: bufferToBase64url(assertion.rawId),
+          type: assertion.type,
+          response: {
+            authenticatorData: bufferToBase64url(assertion.response.authenticatorData),
+            clientDataJSON: bufferToBase64url(assertion.response.clientDataJSON),
+            signature: bufferToBase64url(assertion.response.signature),
+            userHandle: assertion.response.userHandle ? bufferToBase64url(assertion.response.userHandle) : ""
+          }
+        });
+        return fetch(basePath + "/mfa/webauthn/login/finish?" + apiParams(), {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: body
+        });
+      })
+      .then(function(resp) { return handleFetchError(resp, "Authentication failed"); })
+      .then(function(result) {
+        if (result.redirect) { window.location.href = result.redirect; }
+      })
+      .catch(function(err) { showError(formatError(err)); });
+  }
+
+  // Auto-start login flow (not registration — user should click to register).
+  if (mode === "login") {
+    startWebAuthn();
+  }
+})();
+</script>
+
+{{ template "footer.html" . }}

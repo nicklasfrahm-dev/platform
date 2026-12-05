@@ -1,12 +1,12 @@
 {{ template "header.html" . }}
 
-<div class="theme-panel w-full">
-  <h2 class="theme-heading text-2xl font-semibold tracking-tight text-white mb-2">Grant access</h2>
+<div class="w-full">
+  <h2 class="text-2xl font-semibold tracking-tight text-white mb-2">Grant access</h2>
 
   <div class="mb-8">
     {{ if .Scopes }}
-    <div class="dex-subtle-text text-neutral-400 text-sm mb-4">{{ .Client }} would like to:</div>
-    <ul class="dex-list block list-none m-0 p-0 rounded-lg border border-neutral-800 divide-y divide-neutral-800 text-neutral-200 text-sm">
+    <div class="text-neutral-400 text-sm mb-4">{{ .Client }} would like to:</div>
+    <ul class="block list-none m-0 p-0 rounded-lg border border-neutral-800 divide-y divide-neutral-800 text-neutral-200 text-sm">
       {{ range $scope := .Scopes }}
       <li class="flex items-center gap-3 px-3 py-2.5">
         <span class="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-neutral-800 text-neutral-300">
@@ -17,26 +17,26 @@
       {{ end }}
     </ul>
     {{ else }}
-    <div class="dex-subtle-text text-neutral-400 text-sm">{{ .Client }} has not requested any personal information</div>
+    <div class="text-neutral-400 text-sm">{{ .Client }} has not requested any personal information</div>
     {{ end }}
   </div>
 
   <div class="space-y-3">
-    <div class="theme-form-row">
+    <div class="">
       <form method="post">
         <input type="hidden" name="req" value="{{ .AuthReqID }}"/>
         <input type="hidden" name="approval" value="approve">
-        <button type="submit" class="dex-btn theme-btn--success inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-neutral-950 transition-colors hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900">
-            <span class="dex-btn-text">Grant access</span>
+        <button type="submit" class="inline-flex cursor-pointer h-11 w-full items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-neutral-950 transition-colors hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900">
+            <span class="">Grant access</span>
         </button>
       </form>
     </div>
-    <div class="theme-form-row">
+    <div class="">
       <form method="post">
         <input type="hidden" name="req" value="{{ .AuthReqID }}"/>
         <input type="hidden" name="approval" value="rejected">
-        <button type="submit" class="dex-btn theme-btn-provider inline-flex h-11 w-full items-center justify-center rounded-md border border-solid border-neutral-700 bg-transparent px-4 text-sm font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900">
-            <span class="dex-btn-text">Cancel</span>
+        <button type="submit" class="inline-flex cursor-pointer h-11 w-full items-center justify-center rounded-md border border-solid border-neutral-700 bg-transparent px-4 text-sm font-medium text-neutral-200 transition-colors hover:bg-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900">
+            <span class="">Cancel</span>
         </button>
       </form>
     </div>

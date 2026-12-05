@@ -32,8 +32,9 @@ let
   bintools = tc.bintools.bintools;
   prefix = tc.targetPrefix; # e.g. "aarch64-unknown-linux-gnu-"
 
-  # The exact module set Talos bakes into its arm64-efi grub image, so the
-  # overlay's BOOTAA64.efi can run Talos' own grub.cfg unchanged.
+  # The module set Talos bakes into its arm64-efi grub image, so the overlay's
+  # BOOTAA64.efi can run Talos' own grub.cfg unchanged, plus `search_label` for
+  # the embedded prefix search below (Talos' own image hardcodes the disk).
   modules = [
     "part_gpt"
     "ext2"
@@ -46,6 +47,7 @@ let
     "search"
     "search_fs_uuid"
     "search_fs_file"
+    "search_label"
     "ls"
     "cat"
     "echo"
@@ -134,16 +136,31 @@ stdenv.mkDerivation {
   '';
 
   # grub-mkimage is the native host tool just built; grub-core holds the
-  # arm64-efi modules. Prefix (hd0,gpt3)/grub matches Talos' grub-install.
+  # arm64-efi modules.
+  #
+  # Talos' own grub-install hardcodes the prefix to the disk it installs on
+  # ((hd0,gpt3)/grub), which only works when the BOOT partition is on hd0. For
+  # the single-microSD layout that is fine, but for the SD-carrier + USB-system
+  # split the system lives on a different disk than the one u-boot numbers hd0.
+  # So instead of a fixed disk, embed an early config that finds the BOOT
+  # partition by its filesystem label (`BOOT`, stable across Talos installs) and
+  # sets the prefix to it, wherever that partition happens to be.
   installPhase = ''
     runHook preInstall
 
     mkdir -p $out
+
+    cat > early.cfg <<'EOF'
+    search --no-floppy --label BOOT --set=root
+    set prefix=($root)/grub
+    EOF
+
     ./grub-mkimage \
       --directory grub-core \
       --format arm64-efi \
       --output $out/BOOTAA64.efi \
-      --prefix '(hd0,gpt3)/grub' \
+      --config early.cfg \
+      --prefix '/grub' \
       --compression xz \
       ${lib.concatStringsSep " " modules}
 

@@ -62,7 +62,11 @@ mmd -i "$work/esp.img" ::/EFI ::/EFI/BOOT
 mcopy -i "$work/esp.img" "$work/BOOTAA64.efi" ::/EFI/BOOT/BOOTAA64.EFI
 dd if="$work/esp.img" of="$disk" bs=1M seek=$((ESP_OFFSET / 1048576)) conv=notrunc status=none
 
-echo "==> Formatting the BOOT partition (ext2) with /grub/grub.cfg at gpt3"
+# Label it BOOT: the overlay's GRUB finds its prefix by filesystem label (see
+# grub/grub.nix), not a fixed (hd0,gpt3), so on this single-disk image `search`
+# still resolves root to hd0,gpt3 - via the backup header - as the check below
+# expects.
+echo "==> Formatting the BOOT partition (ext2, label BOOT) with /grub/grub.cfg at gpt3"
 mkdir -p "$work/bootdir/grub"
 echo "BACKUP-GPT-FILE-READ-OK" >"$work/bootdir/grub/marker.txt"
 cat >"$work/bootdir/grub/grub.cfg" <<'CFG'
@@ -73,7 +77,7 @@ fi
 echo "=====SINGLE_SD_CHAIN: DONE====="
 CFG
 truncate -s "$BOOT_SIZE" "$work/boot.img"
-mke2fs -q -t ext2 -d "$work/bootdir" "$work/boot.img"
+mke2fs -q -t ext2 -L BOOT -d "$work/bootdir" "$work/boot.img"
 dd if="$work/boot.img" of="$disk" bs=1M seek=$((BOOT_OFFSET / 1048576)) conv=notrunc status=none
 
 echo "==> Booting u-boot qemu_arm64 -> GRUB (75s timeout)"

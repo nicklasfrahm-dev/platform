@@ -81,7 +81,6 @@ deploy/
 ├── clusters/<cluster>/<tenant>/<release>.yml   # what runs where, and which chart version
 ├── services/<release>/*.yml                    # values for each release, layered
 ├── infra/                                      # OpenTofu root modules (e.g. Cloud Run)
-├── manifests/                                  # standalone manifests (machines, Talos clusters, buckets)
 └── config/                                     # host-level config (BIRD, HAProxy, nftables, …)
 ```
 

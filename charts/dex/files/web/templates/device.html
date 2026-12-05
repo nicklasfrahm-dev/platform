@@ -1,23 +1,125 @@
 {{ template "header.html" . }}
 
 <div class="theme-panel w-full">
-  <h2 class="theme-heading text-base text-neutral-100 mb-6">Enter User Code</h2>
+  <h2 class="theme-heading text-2xl font-semibold tracking-tight text-white mb-2">Enter user code</h2>
+  <p class="text-sm text-neutral-400 mb-8">Enter the code shown on your device</p>
   <form method="post" action="{{ .PostURL }}">
-    <div class="theme-form-row mb-4">
-      {{ if( .UserCode  )}}
-      <input tabindex="2" required id="user_code" name="user_code" type="text" class="theme-form-input block w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 focus:outline-none focus:border-accent" autocomplete="off" value="{{.UserCode}}" {{ if .Invalid }} autofocus {{ end }}/>
-      {{ else }}
-      <input tabindex="2" required id="user_code" name="user_code" type="text" class="theme-form-input block w-full rounded-lg border border-neutral-700 bg-neutral-900 px-3 py-2 text-sm text-neutral-100 focus:outline-none focus:border-accent" placeholder="XXXX-XXXX" autocomplete="off"  {{ if .Invalid }} autofocus {{ end }}/>
-      {{ end }}
+    <div class="theme-form-row mb-6">
+      <!-- One real input carries the code, so typing, pasting, autofill and
+           mobile keyboards behave like a single text field. It sits
+           invisibly on top of the character cells, which only mirror its
+           value. Without Tailwind or JS the plain input simply shows. -->
+      <div class="relative">
+        <input tabindex="2" required id="user_code" name="user_code" type="text" class="theme-form-input peer absolute inset-0 z-10 block h-full w-full cursor-text opacity-0 text-base focus:outline-none" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="9" aria-label="User code" placeholder="XXXX-XXXX" value="{{ .UserCode }}" {{ if .Invalid }} autofocus {{ end }}/>
+        <div id="user_code_cells" aria-hidden="true" class="flex h-12 w-full items-stretch rounded-md border {{ if .Invalid }}border-red-400/40{{ else }}border-neutral-800{{ end }} bg-neutral-950 font-mono text-lg text-neutral-100 transition-colors peer-focus:border-accent peer-focus:ring-1 peer-focus:ring-accent">
+          <div class="flex flex-1 divide-x divide-neutral-800">
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+          </div>
+          <span id="user_code_dash" class="flex w-6 items-center justify-center border-x border-neutral-800 text-neutral-600 data-[selected=true]:bg-white/15">-</span>
+          <div class="flex flex-1 divide-x divide-neutral-800">
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+            <span data-cell class="flex flex-1 items-center justify-center data-[selected=true]:bg-white/15"></span>
+          </div>
+          <span id="user_code_caret" class="pointer-events-none block hidden h-5 w-px animate-pulse bg-neutral-100"></span>
+        </div>
+      </div>
     </div>
 
     {{ if .Invalid }}
-    <div id="login-error" class="dex-error-box rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-400 mb-6">
-      Invalid or Expired User Code
+    <div id="login-error" class="dex-error-box flex items-start gap-3 rounded-lg border border-red-400/25 bg-red-400/[0.07] px-3 py-2.5 text-sm text-red-100 mb-6">
+      <span class="flex h-5 w-5 shrink-0 items-center justify-center text-red-300">
+        <svg class="lucide lucide-circle-alert h-4 w-4" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/></svg>
+      </span>
+      <span>Invalid or expired user code</span>
     </div>
     {{ end }}
-    <button tabindex="3" id="submit-login" type="submit" class="dex-btn theme-btn--primary w-full rounded-lg bg-accent px-4 py-3 text-sm font-bold uppercase tracking-wider text-neutral-950 transition-colors hover:bg-accent/90">Submit</button>
+    <button tabindex="3" id="submit-login" type="submit" class="dex-btn theme-btn--primary inline-flex h-11 w-full items-center justify-center rounded-md bg-accent px-4 text-sm font-medium text-neutral-950 transition-colors hover:bg-accent/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900">Continue</button>
   </form>
 </div>
+
+<script type="text/javascript">
+(() => {
+    // Keeps the user code formatted as XXXX-XXXX, the exact form dex
+    // stores and looks codes up by (it only upper-cases the submitted
+    // value), and mirrors each character into its own cell.
+    const input = document.getElementById("user_code");
+    const cells = document.querySelectorAll("#user_code_cells [data-cell]");
+    const caret = document.getElementById("user_code_caret");
+    const dash = document.getElementById("user_code_dash");
+
+    // normalize() caps the code at 8 characters, so drop the markup's
+    // maxlength (the cap without JS): the browser applies it to pasted
+    // text before normalize() can strip spaces and dashes, which would
+    // cut off the end of a code pasted as "abcd - efgh".
+    input.removeAttribute("maxlength");
+
+    function normalize(value) {
+        const chars = value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, cells.length);
+        return chars.length > 4 ? chars.slice(0, 4) + "-" + chars.slice(4) : chars;
+    }
+
+    // Maps a position in the input's value to a cell index, skipping
+    // the dash that sits between the 4th and 5th character.
+    function cellIndex(pos) {
+        return pos > 4 ? pos - 1 : pos;
+    }
+
+    function render() {
+        const chars = input.value.replace("-", "");
+        const focused = document.activeElement === input;
+
+        // Mirror the input's selection (e.g. Ctrl+A) onto the cells.
+        const start = focused ? input.selectionStart : 0;
+        const end = focused ? input.selectionEnd : 0;
+        const selecting = end > start;
+        cells.forEach((cell, i) => {
+            cell.textContent = chars[i] || "";
+            cell.dataset.selected = selecting && cellIndex(start) <= i && i < cellIndex(end);
+        });
+        dash.dataset.selected = selecting && start <= 4 && end >= 5;
+
+        // Draw a blinking caret in the next empty cell while focused.
+        const showCaret = focused && !selecting && chars.length < cells.length;
+        caret.classList.toggle("hidden", !showCaret);
+        if (showCaret) {
+            cells[chars.length].appendChild(caret);
+        }
+    }
+
+    function caretToEnd() {
+        input.setSelectionRange(input.value.length, input.value.length);
+    }
+
+    input.addEventListener("input", () => {
+        input.value = normalize(input.value);
+        caretToEnd();
+        render();
+    });
+
+    // The cells can only show typing and deleting at the end, so keep
+    // the real caret there too.
+    input.addEventListener("keydown", (e) => {
+        if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) {
+            e.preventDefault();
+        }
+    });
+    input.addEventListener("click", caretToEnd);
+    input.addEventListener("focus", () => {
+        caretToEnd();
+        render();
+    });
+    input.addEventListener("blur", render);
+    input.addEventListener("select", render);
+    document.addEventListener("selectionchange", render);
+
+    input.value = normalize(input.value);
+    render();
+})();
+</script>
 
 {{ template "footer.html" . }}

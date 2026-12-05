@@ -80,6 +80,10 @@ let
   # u-boot's own doc/board/amlogic/odroid-c4.rst.
   uboot = pkgsCross.aarch64-multiplatform.buildUBoot {
     defconfig = "odroid-c4_defconfig";
+    # Power the ODROID-C4's VL817 USB hub 5V rail early so u-boot can enumerate
+    # and boot from a USB disk (the 4 Type-A ports hang off that hub). See the
+    # patch header and README (USB layout).
+    extraPatches = [ ./uboot/0001-odroid-c4-power-usb-hub-regulator.patch ];
     filesToInstall = [ "fip-out/u-boot.bin.sd.bin" ];
     postBuild = ''
       cp -r ${amlogicBootFip}/odroid-c4 fip
@@ -95,23 +99,31 @@ let
     };
   };
 
-  # A microSD card image holding nothing but u-boot: an MBR without
-  # partitions, with the FIP from sector 1 onwards. u-boot then boots Talos
-  # from another disk. The first partition offset Armbian uses (4 MiB) is
-  # kept as the image size, well above the FIP's size.
-  ubootSdImage = runCommand "odroid-c4-u-boot-sd.img" { } ''
-    fip=${uboot}/u-boot.bin.sd.bin
-    if [ "$(stat -c %s "$fip")" -gt $(( 4 * 1024 * 1024 )) ]; then
-      echo "$fip doesn't fit into 4 MiB" >&2
-      exit 1
-    fi
+  # The odroid-c4-validation tool, built here for its `carrier` subcommand (the
+  # rest of it is a `go test` harness). `carrier` writes an imager-shaped GPT -
+  # entries at LBA 4097, one empty ESP, no OS - the same geometry as the proven
+  # single-microSD card minus the Talos partitions. See validation/main.go.
+  carrierTool = buildGoModule {
+    pname = "odroid-c4-carrier-tool";
+    inherit version;
+    src = ./validation;
+    vendorHash = "sha256-c6/+RiWPhnFWrqHUreV/XrdUAttmyvJwKpPnmhW7sow=";
+    env.CGO_ENABLED = 0;
+    # The test files shell out to flash/single-sd-gpt.sh and qemu; only the
+    # carrier binary is wanted here, so don't run them at build time.
+    doCheck = false;
+    meta.mainProgram = "odroid-c4-validation";
+  };
 
-    truncate -s 4M "$out"
-    # The first 440 bytes are the MBR's boot code area; the disk signature
-    # and partition table after it are left alone.
-    dd if="$fip" of="$out" bs=1 count=440 conv=notrunc status=none
-    dd if="$fip" of="$out" bs=512 skip=1 seek=1 conv=notrunc status=none
-    printf '\x55\xaa' | dd of="$out" bs=1 seek=510 count=2 conv=notrunc status=none
+  # A microSD u-boot carrier for the USB (off-disk-bootloader) layout: a full
+  # GPT with the FIP at sector 1 and no OS, so the Amlogic BootROM loads u-boot,
+  # which then boots Talos from the USB system disk. Unlike a bare FIP+MBR image,
+  # this carries a real (relocated) GPT - the structure the board actually boots
+  # (the bare-MBR variant never booted on hardware). flashCarrier finalises it on
+  # the card (relocate + FIP + backup GPT at the card end), like flashCard does
+  # for a Talos image; this is the pre-flash, standard-GPT form.
+  carrierImage = runCommand "odroid-c4-u-boot-carrier.img" { } ''
+    ${lib.getExe carrierTool} carrier "$out"
   '';
 
   # Builds the overlay image from scratch (there is no upstream one to
@@ -166,15 +178,22 @@ let
   grubEfi = callPackage ./grub/grub.nix { };
 in
 {
-  inherit uboot ubootSdImage grubEfi;
+  inherit uboot grubEfi carrierImage;
 
   # Plain derivations, so `ci.nix` builds (and cross-compiles) both.
   installerAmd64 = installers.amd64;
   installerArm64 = installers.arm64;
 
-  # Produces a Talos disk image (normal GPT, the patched GRUB and DTB on its EFI
-  # partition) and a copy of the u-boot-only microSD image next to it. For the
-  # single-microSD layout the image is finalised by flashCard, not here.
+  # Produces two Talos disk images and a copy of the u-boot carrier image:
+  #
+  #   - the SD image (single microSD): a normal GPT with the partition entries
+  #     offset to leave room for the FIP; finalised by flashCard, which relocates
+  #     the GPT and writes the FIP at sector 1.
+  #   - the USB image (USB as the system disk): a plain standard GPT with no
+  #     offset and no on-disk FIP - the bootloader lives off-disk, on a separate
+  #     microSD (odroid-c4-u-boot-carrier.img) or the eMMC boot0 partition.
+  #
+  # Both carry the patched GRUB and the DTB on their EFI partition.
   buildImage = writeShellApplication {
     name = "odroid-c4-build-image";
     runtimeInputs = [ xz ];
@@ -189,23 +208,35 @@ in
       echo "==> Building the overlay image"
       ${buildOverlay}
 
-      echo "==> Running Talos's imager"
-      docker run --rm -t --network host \
-        -v "$out_dir:/out" \
-        "ghcr.io/siderolabs/imager:$talos_version" \
-        odroid-c4 \
-        --arch arm64 \
-        --overlay-image "$overlay_image" \
-        --overlay-name=odroid-c4
+      # imager always writes /out/metal-arm64.raw.xz, so build each mode in turn
+      # and rename. Extra args (e.g. --overlay-option mode=usb) select the mode.
+      build_disk() {
+        local out_name="$1"
+        shift
+        docker run --rm -t --network host \
+          -v "$out_dir:/out" \
+          "ghcr.io/siderolabs/imager:$talos_version" \
+          odroid-c4 \
+          --arch arm64 \
+          --overlay-image "$overlay_image" \
+          --overlay-name=odroid-c4 \
+          "$@"
+        xz -d -f "$out_dir/metal-arm64.raw.xz"
+        mv -f "$out_dir/metal-arm64.raw" "$out_dir/$out_name"
+      }
 
-      xz -d -f "$out_dir/metal-arm64.raw.xz"
-      mv -f "$out_dir/metal-arm64.raw" "$out_dir/metal-arm64-odroid-c4.raw"
-      install -m 0644 ${ubootSdImage} "$out_dir/odroid-c4-u-boot-sd.img"
+      echo "==> Running Talos's imager (SD, single microSD)"
+      build_disk metal-arm64-odroid-c4-sd.raw
+      echo "==> Running Talos's imager (USB system disk)"
+      build_disk metal-arm64-odroid-c4-usb.raw --overlay-option mode=usb
+
+      install -m 0644 ${carrierImage} "$out_dir/odroid-c4-u-boot-carrier.img"
 
       echo
       echo "Done:"
-      echo "  Talos:  $out_dir/metal-arm64-odroid-c4.raw (eMMC, USB or microSD)"
-      echo "  u-boot: $out_dir/odroid-c4-u-boot-sd.img (microSD only)"
+      echo "  SD:     $out_dir/metal-arm64-odroid-c4-sd.raw     (single microSD; flash with odroid-c4-flash)"
+      echo "  USB:    $out_dir/metal-arm64-odroid-c4-usb.raw    (dd to the USB system disk; u-boot from the carrier below or eMMC boot0)"
+      echo "  u-boot: $out_dir/odroid-c4-u-boot-carrier.img     (microSD u-boot carrier for the USB layout; flash with odroid-c4-flash-carrier)"
     '';
   };
 
@@ -224,7 +255,7 @@ in
     text = ''
       if [ "$#" -ne 2 ]; then
         echo "usage: odroid-c4-flash <image> <device>" >&2
-        echo "  <image>  a metal-arm64-odroid-c4.raw built by buildImage" >&2
+        echo "  <image>  a metal-arm64-odroid-c4-sd.raw built by buildImage" >&2
         echo "  <device> the microSD card, e.g. /dev/sdX (written in full)" >&2
         exit 2
       fi
@@ -243,9 +274,45 @@ in
     '';
   };
 
-  # Publishes the installer image (what machine.install.image /
-  # talosctl upgrade --image actually need) to installerImage above,
-  # tagged by Talos version. Also what writes u-boot to eMMC boot0/boot1.
+  # Flashes the u-boot carrier (carrierImage) to a microSD card for the USB
+  # layout: writes the standard-GPT carrier, then relocates the GPT, writes the
+  # FIP at sector 1 and moves the backup GPT to the card's real last LBA - the
+  # same finalise as flashCard, but onto a carrier with no OS. The card then
+  # boots u-boot, which falls through to the USB system disk. See
+  # flash/single-sd-gpt.sh.
+  flashCarrier = writeShellApplication {
+    name = "odroid-c4-flash-carrier";
+    runtimeInputs = [
+      coreutils
+      gzip
+      util-linux
+    ];
+    text = ''
+      if [ "$#" -ne 1 ]; then
+        echo "usage: odroid-c4-flash-carrier <device>" >&2
+        echo "  <device> the microSD u-boot carrier, e.g. /dev/sdX (written in full)" >&2
+        exit 2
+      fi
+
+      device="$1"
+
+      echo "==> Writing the u-boot carrier to $device"
+      dd if=${carrierImage} of="$device" bs=4M conv=fsync status=progress
+
+      echo "==> Laying out the carrier GPT and FIP on $device"
+      bash ${./flash/single-sd-gpt.sh} "$device" ${uboot}/u-boot.bin.sd.bin
+
+      echo
+      echo "Done. $device is a u-boot carrier; boot Talos from the USB system disk."
+    '';
+  };
+
+  # Publishes the installer images (what machine.install.image / talosctl
+  # upgrade --image need) to installerImage above, tagged by Talos version.
+  # Two variants, because the overlay mode is baked into the installer and read
+  # back on upgrade: the default tag for the USB-system-disk layout, and a `-sd`
+  # tag for the single-microSD layout (whose installer relocates the GPT and
+  # writes the FIP). Both also write u-boot to eMMC boot0/boot1 when present.
   publishInstaller = writeShellApplication {
     name = "odroid-c4-publish-installer";
     runtimeInputs = [ ];
@@ -260,22 +327,34 @@ in
       echo "==> Building the overlay image"
       ${buildOverlay}
 
-      echo "==> Building the installer image with Talos's imager"
-      docker run --rm -t --network host \
-        -v "$workdir:/out" \
-        "ghcr.io/siderolabs/imager:$talos_version" \
-        installer \
-        --arch arm64 \
-        --overlay-image "$overlay_image" \
-        --overlay-name=odroid-c4
+      # Build the installer in the given overlay mode and push it to image_ref.
+      # Extra args (e.g. --overlay-option mode=usb) select the mode, which imager
+      # bakes into the installer for the runtime installer to read on upgrade.
+      build_push_installer() {
+        local image_ref="$1"
+        shift
+        docker run --rm -t --network host \
+          -v "$workdir:/out" \
+          "ghcr.io/siderolabs/imager:$talos_version" \
+          installer \
+          --arch arm64 \
+          --overlay-image "$overlay_image" \
+          --overlay-name=odroid-c4 \
+          "$@"
+        docker load -i "$workdir/installer-arm64.tar"
+        docker tag "ghcr.io/siderolabs/installer-base:$talos_version" "$image_ref"
+        docker push "$image_ref"
+        echo "Published: $image_ref"
+      }
 
-      echo "==> Pushing $image"
-      docker load -i "$workdir/installer-arm64.tar"
-      docker tag "ghcr.io/siderolabs/installer-base:$talos_version" "$image"
-      docker push "$image"
+      echo "==> Building and pushing the installer images"
+      build_push_installer "$image" --overlay-option mode=usb
+      build_push_installer "$image-sd"
 
       echo
-      echo "Published: $image"
+      echo "Published:"
+      echo "  USB: $image"
+      echo "  SD:  $image-sd"
     '';
   };
 }

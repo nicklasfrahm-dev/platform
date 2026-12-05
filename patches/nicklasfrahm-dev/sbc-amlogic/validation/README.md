@@ -4,6 +4,19 @@ What can be checked without the board, for the single-microSD layout (see the
 overlay README's "Single microSD card" section). The Amlogic BootROM itself has
 no emulator, so this covers everything up to it.
 
+## `carrier` - build the u-boot carrier image
+
+```bash
+go run . carrier out.img
+```
+
+Writes an imager-shaped GPT (entries at LBA 4097, one empty ESP, no OS) - the
+same geometry as a Talos single-microSD image minus the partitions. `package.nix`
+uses this (as `carrierImage`) and `flashCarrier` finalises it onto a card
+(relocate + FIP + backup GPT at the card end), so the ODROID-C4 boots u-boot from
+the carrier and falls through to the USB system disk. Not a test; a build helper
+that reuses the same `imagerTable` the tests below exercise.
+
 ## `go test` - the GPT transforms against real go-blockdevice
 
 ```bash

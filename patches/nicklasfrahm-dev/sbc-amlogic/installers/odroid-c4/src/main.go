@@ -67,24 +67,39 @@ func main() {
 // (checked after the main area), or lives on a separate SD card.
 type OdroidC4Installer struct{}
 
-type odroidC4ExtraOptions struct{}
+// modeUSB selects the layout where the install disk is the Talos system disk
+// (e.g. a USB SSD) and u-boot boots from elsewhere - a separate microSD or the
+// eMMC boot0 partition. The disk carries no FIP, so it is a plain standard GPT:
+// no partition offset, no `gpt` kernel arg, no header relocation. The default
+// (empty or "sd") is the single-microSD layout where the FIP shares the disk.
+const modeUSB = "usb"
+
+type odroidC4ExtraOptions struct {
+	// Mode is "sd" (default) for the single-microSD layout or "usb" for a
+	// USB (or other) system disk whose bootloader lives off-disk.
+	Mode string `yaml:"mode,omitempty"`
+}
 
 func (i *OdroidC4Installer) GetOptions(_ context.Context, extra odroidC4ExtraOptions) (overlay.Options, error) {
-	return overlay.Options{
+	opts := overlay.Options{
 		Name: "odroid-c4",
 		KernelArgs: []string{
 			"console=tty0",
 			"console=ttyAML0,115200",
 			"sysctl.kernel.kexec_load_disabled=1",
 			"talos.dashboard.disabled=1",
-			// The primary GPT header at LBA 1 is overwritten by the FIP, so the
-			// kernel must read the backup header to find its partitions. See gpt.go.
-			"gpt",
 		},
-		PartitionOptions: overlay.PartitionOptions{
-			Offset: partitionOffset,
-		},
-	}, nil
+	}
+
+	if extra.Mode != modeUSB {
+		// Single-microSD: the FIP overwrites the primary GPT header at LBA 1, so
+		// leave room for it (partition entries at LBA 4097, first partition at
+		// 3 MiB) and tell the kernel to read the backup header. See gpt.go.
+		opts.KernelArgs = append(opts.KernelArgs, "gpt")
+		opts.PartitionOptions.Offset = partitionOffset
+	}
+
+	return opts, nil
 }
 
 func (i *OdroidC4Installer) Install(_ context.Context, options overlay.InstallOptions[odroidC4ExtraOptions]) error {
@@ -96,16 +111,18 @@ func (i *OdroidC4Installer) Install(_ context.Context, options overlay.InstallOp
 		return err
 	}
 
-	// Lay out the single-microSD image: FIP at sector 1, GPT relocated clear of
-	// it. Tolerated by the other layouts (each disk just becomes independently
-	// bootable via the backup-GPT fallback). See gpt.go.
-	stub, err := os.ReadFile(fipPath)
-	if err != nil {
-		return err
-	}
+	// Single-microSD only: lay out the FIP at sector 1 and relocate the GPT clear
+	// of it. In USB mode the install disk is a plain standard GPT and the FIP
+	// lives off-disk, so it must be left untouched. See gpt.go.
+	if options.ExtraOptions.Mode != modeUSB {
+		stub, err := os.ReadFile(fipPath)
+		if err != nil {
+			return err
+		}
 
-	if err := writeFIPAndRelocateGPT(options.InstallDisk, stub); err != nil {
-		return err
+		if err := writeFIPAndRelocateGPT(options.InstallDisk, stub); err != nil {
+			return err
+		}
 	}
 
 	// Replace Talos' grub-install output with the backup-GPT-aware GRUB, so it

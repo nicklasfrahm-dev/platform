@@ -1,11 +1,14 @@
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
-  # Self-built sbc-amlogic ODROID-C4 overlay installer (single-microSD layout).
-  # Image Factory can't serve a self-built overlay; CI publishes this from
+  # Self-built sbc-amlogic ODROID-C4 overlay installer, USB-system-disk layout:
+  # u-boot boots from a microSD carrier and Talos installs on the USB disk. The
+  # unsuffixed tag is the usb-mode installer (a standard GPT, no FIP relocation);
+  # Image Factory can't serve a self-built overlay, so CI publishes it from
   # patches/nicklasfrahm-dev/sbc-amlogic.
   image: ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
 provisioning:
   diskSelector:
-    # The ODROID-C4 boots and installs on its microSD card (mmcblk0, mmc).
-    match: disk.transport == "mmc"
+    # Install on the USB system disk; the microSD holds only u-boot (the carrier),
+    # so the installer must not pick mmcblk0.
+    match: disk.transport == "usb"

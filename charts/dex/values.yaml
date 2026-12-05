@@ -14,6 +14,14 @@ dex:
   podDisruptionBudget:
     enabled: true
     minAvailable: 1
+  # Sized from 30 days of usage: ~1m CPU on average with peaks of ~15m,
+  # ~64Mi working set on average with peaks of ~101Mi.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi
   # Rolling out on every chart bump (see podAnnotations above) means old
   # ReplicaSets pile up faster than the chart's default of 10; 5 is
   # plenty for rollback purposes here.

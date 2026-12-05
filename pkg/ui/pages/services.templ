@@ -25,13 +25,12 @@ templ Service(name string) {
 	@layouts.Base(name, streamURL("services", name), "services") {
 		@components.PageHeader("Service", name, "")
 		<div class="detail">
-			<div class="detail-main">
-				@components.Panel("Instances", nil) {
-					<div class="panel-body" sse-swap="instances">
-						@atoms.Skeleton(4)
-					</div>
-				}
-			</div>
+			<section class="detail-main section">
+				<h2 class="section-title">Instances</h2>
+				<div sse-swap="instances">
+					@atoms.Skeleton(4)
+				</div>
+			</section>
 			<aside class="detail-aside" sse-swap="service">
 				@atoms.Skeleton(5)
 			</aside>

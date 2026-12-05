@@ -1,0 +1,180 @@
+openapi: 3.0.3
+info:
+  title: Up Service API
+  version: v1
+  description: |
+    Services deployed by the platform. A service is defined by its layered
+    value files in deploy/services/<name> and is instantiated by release files
+    at deploy/clusters/<cluster>/<tenant>/<name>.yml.
+paths:
+  /api/v1/services:
+    get:
+      operationId: listServices
+      summary: List all services.
+      responses:
+        "200":
+          description: The services, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{name}:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    get:
+      operationId: getService
+      summary: Get a service.
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Service"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{name}/instances:
+    parameters:
+      - $ref: "#/components/parameters/Name"
+    get:
+      operationId: listInstances
+      summary: List the instances of a service across all clusters.
+      responses:
+        "200":
+          description: The instances, sorted by cluster and tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceList"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  parameters:
+    Name:
+      name: name
+      in: path
+      required: true
+      description: Name of the service.
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ObjectMeta:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    ServiceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Service"
+    Service:
+      x-go-name: Resource
+      type: object
+      required: [metadata, spec, status]
+      properties:
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ServiceSpec"
+        status:
+          $ref: "#/components/schemas/ServiceStatus"
+    ServiceSpec:
+      type: object
+      required: [valueFiles]
+      properties:
+        valueFiles:
+          type: array
+          description: Value files of the service, relative to the repository root.
+          items:
+            type: string
+    ServiceStatus:
+      type: object
+      required: [instances, clusters, revision]
+      properties:
+        instances:
+          type: integer
+          description: Number of instances across all clusters.
+        clusters:
+          type: array
+          description: Clusters the service is deployed to.
+          items:
+            type: string
+        revision:
+          type: string
+          description: Commit of the configuration the service was read from.
+    InstanceList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Instance"
+    Instance:
+      type: object
+      required: [metadata, spec]
+      properties:
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/InstanceSpec"
+    InstanceSpec:
+      type: object
+      required: [service, cluster, environment, location, tenant, chart, releaseFile, valueFiles]
+      properties:
+        service:
+          type: string
+        cluster:
+          type: string
+          description: Cluster name in the form <environment>-<location>.
+        environment:
+          type: string
+        location:
+          type: string
+        tenant:
+          type: string
+          description: Tenant, which is also the namespace of the instance.
+        chart:
+          $ref: "#/components/schemas/ChartReference"
+        releaseFile:
+          type: string
+          description: Release file of the instance, relative to the repository root.
+        valueFiles:
+          type: array
+          description: Existing value files applied to the instance, in order of precedence.
+          items:
+            type: string
+    ChartReference:
+      type: object
+      required: [name, tag]
+      properties:
+        name:
+          type: string
+        tag:
+          type: string
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

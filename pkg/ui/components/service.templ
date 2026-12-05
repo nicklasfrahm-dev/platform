@@ -1,0 +1,104 @@
+package components
+
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// ServiceTable lists services.
+templ ServiceTable(services []service.Resource) {
+	if len(services) == 0 {
+		@atoms.Muted("No services found.")
+	} else {
+		<table class="table">
+			<thead>
+				<tr>
+					<th>Name</th>
+					<th>Instances</th>
+					<th>Clusters</th>
+					<th>Value files</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, svc := range services {
+					<tr>
+						<td>
+							@atoms.Link(ServiceURL(svc.Metadata.Name), svc.Metadata.Name)
+						</td>
+						<td>{ strconv.Itoa(svc.Status.Instances) }</td>
+						<td>
+							for _, cluster := range svc.Status.Clusters {
+								@atoms.Badge(cluster, atoms.ToneNeutral)
+							}
+						</td>
+						<td>{ strconv.Itoa(len(svc.Spec.ValueFiles)) }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+// ServiceSummary describes the definition of a service.
+templ ServiceSummary(svc service.Resource) {
+	@Card("Value files") {
+		if len(svc.Spec.ValueFiles) == 0 {
+			@atoms.Muted("This service has no shared value files.")
+		} else {
+			<ul class="list">
+				for _, file := range svc.Spec.ValueFiles {
+					<li>
+						@atoms.Link(FileURL(file), file)
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// InstanceTable lists the instances of a service.
+templ InstanceTable(instances []service.Instance) {
+	if len(instances) == 0 {
+		@atoms.Muted("This service is not deployed to any cluster.")
+	} else {
+		<table class="table">
+			<thead>
+				<tr>
+					<th>Cluster</th>
+					<th>Tenant</th>
+					<th>Environment</th>
+					<th>Chart</th>
+					<th>Value files</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, instance := range instances {
+					<tr>
+						<td>
+							@atoms.Badge(instance.Spec.Cluster, atoms.ToneNeutral)
+						</td>
+						<td>
+							@atoms.Code(instance.Spec.Tenant)
+						</td>
+						<td>{ instance.Spec.Environment }</td>
+						<td>
+							@atoms.Link(ChartURL(instance.Spec.Chart.Name), instance.Spec.Chart.Name)
+							@atoms.Badge(instance.Spec.Chart.Tag, atoms.ToneInfo)
+						</td>
+						<td>
+							<ol class="list compact">
+								for _, file := range instance.Spec.ValueFiles {
+									<li>
+										@atoms.Link(FileURL(file), file)
+									</li>
+								}
+							</ol>
+						</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}

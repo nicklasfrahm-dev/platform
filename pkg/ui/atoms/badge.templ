@@ -1,0 +1,16 @@
+package atoms
+
+// Tone selects the color scheme of an atom.
+type Tone string
+
+const (
+	ToneNeutral Tone = "neutral"
+	ToneInfo    Tone = "info"
+	ToneSuccess Tone = "success"
+	ToneWarning Tone = "warning"
+)
+
+// Badge renders a short label, such as a version or a status.
+templ Badge(label string, tone Tone) {
+	<span class={ "badge badge-" + string(tone) }>{ label }</span>
+}

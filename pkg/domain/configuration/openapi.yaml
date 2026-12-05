@@ -1,0 +1,125 @@
+openapi: 3.0.3
+info:
+  title: Up Configuration API
+  version: v1
+  description: Read access to the platform GitOps repository.
+paths:
+  /api/v1/configuration/revision:
+    get:
+      operationId: getRevision
+      summary: Get the revision of the current configuration snapshot.
+      responses:
+        "200":
+          description: The current revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Revision"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/configuration/entries:
+    get:
+      operationId: listEntries
+      summary: List the files and folders of a directory.
+      parameters:
+        - name: path
+          in: query
+          description: Directory relative to the repository root. Defaults to the root.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The entries of the directory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntryList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/configuration/files:
+    get:
+      operationId: getFile
+      summary: Get the content of a file.
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: File relative to the repository root.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The raw content of the file.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    Revision:
+      type: object
+      required: [repository, branch, commit, committedAt, fetchedAt]
+      properties:
+        repository:
+          type: string
+          description: URL of the Git repository.
+        branch:
+          type: string
+        commit:
+          type: string
+          description: Hash of the commit the snapshot was taken from.
+        committedAt:
+          type: string
+          format: date-time
+        fetchedAt:
+          type: string
+          format: date-time
+          description: Time the snapshot was last validated against the remote.
+    EntryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry"
+    Entry:
+      type: object
+      required: [name, path, type, size]
+      properties:
+        name:
+          type: string
+        path:
+          type: string
+          description: Path relative to the repository root.
+        type:
+          $ref: "#/components/schemas/EntryType"
+        size:
+          type: integer
+          format: int64
+          description: Size in bytes. Zero for directories.
+    EntryType:
+      type: string
+      enum: [file, directory]
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

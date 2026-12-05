@@ -1,0 +1,108 @@
+package components
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// ChartTable lists charts.
+templ ChartTable(charts []chart.Chart) {
+	if len(charts) == 0 {
+		@atoms.Muted("No charts found.")
+	} else {
+		<table class="table">
+			<thead>
+				<tr>
+					<th>Name</th>
+					<th>Version</th>
+					<th>App version</th>
+					<th>Description</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, c := range charts {
+					<tr>
+						<td>
+							@atoms.Link(ChartURL(c.Metadata.Name), c.Metadata.Name)
+						</td>
+						<td>
+							@atoms.Badge(c.Spec.Version, atoms.ToneInfo)
+						</td>
+						<td>
+							if c.Spec.AppVersion != "" {
+								@atoms.Code(c.Spec.AppVersion)
+							}
+						</td>
+						<td>{ c.Spec.Description }</td>
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}
+
+// ChartDetail describes a chart and its dependencies.
+templ ChartDetail(c chart.Chart) {
+	@Card("Chart") {
+		<dl class="fields">
+			@Field("Name") {
+				@atoms.Code(c.Spec.Name)
+			}
+			@Field("Version") {
+				@atoms.Badge(c.Spec.Version, atoms.ToneInfo)
+			}
+			if c.Spec.AppVersion != "" {
+				@Field("App version") {
+					@atoms.Code(c.Spec.AppVersion)
+				}
+			}
+			if c.Spec.Type != "" {
+				@Field("Type") {
+					{ c.Spec.Type }
+				}
+			}
+			if c.Spec.Description != "" {
+				@Field("Description") {
+					{ c.Spec.Description }
+				}
+			}
+			@Field("Source") {
+				@atoms.Link(ConfigurationURL(c.Status.Path), c.Status.Path)
+			}
+		</dl>
+	}
+	@Card("Dependencies") {
+		if len(c.Spec.Dependencies) == 0 {
+			@atoms.Muted("This chart has no dependencies.")
+		} else {
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Name</th>
+						<th>Version</th>
+						<th>Repository</th>
+						<th>Condition</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, dep := range c.Spec.Dependencies {
+						<tr>
+							<td>{ dep.Name }</td>
+							<td>
+								@atoms.Badge(dep.Version, atoms.ToneNeutral)
+							</td>
+							<td>
+								@atoms.Code(dep.Repository)
+							</td>
+							<td>
+								if dep.Condition != "" {
+									@atoms.Code(dep.Condition)
+								}
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		}
+	}
+}

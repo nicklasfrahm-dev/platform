@@ -1,0 +1,53 @@
+package components
+
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Breadcrumbs renders the trail of directories leading to dir.
+templ Breadcrumbs(dir string) {
+	<nav class="breadcrumbs" aria-label="Breadcrumbs">
+		for i, c := range crumbs(dir) {
+			if i > 0 {
+				<span class="separator">/</span>
+			}
+			@atoms.Link(ConfigurationURL(c.Dir), c.Label)
+		}
+	</nav>
+}
+
+// EntryTable lists the files and folders of a directory.
+templ EntryTable(entries []configuration.Entry) {
+	if len(entries) == 0 {
+		@atoms.Muted("This directory is empty.")
+	} else {
+		<table class="table">
+			<thead>
+				<tr>
+					<th>Name</th>
+					<th>Size</th>
+				</tr>
+			</thead>
+			<tbody>
+				for _, entry := range entries {
+					<tr>
+						if entry.Type == configuration.Directory {
+							<td>
+								@atoms.Link(ConfigurationURL(entry.Path), entry.Name+"/")
+							</td>
+							<td></td>
+						} else {
+							<td>
+								@atoms.Link(FileURL(entry.Path), entry.Name)
+							</td>
+							<td>{ strconv.FormatInt(entry.Size, 10) } B</td>
+						}
+					</tr>
+				}
+			</tbody>
+		</table>
+	}
+}

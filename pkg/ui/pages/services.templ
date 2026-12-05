@@ -1,0 +1,32 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Services lists all services.
+templ Services() {
+	@layouts.Base("Services", streamURL("services"), "services") {
+		@atoms.Heading("Services")
+		<div sse-swap="services">
+			@atoms.Placeholder("Loading services…")
+		</div>
+	}
+}
+
+// Service shows a service and its instances.
+templ Service(name string) {
+	@layouts.Base(name, streamURL("services", name), "services") {
+		@atoms.Heading(name)
+		<div sse-swap="service">
+			@atoms.Placeholder("Loading service…")
+		</div>
+		@components.Card("Instances") {
+			<div sse-swap="instances">
+				@atoms.Placeholder("Loading instances…")
+			</div>
+		}
+	}
+}

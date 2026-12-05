@@ -1,0 +1,11 @@
+package components
+
+import "strconv"
+
+// Stat highlights a single number and links to its details.
+templ Stat(label string, value int, href templ.SafeURL) {
+	<a class="stat" href={ href }>
+		<span class="stat-value">{ strconv.Itoa(value) }</span>
+		<span class="stat-label">{ label }</span>
+	</a>
+}

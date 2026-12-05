@@ -1,0 +1,37 @@
+// Package layouts contains the page frames of the UI.
+package layouts
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+)
+
+// Base is the frame of every page. It connects to the page's event stream,
+// which fills every element with a matching sse-swap attribute. The
+// "revision" and "error" events are sent by every stream.
+templ Base(title string, stream string, active string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<title>{ title } · up</title>
+			<link rel="stylesheet" href="/app/static/app.css"/>
+			<script src="https://unpkg.com/htmx.org@2.0.4/dist/htmx.min.js"></script>
+			<script src="https://unpkg.com/htmx-ext-sse@2.2.2/sse.js"></script>
+		</head>
+		<body hx-ext="sse" sse-connect={ stream }>
+			<header class="topbar">
+				<a class="brand" href="/app/">up</a>
+				@components.Nav(active)
+				<span class="topbar-revision" sse-swap="revision">
+					@atoms.Placeholder("connecting…")
+				</span>
+			</header>
+			<main class="main">
+				<div sse-swap="error"></div>
+				{ children... }
+			</main>
+		</body>
+	</html>
+}

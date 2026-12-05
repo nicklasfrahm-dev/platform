@@ -26,7 +26,7 @@ Returns a list of all machines.
       "spec": {
         "hardware": {
           "vendor": "FriendlyElec",
-          "model": "NanoPiR5S"
+          "model": "NanoPi R5S"
         },
         "interfaces": [
           {
@@ -55,7 +55,7 @@ Returns the configuration of a single machine.
   "spec": {
     "hardware": {
       "vendor": "FriendlyElec",
-      "model": "NanoPiR5S"
+      "model": "NanoPi R5S"
     },
     "interfaces": [
       {

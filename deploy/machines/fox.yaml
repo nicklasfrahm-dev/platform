@@ -3,6 +3,9 @@ kind: Machine
 metadata:
   name: fox
 spec:
+  hardware:
+    vendor: "Raspberry Pi"
+    model: "Raspberry Pi 4 Model B"
   interfaces:
     - name: "end0"
       mac: "dc:a6:32:d6:e0:2d"

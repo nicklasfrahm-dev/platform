@@ -1,8 +1,0 @@
-apiVersion: cloud.nicklasfrahm.dev/v1
-kind: TalosCluster
-metadata:
-  name: hel01
-spec:
-  infrastructure:
-    controlplanes:
-      - name: antelope

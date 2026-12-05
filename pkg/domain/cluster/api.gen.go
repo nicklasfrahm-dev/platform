@@ -57,6 +57,33 @@ func (e NodeRole) Valid() bool {
 	}
 }
 
+// Defines values for TalosState.
+const (
+	TalosUnknown         TalosState = "unknown"
+	TalosUpToDate        TalosState = "upToDate"
+	TalosUpdateAvailable TalosState = "updateAvailable"
+)
+
+// Valid indicates whether the value is a known member of the TalosState enum.
+func (e TalosState) Valid() bool {
+	switch e {
+	case TalosUnknown:
+		return true
+	case TalosUpToDate:
+		return true
+	case TalosUpdateAvailable:
+		return true
+	default:
+		return false
+	}
+}
+
+// ChartReference defines model for ChartReference.
+type ChartReference struct {
+	Name string `json:"name"`
+	Tag  string `json:"tag"`
+}
+
 // Cluster defines model for Cluster.
 type Cluster struct {
 	Metadata ObjectMeta `json:"metadata"`
@@ -87,6 +114,8 @@ type ClusterSpec struct {
 
 // ClusterStatus defines model for ClusterStatus.
 type ClusterStatus struct {
+	Deployment *Deployment `json:"deployment,omitempty"`
+
 	// Kubernetes Lifecycle of the cluster's Kubernetes version according to endoflife.date.
 	Kubernetes Lifecycle `json:"kubernetes"`
 
@@ -95,6 +124,17 @@ type ClusterStatus struct {
 
 	// Revision Commit of the configuration the cluster was read from.
 	Revision string `json:"revision"`
+
+	// Talos Whether the cluster runs the latest Talos release, according to the tags of siderolabs/talos.
+	Talos TalosStatus `json:"talos"`
+}
+
+// Deployment The directory in deploy/clusters whose location matches the cluster,
+// such as prd-cph02 for cph02, and the releases deployed to it.
+type Deployment struct {
+	Environment string    `json:"environment"`
+	Name        string    `json:"name"`
+	Releases    []Release `json:"releases"`
 }
 
 // Lifecycle Lifecycle of the cluster's Kubernetes version according to endoflife.date.
@@ -159,6 +199,36 @@ type Problem struct {
 	Status int    `json:"status"`
 	Title  string `json:"title"`
 	Type   string `json:"type,omitempty"`
+}
+
+// Release defines model for Release.
+type Release struct {
+	Chart ChartReference `json:"chart"`
+
+	// ReleaseFile Release file, relative to the repository root.
+	ReleaseFile string `json:"releaseFile"`
+	Service     string `json:"service"`
+	Tenant      string `json:"tenant"`
+}
+
+// TalosState upToDate: the latest stable release. updateAvailable: a later release
+// exists. unknown: no version pinned or no release data available.
+type TalosState string
+
+// TalosStatus Whether the cluster runs the latest Talos release, according to the tags of siderolabs/talos.
+type TalosStatus struct {
+	// LatestPatch Latest patch release of the cluster's minor version.
+	LatestPatch string `json:"latestPatch,omitempty"`
+
+	// LatestVersion Latest stable Talos release.
+	LatestVersion string `json:"latestVersion,omitempty"`
+
+	// Message Why the state is unknown, if it is.
+	Message string `json:"message,omitempty"`
+
+	// State upToDate: the latest stable release. updateAvailable: a later release
+	// exists. unknown: no version pinned or no release data available.
+	State TalosState `json:"state"`
 }
 
 // ServerInterface represents all server handlers.

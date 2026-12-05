@@ -121,13 +121,19 @@ components:
           description: Fully qualified hostname of the node.
     ClusterStatus:
       type: object
-      required: [nodes, kubernetes, revision]
+      required: [nodes, kubernetes, talos, revision]
       properties:
         nodes:
           type: integer
           description: Number of nodes across all pools.
         kubernetes:
           $ref: "#/components/schemas/Lifecycle"
+        talos:
+          $ref: "#/components/schemas/TalosStatus"
+        deployment:
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/Deployment"
         revision:
           type: string
           description: Commit of the configuration the cluster was read from.
@@ -167,6 +173,65 @@ components:
         the end of life. unsupported: past the end of life. unknown: no
         version pinned or no lifecycle data available.
       enum: [supported, maintenance, unsupported, unknown]
+    TalosStatus:
+      type: object
+      description: Whether the cluster runs the latest Talos release, according to the tags of siderolabs/talos.
+      required: [state]
+      properties:
+        state:
+          $ref: "#/components/schemas/TalosState"
+        latestVersion:
+          type: string
+          description: Latest stable Talos release.
+        latestPatch:
+          type: string
+          description: Latest patch release of the cluster's minor version.
+        message:
+          type: string
+          description: Why the state is unknown, if it is.
+    TalosState:
+      type: string
+      description: |
+        upToDate: the latest stable release. updateAvailable: a later release
+        exists. unknown: no version pinned or no release data available.
+      enum: [upToDate, updateAvailable, unknown]
+      x-enum-varnames: [TalosUpToDate, TalosUpdateAvailable, TalosUnknown]
+    Deployment:
+      type: object
+      description: |
+        The directory in deploy/clusters whose location matches the cluster,
+        such as prd-cph02 for cph02, and the releases deployed to it.
+      required: [name, environment, releases]
+      properties:
+        name:
+          type: string
+        environment:
+          type: string
+        releases:
+          type: array
+          items:
+            $ref: "#/components/schemas/Release"
+    Release:
+      type: object
+      required: [service, tenant, chart, releaseFile]
+      properties:
+        service:
+          type: string
+        tenant:
+          type: string
+        chart:
+          $ref: "#/components/schemas/ChartReference"
+        releaseFile:
+          type: string
+          description: Release file, relative to the repository root.
+    ChartReference:
+      type: object
+      required: [name, tag]
+      properties:
+        name:
+          type: string
+        tag:
+          type: string
     Problem:
       type: object
       required: [title, status]

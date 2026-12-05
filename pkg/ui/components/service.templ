@@ -8,7 +8,7 @@ import (
 )
 
 // ServiceTable lists services.
-templ ServiceTable(services []service.Resource) {
+templ ServiceTable(services []service.Resource, links ClusterLinks) {
 	if len(services) == 0 {
 		@Empty(atoms.IconBox, "No services", "Add a directory to deploy/services or a release file to deploy/clusters.")
 	} else {
@@ -35,7 +35,7 @@ templ ServiceTable(services []service.Resource) {
 							<td>
 								<span class="chips">
 									for _, cluster := range svc.Status.Clusters {
-										@atoms.Chip(cluster)
+										@ClusterChip(cluster, links)
 									}
 									if len(svc.Status.Clusters) == 0 {
 										@atoms.Muted("not deployed")
@@ -57,7 +57,7 @@ templ ServiceTable(services []service.Resource) {
 }
 
 // ServiceSummary describes the definition of a service.
-templ ServiceSummary(svc service.Resource) {
+templ ServiceSummary(svc service.Resource, links ClusterLinks) {
 	@Panel("Summary", nil) {
 		@Fields() {
 			@Field("Instances") {
@@ -66,7 +66,7 @@ templ ServiceSummary(svc service.Resource) {
 			@Field("Clusters") {
 				<span class="chips">
 					for _, cluster := range svc.Status.Clusters {
-						@atoms.Chip(cluster)
+						@ClusterChip(cluster, links)
 					}
 					if len(svc.Status.Clusters) == 0 {
 						@atoms.Muted("not deployed")
@@ -102,7 +102,7 @@ templ layerList(files []string) {
 }
 
 // InstanceGrid shows the instances of a service as cards.
-templ InstanceGrid(instances []service.Instance) {
+templ InstanceGrid(instances []service.Instance, links ClusterLinks) {
 	if len(instances) == 0 {
 		@Empty(atoms.IconKubernetes, "Not deployed", "Add a release file to deploy/clusters/<cluster>/<tenant>/ to deploy this service.")
 	} else {
@@ -112,7 +112,11 @@ templ InstanceGrid(instances []service.Instance) {
 					<header class="instance-header">
 						<span class="instance-title">
 							@atoms.Icon(atoms.IconKubernetes)
-							<span class="mono">{ instance.Spec.Cluster }</span>
+							if name, ok := links[instance.Spec.Cluster]; ok {
+								<a class="mono link" href={ ClusterURL(name) }>{ instance.Spec.Cluster }</a>
+							} else {
+								<span class="mono">{ instance.Spec.Cluster }</span>
+							}
 						</span>
 						@atoms.Badge(instance.Spec.Environment, environmentTone(instance.Spec.Environment))
 					</header>

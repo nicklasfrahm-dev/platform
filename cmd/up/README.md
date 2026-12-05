@@ -33,7 +33,10 @@ The domains are:
   their node pools and nodes. The lifecycle of each cluster's Kubernetes
   version comes from [endoflife.date](https://endoflife.date/kubernetes)
   (`pkg/endoflife`): supported, maintenance (critical fixes only) or end of
-  life.
+  life. The Talos version is compared with the releases of siderolabs/talos,
+  read from the tags of its Git repository (`pkg/releases`). Each cluster is
+  linked to the directory in `deploy/clusters` with the same location, such
+  as `prd-cph02` for `cph02`, to show the releases deployed to it.
 
 The web interface in `pkg/ui` is built with [templ](https://templ.guide) and
 [htmx](https://htmx.org) following the atoms and components paradigm:

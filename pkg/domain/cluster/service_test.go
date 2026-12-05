@@ -12,6 +12,11 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 )
 
+const (
+	talosPinned = "v1.14.7"
+	talosLatest = "v1.15.2"
+)
+
 var errUnavailable = errors.New("unavailable")
 
 type staticSource struct {
@@ -31,6 +36,15 @@ func (s staticLifecycles) Cycles(context.Context, string) ([]endoflife.Cycle, er
 	return s.cycles, s.err
 }
 
+type staticReleases struct {
+	tags []string
+	err  error
+}
+
+func (s staticReleases) Versions(context.Context, string) ([]string, error) {
+	return s.tags, s.err
+}
+
 func day(value string) endoflife.Milestone {
 	date, _ := time.Parse(time.DateOnly, value)
 
@@ -38,11 +52,15 @@ func day(value string) endoflife.Milestone {
 }
 
 func meta(version string) *fstest.MapFile {
+	return metaWithTalos(version, talosPinned)
+}
+
+func metaWithTalos(version, talos string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte(`name: cph02
 endpoint: https://cph02.example.com:6443
 domain: example.com
 kubernetesVersion: ` + version + `
-talosVersion: v1.14.7
+talosVersion: ` + talos + `
 pools:
   - name: controlplane
     role: controlplane
@@ -60,11 +78,26 @@ pools:
 }
 
 func newService(version string, lifecycles cluster.LifecycleSource) *cluster.Service {
+	return newServiceWith(meta(version), lifecycles, staticReleases{tags: []string{talosPinned}})
+}
+
+func newServiceWith(
+	file *fstest.MapFile,
+	lifecycles cluster.LifecycleSource,
+	releases cluster.ReleaseSource,
+) *cluster.Service {
+	release := func(chart string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("chart:\n  name: " + chart + "\n  tag: 1.0.0\n")}
+	}
+
 	svc := cluster.NewService(cluster.NewRepository(staticSource{files: fstest.MapFS{
-		"clusters/cph02/meta.yaml": meta(version),
-		"clusters/cph02/README.md": {Data: []byte("ignored")},
-		"clusters/empty/README.md": {Data: []byte("no meta.yaml")},
-	}}), lifecycles)
+		"clusters/cph02/meta.yaml":                         file,
+		"clusters/cph02/README.md":                         {Data: []byte("ignored")},
+		"clusters/empty/README.md":                         {Data: []byte("no meta.yaml")},
+		"deploy/clusters/prd-cph02/platform/dex.yml":       release("dex"),
+		"deploy/clusters/prd-cph02/kube-system/cilium.yml": release("cilium"),
+		"deploy/clusters/stg-hel01/platform/dex.yml":       release("dex"),
+	}}), lifecycles, releases)
 	cluster.SetClock(svc, func() time.Time { return time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC) })
 
 	return svc
@@ -141,6 +174,77 @@ func TestServiceLifecycle(t *testing.T) {
 
 			if lifecycle.Phase == cluster.Unknown && lifecycle.Message == "" {
 				t.Fatal("unknown phase without a message")
+			}
+		})
+	}
+}
+
+func TestServiceDeployment(t *testing.T) {
+	t.Parallel()
+
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deployment := got.Status.Deployment
+	if deployment == nil || deployment.Name != "prd-cph02" || deployment.Environment != "prd" {
+		t.Fatalf("unexpected deployment: %+v", deployment)
+	}
+
+	// Releases are sorted by tenant and service.
+	if len(deployment.Releases) != 2 || deployment.Releases[0].Service != "cilium" ||
+		deployment.Releases[0].Tenant != "kube-system" || deployment.Releases[0].Chart.Name != "cilium" {
+		t.Fatalf("unexpected releases: %+v", deployment.Releases)
+	}
+}
+
+func TestServiceTalos(t *testing.T) {
+	t.Parallel()
+
+	tags := []string{"v1.13.7", talosPinned, "v1.14.9", talosLatest, "v1.16.0-alpha.1", "pkg/v1.99.0"}
+	known := staticReleases{tags: tags}
+
+	tests := []struct {
+		name     string
+		pinned   string
+		releases staticReleases
+		state    cluster.TalosState
+		latest   string
+		patch    string
+	}{
+		{name: "update available", pinned: talosPinned, releases: known,
+			state: cluster.TalosUpdateAvailable, latest: talosLatest, patch: "v1.14.9"},
+		{name: "up to date", pinned: talosLatest, releases: known,
+			state: cluster.TalosUpToDate, latest: talosLatest, patch: talosLatest},
+		{name: "not pinned", pinned: `""`, releases: known, state: cluster.TalosUnknown},
+		{name: "invalid", pinned: "latest", releases: known, state: cluster.TalosUnknown},
+		{
+			name: "unavailable", pinned: talosPinned,
+			releases: staticReleases{err: errUnavailable}, state: cluster.TalosUnknown,
+		},
+		{name: "no releases", pinned: talosPinned, releases: staticReleases{}, state: cluster.TalosUnknown},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.pinned), staticLifecycles{}, testCase.releases)
+
+			got, err := svc.Get(t.Context(), "cph02")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			talos := got.Status.Talos
+			if talos.State != testCase.state || talos.LatestVersion != testCase.latest || talos.LatestPatch != testCase.patch {
+				t.Fatalf("got %+v, want state %s, latest %q and patch %q",
+					talos, testCase.state, testCase.latest, testCase.patch)
+			}
+
+			if talos.State == cluster.TalosUnknown && talos.Message == "" {
+				t.Fatal("unknown state without a message")
 			}
 		})
 	}

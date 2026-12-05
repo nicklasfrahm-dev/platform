@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+	"github.com/nicklasfrahm-dev/platform/pkg/releases"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 )
 
@@ -60,6 +61,7 @@ func run() error {
 	clusterService := cluster.NewService(
 		cluster.NewRepository(configService),
 		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+		releases.NewTags(releases.DefaultTTL),
 	)
 
 	go prewarm(ctx, logger, configService, chartService, clusterService)

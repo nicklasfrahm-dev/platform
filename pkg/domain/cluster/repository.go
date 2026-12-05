@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"gopkg.in/yaml.v3"
@@ -16,6 +17,11 @@ const (
 	clustersDir = "clusters"
 	// metaFile describes a cluster within its directory.
 	metaFile = "meta.yaml"
+	// deployDir contains the release files of a cluster at
+	// <environment>-<location>/<tenant>/<service>.yml.
+	deployDir = "deploy/clusters"
+	// releaseExt is the extension of release files picked up by ArgoCD.
+	releaseExt = ".yml"
 )
 
 // ConfigurationSource provides consistent snapshots of the configuration repository.
@@ -46,10 +52,27 @@ type metaNode struct {
 	Host string `yaml:"host"`
 }
 
+// DeployedCluster is a directory in deploy/clusters.
+type DeployedCluster struct {
+	Name        string
+	Environment string
+	Location    string
+	Releases    []Release
+}
+
+// releaseFile is the part of a release file that describes the chart.
+type releaseFile struct {
+	Chart struct {
+		Name string `yaml:"name"`
+		Tag  string `yaml:"tag"`
+	} `yaml:"chart"`
+}
+
 // State is the raw cluster configuration at a single revision.
 type State struct {
 	Revision configuration.Revision
 	Clusters []Meta
+	Deployed []DeployedCluster
 }
 
 // Repository reads clusters from the configuration repository.
@@ -70,9 +93,23 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("failed to get configuration: %w", err)
 	}
 
-	dirs, err := fs.ReadDir(snapshot.FS, clustersDir)
+	clusters, err := readMetas(snapshot.FS)
+	if err != nil {
+		return nil, err
+	}
+
+	deployed, err := readDeployed(snapshot.FS)
+	if err != nil {
+		return nil, err
+	}
+
+	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed}, nil
+}
+
+func readMetas(fsys fs.FS) ([]Meta, error) {
+	dirs, err := fs.ReadDir(fsys, clustersDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &State{Revision: snapshot.Revision}, nil
+		return nil, nil
 	}
 
 	if err != nil {
@@ -86,7 +123,7 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 			continue
 		}
 
-		data, err := fs.ReadFile(snapshot.FS, path.Join(clustersDir, dir.Name(), metaFile))
+		data, err := fs.ReadFile(fsys, path.Join(clustersDir, dir.Name(), metaFile))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -106,5 +143,67 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		clusters = append(clusters, meta)
 	}
 
-	return &State{Revision: snapshot.Revision, Clusters: clusters}, nil
+	return clusters, nil
+}
+
+// readDeployed reads the release files of every cluster in deploy/clusters.
+func readDeployed(fsys fs.FS) ([]DeployedCluster, error) {
+	dirs, err := fs.ReadDir(fsys, deployDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to list deployed clusters: %w", err)
+	}
+
+	deployed := make([]DeployedCluster, 0, len(dirs))
+
+	for _, dir := range dirs {
+		if !dir.IsDir() {
+			continue
+		}
+
+		parts := strings.Split(dir.Name(), "-")
+		cluster := DeployedCluster{Name: dir.Name(), Environment: parts[0], Location: parts[len(parts)-1]}
+
+		matches, err := fs.Glob(fsys, path.Join(deployDir, dir.Name(), "*", "*"+releaseExt))
+		if err != nil {
+			return nil, fmt.Errorf("failed to find release files: %w", err)
+		}
+
+		for _, match := range matches {
+			release, err := readRelease(fsys, match)
+			if err != nil {
+				return nil, err
+			}
+
+			cluster.Releases = append(cluster.Releases, release)
+		}
+
+		deployed = append(deployed, cluster)
+	}
+
+	return deployed, nil
+}
+
+func readRelease(fsys fs.FS, file string) (Release, error) {
+	data, err := fs.ReadFile(fsys, file)
+	if err != nil {
+		return Release{}, fmt.Errorf("failed to read release file: %w", err)
+	}
+
+	var parsed releaseFile
+
+	err = yaml.Unmarshal(data, &parsed)
+	if err != nil {
+		return Release{}, fmt.Errorf("failed to parse release file %s: %w", file, err)
+	}
+
+	return Release{
+		Service:     strings.TrimSuffix(path.Base(file), releaseExt),
+		Tenant:      path.Base(path.Dir(file)),
+		Chart:       ChartReference{Name: parsed.Chart.Name, Tag: parsed.Chart.Tag},
+		ReleaseFile: file,
+	}, nil
 }

@@ -1305,8 +1305,28 @@ body[data-connection="reconnecting"] .connection-dot {
   color: var(--danger-fg);
 }
 
-.lifecycle-unknown {
+.lifecycle-unknown,
+.talos-unknown {
   color: var(--muted);
+}
+
+.talos-upToDate {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.talos-updateAvailable {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.chip-link {
+  text-decoration: none;
+}
+
+.chip-link:hover {
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 .panel-footnote {

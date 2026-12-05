@@ -3,9 +3,11 @@
 package cluster
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,8 +16,12 @@ import (
 	"golang.org/x/mod/semver"
 )
 
-// kubernetesProduct is the name of Kubernetes on endoflife.date.
-const kubernetesProduct = "kubernetes"
+const (
+	// kubernetesProduct is the name of Kubernetes on endoflife.date.
+	kubernetesProduct = "kubernetes"
+	// TalosRepository is the Git repository whose tags are Talos releases.
+	TalosRepository = "https://github.com/siderolabs/talos"
+)
 
 // ErrNotFound is returned if a cluster does not exist.
 var ErrNotFound = errors.New("cluster not found")
@@ -25,17 +31,23 @@ type LifecycleSource interface {
 	Cycles(ctx context.Context, product string) ([]endoflife.Cycle, error)
 }
 
+// ReleaseSource lists the released versions of a project.
+type ReleaseSource interface {
+	Versions(ctx context.Context, repository string) ([]string, error)
+}
+
 // Service provides read access to clusters.
 type Service struct {
 	repo       *Repository
 	lifecycles LifecycleSource
+	releases   ReleaseSource
 	now        func() time.Time
 }
 
 // NewService creates a service backed by repo that looks up Kubernetes
-// lifecycles in lifecycles.
-func NewService(repo *Repository, lifecycles LifecycleSource) *Service {
-	return &Service{repo: repo, lifecycles: lifecycles, now: time.Now}
+// lifecycles in lifecycles and Talos releases in releases.
+func NewService(repo *Repository, lifecycles LifecycleSource, releases ReleaseSource) *Service {
+	return &Service{repo: repo, lifecycles: lifecycles, releases: releases, now: time.Now}
 }
 
 // List returns all clusters sorted by directory name.
@@ -45,11 +57,11 @@ func (s *Service) List(ctx context.Context) ([]Cluster, error) {
 		return nil, err
 	}
 
-	cycles, cyclesErr := s.lifecycles.Cycles(ctx, kubernetesProduct)
+	data := s.external(ctx)
 
 	clusters := make([]Cluster, 0, len(state.Clusters))
 	for _, meta := range state.Clusters {
-		clusters = append(clusters, newCluster(meta, state.Revision.Commit, s.lifecycle(meta, cycles, cyclesErr)))
+		clusters = append(clusters, s.newCluster(meta, state, data))
 	}
 
 	return clusters, nil
@@ -64,13 +76,113 @@ func (s *Service) Get(ctx context.Context, name string) (Cluster, error) {
 
 	for _, meta := range state.Clusters {
 		if meta.Dir == name {
-			cycles, cyclesErr := s.lifecycles.Cycles(ctx, kubernetesProduct)
-
-			return newCluster(meta, state.Revision.Commit, s.lifecycle(meta, cycles, cyclesErr)), nil
+			return s.newCluster(meta, state, s.external(ctx)), nil
 		}
 	}
 
 	return Cluster{}, fmt.Errorf("%w: %s", ErrNotFound, name)
+}
+
+// external is the data from outside the repository that clusters are
+// compared against. Failures are kept to explain unknown states.
+type external struct {
+	cycles    []endoflife.Cycle
+	cyclesErr error
+	talos     []string
+	talosErr  error
+}
+
+func (s *Service) external(ctx context.Context) external {
+	cycles, cyclesErr := s.lifecycles.Cycles(ctx, kubernetesProduct)
+	talos, talosErr := s.releases.Versions(ctx, TalosRepository)
+
+	return external{cycles: cycles, cyclesErr: cyclesErr, talos: talos, talosErr: talosErr}
+}
+
+func (s *Service) newCluster(meta Meta, state *State, data external) Cluster {
+	cluster := newCluster(meta, state.Revision.Commit, s.lifecycle(meta, data.cycles, data.cyclesErr))
+	cluster.Status.Talos = talosStatus(meta.TalosVersion, data.talos, data.talosErr)
+	cluster.Status.Deployment = deployment(meta, state.Deployed)
+
+	return cluster
+}
+
+// deployment links a cluster to the directory in deploy/clusters with the
+// same location, such as prd-cph02 for cph02.
+func deployment(meta Meta, deployed []DeployedCluster) *Deployment {
+	for _, candidate := range deployed {
+		if candidate.Location != meta.Dir {
+			continue
+		}
+
+		releases := slices.Clone(candidate.Releases)
+		slices.SortFunc(releases, func(a, b Release) int {
+			return cmp.Or(cmp.Compare(a.Tenant, b.Tenant), cmp.Compare(a.Service, b.Service))
+		})
+
+		if releases == nil {
+			releases = []Release{}
+		}
+
+		return &Deployment{Name: candidate.Name, Environment: candidate.Environment, Releases: releases}
+	}
+
+	return nil
+}
+
+// talosStatus compares a Talos version with the released versions.
+func talosStatus(pinned string, tags []string, tagsErr error) TalosStatus {
+	if pinned == "" {
+		return TalosStatus{State: TalosUnknown, Message: "No Talos version is pinned in meta.yaml."}
+	}
+
+	version := canonical(pinned)
+	if !semver.IsValid(version) {
+		return TalosStatus{State: TalosUnknown, Message: fmt.Sprintf("%q is not a valid version.", pinned)}
+	}
+
+	if tagsErr != nil {
+		return TalosStatus{State: TalosUnknown, Message: "Release data is unavailable: " + tagsErr.Error()}
+	}
+
+	latest, latestPatch := latestReleases(tags, semver.MajorMinor(version))
+	if latest == "" {
+		return TalosStatus{State: TalosUnknown, Message: "No Talos releases were found."}
+	}
+
+	status := TalosStatus{State: TalosUpToDate, LatestVersion: latest, LatestPatch: latestPatch}
+	if semver.Compare(latest, version) > 0 {
+		status.State = TalosUpdateAvailable
+	}
+
+	return status
+}
+
+// latestReleases returns the latest stable release among tags and the latest
+// stable release of the given minor version, such as v1.14.
+func latestReleases(tags []string, minor string) (string, string) {
+	latest, latestPatch := "", ""
+
+	for _, tag := range tags {
+		candidate := canonical(tag)
+		if !semver.IsValid(candidate) || semver.Prerelease(candidate) != "" || semver.Build(candidate) != "" {
+			continue
+		}
+
+		if latest == "" || semver.Compare(candidate, latest) > 0 {
+			latest = candidate
+		}
+
+		if semver.MajorMinor(candidate) == minor && (latestPatch == "" || semver.Compare(candidate, latestPatch) > 0) {
+			latestPatch = candidate
+		}
+	}
+
+	return latest, latestPatch
+}
+
+func canonical(version string) string {
+	return "v" + strings.TrimPrefix(version, "v")
 }
 
 // lifecycle determines the lifecycle phase of the cluster's Kubernetes version.
@@ -79,7 +191,7 @@ func (s *Service) lifecycle(meta Meta, cycles []endoflife.Cycle, cyclesErr error
 		return Lifecycle{Phase: Unknown, Message: "No Kubernetes version is pinned in meta.yaml."}
 	}
 
-	version := "v" + strings.TrimPrefix(meta.KubernetesVersion, "v")
+	version := canonical(meta.KubernetesVersion)
 	if !semver.IsValid(version) {
 		return Lifecycle{Phase: Unknown, Message: fmt.Sprintf("%q is not a valid version.", meta.KubernetesVersion)}
 	}
@@ -105,7 +217,7 @@ func (s *Service) lifecycle(meta Meta, cycles []endoflife.Cycle, cyclesErr error
 		}
 
 		if cycle.Latest != "" {
-			lifecycle.PatchAvailable = semver.Compare("v"+strings.TrimPrefix(cycle.Latest, "v"), version) > 0
+			lifecycle.PatchAvailable = semver.Compare(canonical(cycle.Latest), version) > 0
 		}
 
 		switch {

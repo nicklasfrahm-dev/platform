@@ -31,6 +31,7 @@ const (
 	evRevision  = "revision"
 	notFound    = "not found"
 	location    = "cph02"
+	dexRelease  = "deploy/clusters/prd-cph02/platform/dex.yml"
 )
 
 var errNotFound = errors.New(notFound)
@@ -94,8 +95,8 @@ func (fakeServices) Instances(context.Context, string) ([]service.Instance, erro
 			Location:    location,
 			Tenant:      "platform",
 			Chart:       service.ChartReference{Name: dex, Tag: dexVersion},
-			ReleaseFile: "deploy/clusters/prd-cph02/platform/dex.yml",
-			ValueFiles:  []string{"deploy/clusters/prd-cph02/platform/dex.yml"},
+			ReleaseFile: dexRelease,
+			ValueFiles:  []string{dexRelease},
 		},
 	}}, nil
 }
@@ -161,6 +162,17 @@ func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error)
 		},
 		Status: cluster.ClusterStatus{
 			Nodes: 1,
+			Talos: cluster.TalosStatus{State: cluster.TalosUpdateAvailable, LatestVersion: "v1.15.2"},
+			Deployment: &cluster.Deployment{
+				Name:        clusterName,
+				Environment: "prd",
+				Releases: []cluster.Release{{
+					Service:     dex,
+					Tenant:      "platform",
+					Chart:       cluster.ChartReference{Name: dex, Tag: dexVersion},
+					ReleaseFile: dexRelease,
+				}},
+			},
 			Kubernetes: cluster.Lifecycle{
 				Phase:          cluster.Maintenance,
 				Cycle:          "1.37",
@@ -255,11 +267,11 @@ func TestStreams(t *testing.T) {
 		want   string
 	}{
 		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
-		{path: "/app/events/services", events: []string{"services"}, want: clusterName},
+		{path: "/app/events/services", events: []string{"services"}, want: `href="/app/clusters/cph02">prd-cph02`},
 		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/clusters", events: []string{"clusters"}, want: "Maintenance"},
-		{path: "/app/events/clusters/cph02", events: []string{"cluster"}, want: "alpaca.example.com"},
+		{path: "/app/events/clusters/cph02", events: []string{"cluster"}, want: "Releases in prd-cph02"},
 		{path: "/app/events/clusters/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},

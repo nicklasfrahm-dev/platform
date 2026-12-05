@@ -146,7 +146,9 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "overview", component: components.Overview(snapshot.Revision, services, charts)}}, nil
+	links := r.clusterLinks(ctx)
+
+	return []fragment{{event: "overview", component: components.Overview(snapshot.Revision, services, charts, links)}}, nil
 }
 
 func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {
@@ -155,7 +157,7 @@ func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, 
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "services", component: components.ServiceTable(services)}}, nil
+	return []fragment{{event: "services", component: components.ServiceTable(services, r.clusterLinks(ctx))}}, nil
 }
 
 func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
@@ -171,10 +173,25 @@ func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragme
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
+	links := r.clusterLinks(ctx)
+
 	return []fragment{
-		{event: "service", component: components.ServiceSummary(svc)},
-		{event: "instances", component: components.InstanceGrid(instances)},
+		{event: "service", component: components.ServiceSummary(svc, links)},
+		{event: "instances", component: components.InstanceGrid(instances, links)},
 	}, nil
+}
+
+// clusterLinks links deployed clusters to their cluster pages. Pages still
+// render without links if the clusters cannot be loaded.
+func (r *Router) clusterLinks(ctx context.Context) components.ClusterLinks {
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to link clusters", slog.Any("error", err))
+
+		return components.ClusterLinks{}
+	}
+
+	return components.NewClusterLinks(clusters)
 }
 
 func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, error) {

@@ -18,9 +18,10 @@ metadata:
   name: dex-theme-static
   namespace: {{ .Release.Namespace | quote }}
   labels: {{- include "dex.labels" . | nindent 4 }}
-data:
-  main.css: |
-{{ .Files.Get "files/web/static/main.css" | indent 4 }}
+# Deliberately empty: mounting it over static/ hides the image's upstream
+# main.css, which the theme no longer loads and which would otherwise keep
+# being served as a tell-tale of the software behind the login pages.
+data: {}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -53,8 +54,10 @@ metadata:
   namespace: {{ .Release.Namespace | quote }}
   labels: {{- include "dex.labels" . | nindent 4 }}
 data:
-  styles.css: |
-{{ .Files.Get "files/web/themes/kontinuum/styles.css" | indent 4 }}
+{{- range $path, $ignored := .Files.Glob "files/web/themes/kontinuum/*.{css,js}" }}
+  {{ base $path }}: |
+{{ $.Files.Get $path | indent 4 }}
+{{ end }}
 binaryData:
   favicon.png: {{ .Files.Get "files/web/themes/kontinuum/favicon.png" | b64enc }}
 {{- end }}

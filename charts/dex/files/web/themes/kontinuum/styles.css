@@ -1,39 +1,13 @@
-/* Visual styling now lives as Tailwind utility classes directly in the
+/* Visual styling lives as Tailwind utility classes directly in the
    templates (see charts/dex/files/web/templates/*.html), mirroring
-   kontinuum's own approach. This file only holds the bits Tailwind's
-   utility classes can't reach: compatibility fixes for upstream dex
-   classes (static/main.css) that we can't remove from the markup
-   because dex's own CSS/behavior still depends on them existing. */
+   kontinuum's own approach. The templates no longer load the upstream
+   static/main.css, so this file only holds what utility classes can't
+   express: state classes that scripts toggle at runtime. */
 
-/* static/main.css gives buttons a raised look with drop and inset
-   shadows. The theme is flat, so strip them in every state. */
-.dex-btn,
-.dex-btn:active {
-  box-shadow: none;
-}
-
-/* static/main.css floats the connector icon to sit flush against a
-   plain button's left edge on a coloured tile. Our buttons are flex
-   containers (inline-flex items-center gap-2), where float has no
-   effect, and the flat theme shows the bare glyph without a tile. */
-.dex-btn-icon {
-  float: none;
-  width: 20px;
-  height: 20px;
-  margin: 0;
-  border-radius: 0;
-  background-color: transparent;
-  background-size: contain;
-}
-
-.dex-btn-text {
-  line-height: normal;
-  padding: 0;
-}
-
-/* static/main.css centres the error box at a fixed 320px width, which
-   leaves it narrower than the full-width inputs above it. */
-.dex-error-box {
-  max-width: none;
-  margin: 0 0 1.5rem;
+/* A long group list on the home page is height-capped; fade its bottom
+   edge while more groups are hidden below, so the cut is visible on
+   platforms whose scrollbars only appear while scrolling. */
+.groups-clipped {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 2rem), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 2rem), transparent);
 }

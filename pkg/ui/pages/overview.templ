@@ -1,0 +1,16 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Overview is the landing page.
+templ Overview() {
+	@layouts.Base("Overview", streamURL("overview"), "overview") {
+		@atoms.Heading("Overview")
+		<div sse-swap="overview">
+			@atoms.Placeholder("Loading overview…")
+		</div>
+	}
+}

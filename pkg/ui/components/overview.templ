@@ -1,0 +1,13 @@
+package components
+
+import "github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+
+// Overview summarizes the platform.
+templ Overview(revision configuration.Revision, services, instances, charts int) {
+	<div class="stats">
+		@Stat("Services", services, templ.URL("/app/services"))
+		@Stat("Instances", instances, templ.URL("/app/services"))
+		@Stat("Charts", charts, templ.URL("/app/charts"))
+	</div>
+	@RevisionCard(revision)
+}

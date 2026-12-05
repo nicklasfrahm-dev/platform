@@ -1,0 +1,26 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Charts lists all charts.
+templ Charts() {
+	@layouts.Base("Charts", streamURL("charts"), "charts") {
+		@atoms.Heading("Charts")
+		<div sse-swap="charts">
+			@atoms.Placeholder("Loading charts…")
+		</div>
+	}
+}
+
+// Chart shows a chart and its dependencies.
+templ Chart(name string) {
+	@layouts.Base(name, streamURL("charts", name), "charts") {
+		@atoms.Heading(name)
+		<div sse-swap="chart">
+			@atoms.Placeholder("Loading chart…")
+		</div>
+	}
+}

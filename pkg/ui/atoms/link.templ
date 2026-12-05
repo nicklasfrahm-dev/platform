@@ -1,0 +1,6 @@
+package atoms
+
+// Link renders an internal or external link.
+templ Link(href templ.SafeURL, label string) {
+	<a class="link" href={ href }>{ label }</a>
+}

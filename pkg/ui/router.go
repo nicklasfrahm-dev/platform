@@ -1,0 +1,187 @@
+// Package ui serves the web interface at /app/. Pages are rendered with templ
+// and contain no data: htmx connects every page to an event stream that
+// pushes rendered fragments whenever the configuration changes.
+package ui
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
+)
+
+// DefaultHeartbeat is the default interval of stream heartbeats.
+const DefaultHeartbeat = 15 * time.Second
+
+// ConfigurationService provides the configuration repository.
+type ConfigurationService interface {
+	Snapshot(ctx context.Context) (*configuration.Snapshot, error)
+	Subscribe() (<-chan configuration.Revision, func())
+	List(ctx context.Context, dir string) ([]configuration.Entry, error)
+}
+
+// ServiceService provides services.
+type ServiceService interface {
+	List(ctx context.Context) ([]service.Resource, error)
+	Get(ctx context.Context, name string) (service.Resource, error)
+	Instances(ctx context.Context, name string) ([]service.Instance, error)
+}
+
+// ChartService provides charts.
+type ChartService interface {
+	List(ctx context.Context) ([]chart.Chart, error)
+	Get(ctx context.Context, name string) (chart.Chart, error)
+}
+
+// Router serves the web interface.
+type Router struct {
+	config    ConfigurationService
+	services  ServiceService
+	charts    ChartService
+	logger    *slog.Logger
+	heartbeat time.Duration
+}
+
+// NewRouter creates a router for the web interface.
+func NewRouter(
+	config ConfigurationService,
+	services ServiceService,
+	charts ChartService,
+	logger *slog.Logger,
+	heartbeat time.Duration,
+) *Router {
+	return &Router{config: config, services: services, charts: charts, logger: logger, heartbeat: heartbeat}
+}
+
+// Register registers the pages, event streams and assets on mux.
+func (r *Router) Register(mux *http.ServeMux) {
+	static, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		// The directory is embedded at compile time, so this cannot fail.
+		panic(err)
+	}
+
+	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", http.FileServerFS(static)))
+	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
+
+	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
+	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview))
+
+	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
+	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList))
+
+	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Service(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/services/{name}", r.stream(r.serviceDetail))
+
+	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
+	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList))
+
+	mux.HandleFunc("GET /app/charts/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Chart(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/charts/{name}", r.stream(r.chartDetail))
+
+	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
+	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
+		return pages.Configuration(req.PathValue("path"))
+	}))
+	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
+}
+
+// page renders a page skeleton.
+func page(render func(*http.Request) templ.Component) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		templ.Handler(render(req)).ServeHTTP(w, req)
+	}
+}
+
+func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	snapshot, err := r.config.Snapshot(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	services, err := r.services.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	charts, err := r.charts.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	instances := 0
+	for _, svc := range services {
+		instances += svc.Status.Instances
+	}
+
+	return []fragment{
+		{event: "overview", component: components.Overview(snapshot.Revision, len(services), instances, len(charts))},
+	}, nil
+}
+
+func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	services, err := r.services.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "services", component: components.ServiceTable(services)}}, nil
+}
+
+func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	name := req.PathValue("name")
+
+	svc, err := r.services.Get(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	instances, err := r.services.Instances(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{
+		{event: "service", component: components.ServiceSummary(svc)},
+		{event: "instances", component: components.InstanceTable(instances)},
+	}, nil
+}
+
+func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	charts, err := r.charts.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "charts", component: components.ChartTable(charts)}}, nil
+}
+
+func (r *Router) chartDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	c, err := r.charts.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "chart", component: components.ChartDetail(c)}}, nil
+}
+
+func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {
+	entries, err := r.config.List(ctx, req.PathValue("path"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "entries", component: components.EntryTable(entries)}}, nil
+}

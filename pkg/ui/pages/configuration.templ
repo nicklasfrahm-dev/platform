@@ -1,0 +1,18 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Configuration browses a directory of the configuration repository.
+templ Configuration(dir string) {
+	@layouts.Base("Configuration", "/app/events/configuration/"+dir, "configuration") {
+		@atoms.Heading("Configuration")
+		@components.Breadcrumbs(dir)
+		<div sse-swap="entries">
+			@atoms.Placeholder("Loading entries…")
+		</div>
+	}
+}

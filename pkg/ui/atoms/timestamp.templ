@@ -1,0 +1,8 @@
+package atoms
+
+import "time"
+
+// Timestamp renders a machine-readable point in time.
+templ Timestamp(at time.Time) {
+	<time class="timestamp" datetime={ at.UTC().Format(time.RFC3339) }>{ at.UTC().Format("2006-01-02 15:04 UTC") }</time>
+}

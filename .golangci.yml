@@ -28,6 +28,15 @@ linters:
       - path: cmd/vllm-bench/openai\.go
         linters:
           - tagliatelle
+      # Strict OpenAPI servers must return the generated response interfaces.
+      - path: pkg/domain/.*/router\.go
+        linters:
+          - ireturn
+      # oapi-codegen emits its own package comment into api.gen.go.
+      - path: pkg/domain/
+        text: package has more than one godoc
+        linters:
+          - godoclint
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0

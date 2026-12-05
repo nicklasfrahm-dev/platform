@@ -1,0 +1,127 @@
+openapi: 3.0.3
+info:
+  title: Up Chart API
+  version: v1
+  description: Helm charts maintained in the charts/ directory of the platform repository.
+paths:
+  /api/v1/charts:
+    get:
+      operationId: listCharts
+      summary: List all charts.
+      responses:
+        "200":
+          description: The charts, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChartList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/charts/{name}:
+    get:
+      operationId: getChart
+      summary: Get a chart.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the chart directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The chart.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Chart"
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ObjectMeta:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+    ChartList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Chart"
+    Chart:
+      type: object
+      required: [metadata, spec, status]
+      properties:
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ChartSpec"
+        status:
+          $ref: "#/components/schemas/ChartStatus"
+    ChartSpec:
+      type: object
+      description: The content of the chart's Chart.yaml.
+      required: [name, version, dependencies]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        appVersion:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/Dependency"
+    Dependency:
+      type: object
+      required: [name, version, repository]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        repository:
+          type: string
+        condition:
+          type: string
+    ChartStatus:
+      type: object
+      required: [path, revision]
+      properties:
+        path:
+          type: string
+          description: Directory of the chart, relative to the repository root.
+        revision:
+          type: string
+          description: Commit of the configuration the chart was read from.
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string

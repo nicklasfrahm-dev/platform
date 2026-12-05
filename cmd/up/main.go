@@ -1,0 +1,147 @@
+// Package main provides up, the monolithic control plane of the platform.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+)
+
+func main() {
+	err := run()
+	if err != nil {
+		slog.Error("Failed to run", slog.Any("error", err))
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	slog.SetDefault(logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	auth, err := newAuthenticator(cfg)
+	if err != nil {
+		return err
+	}
+
+	configService := configuration.NewService(
+		configuration.NewGitRepository(cfg.GitURL, cfg.GitBranch, auth),
+		logger,
+		cfg.GitMaxAge,
+	)
+	serviceService := service.NewService(service.NewRepository(configService))
+	chartService := chart.NewService(chart.NewRepository(configService))
+
+	// Pre-warm the configuration without blocking startup. Readiness is
+	// reported once the first snapshot has been loaded.
+	go func() {
+		err := configService.Warm(ctx)
+		if err != nil {
+			logger.ErrorContext(ctx, "Failed to pre-warm configuration", slog.Any("error", err))
+		}
+	}()
+
+	mux := http.NewServeMux()
+	configuration.NewRouter(configService).Register(mux)
+	service.NewRouter(serviceService).Register(mux)
+	chart.NewRouter(chartService).Register(mux)
+	ui.NewRouter(configService, serviceService, chartService, logger, ui.DefaultHeartbeat).Register(mux)
+	registerProbes(mux, configService)
+	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))
+
+	server := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           logRequests(logger, mux),
+		ReadHeaderTimeout: readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		// Derive request contexts from ctx so that event streams end on
+		// shutdown instead of blocking it.
+		BaseContext: func(_ net.Listener) context.Context { return ctx },
+	}
+
+	return serve(ctx, logger, server)
+}
+
+//nolint:ireturn // The implementation depends on the configuration.
+func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
+	if cfg.GitHubApp == nil {
+		return configuration.Anonymous{}, nil
+	}
+
+	app, err := configuration.NewGitHubApp(
+		cfg.GitHubApp.AppID,
+		cfg.GitHubApp.InstallationID,
+		cfg.GitHubApp.PrivateKey,
+		cfg.GitHubApp.APIURL,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure GitHub App: %w", err)
+	}
+
+	return app, nil
+}
+
+func registerProbes(mux *http.ServeMux, configService *configuration.Service) {
+	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("GET /readyz", func(writer http.ResponseWriter, _ *http.Request) {
+		if !configService.Ready() {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+
+			return
+		}
+
+		writer.WriteHeader(http.StatusOK)
+	})
+}
+
+// serve runs the server until ctx is cancelled and then shuts it down.
+func serve(ctx context.Context, logger *slog.Logger, server *http.Server) error {
+	errs := make(chan error, 1)
+
+	go func() {
+		logger.InfoContext(ctx, "Starting server", slog.String("addr", server.Addr))
+
+		errs <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errs:
+		return fmt.Errorf("failed to serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	logger.InfoContext(ctx, "Shutting down server")
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+
+	err := server.Shutdown(shutdownCtx)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("failed to shut down server: %w", err)
+	}
+
+	return nil
+}

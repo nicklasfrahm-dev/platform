@@ -360,8 +360,9 @@ body[data-connection="reconnecting"] .connection-dot {
 
 .revision-commit {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 2px 6px;
   color: var(--text-secondary);
 }
 

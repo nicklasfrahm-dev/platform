@@ -424,3 +424,38 @@ func (s *eventStream) next(t *testing.T, count int) ([]string, string) {
 
 	return names, data.String()
 }
+
+func TestBreadcrumbs(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		path string
+		want []string
+	}{
+		{path: "/app/services", want: []string{`href="/app/">platform</a>`, `aria-current="page">services</span>`}},
+		{path: "/app/services/dex", want: []string{
+			`href="/app/">platform</a>`,
+			`href="/app/services">services</a>`,
+			`aria-current="page">dex</span>`,
+		}},
+		{path: "/app/clusters/cph02", want: []string{
+			`href="/app/clusters">clusters</a>`,
+			`aria-current="page">cph02</span>`,
+		}},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			body := get(t, server.URL+testCase.path)
+			for _, want := range testCase.want {
+				if !strings.Contains(body, want) {
+					t.Errorf("breadcrumbs do not contain %s", want)
+				}
+			}
+		})
+	}
+}

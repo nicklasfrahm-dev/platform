@@ -36,7 +36,7 @@ func Breadcrumbs(dir string) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		for i, c := range crumbs(dir) {
+		for i, c := range dirCrumbs(dir) {
 			if i > 0 {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "<span class=\"breadcrumb-separator\">")
 				if templ_7745c5c3_Err != nil {

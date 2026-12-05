@@ -8,7 +8,7 @@ import (
 // Breadcrumbs renders the trail of directories leading to dir.
 templ Breadcrumbs(dir string) {
 	<nav class="breadcrumbs" aria-label="Breadcrumbs">
-		for i, c := range crumbs(dir) {
+		for i, c := range dirCrumbs(dir) {
 			if i > 0 {
 				<span class="breadcrumb-separator">
 					@atoms.Icon(atoms.IconChevron)

@@ -420,12 +420,36 @@ body[data-connection="reconnecting"] .connection-dot {
   min-width: 0;
 }
 
-.eyebrow {
+.page-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.page-crumb {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+a.page-crumb:hover {
+  color: var(--text);
+}
+
+.page-crumb.current {
   color: var(--accent-text);
-  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+}
+
+.page-crumb-separator {
+  display: grid;
+  color: var(--faint);
+}
+
+.page-crumb-separator .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .page-title {

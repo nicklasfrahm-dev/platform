@@ -9,7 +9,7 @@ import (
 // Overview is the landing page.
 templ Overview() {
 	@layouts.Base("Overview", streamURL("overview"), "overview") {
-		@components.PageHeader("Platform", "Overview", "What the GitOps repository deploys right now. Updates live as new commits land.")
+		@components.PageHeader(components.Trail("overview", ""), "Overview", "What the GitOps repository deploys right now. Updates live as new commits land.")
 		<div sse-swap="overview">
 			@atoms.Skeleton(6)
 		</div>

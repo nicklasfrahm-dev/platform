@@ -163,14 +163,37 @@ func instanceCount(services []service.Resource) int {
 	return total
 }
 
-// crumb is a segment of a breadcrumb trail.
-type crumb struct {
+// Crumb is a segment of the breadcrumb trail of a page. The current page has
+// no link.
+type Crumb struct {
+	Label string
+	Href  templ.SafeURL
+}
+
+// Trail returns the breadcrumb trail of a page in a section of the platform,
+// such as platform › services › dex. Without a name, the section is the
+// current page.
+func Trail(section, name string) []Crumb {
+	trail := []Crumb{{Label: "platform", Href: templ.URL("/app/")}}
+
+	if name == "" {
+		return append(trail, Crumb{Label: strings.ToLower(section)})
+	}
+
+	return append(trail,
+		Crumb{Label: strings.ToLower(section), Href: templ.URL("/app/" + url.PathEscape(section))},
+		Crumb{Label: strings.ToLower(name)},
+	)
+}
+
+// dirCrumb is a directory in the breadcrumb trail of the configuration browser.
+type dirCrumb struct {
 	Label string
 	Dir   string
 }
 
-func crumbs(dir string) []crumb {
-	trail := []crumb{{Label: "repository", Dir: ""}}
+func dirCrumbs(dir string) []dirCrumb {
+	trail := []dirCrumb{{Label: "repository", Dir: ""}}
 
 	dir = strings.Trim(dir, "/")
 	if dir == "" {
@@ -179,7 +202,7 @@ func crumbs(dir string) []crumb {
 
 	segments := strings.Split(dir, "/")
 	for i, segment := range segments {
-		trail = append(trail, crumb{Label: segment, Dir: strings.Join(segments[:i+1], "/")})
+		trail = append(trail, dirCrumb{Label: segment, Dir: strings.Join(segments[:i+1], "/")})
 	}
 
 	return trail

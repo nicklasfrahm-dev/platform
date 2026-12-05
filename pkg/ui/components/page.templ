@@ -2,13 +2,13 @@ package components
 
 import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 
-// PageHeader introduces a page. Its children are rendered as actions on the
-// right, such as a search field.
-templ PageHeader(eyebrow, title, description string) {
+// PageHeader introduces a page with a breadcrumb trail and a title. Its
+// children are rendered as actions on the right, such as a search field.
+templ PageHeader(trail []Crumb, title, description string) {
 	<header class="page-header">
 		<div class="page-heading">
-			if eyebrow != "" {
-				<p class="eyebrow">{ eyebrow }</p>
+			if len(trail) > 0 {
+				@PageCrumbs(trail)
 			}
 			<h1 class="page-title">{ title }</h1>
 			if description != "" {
@@ -81,4 +81,22 @@ templ Alert(message string) {
 			<p class="alert-message">{ message }</p>
 		</div>
 	</div>
+}
+
+// PageCrumbs renders a breadcrumb trail. The last crumb is the current page.
+templ PageCrumbs(trail []Crumb) {
+	<nav class="page-crumbs" aria-label="Breadcrumbs">
+		for i, c := range trail {
+			if i > 0 {
+				<span class="page-crumb-separator" aria-hidden="true">
+					@atoms.Icon(atoms.IconChevron)
+				</span>
+			}
+			if c.Href != "" {
+				<a class="page-crumb" href={ c.Href }>{ c.Label }</a>
+			} else {
+				<span class="page-crumb current" aria-current="page">{ c.Label }</span>
+			}
+		}
+	</nav>
 }

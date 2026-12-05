@@ -9,7 +9,7 @@ import (
 // Services lists all services.
 templ Services() {
 	@layouts.Base("Services", streamURL("services"), "services") {
-		@components.PageHeader("Platform", "Services", "Services defined in deploy/services and released to clusters in deploy/clusters.") {
+		@components.PageHeader(components.Trail("services", ""), "Services", "Services defined in deploy/services and released to clusters in deploy/clusters.") {
 			@atoms.Search("Search services", "#services")
 		}
 		@components.Panel("", nil) {
@@ -23,7 +23,7 @@ templ Services() {
 // Service shows a service and its instances.
 templ Service(name string) {
 	@layouts.Base(name, streamURL("services", name), "services") {
-		@components.PageHeader("Service", name, "")
+		@components.PageHeader(components.Trail("services", name), name, "")
 		<div class="detail">
 			<section class="detail-main section">
 				<h2 class="section-title">Instances</h2>

@@ -45,7 +45,7 @@ func Overview() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.PageHeader("Platform", "Overview", "What the GitOps repository deploys right now. Updates live as new commits land.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.PageHeader(components.Trail("overview", ""), "Overview", "What the GitOps repository deploys right now. Updates live as new commits land.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

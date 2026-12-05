@@ -175,7 +175,7 @@ func MachineTable(machines []machine.Machine) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.AvatarIcon(m.Metadata.Name, atoms.IconCPU).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(atoms.IconCPU).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -390,7 +390,7 @@ func MachineDetail(m machine.Machine) templ.Component {
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
-					templ_7745c5c3_Err = atoms.AvatarIcon(node.Cluster, atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = atoms.AvatarIcon(atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}

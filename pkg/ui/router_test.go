@@ -307,6 +307,26 @@ func TestStatic(t *testing.T) {
 			t.Fatalf("%s is empty", script)
 		}
 	}
+
+	if !strings.Contains(page, `href="/app/static/favicon.png"`) {
+		t.Fatal("layout does not link the favicon")
+	}
+
+	// The stylesheet must reference the vendored fonts, which must be served.
+	css := get(t, server.URL+"/app/static/app.css")
+	for _, font := range []string{
+		"vendor/fonts/inter-latin-wght-normal.woff2",
+		"vendor/fonts/jetbrains-mono-latin-wght-normal.woff2",
+		"vendor/fonts/jersey-10-latin-400-normal.woff2",
+	} {
+		if !strings.Contains(css, font) {
+			t.Fatalf("stylesheet does not load %s", font)
+		}
+
+		if get(t, server.URL+"/app/static/"+font) == "" {
+			t.Fatalf("%s is empty", font)
+		}
+	}
 }
 
 func TestStreams(t *testing.T) {

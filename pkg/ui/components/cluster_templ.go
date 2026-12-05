@@ -277,7 +277,7 @@ func Releases(c cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.AvatarIcon(release.Service, atoms.IconBox).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(atoms.IconBox).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -404,7 +404,7 @@ func ClusterTable(clusters []cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.AvatarIcon(c.Metadata.Name, atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.AvatarIcon(atoms.IconKubernetes).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

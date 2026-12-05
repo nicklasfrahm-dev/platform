@@ -7,7 +7,6 @@ type IconName string
 // for IconHelm and IconKubernetes, which are drawn after Lucide's design
 // guidelines. Lucide is licensed under the ISC license, see LICENSE.lucide.
 const (
-	IconLogo       IconName = "arrow-up"
 	IconGrid       IconName = "layout-grid"
 	IconBox        IconName = "box"
 	IconHelm       IconName = "helm"
@@ -33,9 +32,6 @@ const (
 templ Icon(name IconName) {
 	<svg class={ "icon lucide lucide-" + string(name) } viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
 		switch name {
-			case IconLogo:
-				<path d="m5 12 7-7 7 7"></path>
-				<path d="M12 19V5"></path>
 			case IconGrid:
 				<rect width="7" height="7" x="3" y="3" rx="1"></rect>
 				<rect width="7" height="7" x="14" y="3" rx="1"></rect>

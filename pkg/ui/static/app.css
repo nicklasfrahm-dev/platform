@@ -1,84 +1,124 @@
 /* ==========================================================================
+   Fonts
+   ========================================================================== */
+
+/* The fonts of the Dex sign in pages (charts/dex/files/web), vendored from
+   Fontsource, see static.go. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("vendor/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url("vendor/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Jersey 10";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("vendor/fonts/jersey-10-latin-400-normal.woff2") format("woff2");
+}
+
+/* ==========================================================================
    Tokens
    ========================================================================== */
 
+/* A flat, monochrome theme matching the Dex sign in pages: the Tailwind
+   neutral scale with a near-white accent in dark mode and its near-black
+   inverse in light mode. Only states, such as lifecycles, are colored. */
 :root {
   color-scheme: light dark;
 
-  --font-sans: "Inter", "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-pixel: "Jersey 10", ui-monospace, monospace;
 
-  --bg: #f5f6f8;
+  --bg: #fafafa;
   --surface: #ffffff;
-  --surface-sunken: #f8f9fb;
-  --surface-hover: #f3f4f7;
-  --border: #e4e6eb;
-  --border-strong: #d5d8df;
-  --text: #0e1116;
-  --text-secondary: #3f4651;
-  --muted: #6b7280;
-  --faint: #9ca3af;
+  --surface-sunken: #f5f5f5;
+  --surface-hover: #f5f5f5;
+  --border: #e5e5e5;
+  --border-strong: #d4d4d4;
+  --text: #0a0a0a;
+  --text-secondary: #404040;
+  --muted: #737373;
+  --faint: #a3a3a3;
 
-  /* Strong orange. */
-  --brand: #ea580c;
-  --accent: #ea580c;
-  --accent-soft: rgba(234, 88, 12, 0.1);
-  --accent-text: #c2410c;
-  --ring: rgba(234, 88, 12, 0.35);
+  --accent: #171717;
+  --accent-contrast: #fafafa;
+  --accent-soft: rgba(23, 23, 23, 0.06);
+  --accent-text: #171717;
+  --ring: rgba(23, 23, 23, 0.35);
 
-  --info-bg: #e6f0ff;
+  --info-bg: rgba(59, 130, 246, 0.1);
   --info-fg: #1d4ed8;
-  --success-bg: #e3f7ec;
+  --success-bg: rgba(34, 197, 94, 0.12);
   --success-fg: #15803d;
-  --warning-bg: #fef6c7;
+  --warning-bg: rgba(234, 179, 8, 0.15);
   --warning-fg: #a16207;
-  --danger-bg: #fde8e8;
+  --danger-bg: rgba(239, 68, 68, 0.1);
+  --danger-border: rgba(239, 68, 68, 0.25);
   --danger-fg: #b91c1c;
-  --neutral-bg: #eef0f3;
-  --neutral-fg: #3f4651;
+  --neutral-bg: #f5f5f5;
+  --neutral-fg: #404040;
 
-  --scrollbar: #b4b9c3;
-  --scrollbar-hover: #8f95a1;
+  --scrollbar: #d4d4d4;
+  --scrollbar-hover: #a3a3a3;
+
+  /* Color of the cells of the Game of Life board, as "r, g, b". */
+  --life: 10, 10, 10;
 
   --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
+  --radius: 8px;
+  --radius-lg: 12px;
   --sidebar-width: 248px;
   --ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0a0b0e;
-    --surface: #111318;
-    --surface-sunken: #0e1014;
-    --surface-hover: #1a1d25;
-    --border: #22252e;
-    --border-strong: #2e323d;
-    --text: #eceef2;
-    --text-secondary: #c3c7d0;
-    --muted: #8c929f;
-    --faint: #5d6370;
+    --bg: #0a0a0a;
+    --surface: #171717;
+    --surface-sunken: #121212;
+    --surface-hover: #1f1f1f;
+    --border: #262626;
+    --border-strong: #404040;
+    --text: #f5f5f5;
+    --text-secondary: #d4d4d4;
+    --muted: #a3a3a3;
+    --faint: #737373;
 
-    /* Lighter shades of the orange stay readable on dark surfaces. */
-    --accent: #fb923c;
-    --accent-soft: rgba(251, 146, 60, 0.14);
-    --accent-text: #fdba74;
-    --ring: rgba(251, 146, 60, 0.45);
+    --accent: #fafafa;
+    --accent-contrast: #0a0a0a;
+    --accent-soft: rgba(250, 250, 250, 0.08);
+    --accent-text: #fafafa;
+    --ring: rgba(250, 250, 250, 0.45);
 
-    --info-bg: rgba(59, 130, 246, 0.14);
+    --info-bg: rgba(96, 165, 250, 0.1);
     --info-fg: #93c5fd;
-    --success-bg: rgba(34, 197, 94, 0.14);
+    --success-bg: rgba(74, 222, 128, 0.1);
     --success-fg: #86efac;
-    --warning-bg: rgba(234, 179, 8, 0.14);
+    --warning-bg: rgba(250, 204, 21, 0.1);
     --warning-fg: #fde047;
-    --danger-bg: rgba(239, 68, 68, 0.14);
-    --danger-fg: #fca5a5;
-    --neutral-bg: #1f222a;
-    --neutral-fg: #c3c7d0;
+    --danger-bg: rgba(248, 113, 113, 0.07);
+    --danger-border: rgba(248, 113, 113, 0.25);
+    --danger-fg: #fecaca;
+    --neutral-bg: #262626;
+    --neutral-fg: #d4d4d4;
 
-    --scrollbar: #2e323d;
-    --scrollbar-hover: #464b58;
+    --scrollbar: #404040;
+    --scrollbar-hover: #525252;
+
+    --life: 255, 255, 255;
   }
 }
 
@@ -232,36 +272,21 @@ a {
 
 .brand {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
-  padding: 0 8px;
+  padding: 0 10px;
   text-decoration: none;
 }
 
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: 9px;
-  background: var(--brand);
-  color: #fff;
-}
-
-.brand-mark .icon {
-  width: 18px;
-  height: 18px;
-}
-
-.brand-text {
-  display: grid;
-  line-height: 1.15;
-}
-
-.brand-name {
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: -0.02em;
+/* The pixel wordmark of the Dex sign in pages. Jersey 10 draws on a grid of
+   1/18.67 em, so at 56px every font pixel is exactly 3px and stays crisp. */
+.wordmark {
+  color: var(--text);
+  font-family: var(--font-pixel);
+  font-size: 56px;
+  font-weight: 400;
+  line-height: 32px;
+  text-transform: lowercase;
 }
 
 .brand-tagline {
@@ -499,19 +524,21 @@ body[data-connection="reconnecting"] .connection-dot {
 .button {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 14px;
+  justify-content: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 16px;
   border-radius: var(--radius-sm);
   background: var(--accent);
-  color: #fff;
+  color: var(--accent-contrast);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: none;
-  transition: filter 120ms var(--ease);
+  transition: opacity 120ms var(--ease);
 }
 
 .button:hover {
-  filter: brightness(1.08);
+  opacity: 0.9;
 }
 
 .button .icon {
@@ -519,29 +546,65 @@ body[data-connection="reconnecting"] .connection-dot {
   height: 16px;
 }
 
+/* Pages outside of a session, such as after signing out, look like the
+   Dex sign in pages: a card on a Game of Life board. */
 .plain {
+  position: relative;
   display: grid;
   place-items: center;
   min-height: 100vh;
-  padding: 24px 16px;
+  padding: 48px 16px;
+  overflow-x: hidden;
 }
 
-.signed-out {
-  display: grid;
-  justify-items: center;
-  gap: 10px;
-  max-width: 360px;
-  text-align: center;
+.life {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
-.signed-out h1 {
-  margin: 6px 0 0;
-  font-size: 20px;
-  letter-spacing: -0.01em;
+.plain-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 32px;
+  width: 100%;
+  max-width: 384px;
 }
 
-.signed-out p {
+.card {
+  width: 100%;
+  padding: 32px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.card h1 {
   margin: 0 0 8px;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.card p {
+  margin: 0 0 32px;
+  color: var(--muted);
+}
+
+.card .button {
+  width: 100%;
+}
+
+@media (max-width: 640px) {
+  .card {
+    padding: 24px;
+  }
 }
 
 .main {
@@ -1243,10 +1306,12 @@ a.page-crumb:hover {
   width: 30px;
   height: 30px;
   flex: none;
-  border-radius: 8px;
-  color: #fff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--neutral-bg);
+  color: var(--text-secondary);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .avatar .icon {
@@ -1254,14 +1319,6 @@ a.page-crumb:hover {
   height: 18px;
 }
 
-.avatar-0 { background: #4f46e5; }
-.avatar-1 { background: #0284c7; }
-.avatar-2 { background: #059669; }
-.avatar-3 { background: #d97706; }
-.avatar-4 { background: #db2777; }
-.avatar-5 { background: #7c3aed; }
-.avatar-6 { background: #0d9488; }
-.avatar-7 { background: #e11d48; }
 
 .search {
   display: flex;
@@ -1389,7 +1446,8 @@ a.page-crumb:hover {
 .alert {
   display: flex;
   gap: 12px;
-  padding: 14px 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-border);
   border-radius: var(--radius);
   background: var(--danger-bg);
   color: var(--danger-fg);

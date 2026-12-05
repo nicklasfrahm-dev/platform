@@ -1,20 +1,6 @@
 package atoms
 
-import (
-	"hash/fnv"
-	"strconv"
-	"strings"
-)
-
-// avatarHues is the number of avatar color variants defined in the stylesheet.
-const avatarHues = 8
-
-func avatarClass(name string) string {
-	h := fnv.New32a()
-	_, _ = h.Write([]byte(name))
-
-	return "avatar avatar-" + strconv.Itoa(int(h.Sum32()%avatarHues))
-}
+import "strings"
 
 func initial(name string) string {
 	if name == "" {
@@ -24,16 +10,15 @@ func initial(name string) string {
 	return strings.ToUpper(name[:1])
 }
 
-// Avatar renders the initial of a name on a color derived from the name, so
-// that the same name always looks the same.
+// Avatar renders the initial of a name on a neutral tile.
 templ Avatar(name string) {
-	<span class={ avatarClass(name) } aria-hidden="true">{ initial(name) }</span>
+	<span class="avatar" aria-hidden="true">{ initial(name) }</span>
 }
 
-// AvatarIcon renders an icon on a color derived from the name, for objects
-// whose kind is more telling than their initial.
-templ AvatarIcon(name string, icon IconName) {
-	<span class={ avatarClass(name) } aria-hidden="true">
+// AvatarIcon renders an icon on a neutral tile, for objects whose kind is
+// more telling than their initial.
+templ AvatarIcon(icon IconName) {
+	<span class="avatar" aria-hidden="true">
 		@Icon(icon)
 	</span>
 }

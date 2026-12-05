@@ -22,15 +22,12 @@ func signedOutMessage(reason string) (string, string) {
 templ SignedOut(reason string) {
 	{{ title, description := signedOutMessage(reason) }}
 	@layouts.Plain(title) {
-		<div class="signed-out">
-			<span class="brand-mark">
-				@atoms.Icon(atoms.IconLogo)
-			</span>
+		<div class="card">
 			<h1>{ title }</h1>
-			<p class="muted">{ description }</p>
+			<p>{ description }</p>
 			<a class="button" href={ templ.URL(auth.LoginPath) }>
 				@atoms.Icon(atoms.IconLogIn)
-				<span>Sign in</span>
+				<span>Sign in again</span>
 			</a>
 		</div>
 	}

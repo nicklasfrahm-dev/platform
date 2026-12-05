@@ -143,3 +143,6 @@ jobs:
           # Attribute cross-package coverage so integration tests in cmd/wallet
           # count toward the domain packages they exercise.
           cover-pkg: ./...
+          # Bypass the test cache: with -coverpkg, Go 1.26 replays cached
+          # profiles that still list deleted files, which breaks the report.
+          test-args: '["-count=1"]'

@@ -19,10 +19,12 @@
   --muted: #6b7280;
   --faint: #9ca3af;
 
-  --accent: #5b5bd6;
-  --accent-soft: rgba(91, 91, 214, 0.1);
-  --accent-text: #4a4ac2;
-  --ring: rgba(91, 91, 214, 0.35);
+  /* Deep forest green. */
+  --brand: #2d6a4f;
+  --accent: #2d6a4f;
+  --accent-soft: rgba(45, 106, 79, 0.1);
+  --accent-text: #24573f;
+  --ring: rgba(45, 106, 79, 0.35);
 
   --info-bg: #e6f0ff;
   --info-fg: #1d4ed8;
@@ -55,10 +57,11 @@
     --muted: #8c929f;
     --faint: #5d6370;
 
-    --accent: #8183ff;
-    --accent-soft: rgba(129, 131, 255, 0.14);
-    --accent-text: #a5a7ff;
-    --ring: rgba(129, 131, 255, 0.45);
+    /* Lighter shades of the forest green stay readable on dark surfaces. */
+    --accent: #52b788;
+    --accent-soft: rgba(82, 183, 136, 0.14);
+    --accent-text: #74c69d;
+    --ring: rgba(82, 183, 136, 0.45);
 
     --info-bg: rgba(59, 130, 246, 0.14);
     --info-fg: #93c5fd;
@@ -195,7 +198,7 @@ a {
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--accent);
+  background: var(--brand);
   color: #fff;
 }
 

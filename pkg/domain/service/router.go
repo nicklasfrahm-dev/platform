@@ -11,13 +11,21 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the service domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (ServiceList, error)
+	Get(ctx context.Context, name string) (Resource, error)
+	Instances(ctx context.Context, name string) (InstanceList, error)
+}
+
 // Router exposes the service domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 

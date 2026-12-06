@@ -25,10 +25,14 @@ const (
 	readTimeout     = 10 * time.Second
 	writeTimeout    = 30 * time.Second
 	idleTimeout     = 2 * time.Minute
+	databaseTimeout = 30 * time.Second
 )
 
-var errIncompleteGitHubApp = errors.New(
-	"UP_GITHUB_APP_ID, UP_GITHUB_APP_INSTALLATION_ID and UP_GITHUB_APP_PRIVATE_KEY_FILE must be set together",
+var (
+	errIncompleteGitHubApp = errors.New(
+		"UP_GITHUB_APP_ID, UP_GITHUB_APP_INSTALLATION_ID and UP_GITHUB_APP_PRIVATE_KEY_FILE must be set together",
+	)
+	errMissingDatabaseURL = errors.New("UP_DATABASE_URL must be set")
 )
 
 // config is the configuration of the server, read from the environment.
@@ -47,6 +51,9 @@ type config struct {
 	GitHubApp *gitHubAppConfig
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
+	// DatabaseURL is the PostgreSQL database that caches the resources. It is
+	// required.
+	DatabaseURL string
 	// OIDC configures the sign in. It is always required, also for local
 	// development, and defaults to Dex.
 	OIDC auth.Config
@@ -76,6 +83,11 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		GitBranch:    envOr("UP_GIT_BRANCH", defaultBranch),
 		GitMaxAge:    defaultMaxAge,
 		EndOfLifeURL: envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
+		DatabaseURL:  getenv("UP_DATABASE_URL"),
+	}
+
+	if cfg.DatabaseURL == "" {
+		return nil, errMissingDatabaseURL
 	}
 
 	err := cfg.LogLevel.UnmarshalText([]byte(envOr("UP_LOG_LEVEL", "info")))

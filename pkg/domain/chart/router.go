@@ -11,13 +11,20 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the chart domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (ChartList, error)
+	Get(ctx context.Context, name string) (Chart, error)
+}
+
 // Router exposes the chart domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 

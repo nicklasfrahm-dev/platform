@@ -11,13 +11,20 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the cluster domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (ClusterList, error)
+	Get(ctx context.Context, name string) (Cluster, error)
+}
+
 // Router exposes the cluster domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 

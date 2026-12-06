@@ -38,13 +38,14 @@ func newFakeStarter() *fakeStarter {
 }
 
 //nolint:ireturn // dhcpserver.StartFunc is defined to return this interface
-func (s *fakeStarter) start(namespace, subnetName, interfaceName string) (dhcpserver.Server, error) {
+func (s *fakeStarter) start(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.calls = append(s.calls, namespace+"/"+subnetName+"@"+interfaceName)
+	key := subnet.Namespace + "/" + subnet.Name
+	s.calls = append(s.calls, key+"@"+subnet.Spec.Interface)
 	stopped := false
-	s.lastServer[namespace+"/"+subnetName] = &stopped
+	s.lastServer[key] = &stopped
 
 	return fakeServer{stopped: &stopped}, nil
 }

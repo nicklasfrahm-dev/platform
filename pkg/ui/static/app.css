@@ -1351,11 +1351,13 @@ a.page-crumb:hover {
 }
 
 .avatar {
+  position: relative;
   display: grid;
   place-items: center;
   width: 30px;
   height: 30px;
   flex: none;
+  overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--neutral-bg);
@@ -1367,6 +1369,14 @@ a.page-crumb:hover {
 .avatar .icon {
   width: 18px;
   height: 18px;
+}
+
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 

@@ -125,6 +125,16 @@ reliability:
   maxUnavailable: 50%
   schedulingPolicy: ScheduleAnyway
 
+lifecycle:
+  # Seconds a terminating pod keeps serving before it receives SIGTERM, so
+  # that load balancers stop sending it traffic first. Implemented as a
+  # preStop sleep. 0 disables the delay.
+  loadBalancerPropagationDelay: 30
+  # Seconds the application gets to shut down gracefully after SIGTERM. The
+  # pod's terminationGracePeriodSeconds is the sum of this and
+  # loadBalancerPropagationDelay.
+  terminationGracePeriod: 30
+
 probes:
   liveness:
     enabled: true

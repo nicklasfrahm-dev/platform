@@ -24,3 +24,6 @@ This chart is a general purpose chart to deploy a service to Kubernetes. It can 
 
 - **Pod Disruption Budgets 💥**  
   The chart will create a Pod Disruption Budget (PDB) to ensure that a minimum number of pods are always available during voluntary disruptions. You can customize the PDB settings via the `reliability.maxUnavailable` value, which defaults to `50%`.
+
+- **Graceful termination 🛑**  
+  Terminating pods keep serving for 30 seconds via a `preStop` sleep before they receive `SIGTERM`, so that load balancers stop routing traffic to them first. The pod's `terminationGracePeriodSeconds` is the sum of this delay and the time the application gets to shut down, which defaults to 30 seconds. You can customize this via `lifecycle.loadBalancerPropagationDelay` and `lifecycle.terminationGracePeriod`.

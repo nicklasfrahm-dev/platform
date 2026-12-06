@@ -10,8 +10,31 @@
 
   var watching = null;
 
-  document.addEventListener("htmx:sseOpen", function () {
+  // The event source of the page, closed when the page is left.
+  var stream = null;
+
+  document.addEventListener("htmx:sseOpen", function (event) {
+    stream = (event.detail && event.detail.source) || stream;
     setConnection("live");
+  });
+
+  // Close the event stream when the page is left, so that it does not hold
+  // on to a connection while the browser keeps the page in its back/forward
+  // cache. Over HTTP/1.1, browsers only open a few connections per host, so
+  // lingering streams would delay loading the next pages. Closing the source
+  // does not trigger an error, so it is not reconnected.
+  window.addEventListener("pagehide", function () {
+    if (stream) {
+      stream.close();
+    }
+  });
+
+  // A page restored from the back/forward cache has neither an event stream
+  // nor current data, so load it again.
+  window.addEventListener("pageshow", function (event) {
+    if (event.persisted) {
+      location.reload();
+    }
   });
 
   // The browser reconnects an event source on its own without another open
@@ -23,6 +46,8 @@
     if (!source) {
       return;
     }
+
+    stream = source;
 
     if (source.readyState === EventSource.CLOSED) {
       checkSession();

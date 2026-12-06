@@ -36,5 +36,7 @@ func (dhcpComponentHook) Fire(entry *logrus.Entry) error {
 		}
 	}
 
+	entry.Message = capitalizeFirst(entry.Message)
+
 	return nil
 }

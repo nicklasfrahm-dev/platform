@@ -100,9 +100,6 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /{$}", landing)
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
-	mux.HandleFunc("GET "+auth.SignedOutPath, page(func(req *http.Request) templ.Component {
-		return pages.SignedOut(req.URL.Query().Get(auth.ReasonParam))
-	}))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
 	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview))
@@ -146,8 +143,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
 }
 
-// landing introduces up to visitors and sends signed in users to the
-// overview.
+// landing introduces up to visitors, also after they signed out or failed
+// to sign in, and sends signed in users to the overview.
 func landing(writer http.ResponseWriter, req *http.Request) {
 	if _, ok := auth.FromContext(req.Context()); ok {
 		http.Redirect(writer, req, "/app/", http.StatusFound)
@@ -155,7 +152,7 @@ func landing(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	templ.Handler(pages.Landing()).ServeHTTP(writer, req)
+	templ.Handler(pages.Landing(req.URL.Query().Get(auth.ReasonParam))).ServeHTTP(writer, req)
 }
 
 // page renders a page skeleton.

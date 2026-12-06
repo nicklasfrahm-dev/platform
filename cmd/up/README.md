@@ -100,7 +100,8 @@ to the root redirect to `/app/`.
   requested and only members of one of the groups are let in, such as
   `nicklasfrahm-dev:platform`.
 
-The probes, static assets and the signed out page are public. Everything
+The probes, static assets and the landing page at `/`, where users also end
+up after signing out, are public. Everything
 else requires a session or token; authentication cannot be turned off. up
 discovers the issuer on startup and fails to start if it cannot reach it.
 

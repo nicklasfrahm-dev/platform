@@ -605,6 +605,11 @@ body[data-connection="reconnecting"] .connection-dot {
   width: 100%;
 }
 
+.card .card-alert {
+  margin-bottom: 24px;
+  font-size: 13px;
+}
+
 .card .card-footnote {
   margin: 12px 0 0;
   font-size: 12px;

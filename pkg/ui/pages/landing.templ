@@ -22,10 +22,29 @@ func features() []feature {
 	}
 }
 
-// Landing introduces up to visitors who are not signed in.
-templ Landing() {
+// signInError explains why a sign in failed, or returns an empty string.
+func signInError(reason string) string {
+	switch reason {
+	case auth.ReasonFailed:
+		return "The identity provider did not sign you in. Try again or check the logs of up."
+	case auth.ReasonDenied:
+		return "Your account is not a member of a group that may use up."
+	default:
+		return ""
+	}
+}
+
+// Landing introduces up to visitors who are not signed in. The reason
+// explains a failed sign in.
+templ Landing(reason string) {
 	@layouts.Plain("Control plane") {
 		<div class="card">
+			if message := signInError(reason); message != "" {
+				<div class="alert card-alert" role="alert">
+					@atoms.Icon(atoms.IconAlert)
+					<span>{ message }</span>
+				</div>
+			}
 			<h1>Control plane</h1>
 			<p>
 				up is the control plane of the nicklasfrahm.dev platform. It shows what the

@@ -326,7 +326,7 @@ func TestSignInAllowedGroups(t *testing.T) {
 		{
 			name:     "not a member",
 			groups:   []string{"org:users"},
-			location: auth.SignedOutPath + "?" + auth.ReasonParam + "=" + auth.ReasonDenied,
+			location: auth.HomePath + "?" + auth.ReasonParam + "=" + auth.ReasonDenied,
 		},
 	}
 
@@ -347,7 +347,7 @@ func TestSignInAllowedGroups(t *testing.T) {
 func TestCallbackFailures(t *testing.T) {
 	t.Parallel()
 
-	failed := auth.SignedOutPath + "?" + auth.ReasonParam + "=" + auth.ReasonFailed
+	failed := auth.HomePath + "?" + auth.ReasonParam + "=" + auth.ReasonFailed
 
 	tests := []struct {
 		name  string
@@ -554,9 +554,9 @@ func TestLogout(t *testing.T) {
 	prov := newProvider(t)
 
 	res := serve(newHandler(t, prov), http.MethodPost, auth.LogoutPath, nil)
-	if res.status != http.StatusSeeOther || res.location() != auth.SignedOutPath {
+	if res.status != http.StatusSeeOther || res.location() != auth.HomePath {
 		t.Fatalf("got %d to %q, want %d to %q",
-			res.status, res.location(), http.StatusSeeOther, auth.SignedOutPath)
+			res.status, res.location(), http.StatusSeeOther, auth.HomePath)
 	}
 
 	if session := cookie(t, res, "up_session"); session.MaxAge >= 0 {

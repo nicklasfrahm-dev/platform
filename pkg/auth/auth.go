@@ -34,14 +34,15 @@ const (
 	LoginPath = "/app/login"
 	// LogoutPath ends the session.
 	LogoutPath = "/app/logout"
-	// SignedOutPath is where users land after signing out or a failed sign
-	// in. Its reason parameter is one of the Reason constants.
-	SignedOutPath = "/app/signed-out"
+	// HomePath is the landing page, where users end up after signing out or
+	// a failed sign in. Its reason parameter explains a failed sign in.
+	HomePath = "/"
 
 	// RedirectParam is the query parameter of LoginPath holding the path to
 	// return to.
 	RedirectParam = "redirect"
-	// ReasonParam is the query parameter of SignedOutPath holding the reason.
+	// ReasonParam is the query parameter of HomePath holding why a sign in
+	// failed, one of the Reason constants.
 	ReasonParam = "reason"
 	// ReasonFailed means that the sign in failed.
 	ReasonFailed = "failed"
@@ -283,7 +284,7 @@ func (a *Authenticator) reject(writer http.ResponseWriter, req *http.Request, er
 
 	switch {
 	case navigation && forbidden:
-		http.Redirect(writer, req, SignedOutPath+"?"+ReasonParam+"="+ReasonDenied, http.StatusFound)
+		http.Redirect(writer, req, homeWithReason(ReasonDenied), http.StatusFound)
 	case navigation:
 		target := LoginPath + "?" + url.Values{RedirectParam: {req.URL.RequestURI()}}.Encode()
 		http.Redirect(writer, req, target, http.StatusFound)
@@ -337,7 +338,7 @@ func (a *Authenticator) complete(writer http.ResponseWriter, req *http.Request) 
 		}
 
 		a.logger.WarnContext(req.Context(), "Failed to sign in", slog.Any("error", err))
-		http.Redirect(writer, req, SignedOutPath+"?"+ReasonParam+"="+reason, http.StatusFound)
+		http.Redirect(writer, req, homeWithReason(reason), http.StatusFound)
 
 		return
 	}
@@ -424,7 +425,12 @@ func (a *Authenticator) takeFlow(writer http.ResponseWriter, req *http.Request, 
 // in again may not ask for credentials.
 func (a *Authenticator) logout(writer http.ResponseWriter, req *http.Request) {
 	a.setCookie(writer, sessionCookie, "", "/", 0)
-	http.Redirect(writer, req, SignedOutPath, http.StatusSeeOther)
+	http.Redirect(writer, req, HomePath, http.StatusSeeOther)
+}
+
+// homeWithReason returns the landing page explaining why a sign in failed.
+func homeWithReason(reason string) string {
+	return HomePath + "?" + url.Values{ReasonParam: {reason}}.Encode()
 }
 
 // setCookie sets a cookie for maxAge, or deletes it if maxAge is not positive.

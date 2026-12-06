@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -528,32 +529,33 @@ func TestBreadcrumbs(t *testing.T) {
 	}
 }
 
-func TestSignedOut(t *testing.T) {
+func TestLandingReasons(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
 
 	tests := []struct {
 		reason string
-		title  string
+		alert  string
 	}{
-		{reason: "", title: "Signed out"},
-		{reason: auth.ReasonFailed, title: "Sign in failed"},
-		{reason: auth.ReasonDenied, title: "Access denied"},
+		{reason: "", alert: ""},
+		{reason: auth.ReasonFailed, alert: "did not sign you in"},
+		{reason: auth.ReasonDenied, alert: "not a member of a group"},
+		{reason: "<script>", alert: ""},
 	}
 
 	for _, testCase := range tests {
-		t.Run(testCase.title, func(t *testing.T) {
+		t.Run(testCase.reason, func(t *testing.T) {
 			t.Parallel()
 
-			body := get(t, server.URL+auth.SignedOutPath+"?"+auth.ReasonParam+"="+testCase.reason)
-			if !strings.Contains(body, "<h1>"+testCase.title+"</h1>") ||
-				!strings.Contains(body, `href="`+auth.LoginPath+`"`) {
-				t.Fatalf("unexpected signed out page:\n%s", body)
+			body := get(t, server.URL+auth.HomePath+"?"+url.Values{auth.ReasonParam: {testCase.reason}}.Encode())
+			if !strings.Contains(body, `href="`+auth.LoginPath+`"`) {
+				t.Fatalf("landing page does not offer to sign in:\n%s", body)
 			}
 
-			if strings.Contains(body, "sse-connect") {
-				t.Fatal("signed out page connects to an event stream")
+			if hasAlert := strings.Contains(body, `role="alert"`); hasAlert != (testCase.alert != "") ||
+				!strings.Contains(body, testCase.alert) {
+				t.Fatalf("got alert %t, want %q:\n%s", hasAlert, testCase.alert, body)
 			}
 		})
 	}

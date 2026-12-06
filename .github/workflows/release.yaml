@@ -219,21 +219,23 @@ jobs:
 
           if [ "${#instances[@]}" -eq 0 ]; then
             echo "No instance of ${SERVICE} is deployed"
-            echo "environments=" >> "$GITHUB_OUTPUT"
+            echo "environments=[]" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           printf 'Found instance %s\n' "${instances[@]}"
 
           # The deploy action sets the image tag of an environment, which
-          # covers every instance in it, so deploy once per environment.
-          environments=$(printf '%s\n' "${instances[@]}" | cut -d/ -f3 | cut -d- -f1 | sort -u | paste -sd, -)
-          echo "environments=,${environments}," >> "$GITHUB_OUTPUT"
+          # covers every instance in it, so deploy once per environment. The
+          # environments are a JSON array, such as ["prd","stg"].
+          environments=$(printf '%s\n' "${instances[@]}" | cut -d/ -f3 | cut -d- -f1 | sort -u | jq -R . | jq -sc .)
+          echo "environments=${environments}" >> "$GITHUB_OUTPUT"
 
       # Steps cannot loop, so there is one deploy step per environment,
-      # promoting in order: a failure stops later environments.
+      # promoting in order: a failure stops later environments. The output is
+      # empty if the check was skipped, which falls back to no environments.
       - name: Deploy to dev
-        if: contains(steps.instances.outputs.environments, ',dev,')
+        if: contains(fromJSON(steps.instances.outputs.environments || '[]'), 'dev')
         uses: ./actions/deploy
         with:
           service: ${{ matrix.service }}
@@ -242,7 +244,7 @@ jobs:
           github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
 
       - name: Deploy to stg
-        if: contains(steps.instances.outputs.environments, ',stg,')
+        if: contains(fromJSON(steps.instances.outputs.environments || '[]'), 'stg')
         uses: ./actions/deploy
         with:
           service: ${{ matrix.service }}
@@ -251,7 +253,7 @@ jobs:
           github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
 
       - name: Deploy to prd
-        if: contains(steps.instances.outputs.environments, ',prd,')
+        if: contains(fromJSON(steps.instances.outputs.environments || '[]'), 'prd')
         uses: ./actions/deploy
         with:
           service: ${{ matrix.service }}

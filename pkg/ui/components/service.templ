@@ -57,7 +57,7 @@ templ ServiceTable(services []service.Resource, links ClusterLinks) {
 
 // ServiceSummary describes the definition of a service.
 templ ServiceSummary(svc service.Resource, links ClusterLinks) {
-	@Panel("Summary", nil) {
+	@IconPanel(atoms.IconInfo, "Summary", nil) {
 		@Fields() {
 			@Field("Instances") {
 				{ strconv.Itoa(svc.Status.Instances) }
@@ -77,7 +77,7 @@ templ ServiceSummary(svc service.Resource, links ClusterLinks) {
 			}
 		}
 	}
-	@Panel("Shared value files", nil) {
+	@IconPanel(atoms.IconLayers, "Shared value files", nil) {
 		if len(svc.Spec.ValueFiles) == 0 {
 			@Empty(atoms.IconFile, "No shared values", "Instances are configured by their release files only.")
 		} else {

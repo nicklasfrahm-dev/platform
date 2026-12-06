@@ -124,6 +124,18 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
 
+## Deployment
+
+Merging to `main` releases the repository and publishes the image
+`ghcr.io/nicklasfrahm-dev/platform/up:<version>` for `linux/amd64` and
+`linux/arm64` ([`release.yaml`](../../.github/workflows/release.yaml)). up runs
+on `prd-cph02` in the `platform` tenant with the generic
+[`service`](../../charts/service) chart, configured in
+[`deploy/services/up`](../../deploy/services/up), and is served at
+<https://up.nicklasfrahm.dev> through the public web gateway. Only members of
+`nicklasfrahm-dev:platform` may sign in. To roll out a new release, bump
+`image.tag` in [`00-base.yml`](../../deploy/services/up/00-base.yml).
+
 ## Development
 
 Run up with hot reload:

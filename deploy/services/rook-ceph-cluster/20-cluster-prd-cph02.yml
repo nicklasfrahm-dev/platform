@@ -157,12 +157,13 @@ rook-ceph-cluster:
     - name: ceph-objectstore
       # see https://github.com/rook/rook/blob/master/Documentation/CRDs/Object-Storage/ceph-object-store-crd.md#object-store-settings for available configuration
       spec:
+        # The metadata pools hold little data, so the PG autoscaler sizes them.
+        # Pinning pg_num here makes Rook and the autoscaler fight on every
+        # reconcile, which pushes the OSDs over mon_max_pg_per_osd.
         metadataPool:
           failureDomain: host
           replicated:
             size: 3
-          parameters:
-            pg_num: "32"
         dataPool:
           failureDomain: host
           replicated:

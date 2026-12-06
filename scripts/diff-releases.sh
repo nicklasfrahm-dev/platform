@@ -152,7 +152,7 @@ for path in "${releases[@]}"; do
 
   stats="$(awk 'NR > 2 && /^\+/ { a++ } NR > 2 && /^-/ { d++ } END { printf "+%d / -%d", a, d }' "$work/release.diff")"
   echo "<details>"
-  echo "<summary><code>$id</code> (<code>$stats</code>)</summary>"
+  echo "<summary><code>$id ($stats)</code></summary>"
   echo ""
   echo '````diff'
   cat "$work/release.diff"

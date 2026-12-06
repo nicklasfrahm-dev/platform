@@ -1,5 +1,5 @@
 # Build natively and cross-compile, which is much faster than emulation.
-FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26-trixie AS build
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-trixie AS build
 
 ARG TARGETOS
 ARG TARGETARCH

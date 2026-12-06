@@ -163,7 +163,7 @@ templ MachineDetail(m machine.Machine) {
 					</div>
 				}
 			}
-			@Panel("Network interfaces", nil) {
+			@IconPanel(atoms.IconNetwork, "Network interfaces", nil) {
 				if len(m.Spec.Interfaces) == 0 {
 					@Empty(atoms.IconNetwork, "No interfaces", "The machine declares no network interfaces.")
 				} else {
@@ -180,7 +180,6 @@ templ MachineDetail(m machine.Machine) {
 									<tr>
 										<td>
 											<span class="cell-title">
-												@atoms.Icon(atoms.IconNetwork)
 												if iface.Name == "" {
 													@atoms.Muted(interfaceName(iface))
 												} else {

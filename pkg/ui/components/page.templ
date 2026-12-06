@@ -32,10 +32,22 @@ templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) 
 // Panel groups related content under a title. The toolbar, if any, is
 // rendered next to the title.
 templ Panel(title string, toolbar templ.Component) {
+	@IconPanel("", title, toolbar) {
+		{ children... }
+	}
+}
+
+// IconPanel is a Panel with an icon in front of its title, if icon is set.
+templ IconPanel(icon atoms.IconName, title string, toolbar templ.Component) {
 	<section class="panel">
 		if title != "" || toolbar != nil {
 			<header class="panel-header">
-				<h2 class="panel-title">{ title }</h2>
+				<h2 class="panel-title">
+					if icon != "" {
+						@atoms.Icon(icon)
+					}
+					{ title }
+				</h2>
 				if toolbar != nil {
 					@toolbar
 				}

@@ -64,7 +64,7 @@ jobs:
             # Build dependencies.
             [[ ! -f "$source/charts/$chart/Chart.lock" ]] && helm dependency build "$source/charts/$chart"
 
-            helm template release "$source/charts/$chart" >"$source.yaml"
+            helm template release "$source/charts/$chart" | pr/scripts/normalize-manifests.sh >"$source.yaml"
           }
 
           for chart in "${changed_charts[@]}"; do

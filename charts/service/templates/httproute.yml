@@ -32,6 +32,9 @@ spec:
               type: ReplaceFullPath
               replaceFullPath: "/"
       {{- end }}
+      {{- with .Values.expose.timeouts }}
+      timeouts: {{- toYaml . | nindent 8 }}
+      {{- end }}
       backendRefs:
         - name: {{ .Release.Name | quote }}
           port: {{ .Values.service.port }}

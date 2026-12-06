@@ -7,6 +7,13 @@ image:
 
 # up listens on :8080 (UP_ADDR), the chart's default container port.
 
+# Pages hold event streams open, which Envoy's default route timeout of 15s
+# ends, making every page reconnect. Streams are bounded by an hour instead,
+# while up enforces its own timeouts on all other responses.
+expose:
+  timeouts:
+    request: "1h"
+
 resources:
   cpu: 50m
   # up settles at 120 to 170MiB after startup, mostly from parsing the

@@ -29,6 +29,13 @@ spec:
         {{- end }}
       {{- end }}
     spec:
+      {{- $lbDelay := int .Values.lifecycle.loadBalancerPropagationDelay }}
+      {{- $gracePeriod := .Values.lifecycle.terminationGracePeriod }}
+      {{- if kindIs "invalid" $gracePeriod }}
+      {{- /* Kubernetes' default terminationGracePeriodSeconds. */}}
+      {{- $gracePeriod = 30 }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ add $lbDelay $gracePeriod }}
       containers:
         - name: {{ .Release.Name | quote }}
           image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
@@ -93,6 +100,12 @@ spec:
             initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
             periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
             failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          {{- end }}
+          {{- if gt $lbDelay 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ $lbDelay }}
           {{- end }}
           resources:
             requests:

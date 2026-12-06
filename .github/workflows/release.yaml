@@ -90,6 +90,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Lets the deploy action track deployments in the Environments view.
+      deployments: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
@@ -202,3 +204,57 @@ jobs:
             VERSION=${{ needs.release.outputs.version }}
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
+
+      - name: Check if any instance is deployed
+        if: steps.changed.outputs.changed == 'true'
+        id: instances
+        env:
+          SERVICE: ${{ matrix.service }}
+        run: |
+          set -euo pipefail
+
+          # Instances are release files at
+          # deploy/clusters/<environment>-<location>/<tenant>/<service>.yml.
+          mapfile -t instances < <(find deploy/clusters -mindepth 3 -maxdepth 3 -type f -name "${SERVICE}.yml" | sort)
+
+          if [ "${#instances[@]}" -eq 0 ]; then
+            echo "No instance of ${SERVICE} is deployed"
+            echo "environments=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          printf 'Found instance %s\n' "${instances[@]}"
+
+          # The deploy action sets the image tag of an environment, which
+          # covers every instance in it, so deploy once per environment.
+          environments=$(printf '%s\n' "${instances[@]}" | cut -d/ -f3 | cut -d- -f1 | sort -u | paste -sd, -)
+          echo "environments=,${environments}," >> "$GITHUB_OUTPUT"
+
+      # Steps cannot loop, so there is one deploy step per environment,
+      # promoting in order: a failure stops later environments.
+      - name: Deploy to dev
+        if: contains(steps.instances.outputs.environments, ',dev,')
+        uses: ./actions/deploy
+        with:
+          service: ${{ matrix.service }}
+          environment: dev
+          tag: ${{ needs.release.outputs.version }}
+          github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
+
+      - name: Deploy to stg
+        if: contains(steps.instances.outputs.environments, ',stg,')
+        uses: ./actions/deploy
+        with:
+          service: ${{ matrix.service }}
+          environment: stg
+          tag: ${{ needs.release.outputs.version }}
+          github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
+
+      - name: Deploy to prd
+        if: contains(steps.instances.outputs.environments, ',prd,')
+        uses: ./actions/deploy
+        with:
+          service: ${{ matrix.service }}
+          environment: prd
+          tag: ${{ needs.release.outputs.version }}
+          github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}

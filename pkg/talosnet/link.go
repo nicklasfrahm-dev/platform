@@ -1,6 +1,7 @@
 package talosnet
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -133,6 +134,10 @@ func (c *Client) applyPatch(ctx context.Context, patchYAML string) error {
 		return fmt.Errorf("render merged config: %w", err)
 	}
 
+	if configUnchanged(current, mergedBytes) {
+		return nil
+	}
+
 	_, err = c.talos.ApplyConfiguration(ctx, &machineapi.ApplyConfigurationRequest{
 		Data: mergedBytes,
 		Mode: machineapi.ApplyConfigurationRequest_AUTO,
@@ -142,6 +147,17 @@ func (c *Client) applyPatch(ctx context.Context, patchYAML string) error {
 	}
 
 	return nil
+}
+
+// configUnchanged reports whether applying a patch would leave the machine
+// config byte-for-byte as it already is. Skipping the ApplyConfiguration
+// call in that case matters here specifically: unlike talosctl's one-off
+// `patch mc` (which sends the RPC unconditionally), EnsureLinkAddress and
+// RemoveLinkConfig are called from a reconciler whose in-memory "already
+// applied" tracking resets on every kubedhcp restart, which would otherwise
+// resend the full config on every restart even when nothing changed.
+func configUnchanged(current, merged []byte) bool {
+	return bytes.Equal(bytes.TrimSpace(current), bytes.TrimSpace(merged))
 }
 
 // currentConfig reads the node's active machine config as bytes, the same

@@ -6,3 +6,8 @@ import "github.com/cosi-project/runtime/pkg/resource"
 func DefaultRouteInterfaces(items []resource.Resource) map[string]bool {
 	return defaultRouteInterfaces(items)
 }
+
+// ConfigUnchanged exposes configUnchanged for testing.
+func ConfigUnchanged(current, merged []byte) bool {
+	return configUnchanged(current, merged)
+}

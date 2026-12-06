@@ -62,3 +62,31 @@ func TestDefaultRouteInterfacesIgnoresNonRouteStatusResources(t *testing.T) {
 		t.Errorf("expected no interfaces from non-RouteStatus input, got %v", got)
 	}
 }
+
+func TestConfigUnchanged(t *testing.T) {
+	t.Parallel()
+
+	const sampleConfig = "a: 1\n"
+
+	tests := []struct {
+		name    string
+		current string
+		merged  string
+		want    bool
+	}{
+		{name: "identical", current: sampleConfig, merged: sampleConfig, want: true},
+		{name: "differs", current: sampleConfig, merged: "a: 2\n", want: false},
+		{name: "ignores surrounding whitespace", current: sampleConfig, merged: "\n\n" + sampleConfig + "\n", want: true},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got := talosnet.ConfigUnchanged([]byte(testCase.current), []byte(testCase.merged))
+			if got != testCase.want {
+				t.Errorf("ConfigUnchanged(%q, %q) = %v, want %v", testCase.current, testCase.merged, got, testCase.want)
+			}
+		})
+	}
+}

@@ -45,7 +45,9 @@ func startSubnetServer(namespace, subnetName, interfaceName string) (dhcpserver.
 		// package-level logrus logger we never call directly; this is the
 		// only hook available to make that output JSON too, since GetLogger
 		// returns a *logrus.Entry sharing one underlying *logrus.Logger.
-		coredhcplog.GetLogger("").Logger.SetFormatter(&logrus.JSONFormatter{})
+		coreLogger := coredhcplog.GetLogger("").Logger
+		coreLogger.SetFormatter(&logrus.JSONFormatter{})
+		coreLogger.AddHook(dhcpComponentHook{})
 
 		regErr = plugins.RegisterPlugin(&dhcpserver.Plugin)
 	})

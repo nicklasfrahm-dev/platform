@@ -78,7 +78,6 @@ templ MachineTable(machines []machine.Machine) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ MachineURL(m.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconCPU)
 									<span class="cell-stack">
 										<span>{ m.Metadata.Name }</span>
 										if label := hardwareLabel(m.Spec.Hardware); label != "" {
@@ -146,7 +145,6 @@ templ MachineDetail(m machine.Machine) {
 									<tr>
 										<td>
 											<a class="cell-title" href={ ClusterURL(node.Cluster) }>
-												@atoms.AvatarIcon(atoms.IconKubernetes)
 												<span>{ node.Cluster }</span>
 											</a>
 										</td>

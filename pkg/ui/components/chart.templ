@@ -29,7 +29,6 @@ templ ChartTable(charts []chart.Chart) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ChartURL(c.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconHelm)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										if c.Spec.Description != "" {

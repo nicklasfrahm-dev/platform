@@ -721,6 +721,31 @@ a.page-crumb:hover {
   height: 14px;
 }
 
+.page-title-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.page-titles {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+/* The kind of objects a page shows, next to its title. */
+.page-icon {
+  display: grid;
+  flex: none;
+  color: var(--accent);
+}
+
+.page-icon .icon {
+  width: 36px;
+  height: 36px;
+}
+
 .page-title {
   font-size: 28px;
   font-weight: 700;

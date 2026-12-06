@@ -159,7 +159,6 @@ templ Releases(c cluster.Cluster) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ServiceURL(release.Service) }>
-									@atoms.AvatarIcon(atoms.IconBox)
 									<span>{ release.Service }</span>
 								</a>
 							</td>
@@ -218,7 +217,6 @@ templ ClusterTable(clusters []cluster.Cluster) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ClusterURL(c.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconKubernetes)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										<span class="cell-description mono">{ c.Spec.Endpoint }</span>

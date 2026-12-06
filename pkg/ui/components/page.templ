@@ -2,18 +2,26 @@ package components
 
 import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 
-// PageHeader introduces a page with a breadcrumb trail and a title. Its
-// children are rendered as actions on the right, such as a search field.
-templ PageHeader(trail []Crumb, title, description string) {
+// PageHeader introduces a page with a breadcrumb trail and a title, next to
+// the icon of the kind of objects the page shows. Its children are rendered as
+// actions on the right, such as a search field.
+templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) {
 	<header class="page-header">
 		<div class="page-heading">
 			if len(trail) > 0 {
 				@PageCrumbs(trail)
 			}
-			<h1 class="page-title">{ title }</h1>
-			if description != "" {
-				<p class="page-description">{ description }</p>
-			}
+			<div class="page-title-row">
+				<span class="page-icon" aria-hidden="true">
+					@atoms.Icon(icon)
+				</span>
+				<div class="page-titles">
+					<h1 class="page-title">{ title }</h1>
+					if description != "" {
+						<p class="page-description">{ description }</p>
+					}
+				</div>
+			</div>
 		</div>
 		<div class="page-actions">
 			{ children... }

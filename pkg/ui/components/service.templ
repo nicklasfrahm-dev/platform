@@ -28,7 +28,6 @@ templ ServiceTable(services []service.Resource, links ClusterLinks) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ServiceURL(svc.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconBox)
 									<span>{ svc.Metadata.Name }</span>
 								</a>
 							</td>

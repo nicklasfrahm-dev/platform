@@ -16,6 +16,9 @@ This chart is a general purpose chart to deploy a service to Kubernetes. It can 
 - **Resource requests and limits ⚡**  
   By default, the chart will set CPU requests and memory requests that match the memory limits to prevent throttling and memory overcommit. You can customize these settings via the `resources` value.
 
+- **Go memory limit 🧠**  
+  The chart sets `GOMEMLIMIT` to 90% of the memory limit, but keeps at least 16 MiB outside of it, so that the garbage collector of Go programs reclaims memory before the container is OOM killed. Programs not written in Go ignore it. You can customize this via the `goMemoryLimit` value or set `GOMEMLIMIT` yourself via `env`.
+
 - **Liveness, Readiness and Startup probes 🩺**  
   The chart expects your application to expose `/ready`, `/live` and `/startup` endpoints for health checks. You can customize the probe settings or disable them entirely via the `probes` value.
 

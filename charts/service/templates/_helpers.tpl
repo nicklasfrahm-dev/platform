@@ -41,3 +41,44 @@ fully anchored, so this does not match other Deployments sharing the prefix.
 {{- end -}}
 {{- .Values.autoscaling.prometheus.query | replace "{}" (printf "{%s}" (join "," $matchers)) -}}
 {{- end }}
+
+{{/*
+Number of bytes of a Kubernetes memory quantity, such as 256Mi, 1G or 0.5Gi.
+Binary (Ki, Mi, Gi, Ti) and decimal (k, M, G, T) suffixes are supported.
+*/}}
+{{- define "service.bytes" -}}
+{{- $quantity := toString . -}}
+{{- $units := dict "" 1.0 "Ki" 1024.0 "Mi" 1048576.0 "Gi" 1073741824.0 "Ti" 1099511627776.0 "k" 1000.0 "M" 1000000.0 "G" 1000000000.0 "T" 1000000000000.0 -}}
+{{- $number := regexFind "^[0-9]+(\\.[0-9]+)?" $quantity -}}
+{{- $suffix := trimPrefix $number $quantity -}}
+{{- if or (not $number) (not (hasKey $units $suffix)) -}}
+{{- fail (printf "invalid memory quantity %q" $quantity) -}}
+{{- end -}}
+{{- mulf (float64 $number) (get $units $suffix) -}}
+{{- end }}
+
+{{/*
+GOMEMLIMIT of the container, the soft memory limit of the Go runtime, derived
+from resources.memory. It covers only memory managed by the Go runtime, while
+the container's limit also counts memory outside of it, such as cgo
+allocations, mapped files and kernel buffers. The limit therefore leaves a
+share of the memory, but at least a minimum, as headroom:
+
+  GOMEMLIMIT = memory - max(memory * (100 - percent) / 100, minHeadroomMiB)
+
+Empty if disabled, without a memory limit, if GOMEMLIMIT is set through env,
+or if no memory would be left for the heap.
+*/}}
+{{- define "service.goMemoryLimit" -}}
+{{- $config := .Values.goMemoryLimit -}}
+{{- $overridden := or (hasKey .Values.env.fromLiterals "GOMEMLIMIT") (hasKey .Values.env.fromSecrets "GOMEMLIMIT") -}}
+{{- if and $config.enabled .Values.resources.memory (not $overridden) -}}
+{{- $memory := include "service.bytes" .Values.resources.memory | float64 -}}
+{{- $share := mulf $memory (divf (subf 100.0 (float64 $config.percent)) 100.0) -}}
+{{- $minimum := mulf (float64 $config.minHeadroomMiB) 1048576.0 -}}
+{{- $mebibytes := divf (subf $memory (maxf $share $minimum)) 1048576.0 | floor | int64 -}}
+{{- if gt $mebibytes 0 -}}
+{{- printf "%dMiB" $mebibytes -}}
+{{- end -}}
+{{- end -}}
+{{- end }}

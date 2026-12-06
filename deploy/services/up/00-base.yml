@@ -11,7 +11,7 @@ resources:
   cpu: 50m
   # up settles at 120 to 170MiB after startup, mostly from parsing the
   # index.yaml of Helm repositories to look up chart updates, which left no
-  # headroom at 128Mi.
+  # headroom at 128Mi. The chart derives GOMEMLIMIT from it.
   memory: 256Mi
 
 # A fixed pair of replicas: up serves a few long-lived event streams, which
@@ -39,6 +39,3 @@ env:
   fromLiterals:
     # Only the platform team may sign in, as for kontinuum's admins.
     UP_OIDC_ALLOWED_GROUPS: "nicklasfrahm-dev:platform"
-    # Let the Go garbage collector reclaim memory before the container
-    # reaches its memory limit.
-    GOMEMLIMIT: "200MiB"

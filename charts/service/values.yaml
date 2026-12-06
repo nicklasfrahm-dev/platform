@@ -98,6 +98,19 @@ resources:
   cpu: 50m
   memory: 100Mi
 
+# Sets GOMEMLIMIT, the soft memory limit of the Go runtime, from
+# resources.memory, so that the garbage collector reclaims memory before the
+# container reaches its memory limit. Programs not written in Go ignore it.
+# A GOMEMLIMIT set through env takes precedence.
+goMemoryLimit:
+  enabled: true
+  # Share of resources.memory that the Go runtime may use. The rest is
+  # headroom for memory that GOMEMLIMIT does not cover, such as cgo
+  # allocations, mapped files and kernel buffers.
+  percent: 90
+  # Minimum headroom in MiB, which matters for small memory limits.
+  minHeadroomMiB: 16
+
 reliability:
   maxUnavailable: 50%
   schedulingPolicy: ScheduleAnyway

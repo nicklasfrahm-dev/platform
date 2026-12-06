@@ -19,8 +19,9 @@ import "embed"
 //   - @fontsource/jersey-10@5.1.1/files/jersey-10-latin-400-normal.woff2
 //     (sha256 551800fbe66b7c18fe265af0421607f057ed9ed03abd194cfd60e0c79c16b03d)
 //
-// favicon.png matches the Dex favicon: "up" in Jersey 10 at 12px per font
-// pixel, in #fafafa on a #171717 tile with 48px corners, 256px square.
+// favicon.png follows the Dex favicon: "up" in Jersey 10 at 12px per font
+// pixel, in white on a tile of the theme color #e91e63 with 48px corners,
+// 256px square.
 //
 //go:embed static
 var staticFiles embed.FS

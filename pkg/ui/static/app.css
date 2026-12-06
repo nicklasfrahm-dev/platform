@@ -32,9 +32,10 @@
    Tokens
    ========================================================================== */
 
-/* A flat, monochrome theme matching the Dex sign in pages: the Tailwind
-   neutral scale with a near-white accent in dark mode and its near-black
-   inverse in light mode. Only states, such as lifecycles, are colored. */
+/* A flat theme matching the Dex sign in pages: the Tailwind neutral scale,
+   with pink as the theme color of up. The brand color is #e91e63 (Material
+   Pink 500); the accent uses a darker shade in light mode and a lighter one
+   in dark mode, so that text on and in the accent stays readable. */
 :root {
   color-scheme: light dark;
 
@@ -53,11 +54,11 @@
   --muted: #737373;
   --faint: #a3a3a3;
 
-  --accent: #171717;
-  --accent-contrast: #fafafa;
-  --accent-soft: rgba(23, 23, 23, 0.06);
-  --accent-text: #171717;
-  --ring: rgba(23, 23, 23, 0.35);
+  --accent: #d81b60;
+  --accent-contrast: #ffffff;
+  --accent-soft: rgba(216, 27, 96, 0.08);
+  --accent-text: #c2185b;
+  --ring: rgba(216, 27, 96, 0.4);
 
   --info-bg: rgba(59, 130, 246, 0.1);
   --info-fg: #1d4ed8;
@@ -97,11 +98,11 @@
     --muted: #a3a3a3;
     --faint: #737373;
 
-    --accent: #fafafa;
+    --accent: #ec407a;
     --accent-contrast: #0a0a0a;
-    --accent-soft: rgba(250, 250, 250, 0.08);
-    --accent-text: #fafafa;
-    --ring: rgba(250, 250, 250, 0.45);
+    --accent-soft: rgba(236, 64, 122, 0.14);
+    --accent-text: #f06292;
+    --ring: rgba(236, 64, 122, 0.5);
 
     --info-bg: rgba(96, 165, 250, 0.1);
     --info-fg: #93c5fd;
@@ -285,7 +286,7 @@ a {
 /* The pixel wordmark of the Dex sign in pages. Jersey 10 draws on a grid of
    1/18.67 em, so at 56px every font pixel is exactly 3px and stays crisp. */
 .wordmark {
-  color: var(--text);
+  color: var(--accent-text);
   font-family: var(--font-pixel);
   font-size: 56px;
   font-weight: 400;

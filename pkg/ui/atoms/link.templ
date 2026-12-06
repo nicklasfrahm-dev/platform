@@ -1,0 +1,14 @@
+package atoms
+
+// Link renders an internal link.
+templ Link(href templ.SafeURL, label string) {
+	<a class="link" href={ href }>{ label }</a>
+}
+
+// ExternalLink renders a link that opens in a new tab.
+templ ExternalLink(href templ.SafeURL, label string) {
+	<a class="link link-external" href={ href } target="_blank" rel="noopener noreferrer">
+		<span class="truncate">{ label }</span>
+		@Icon(IconExternal)
+	</a>
+}

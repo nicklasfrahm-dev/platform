@@ -1,0 +1,11 @@
+package atoms
+
+// Skeleton marks a region whose data has not been streamed yet. It only
+// becomes visible if the data takes longer than 150ms.
+templ Skeleton(rows int) {
+	<div class="skeleton" aria-busy="true" aria-label="Loading">
+		for range rows {
+			<span class="skeleton-row"></span>
+		}
+	</div>
+}

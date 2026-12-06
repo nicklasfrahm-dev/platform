@@ -1,0 +1,11 @@
+package atoms
+
+// Wordmark renders the logo: the word up as drawn by the Jersey 10 pixel
+// font, traced into one SVG path on its 15×10 pixel grid. Unlike text in a
+// web font, it renders the same from the first frame, so it cannot shift the
+// layout when the font loads. It takes the current text color.
+templ Wordmark() {
+	<svg class="wordmark" viewBox="0 0 15 10" shape-rendering="crispEdges" role="img" aria-label="up">
+		<path fill="currentColor" d="M0 0h2v1h-2zM5 0h2v1h-2zM8 0h2v1h-2zM11 0h3v1h-3zM0 1h2v1h-2zM5 1h2v1h-2zM8 1h7v1h-7zM0 2h2v1h-2zM5 2h2v1h-2zM8 2h2v1h-2zM13 2h2v1h-2zM0 3h2v1h-2zM5 3h2v1h-2zM8 3h2v1h-2zM13 3h2v1h-2zM0 4h2v1h-2zM5 4h2v1h-2zM8 4h2v1h-2zM13 4h2v1h-2zM0 5h2v1h-2zM5 5h2v1h-2zM8 5h2v1h-2zM13 5h2v1h-2zM0 6h7v1h-7zM8 6h7v1h-7zM1 7h3v1h-3zM5 7h2v1h-2zM8 7h6v1h-6zM8 8h2v1h-2zM8 9h2v1h-2z"></path>
+	</svg>
+}

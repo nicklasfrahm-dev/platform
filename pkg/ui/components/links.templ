@@ -1,0 +1,33 @@
+package components
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// ClusterLinks maps the names of deployed clusters, such as prd-cph02, to the
+// clusters defined in clusters/, such as cph02.
+type ClusterLinks map[string]string
+
+// NewClusterLinks links every cluster to its deployment.
+func NewClusterLinks(clusters []cluster.Cluster) ClusterLinks {
+	links := make(ClusterLinks, len(clusters))
+
+	for _, c := range clusters {
+		if c.Status.Deployment != nil {
+			links[c.Status.Deployment.Name] = c.Metadata.Name
+		}
+	}
+
+	return links
+}
+
+// ClusterChip renders a deployed cluster, linked to its cluster page if the
+// cluster is defined in clusters/.
+templ ClusterChip(deployed string, links ClusterLinks) {
+	if name, ok := links[deployed]; ok {
+		<a class="chip chip-link" href={ ClusterURL(name) }>{ deployed }</a>
+	} else {
+		@atoms.Chip(deployed)
+	}
+}

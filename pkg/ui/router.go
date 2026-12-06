@@ -1,0 +1,314 @@
+// Package ui serves the web interface at /app/. Pages are rendered with templ
+// and contain no data: htmx connects every page to an event stream that
+// pushes rendered fragments whenever the configuration changes.
+package ui
+
+import (
+	"context"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
+)
+
+// DefaultHeartbeat is the default interval of stream heartbeats.
+const DefaultHeartbeat = 15 * time.Second
+
+// ConfigurationService provides the configuration repository.
+type ConfigurationService interface {
+	Snapshot(ctx context.Context) (*configuration.Snapshot, error)
+	Subscribe() (<-chan configuration.Revision, func())
+	List(ctx context.Context, dir string) (configuration.EntryList, error)
+}
+
+// ServiceService provides services.
+type ServiceService interface {
+	List(ctx context.Context) (service.ServiceList, error)
+	Get(ctx context.Context, name string) (service.Resource, error)
+	Instances(ctx context.Context, name string) (service.InstanceList, error)
+}
+
+// ChartService provides charts.
+type ChartService interface {
+	List(ctx context.Context) (chart.ChartList, error)
+	Get(ctx context.Context, name string) (chart.Chart, error)
+}
+
+// ClusterService provides clusters.
+type ClusterService interface {
+	List(ctx context.Context) (cluster.ClusterList, error)
+	Get(ctx context.Context, name string) (cluster.Cluster, error)
+}
+
+// MachineService provides machines.
+type MachineService interface {
+	List(ctx context.Context) (machine.MachineList, error)
+	Get(ctx context.Context, name string) (machine.Machine, error)
+}
+
+// Services are the domain services the web interface renders.
+type Services struct {
+	Configuration ConfigurationService
+	Services      ServiceService
+	Charts        ChartService
+	Clusters      ClusterService
+	Machines      MachineService
+}
+
+// Router serves the web interface.
+type Router struct {
+	config    ConfigurationService
+	services  ServiceService
+	charts    ChartService
+	clusters  ClusterService
+	machines  MachineService
+	logger    *slog.Logger
+	heartbeat time.Duration
+}
+
+// NewRouter creates a router for the web interface.
+func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) *Router {
+	return &Router{
+		config:    services.Configuration,
+		services:  services.Services,
+		charts:    services.Charts,
+		clusters:  services.Clusters,
+		machines:  services.Machines,
+		logger:    logger,
+		heartbeat: heartbeat,
+	}
+}
+
+// Register registers the pages, event streams and assets on mux.
+func (r *Router) Register(mux *http.ServeMux) {
+	static, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		// The directory is embedded at compile time, so this cannot fail.
+		panic(err)
+	}
+
+	assets, err := staticHandler(static)
+	if err != nil {
+		// The files are embedded at compile time, so this cannot fail.
+		panic(err)
+	}
+
+	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", assets))
+	mux.HandleFunc("GET /{$}", landing)
+	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
+
+	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
+	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview))
+
+	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
+	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList))
+
+	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Service(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/services/{name}", r.stream(r.serviceDetail))
+
+	mux.HandleFunc("GET /app/clusters", page(func(*http.Request) templ.Component { return pages.Clusters() }))
+	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList))
+
+	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
+	}))
+	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail))
+
+	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
+	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList))
+
+	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Machine(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail))
+
+	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
+	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList))
+
+	mux.HandleFunc("GET /app/charts/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Chart(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/charts/{name}", r.stream(r.chartDetail))
+
+	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
+	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
+		return pages.Configuration(req.PathValue("path"))
+	}))
+	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
+}
+
+// landing introduces up to visitors, also after they signed out or failed
+// to sign in, and sends signed in users to the overview.
+func landing(writer http.ResponseWriter, req *http.Request) {
+	if _, ok := auth.FromContext(req.Context()); ok {
+		http.Redirect(writer, req, "/app/", http.StatusFound)
+
+		return
+	}
+
+	templ.Handler(pages.Landing(req.URL.Query().Get(auth.ReasonParam))).ServeHTTP(writer, req)
+}
+
+// page renders a page skeleton.
+func page(render func(*http.Request) templ.Component) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		templ.Handler(render(req)).ServeHTTP(w, req)
+	}
+}
+
+func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	snapshot, err := r.config.Snapshot(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	services, err := r.services.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	charts, err := r.charts.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	links := r.clusterLinks(ctx)
+
+	return []fragment{{
+		event:     "overview",
+		component: components.Overview(snapshot.Revision, services.Items, charts.Items, links),
+	}}, nil
+}
+
+func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	services, err := r.services.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "services", component: components.ServiceTable(services.Items, r.clusterLinks(ctx))}}, nil
+}
+
+func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	name := req.PathValue("name")
+
+	svc, err := r.services.Get(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	instances, err := r.services.Instances(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	links := r.clusterLinks(ctx)
+
+	return []fragment{
+		{event: "service", component: components.ServiceSummary(svc, links)},
+		{event: "instances", component: components.InstanceGrid(instances.Items, links)},
+	}, nil
+}
+
+// clusterLinks links deployed clusters to their cluster pages. Pages still
+// render without links if the clusters cannot be loaded.
+func (r *Router) clusterLinks(ctx context.Context) components.ClusterLinks {
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to link clusters", slog.Any("error", err))
+
+		return components.ClusterLinks{}
+	}
+
+	return components.NewClusterLinks(clusters.Items)
+}
+
+func (r *Router) clusterList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "clusters", component: components.ClusterTable(clusters.Items)}}, nil
+}
+
+func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	detail, err := r.clusters.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	tab := req.URL.Query().Get(components.TabParam)
+
+	return []fragment{{event: "cluster", component: components.ClusterDetail(detail, tab, r.machineNames(ctx))}}, nil
+}
+
+// machineNames lists the defined machines to link cluster nodes to. Pages
+// still render without links if the machines cannot be loaded.
+func (r *Router) machineNames(ctx context.Context) components.MachineNames {
+	machines, err := r.machines.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to link machines", slog.Any("error", err))
+
+		return components.MachineNames{}
+	}
+
+	return components.NewMachineNames(machines.Items)
+}
+
+func (r *Router) machineList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	machines, err := r.machines.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "machines", component: components.MachineTable(machines.Items)}}, nil
+}
+
+func (r *Router) machineDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	m, err := r.machines.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "machine", component: components.MachineDetail(m)}}, nil
+}
+
+func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	charts, err := r.charts.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "charts", component: components.ChartTable(charts.Items)}}, nil
+}
+
+func (r *Router) chartDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	c, err := r.charts.Get(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "chart", component: components.ChartDetail(c)}}, nil
+}
+
+func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {
+	entries, err := r.config.List(ctx, req.PathValue("path"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "entries", component: components.EntryTable(entries.Items)}}, nil
+}

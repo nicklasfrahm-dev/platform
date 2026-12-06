@@ -1,0 +1,209 @@
+// Client-side conveniences for the up UI. All data is rendered by the server
+// and streamed via server-sent events; this script only enhances it.
+(function () {
+  "use strict";
+
+  // Connection state of the event stream, shown in the sidebar.
+  function setConnection(state) {
+    document.body.dataset.connection = state;
+  }
+
+  var watching = null;
+
+  document.addEventListener("htmx:sseOpen", function () {
+    setConnection("live");
+  });
+
+  // The browser reconnects an event source on its own without another open
+  // event, so watch the source until it is open again.
+  document.addEventListener("htmx:sseError", function (event) {
+    setConnection("reconnecting");
+
+    var source = event.detail && event.detail.source;
+    if (!source) {
+      return;
+    }
+
+    if (source.readyState === EventSource.CLOSED) {
+      checkSession();
+    }
+
+    if (watching) {
+      return;
+    }
+
+    watching = setInterval(function () {
+      if (source.readyState === EventSource.OPEN) {
+        setConnection("live");
+      }
+
+      if (source.readyState !== EventSource.CONNECTING) {
+        clearInterval(watching);
+        watching = null;
+      }
+    }, 1000);
+  });
+
+  // The server closes event streams when the session ends and rejects them
+  // afterwards. If the page is rejected too, reload it, which signs in again.
+  var checking = false;
+
+  function checkSession() {
+    if (checking) {
+      return;
+    }
+
+    checking = true;
+    fetch(location.href, { method: "HEAD", cache: "no-store" })
+      .then(function (response) {
+        if (response.status === 401) {
+          location.reload();
+        }
+      })
+      .catch(function () {})
+      .finally(function () {
+        checking = false;
+      });
+  }
+
+  // Search fields filter the table rows inside the element selected by
+  // their data-filter attribute.
+  function applyFilter(input) {
+    var target = document.querySelector(input.dataset.filter);
+    if (!target) {
+      return;
+    }
+
+    var query = input.value.trim().toLowerCase();
+    var visible = 0;
+
+    target.querySelectorAll("tbody tr").forEach(function (row) {
+      var match = row.textContent.toLowerCase().indexOf(query) !== -1;
+      row.hidden = !match;
+      if (match) {
+        visible++;
+      }
+    });
+
+    var empty = target.querySelector("[data-filter-empty]");
+    if (empty) {
+      empty.hidden = visible > 0;
+    }
+  }
+
+  function applyFilters() {
+    document.querySelectorAll("[data-filter]").forEach(applyFilter);
+  }
+
+  document.addEventListener("input", function (event) {
+    if (event.target.matches("[data-filter]")) {
+      applyFilter(event.target);
+    }
+  });
+
+  // Press "/" to focus the search field of the page, Escape to clear it.
+  document.addEventListener("keydown", function (event) {
+    var input = document.querySelector("[data-filter]");
+    if (!input) {
+      return;
+    }
+
+    var typing = event.target.matches("input, textarea, select, [contenteditable]");
+    if (event.key === "/" && !typing && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      input.focus();
+      input.select();
+    } else if (event.key === "Escape" && event.target === input) {
+      input.value = "";
+      applyFilter(input);
+      input.blur();
+    }
+  });
+
+  // Timestamps are rendered as absolute times and shown relative to now.
+  var formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  var units = [
+    ["year", 31536000],
+    ["month", 2592000],
+    ["week", 604800],
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+  ];
+
+  function relative(date) {
+    var seconds = (date.getTime() - Date.now()) / 1000;
+    for (var i = 0; i < units.length; i++) {
+      var unit = units[i];
+      if (Math.abs(seconds) >= unit[1] || unit[0] === "second") {
+        return formatter.format(Math.round(seconds / unit[1]), unit[0]);
+      }
+    }
+  }
+
+  function updateTimestamps() {
+    document.querySelectorAll("time[data-relative]").forEach(function (element) {
+      var date = new Date(element.dateTime);
+      if (isNaN(date.getTime())) {
+        return;
+      }
+
+      element.textContent = relative(date);
+      element.title = date.toLocaleString();
+    });
+  }
+
+  // Tabs are links that set the tab query parameter. They are switched
+  // without a reload and the URL is updated, so that reloads, links and the
+  // back button keep the selected tab.
+  function selectTab(group, id) {
+    var tabs = group.querySelectorAll("[data-tab]");
+    if (!group.querySelector('[data-tab="' + id + '"]')) {
+      id = tabs.length ? tabs[0].dataset.tab : id;
+    }
+
+    tabs.forEach(function (tab) {
+      var active = tab.dataset.tab === id;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    });
+
+    group.parentElement.querySelectorAll("[data-tab-panel]").forEach(function (panel) {
+      panel.hidden = panel.dataset.tabPanel !== id;
+    });
+  }
+
+  function syncTabs() {
+    var id = new URLSearchParams(location.search).get("tab");
+    document.querySelectorAll("[data-tabs]").forEach(function (group) {
+      selectTab(group, id);
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var tab = event.target.closest("[data-tabs] [data-tab]");
+    if (!tab || event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) {
+      return;
+    }
+
+    event.preventDefault();
+
+    var url = new URL(location.href);
+    url.searchParams.set("tab", tab.dataset.tab);
+    history.pushState(null, "", url);
+    selectTab(tab.closest("[data-tabs]"), tab.dataset.tab);
+  });
+
+  window.addEventListener("popstate", syncTabs);
+
+  // Re-apply enhancements whenever the server swaps in new content.
+  document.addEventListener("htmx:sseMessage", function () {
+    setConnection("live");
+    applyFilters();
+    updateTimestamps();
+    syncTabs();
+  });
+
+  setInterval(updateTimestamps, 15000);
+})();

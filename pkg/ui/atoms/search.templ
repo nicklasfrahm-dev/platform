@@ -1,0 +1,11 @@
+package atoms
+
+// Search renders a search field that filters the table rows inside the
+// element matching target as the user types.
+templ Search(placeholder string, target string) {
+	<label class="search">
+		@Icon(IconSearch)
+		<input type="search" placeholder={ placeholder } aria-label={ placeholder } data-filter={ target } autocomplete="off" spellcheck="false"/>
+		<kbd class="kbd">/</kbd>
+	</label>
+}

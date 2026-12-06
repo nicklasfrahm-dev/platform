@@ -1,0 +1,405 @@
+package components
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+)
+
+// ClusterURL returns the UI page of a cluster.
+func ClusterURL(name string) templ.SafeURL {
+	return templ.URL("/app/clusters/" + url.PathEscape(name))
+}
+
+// lifecycleTone colors lifecycle phases: green while supported, orange
+// during maintenance and red once out of support.
+func lifecycleTone(phase cluster.LifecyclePhase) atoms.Tone {
+	switch phase {
+	case cluster.Supported:
+		return atoms.ToneSuccess
+	case cluster.Maintenance:
+		return atoms.ToneWarning
+	case cluster.Unsupported:
+		return atoms.ToneDanger
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
+func lifecycleLabel(phase cluster.LifecyclePhase) string {
+	switch phase {
+	case cluster.Supported:
+		return "Supported"
+	case cluster.Maintenance:
+		return "Maintenance"
+	case cluster.Unsupported:
+		return "End of life"
+	default:
+		return "Unknown"
+	}
+}
+
+func formatDate(date *openapi_types.Date) string {
+	if date == nil {
+		return "unknown"
+	}
+
+	return date.Format("Jan 2, 2006")
+}
+
+// lifecycleSummary explains the lifecycle phase in a sentence.
+func lifecycleSummary(lifecycle cluster.Lifecycle) string {
+	switch lifecycle.Phase {
+	case cluster.Supported:
+		return "In active support until " + formatDate(lifecycle.SupportEndsAt) + "."
+	case cluster.Maintenance:
+		return "Only critical fixes until the end of life on " + formatDate(lifecycle.EndOfLifeAt) + ". Plan an upgrade."
+	case cluster.Unsupported:
+		return "Out of support since " + formatDate(lifecycle.EndOfLifeAt) + ". Upgrade as soon as possible."
+	default:
+		return lifecycle.Message
+	}
+}
+
+func roleTone(role cluster.NodeRole) atoms.Tone {
+	if role == cluster.Controlplane {
+		return atoms.ToneAccent
+	}
+
+	return atoms.ToneNeutral
+}
+
+func talosTone(state cluster.TalosState) atoms.Tone {
+	switch state {
+	case cluster.TalosUpToDate:
+		return atoms.ToneSuccess
+	case cluster.TalosUpdateAvailable:
+		return atoms.ToneWarning
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
+func talosLabel(state cluster.TalosState) string {
+	switch state {
+	case cluster.TalosUpToDate:
+		return "latest"
+	case cluster.TalosUpdateAvailable:
+		return "update"
+	default:
+		return "unknown"
+	}
+}
+
+// talosSummary explains the Talos state in a sentence.
+func talosSummary(talos cluster.TalosStatus) string {
+	switch talos.State {
+	case cluster.TalosUpToDate:
+		return "Running the latest Talos release."
+	case cluster.TalosUpdateAvailable:
+		return "Talos " + talos.LatestVersion + " is available."
+	default:
+		return talos.Message
+	}
+}
+
+// deploymentTitle names the releases panel after the deployed cluster.
+func deploymentTitle(c cluster.Cluster) string {
+	if c.Status.Deployment == nil {
+		return "Releases"
+	}
+
+	return "Releases in " + c.Status.Deployment.Name
+}
+
+func versionOrDefault(version string) string {
+	if version == "" {
+		return "Talos default"
+	}
+
+	return version
+}
+
+// Lifecycle renders the lifecycle phase as a colored badge.
+templ Lifecycle(lifecycle cluster.Lifecycle) {
+	<span title={ lifecycleSummary(lifecycle) }>
+		@atoms.Badge(lifecycleLabel(lifecycle.Phase), lifecycleTone(lifecycle.Phase))
+	</span>
+}
+
+// Talos renders the Talos state as a colored badge.
+templ Talos(talos cluster.TalosStatus) {
+	<span title={ talosSummary(talos) }>
+		@atoms.Badge(talosLabel(talos.State), talosTone(talos.State))
+	</span>
+}
+
+// Releases lists the releases deployed to a cluster.
+templ Releases(c cluster.Cluster) {
+	if c.Status.Deployment == nil {
+		@Empty(atoms.IconKubernetes, "Not deployed", "No directory in deploy/clusters ends with -"+c.Metadata.Name+".")
+	} else if len(c.Status.Deployment.Releases) == 0 {
+		@Empty(atoms.IconBox, "No releases", "Add a release file to deploy/clusters/"+c.Status.Deployment.Name+"/<tenant>/.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Service</th>
+						<th>Tenant</th>
+						<th>Chart</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, release := range c.Status.Deployment.Releases {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ ServiceURL(release.Service) }>
+									@atoms.AvatarIcon(atoms.IconBox)
+									<span>{ release.Service }</span>
+								</a>
+							</td>
+							<td>
+								@atoms.Code(release.Tenant)
+							</td>
+							<td>
+								<span class="update">
+									<span>{ release.Chart.Name }</span>
+									@atoms.Chip(release.Chart.Tag)
+								</span>
+							</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// ClusterTabs are the tabs of the cluster page. Nodes is the default.
+func ClusterTabs(c cluster.Cluster) []Tab {
+	releases := 0
+	if c.Status.Deployment != nil {
+		releases = len(c.Status.Deployment.Releases)
+	}
+
+	return []Tab{
+		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
+		{ID: "releases", Label: "Releases", Icon: atoms.IconRocket, Count: releases},
+	}
+}
+
+// ClusterTable lists clusters.
+templ ClusterTable(clusters []cluster.Cluster) {
+	if len(clusters) == 0 {
+		@Empty(atoms.IconKubernetes, "No clusters", "Add a cluster with a meta.yaml to clusters/.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Cluster</th>
+						<th>Kubernetes</th>
+						<th class="hide-sm">Talos</th>
+						<th class="hide-sm">Deployment</th>
+						<th class="num">Nodes</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, c := range clusters {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ ClusterURL(c.Metadata.Name) }>
+									@atoms.AvatarIcon(atoms.IconKubernetes)
+									<span class="cell-stack">
+										<span>{ c.Metadata.Name }</span>
+										<span class="cell-description mono">{ c.Spec.Endpoint }</span>
+									</span>
+								</a>
+							</td>
+							<td>
+								<span class="update">
+									@atoms.Chip(versionOrDefault(c.Spec.KubernetesVersion))
+									@Lifecycle(c.Status.Kubernetes)
+								</span>
+							</td>
+							<td class="hide-sm">
+								<span class="update">
+									@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))
+									@Talos(c.Status.Talos)
+								</span>
+							</td>
+							<td class="hide-sm">
+								if c.Status.Deployment != nil {
+									<span class="cell-stack">
+										<span class="mono">{ c.Status.Deployment.Name }</span>
+										<span class="cell-description">{ plural(len(c.Status.Deployment.Releases), "release") }</span>
+									</span>
+								} else {
+									@atoms.Muted("not deployed")
+								}
+							</td>
+							<td class="num">{ strconv.Itoa(c.Status.Nodes) }</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			@FilterEmpty("clusters")
+		</div>
+	}
+}
+
+// ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
+// link to the machines they run on.
+templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
+	{{ tabs := ClusterTabs(c) }}
+	{{ active := SelectTab(tabs, tab) }}
+	<div class="detail">
+		<div class="detail-main">
+			@Tabs(tabs, active)
+			@TabPanel("releases", active) {
+				@Panel(deploymentTitle(c), nil) {
+					@Releases(c)
+				}
+			}
+			@TabPanel("nodes", active) {
+				for _, pool := range c.Spec.Pools {
+					@Panel(pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
+						if len(pool.Nodes) == 0 {
+							@Empty(atoms.IconServer, "No nodes", "This pool has no nodes.")
+						} else {
+							<div class="table-wrap">
+								<table class="table node-table">
+									<thead>
+										<tr>
+											<th>Node</th>
+											<th>Hostname</th>
+											<th>Address</th>
+										</tr>
+									</thead>
+									<tbody>
+										for _, node := range pool.Nodes {
+											<tr>
+												<td>
+													@NodeName(node.Name, machines)
+												</td>
+												<td>
+													@atoms.Code(node.Hostname)
+												</td>
+												<td>
+													@atoms.Code(node.Host)
+												</td>
+											</tr>
+										}
+									</tbody>
+								</table>
+							</div>
+						}
+					}
+				}
+			}
+		</div>
+		<aside class="detail-aside">
+			@Panel("Kubernetes", Lifecycle(c.Status.Kubernetes)) {
+				<p class={ "lifecycle-summary lifecycle-" + string(c.Status.Kubernetes.Phase) }>
+					{ lifecycleSummary(c.Status.Kubernetes) }
+				</p>
+				@Fields() {
+					@Field("Version") {
+						@atoms.Chip(versionOrDefault(c.Spec.KubernetesVersion))
+					}
+					if c.Status.Kubernetes.LatestPatch != "" {
+						@Field("Latest patch") {
+							<span class="chips">
+								@atoms.Chip(c.Status.Kubernetes.LatestPatch)
+								if c.Status.Kubernetes.PatchAvailable {
+									@atoms.Badge("update available", atoms.ToneInfo)
+								}
+							</span>
+						}
+					}
+					if c.Status.Kubernetes.SupportEndsAt != nil {
+						@Field("Support ends") {
+							<span class="date">
+								<span>{ formatDate(c.Status.Kubernetes.SupportEndsAt) }</span>
+								<span class="muted">
+									@atoms.Timestamp(c.Status.Kubernetes.SupportEndsAt.Time)
+								</span>
+							</span>
+						}
+					}
+					if c.Status.Kubernetes.EndOfLifeAt != nil {
+						@Field("End of life") {
+							<span class="date">
+								<span>{ formatDate(c.Status.Kubernetes.EndOfLifeAt) }</span>
+								<span class="muted">
+									@atoms.Timestamp(c.Status.Kubernetes.EndOfLifeAt.Time)
+								</span>
+							</span>
+						}
+					}
+				}
+				<p class="panel-footnote">
+					Lifecycle data from { " " }
+					@atoms.ExternalLink(templ.URL("https://endoflife.date/kubernetes"), "endoflife.date")
+				</p>
+			}
+			@Panel("Talos", Talos(c.Status.Talos)) {
+				<p class={ "lifecycle-summary talos-" + string(c.Status.Talos.State) }>
+					{ talosSummary(c.Status.Talos) }
+				</p>
+				@Fields() {
+					@Field("Version") {
+						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))
+					}
+					if c.Status.Talos.LatestPatch != "" {
+						@Field("Latest patch") {
+							@atoms.Chip(c.Status.Talos.LatestPatch)
+						}
+					}
+					if c.Status.Talos.LatestVersion != "" {
+						@Field("Latest release") {
+							@atoms.Chip(c.Status.Talos.LatestVersion)
+						}
+					}
+				}
+				<p class="panel-footnote">
+					Releases from { " " }
+					@atoms.ExternalLink(templ.URL("https://github.com/siderolabs/talos/releases"), "siderolabs/talos")
+				</p>
+			}
+			@Panel("Cluster", nil) {
+				@Fields() {
+					@Field("Endpoint") {
+						@atoms.Code(c.Spec.Endpoint)
+					}
+					if c.Spec.Domain != "" {
+						@Field("Domain") {
+							@atoms.Code(c.Spec.Domain)
+						}
+					}
+					@Field("Talos") {
+						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))
+					}
+					@Field("Nodes") {
+						{ strconv.Itoa(c.Status.Nodes) } in { plural(len(c.Spec.Pools), "pool") }
+					}
+					@Field("Source") {
+						<a class="link" href={ ConfigurationURL("clusters/" + c.Metadata.Name) }>clusters/{ c.Metadata.Name }/meta.yaml</a>
+					}
+				}
+			}
+		</aside>
+	</div>
+}

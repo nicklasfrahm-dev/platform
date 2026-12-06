@@ -1,0 +1,229 @@
+package components
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// MachineURL returns the UI page of a machine.
+func MachineURL(name string) templ.SafeURL {
+	return templ.URL("/app/machines/" + url.PathEscape(name))
+}
+
+// MachineNames is the set of machines defined in deploy/machines, used to
+// link cluster nodes to the machines they run on.
+type MachineNames map[string]bool
+
+// NewMachineNames collects the names of machines.
+func NewMachineNames(machines []machine.Machine) MachineNames {
+	names := make(MachineNames, len(machines))
+	for _, m := range machines {
+		names[m.Metadata.Name] = true
+	}
+
+	return names
+}
+
+// hardwareLabel describes the hardware of a machine, such as "FriendlyElec
+// NanoPiR5S", or returns an empty string if it is unknown.
+func hardwareLabel(hardware *machine.Hardware) string {
+	if hardware == nil {
+		return ""
+	}
+
+	return strings.TrimSpace(hardware.Vendor + " " + hardware.Model)
+}
+
+func interfaceName(iface machine.NetworkInterface) string {
+	if iface.Name == "" {
+		return "unnamed"
+	}
+
+	return iface.Name
+}
+
+// NodeName renders the name of a cluster node, linked to its machine if the
+// machine is defined in deploy/machines.
+templ NodeName(name string, machines MachineNames) {
+	if machines[name] {
+		<a class="link strong" href={ MachineURL(name) }>{ name }</a>
+	} else {
+		<span class="strong">{ name }</span>
+	}
+}
+
+// MachineTable lists machines with the cluster nodes that run on them.
+templ MachineTable(machines []machine.Machine) {
+	if len(machines) == 0 {
+		@Empty(atoms.IconCPU, "No machines", "Add a machine to deploy/machines/.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Machine</th>
+						<th>Cluster</th>
+						<th class="hide-sm">Address</th>
+						<th class="num hide-sm">Interfaces</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, m := range machines {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ MachineURL(m.Metadata.Name) }>
+									@atoms.AvatarIcon(atoms.IconCPU)
+									<span class="cell-stack">
+										<span>{ m.Metadata.Name }</span>
+										if label := hardwareLabel(m.Spec.Hardware); label != "" {
+											<span class="cell-description">{ label }</span>
+										}
+									</span>
+								</a>
+							</td>
+							<td>
+								if len(m.Status.Nodes) == 0 {
+									@atoms.Muted("unassigned")
+								} else {
+									<span class="chips">
+										for _, node := range m.Status.Nodes {
+											<span class="update">
+												<a class="chip chip-link" href={ ClusterURL(node.Cluster) }>{ node.Cluster }</a>
+												@atoms.Badge(node.Pool, roleTone(cluster.NodeRole(node.Role)))
+											</span>
+										}
+									</span>
+								}
+							</td>
+							<td class="hide-sm">
+								<span class="chips">
+									for _, node := range m.Status.Nodes {
+										@atoms.Code(node.Host)
+									}
+								</span>
+							</td>
+							<td class="num hide-sm">{ strconv.Itoa(len(m.Spec.Interfaces)) }</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			@FilterEmpty("machines")
+		</div>
+	}
+}
+
+// MachineDetail describes a machine, its network interfaces and the cluster
+// nodes that run on it.
+templ MachineDetail(m machine.Machine) {
+	<div class="detail">
+		<div class="detail-main">
+			@Panel("Nodes", nil) {
+				if len(m.Status.Nodes) == 0 {
+					@Empty(atoms.IconKubernetes, "Unassigned", "No node in clusters/*/meta.yaml is named "+m.Metadata.Name+".")
+				} else {
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
+								<tr>
+									<th>Cluster</th>
+									<th>Pool</th>
+									<th>Role</th>
+									<th class="hide-sm">Hostname</th>
+									<th>Address</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, node := range m.Status.Nodes {
+									<tr>
+										<td>
+											<a class="cell-title" href={ ClusterURL(node.Cluster) }>
+												@atoms.AvatarIcon(atoms.IconKubernetes)
+												<span>{ node.Cluster }</span>
+											</a>
+										</td>
+										<td>{ node.Pool }</td>
+										<td>
+											@atoms.Badge(node.Role, roleTone(cluster.NodeRole(node.Role)))
+										</td>
+										<td class="hide-sm">
+											@atoms.Code(node.Hostname)
+										</td>
+										<td>
+											@atoms.Code(node.Host)
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+			@Panel("Network interfaces", nil) {
+				if len(m.Spec.Interfaces) == 0 {
+					@Empty(atoms.IconNetwork, "No interfaces", "The machine declares no network interfaces.")
+				} else {
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
+								<tr>
+									<th>Interface</th>
+									<th>MAC address</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, iface := range m.Spec.Interfaces {
+									<tr>
+										<td>
+											<span class="cell-title">
+												@atoms.Icon(atoms.IconNetwork)
+												if iface.Name == "" {
+													@atoms.Muted(interfaceName(iface))
+												} else {
+													<span class="mono">{ iface.Name }</span>
+												}
+											</span>
+										</td>
+										<td>
+											@atoms.Code(iface.MAC)
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+		</div>
+		<aside class="detail-aside">
+			@Panel("Machine", nil) {
+				@Fields() {
+					if m.Spec.Hardware != nil && m.Spec.Hardware.Vendor != "" {
+						@Field("Vendor") {
+							{ m.Spec.Hardware.Vendor }
+						}
+					}
+					if m.Spec.Hardware != nil && m.Spec.Hardware.Model != "" {
+						@Field("Model") {
+							@atoms.Chip(m.Spec.Hardware.Model)
+						}
+					}
+					@Field("Interfaces") {
+						{ strconv.Itoa(len(m.Spec.Interfaces)) }
+					}
+					@Field("Source") {
+						<a class="link" href={ ConfigurationURL("deploy/machines") }>{ m.Status.File }</a>
+					}
+				}
+			}
+		</aside>
+	</div>
+}

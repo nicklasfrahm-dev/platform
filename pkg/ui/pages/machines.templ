@@ -1,0 +1,31 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Machines lists all machines.
+templ Machines() {
+	@layouts.Base("Machines", streamURL("machines"), "machines") {
+		@components.PageHeader(components.Trail("machines", ""), "Machines", "Physical machines defined in deploy/machines and the cluster nodes that run on them.") {
+			@atoms.Search("Search machines", "#machines")
+		}
+		@components.Panel("", nil) {
+			<div id="machines" sse-swap="machines">
+				@atoms.Skeleton(4)
+			</div>
+		}
+	}
+}
+
+// Machine shows a machine with its network interfaces and cluster nodes.
+templ Machine(name string) {
+	@layouts.Base(name, streamURL("machines", name), "machines") {
+		@components.PageHeader(components.Trail("machines", name), name, "")
+		<div sse-swap="machine">
+			@atoms.Skeleton(6)
+		</div>
+	}
+}

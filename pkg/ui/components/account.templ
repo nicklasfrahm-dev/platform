@@ -1,0 +1,27 @@
+package components
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Account shows the signed in user and a button to sign out. It renders
+// nothing if authentication is disabled.
+templ Account() {
+	if identity, ok := auth.FromContext(ctx); ok {
+		<div class="account">
+			@atoms.Avatar(identity.Name)
+			<div class="account-text">
+				<span class="account-name">{ identity.Name }</span>
+				if identity.Email != "" && identity.Email != identity.Name {
+					<span class="account-email">{ identity.Email }</span>
+				}
+			</div>
+			<form method="post" action={ templ.URL(auth.LogoutPath) }>
+				<button class="icon-button" type="submit" title="Sign out" aria-label="Sign out">
+					@atoms.Icon(atoms.IconLogOut)
+				</button>
+			</form>
+		</div>
+	}
+}

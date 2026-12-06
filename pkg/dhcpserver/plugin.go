@@ -92,21 +92,21 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 
 	err := kubeClient.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.subnetName}, &subnet)
 	if err != nil {
-		log.Error("get subnet", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
+		log.Error("Get subnet", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
 
 		return nil, true
 	}
 
 	allocatedIP, err := Allocate(ctx, kubeClient, s.namespace, &subnet, req.ClientHWAddr)
 	if err != nil {
-		log.Error("allocate", "mac", req.ClientHWAddr.String(), "error", err)
+		log.Error("Allocate", "mac", req.ClientHWAddr.String(), "error", err)
 
 		return nil, true
 	}
 
 	mask, err := subnetMask(&subnet)
 	if err != nil {
-		log.Error("subnet mask", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
+		log.Error("Subnet mask", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
 
 		return nil, true
 	}
@@ -130,7 +130,7 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		hostname:  req.HostName(),
 	})
 	if err != nil {
-		log.Error("record lease", "mac", req.ClientHWAddr.String(), "error", err)
+		log.Error("Record lease", "mac", req.ClientHWAddr.String(), "error", err)
 	}
 
 	return resp, true
@@ -139,6 +139,6 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 func (s *server) release(req *dhcpv4.DHCPv4) {
 	err := deleteLease(context.Background(), kubeClient, s.namespace, req.ClientHWAddr)
 	if err != nil {
-		log.Error("delete lease", "mac", req.ClientHWAddr.String(), "error", err)
+		log.Error("Delete lease", "mac", req.ClientHWAddr.String(), "error", err)
 	}
 }

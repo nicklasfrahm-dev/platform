@@ -60,7 +60,7 @@ func parseFlags() flags {
 
 	flag.Parse()
 
-	ctrl.SetLogger(logr.FromSlogHandler(slog.NewJSONHandler(os.Stdout, nil)))
+	ctrl.SetLogger(logr.FromSlogHandler(capitalizingHandler{next: slog.NewJSONHandler(os.Stdout, nil)}))
 
 	return opts
 }
@@ -78,7 +78,7 @@ func addDHCPServer(mgr ctrl.Manager, opts flags, setupLog logr.Logger) {
 
 	err := subnetController.SetupWithManager(mgr)
 	if err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Subnet")
+		setupLog.Error(err, "Unable to create controller", "controller", "Subnet")
 		os.Exit(1)
 	}
 
@@ -89,11 +89,11 @@ func addDHCPServer(mgr ctrl.Manager, opts flags, setupLog logr.Logger) {
 		return nil
 	}))
 	if err != nil {
-		setupLog.Error(err, "unable to add dhcp server shutdown hook")
+		setupLog.Error(err, "Unable to add dhcp server shutdown hook")
 		os.Exit(1)
 	}
 
-	setupLog.Info("dhcp server watching for subnets with an interface declared", "namespace", opts.dhcpNamespace)
+	setupLog.Info("DHCP server watching for subnets with an interface declared", "namespace", opts.dhcpNamespace)
 }
 
 func main() {
@@ -108,7 +108,7 @@ func main() {
 		LeaderElectionID:       "kubedhcp.metal.nicklasfrahm.dev",
 	})
 	if err != nil {
-		setupLog.Error(err, "unable to start manager")
+		setupLog.Error(err, "Unable to start manager")
 		os.Exit(1)
 	}
 
@@ -116,7 +116,7 @@ func main() {
 
 	err = leaseController.SetupWithManager(mgr)
 	if err != nil {
-		setupLog.Error(err, "unable to create controller", "controller", "Lease")
+		setupLog.Error(err, "Unable to create controller", "controller", "Lease")
 		os.Exit(1)
 	}
 
@@ -124,21 +124,21 @@ func main() {
 
 	err = mgr.AddHealthzCheck("healthz", healthz.Ping)
 	if err != nil {
-		setupLog.Error(err, "unable to set up health check")
+		setupLog.Error(err, "Unable to set up health check")
 		os.Exit(1)
 	}
 
 	err = mgr.AddReadyzCheck("readyz", healthz.Ping)
 	if err != nil {
-		setupLog.Error(err, "unable to set up ready check")
+		setupLog.Error(err, "Unable to set up ready check")
 		os.Exit(1)
 	}
 
-	setupLog.Info("starting manager")
+	setupLog.Info("Starting manager")
 
 	err = mgr.Start(ctrl.SetupSignalHandler())
 	if err != nil {
-		setupLog.Error(err, "problem running manager")
+		setupLog.Error(err, "Problem running manager")
 		os.Exit(1)
 	}
 }

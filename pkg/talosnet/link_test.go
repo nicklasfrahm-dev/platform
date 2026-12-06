@@ -1,0 +1,64 @@
+package talosnet_test
+
+import (
+	"net/netip"
+	"testing"
+
+	"github.com/cosi-project/runtime/pkg/resource"
+	"github.com/siderolabs/talos/pkg/machinery/resources/network"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/talosnet"
+)
+
+func route(t *testing.T, resourceID, outLink, destination string) *network.RouteStatus {
+	t.Helper()
+
+	prefix, err := netip.ParsePrefix(destination)
+	if err != nil {
+		t.Fatalf("parse prefix %q: %v", destination, err)
+	}
+
+	routeStatus := network.NewRouteStatus(network.NamespaceName, resourceID)
+	routeStatus.TypedSpec().OutLinkName = outLink
+	routeStatus.TypedSpec().Destination = prefix
+
+	return routeStatus
+}
+
+func TestDefaultRouteInterfaces(t *testing.T) {
+	t.Parallel()
+
+	items := []resource.Resource{
+		route(t, "v4-default", "end0", "0.0.0.0/0"),
+		route(t, "v6-default", "end0", "::/0"),
+		route(t, "v4-subnet", "enp1s0u3", "10.1.20.0/24"),
+		route(t, "v4-other-default", "enp1s0u3-vip", "0.0.0.0/0"),
+	}
+
+	got := talosnet.DefaultRouteInterfaces(items)
+
+	if !got["end0"] {
+		t.Error("expected end0 (carries both default routes) to be flagged")
+	}
+
+	if !got["enp1s0u3-vip"] {
+		t.Error("expected enp1s0u3-vip (carries a default route) to be flagged")
+	}
+
+	if got["enp1s0u3"] {
+		t.Error("enp1s0u3 only carries a non-default route and must not be flagged")
+	}
+
+	if len(got) != 2 {
+		t.Errorf("DefaultRouteInterfaces() = %v, want exactly 2 entries", got)
+	}
+}
+
+func TestDefaultRouteInterfacesIgnoresNonRouteStatusResources(t *testing.T) {
+	t.Parallel()
+
+	got := talosnet.DefaultRouteInterfaces([]resource.Resource{nil})
+	if len(got) != 0 {
+		t.Errorf("expected no interfaces from non-RouteStatus input, got %v", got)
+	}
+}

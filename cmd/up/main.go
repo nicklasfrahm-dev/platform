@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -48,39 +49,38 @@ func run() error {
 		return err
 	}
 
+	store, err := openStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
 	configService := configuration.NewService(
 		configuration.NewGitRepository(cfg.GitURL, cfg.GitBranch, auth),
 		logger,
 		cfg.GitMaxAge,
 	)
-	serviceService := service.NewService(service.NewRepository(configService))
-	chartService := chart.NewService(
-		chart.NewRepository(configService),
-		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
-		helmrepo.Newer,
-	)
-	clusterService := cluster.NewService(
-		cluster.NewRepository(configService),
-		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
-		releases.NewTags(releases.DefaultTTL),
-	)
+	domains := newCaches(cfg, configService, cache.Options{
+		Store:    store,
+		Revision: revisionOf(configService),
+		TTL:      cache.DefaultTTL,
+		Logger:   logger,
+	})
 
-	machineService := machine.NewService(machine.NewRepository(configService))
-
-	go prewarm(ctx, logger, configService, chartService, clusterService)
+	go prewarm(ctx, logger, configService, domains.services, domains.charts, domains.clusters, domains.machines)
 
 	mux := http.NewServeMux()
 	configuration.NewRouter(configService).Register(mux)
-	service.NewRouter(serviceService).Register(mux)
-	chart.NewRouter(chartService).Register(mux)
-	cluster.NewRouter(clusterService).Register(mux)
-	machine.NewRouter(machineService).Register(mux)
+	service.NewRouter(domains.services).Register(mux)
+	chart.NewRouter(domains.charts).Register(mux)
+	cluster.NewRouter(domains.clusters).Register(mux)
+	machine.NewRouter(domains.machines).Register(mux)
 	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
-		Services:      serviceService,
-		Charts:        chartService,
-		Clusters:      clusterService,
-		Machines:      machineService,
+		Services:      domains.services,
+		Charts:        domains.charts,
+		Clusters:      domains.clusters,
+		Machines:      domains.machines,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	registerProbes(mux, configService)
@@ -91,6 +91,33 @@ func run() error {
 	}
 
 	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close))
+}
+
+// caches are the domain services, served from the cache.
+type caches struct {
+	services *service.Cache
+	charts   *chart.Cache
+	clusters *cluster.Cache
+	machines *machine.Cache
+}
+
+// newCaches creates the domain services, which build their resources from
+// the configuration, and the caches in front of them.
+func newCaches(cfg *config, configService *configuration.Service, opts cache.Options) caches {
+	return caches{
+		services: service.NewCache(service.NewService(service.NewRepository(configService)), opts),
+		charts: chart.NewCache(chart.NewService(
+			chart.NewRepository(configService),
+			helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
+			helmrepo.Newer,
+		), opts),
+		clusters: cluster.NewCache(cluster.NewService(
+			cluster.NewRepository(configService),
+			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+			releases.NewTags(releases.DefaultTTL),
+		), opts),
+		machines: machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+	}
 }
 
 // signalContext returns a context that is cancelled by the first SIGINT or
@@ -137,16 +164,42 @@ func newServer(addr string, handler http.Handler, onShutdown ...func()) *http.Se
 	return server
 }
 
-// prewarm loads the configuration and then the external data derived from it
-// without blocking startup, so that the first requests are fast. Readiness is
-// reported once the configuration has been loaded.
-func prewarm(
-	ctx context.Context,
-	logger *slog.Logger,
-	configService *configuration.Service,
-	chartService *chart.Service,
-	clusterService *cluster.Service,
-) {
+// openStore connects to the database that caches the resources and migrates
+// it. up does not start without it.
+func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+
+	store, err := cache.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open cache: %w", err)
+	}
+
+	return store, nil
+}
+
+// revisionOf returns the revision of the configuration served by
+// configService, which the cache compares the cached resources with.
+func revisionOf(configService *configuration.Service) cache.RevisionFunc {
+	return func(ctx context.Context) (cache.Revision, error) {
+		revision, err := configService.Revision(ctx)
+		if err != nil {
+			return cache.Revision{}, fmt.Errorf("failed to get revision: %w", err)
+		}
+
+		return cache.Revision{Commit: revision.Commit, CommittedAt: revision.CommittedAt}, nil
+	}
+}
+
+// warmer is a cache that can be filled ahead of the first request.
+type warmer interface {
+	Warm(ctx context.Context) error
+}
+
+// prewarm loads the configuration and then fills the caches of the resources
+// derived from it without blocking startup, so that the first requests are
+// fast. Readiness is reported once the configuration has been loaded.
+func prewarm(ctx context.Context, logger *slog.Logger, configService *configuration.Service, caches ...warmer) {
 	err := configService.Warm(ctx)
 	if err != nil {
 		logger.ErrorContext(ctx, "Failed to pre-warm configuration", slog.Any("error", err))
@@ -154,15 +207,11 @@ func prewarm(
 		return
 	}
 
-	// Upstream versions and lifecycles are cached by their clients.
-	_, err = chartService.List(ctx)
-	if err != nil {
-		logger.WarnContext(ctx, "Failed to pre-warm charts", slog.Any("error", err))
-	}
-
-	_, err = clusterService.List(ctx)
-	if err != nil {
-		logger.WarnContext(ctx, "Failed to pre-warm clusters", slog.Any("error", err))
+	for _, cache := range caches {
+		err := cache.Warm(ctx)
+		if err != nil {
+			logger.WarnContext(ctx, "Failed to pre-warm cache", slog.Any("error", err))
+		}
 	}
 }
 

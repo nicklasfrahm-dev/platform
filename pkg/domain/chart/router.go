@@ -3,6 +3,7 @@ package chart
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -11,13 +12,20 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the chart domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (ChartList, error)
+	Get(ctx context.Context, name string) (Chart, error)
+}
+
 // Router exposes the chart domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 
@@ -40,7 +48,7 @@ func (r *Router) ListCharts(ctx context.Context, _ ListChartsRequestObject) (Lis
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list charts: %w", err)
 		}
 
 		return ListChartsdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -55,7 +63,7 @@ func (r *Router) GetChart(ctx context.Context, req GetChartRequestObject) (GetCh
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get chart: %w", err)
 		}
 
 		return GetChartdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

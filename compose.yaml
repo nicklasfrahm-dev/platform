@@ -1,0 +1,51 @@
+# Local development stack, started with `make dev`, which passes the host
+# user and Go caches. It runs PostgreSQL for the cache of up and up itself,
+# which air rebuilds and restarts on every change. The UI is served at
+# http://localhost:8080/app/.
+
+services:
+  postgres:
+    image: docker.io/library/postgres:16-alpine
+    profiles: [dev]
+    environment:
+      POSTGRES_USER: up
+      POSTGRES_PASSWORD: up
+      POSTGRES_DB: up
+    # Also reachable from up running on the host, such as via `make watch/up`.
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "--username=up", "--dbname=up"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  up:
+    image: docker.io/library/golang:1.27-trixie
+    profiles: [dev]
+    # Run as the host user, so that the files generated in the repository are
+    # not owned by root.
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /src
+    command: ["go", "tool", "air", "-c", "cmd/up/.air.toml"]
+    environment:
+      HOME: /tmp
+      GOMODCACHE: /cache/mod
+      GOCACHE: /cache/build
+      UP_DATABASE_URL: postgres://up:up@postgres:5432/up?sslmode=disable
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - .:/src
+      # Share the Go caches of the host to avoid downloading and building
+      # everything again.
+      - ${HOST_GOMODCACHE:-${HOME}/go/pkg/mod}:/cache/mod
+      - ${HOST_GOCACHE:-${HOME}/.cache/go-build}:/cache/build
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres:

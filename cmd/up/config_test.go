@@ -13,14 +13,28 @@ import (
 )
 
 const (
-	envLogLevel = "UP_LOG_LEVEL"
-	envMaxAge   = "UP_GIT_MAX_AGE"
-	envAppID    = "UP_GITHUB_APP_ID"
+	envLogLevel    = "UP_LOG_LEVEL"
+	envMaxAge      = "UP_GIT_MAX_AGE"
+	envAppID       = "UP_GITHUB_APP_ID"
+	envDatabaseURL = "UP_DATABASE_URL"
+
+	testDatabaseURL = "postgres://up@localhost:5432/up"
 )
 
-// lookup returns a getenv function backed by env.
+// lookup returns a getenv function backed by env. It sets the required
+// UP_DATABASE_URL unless env sets it itself.
 func lookup(env map[string]string) func(string) string {
-	return func(key string) string { return env[key] }
+	return func(key string) string {
+		if value, ok := env[key]; ok {
+			return value
+		}
+
+		if key == envDatabaseURL {
+			return testDatabaseURL
+		}
+
+		return ""
+	}
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
@@ -38,6 +52,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 		GitBranch:    defaultBranch,
 		GitMaxAge:    defaultMaxAge,
 		EndOfLifeURL: "https://endoflife.date",
+		DatabaseURL:  testDatabaseURL,
 		OIDC:         auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
 	}
 	if !reflect.DeepEqual(*cfg, want) {
@@ -111,6 +126,7 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "invalid log level", env: map[string]string{envLogLevel: "loud"}},
 		{name: "invalid max age", env: map[string]string{envMaxAge: "soon"}},
 		{name: "incomplete github app", env: map[string]string{envAppID: "1"}},
+		{name: "missing database url", env: map[string]string{envDatabaseURL: ""}},
 	}
 
 	for _, testCase := range tests {

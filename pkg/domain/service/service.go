@@ -123,6 +123,39 @@ func (s *Service) Instances(ctx context.Context, name string) (InstanceList, err
 	}, nil
 }
 
+// AllInstances returns the instances of all services sorted by service,
+// cluster and tenant.
+func (s *Service) AllInstances(ctx context.Context) (InstanceList, error) {
+	state, err := s.repo.Load(ctx)
+	if err != nil {
+		return InstanceList{}, err
+	}
+
+	releases := releasesByService(state.Releases)
+
+	names := make([]string, 0, len(releases))
+	for name := range releases {
+		names = append(names, name)
+	}
+
+	slices.Sort(names)
+
+	instances := make([]Instance, 0, len(state.Releases))
+
+	for _, name := range names {
+		for _, release := range releases[name] {
+			instances = append(instances, newInstance(release, state.ValueFiles[name], state.Revision.Commit))
+		}
+	}
+
+	return InstanceList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindInstanceList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      instances,
+	}, nil
+}
+
 // releasesByService groups releases by service, sorted by cluster and tenant.
 func releasesByService(releases []Release) map[string][]Release {
 	grouped := make(map[string][]Release)

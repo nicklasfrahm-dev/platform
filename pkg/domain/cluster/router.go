@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -11,13 +12,20 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the cluster domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (ClusterList, error)
+	Get(ctx context.Context, name string) (Cluster, error)
+}
+
 // Router exposes the cluster domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 
@@ -40,7 +48,7 @@ func (r *Router) ListClusters(ctx context.Context, _ ListClustersRequestObject) 
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list clusters: %w", err)
 		}
 
 		return ListClustersdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -55,7 +63,7 @@ func (r *Router) GetCluster(ctx context.Context, req GetClusterRequestObject) (G
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get cluster: %w", err)
 		}
 
 		return GetClusterdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

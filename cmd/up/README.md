@@ -42,6 +42,32 @@ The domains are:
   cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
   without a node are unassigned.
 
+### Cache
+
+The API and the web interface serve services, instances, charts, clusters
+and machines from a PostgreSQL database (`pkg/cache`) that all replicas
+share, so that only one of them has to build them and a restarted replica
+starts warm. Every kind has its own table, holding its resources as JSON, and
+`cache_state` records the commit and time each table was last filled from.
+
+- **Stale-while-revalidate:** Resources are fresh for 5 minutes. Older ones
+  are still served while they are rebuilt in the background. Concurrent
+  rebuilds within a replica are deduplicated with
+  [singleflight](https://pkg.go.dev/golang.org/x/sync/singleflight).
+- **New commits:** If the configuration a replica serves is newer than the
+  commit a table was filled from, the table is rebuilt before it is served,
+  so that new commits show up without waiting for the TTL.
+- **Atomic replace:** A rebuild replaces all rows of a table in one
+  transaction, so readers always see a complete set from a single commit.
+  Rebuilds of a table are serialized with an advisory lock and never replace
+  rows from a newer commit.
+- **Pre-warming:** All tables are filled on startup once the configuration
+  has been loaded.
+
+The schema is migrated on startup with [goose](https://github.com/pressly/goose)
+from the migrations in [`pkg/cache/migrations`](../../pkg/cache/migrations).
+up does not start without the database.
+
 ### API resources
 
 All API resources follow the shape of Kubernetes resources:
@@ -119,6 +145,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
+| `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |
 | `UP_OIDC_ISSUER_URL`             | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                              |
 | `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
@@ -136,21 +163,43 @@ on `prd-cph02` in the `platform` tenant with the generic
 `nicklasfrahm-dev:platform` may sign in. To roll out a new release, bump
 `image.tag` in [`00-base.yml`](../../deploy/services/up/00-base.yml).
 
+The cache is the CloudNativePG cluster
+[`up-postgres`](../../deploy/services/up-postgres) in the same tenant. up reads
+its connection string from the `uri` of the `up-postgres-cluster-app` secret.
+
 ## Development
 
-Run up with hot reload:
+Run up with hot reload and a PostgreSQL database for the cache:
 
 ```bash
-make watch/up
+make dev
 ```
 
+This starts the stack in [`compose.yaml`](../../compose.yaml): PostgreSQL and
+up running in a Go container as your user, sharing your Go caches.
 [air](https://github.com/air-verse/air) regenerates the code, rebuilds and
 restarts up whenever Go code, templates, OpenAPI specs or static assets
 change. Open the UI at <http://localhost:8080/app/>: air's proxy serves it and
 reloads open pages after every restart, while up itself listens on `:8081`.
 The configuration is in [`.air.toml`](.air.toml).
 
-To build and run up once without watching, use `make run/up`.
+To run air on the host instead, start only the database of the stack and
+point up at it:
+
+```bash
+docker compose --profile dev up -d postgres
+```
+
+```bash
+UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' make watch/up
+```
+
+To build and run up once without watching, use `make run/up` with the same
+`UP_DATABASE_URL`.
+
+The tests of the cache against PostgreSQL run if `UP_TEST_DATABASE_URL`
+points at a database whose tables they may clear, such as the one of the
+stack.
 
 Locally, up signs you in against Dex like in production: Dex accepts
 `http://localhost:8080/`, the address of air's proxy, as a redirect URL of

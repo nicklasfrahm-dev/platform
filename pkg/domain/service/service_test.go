@@ -23,6 +23,7 @@ const (
 	dexHEL01    = "deploy/clusters/stg-hel01/platform/dex.yml"
 	contentJSON = "application/json"
 	cph02       = "prd-cph02"
+	tempo       = "tempo"
 )
 
 // revision is the commit of the test configuration.
@@ -60,7 +61,7 @@ func newTestService() *service.Service {
 		"deploy/services/unused/00-base.yml":             {Data: []byte("{}")},
 		dexCPH02:                                         release(dex, "1.2.0"),
 		dexHEL01:                                         release(dex, "1.3.0"),
-		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release("tempo", "0.1.2"),
+		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release(tempo, "0.1.2"),
 	}}))
 }
 
@@ -79,7 +80,7 @@ func TestServiceList(t *testing.T) {
 		valueFiles int
 	}{
 		{name: dex, instances: 2, clusters: []string{cph02, "stg-hel01"}, valueFiles: 3},
-		{name: "tempo", instances: 1, clusters: []string{cph02}, valueFiles: 0},
+		{name: tempo, instances: 1, clusters: []string{cph02}, valueFiles: 0},
 		{name: "unused", instances: 0, clusters: []string{}, valueFiles: 1},
 	}
 
@@ -193,6 +194,56 @@ func TestServiceInstances(t *testing.T) {
 			t.Errorf("instance %d: got %+v %+v, want %+v %+v",
 				index, instance.Spec, instance.Status, testCase.spec, testCase.status)
 		}
+	}
+}
+
+func TestServiceAllInstances(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService()
+
+	list, err := svc.AllInstances(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, service.KindInstanceList)
+
+	tests := []struct {
+		service string
+		name    string
+	}{
+		{service: dex, name: "prd-cph02.platform"},
+		{service: dex, name: "stg-hel01.platform"},
+		{service: tempo, name: "prd-cph02.monitoring"},
+	}
+
+	if len(list.Items) != len(tests) {
+		t.Fatalf("got %d instances, want %d", len(list.Items), len(tests))
+	}
+
+	for index, testCase := range tests {
+		instance := list.Items[index]
+		if instance.Spec.Service != testCase.service || instance.Metadata.Name != testCase.name {
+			t.Errorf("instance %d: got %s/%s, want %s/%s",
+				index, instance.Spec.Service, instance.Metadata.Name, testCase.service, testCase.name)
+		}
+	}
+
+	// The instances are the same as those listed per service.
+	var want []service.Instance
+
+	for _, name := range []string{dex, tempo} {
+		instances, err := svc.Instances(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want = append(want, instances.Items...)
+	}
+
+	if !reflect.DeepEqual(list.Items, want) {
+		t.Fatalf("got %+v, want %+v", list.Items, want)
 	}
 }
 

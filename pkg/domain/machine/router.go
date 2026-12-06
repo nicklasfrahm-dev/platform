@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -11,13 +12,20 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
+// Reader provides read access to the machine domain, either directly or from
+// the cache.
+type Reader interface {
+	List(ctx context.Context) (MachineList, error)
+	Get(ctx context.Context, name string) (Machine, error)
+}
+
 // Router exposes the machine domain via HTTP.
 type Router struct {
-	service *Service
+	service Reader
 }
 
 // NewRouter creates a router for the service.
-func NewRouter(service *Service) *Router {
+func NewRouter(service Reader) *Router {
 	return &Router{service: service}
 }
 
@@ -40,7 +48,7 @@ func (r *Router) ListMachines(ctx context.Context, _ ListMachinesRequestObject) 
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list machines: %w", err)
 		}
 
 		return ListMachinesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -55,7 +63,7 @@ func (r *Router) GetMachine(ctx context.Context, req GetMachineRequestObject) (G
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get machine: %w", err)
 		}
 
 		return GetMachinedefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

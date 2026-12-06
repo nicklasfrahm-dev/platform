@@ -236,6 +236,14 @@ func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error)
 func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
+	server, _, events := newTestRouter(t)
+
+	return server, events
+}
+
+func newTestRouter(t *testing.T) (*httptest.Server, *ui.Router, *pubsub.Broker[configuration.Revision]) {
+	t.Helper()
+
 	events := pubsub.NewBroker[configuration.Revision]()
 	router := ui.NewRouter(ui.Services{
 		Configuration: fakeConfiguration{events: events},
@@ -251,7 +259,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	return server, events
+	return server, router, events
 }
 
 func TestPages(t *testing.T) {
@@ -462,6 +470,25 @@ func TestStreamRendersNewRevisions(t *testing.T) {
 	names, _ := stream.next(t, 3)
 	if names[0] != charts {
 		t.Fatalf("got events %v after a new revision, want charts first", names)
+	}
+}
+
+func TestStreamEndsOnClose(t *testing.T) {
+	t.Parallel()
+
+	server, router, _ := newTestRouter(t)
+	stream := openStream(t, server.URL+"/app/events/charts")
+
+	stream.next(t, 3)
+	router.Close()
+
+	// The stream ends instead of waiting for the client to disconnect.
+	for stream.scanner.Scan() {
+	}
+
+	err := stream.scanner.Err()
+	if err != nil {
+		t.Fatalf("got error %v, want the stream to end", err)
 	}
 }
 

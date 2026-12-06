@@ -57,6 +57,8 @@ func (r *Router) stream(render renderFunc) http.HandlerFunc {
 			select {
 			case <-ctx.Done():
 				return
+			case <-r.closed:
+				return
 			case <-revisions:
 				dirty = true
 			case <-heartbeat.C:

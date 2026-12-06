@@ -125,7 +125,41 @@ templ MachineTable(machines []machine.Machine) {
 templ MachineDetail(m machine.Machine) {
 	<div class="detail">
 		<div class="detail-main">
-			@Panel("Nodes", nil) {
+			@IconPanel(atoms.IconNetwork, "Network interfaces", nil) {
+				if len(m.Spec.Interfaces) == 0 {
+					@Empty(atoms.IconNetwork, "No interfaces", "The machine declares no network interfaces.")
+				} else {
+					<div class="table-wrap">
+						<table class="table">
+							<thead>
+								<tr>
+									<th>Interface</th>
+									<th>MAC address</th>
+								</tr>
+							</thead>
+							<tbody>
+								for _, iface := range m.Spec.Interfaces {
+									<tr>
+										<td>
+											<span class="cell-title">
+												if iface.Name == "" {
+													@atoms.Muted(interfaceName(iface))
+												} else {
+													<span class="mono">{ iface.Name }</span>
+												}
+											</span>
+										</td>
+										<td>
+											@atoms.Code(iface.MAC)
+										</td>
+									</tr>
+								}
+							</tbody>
+						</table>
+					</div>
+				}
+			}
+			@IconPanel(atoms.IconKubernetes, "Cluster", nil) {
 				if len(m.Status.Nodes) == 0 {
 					@Empty(atoms.IconKubernetes, "Unassigned", "No node in clusters/*/meta.yaml is named "+m.Metadata.Name+".")
 				} else {
@@ -163,43 +197,9 @@ templ MachineDetail(m machine.Machine) {
 					</div>
 				}
 			}
-			@IconPanel(atoms.IconNetwork, "Network interfaces", nil) {
-				if len(m.Spec.Interfaces) == 0 {
-					@Empty(atoms.IconNetwork, "No interfaces", "The machine declares no network interfaces.")
-				} else {
-					<div class="table-wrap">
-						<table class="table">
-							<thead>
-								<tr>
-									<th>Interface</th>
-									<th>MAC address</th>
-								</tr>
-							</thead>
-							<tbody>
-								for _, iface := range m.Spec.Interfaces {
-									<tr>
-										<td>
-											<span class="cell-title">
-												if iface.Name == "" {
-													@atoms.Muted(interfaceName(iface))
-												} else {
-													<span class="mono">{ iface.Name }</span>
-												}
-											</span>
-										</td>
-										<td>
-											@atoms.Code(iface.MAC)
-										</td>
-									</tr>
-								}
-							</tbody>
-						</table>
-					</div>
-				}
-			}
 		</div>
 		<aside class="detail-aside">
-			@Panel("Machine", nil) {
+			@IconPanel(atoms.IconServer, "Machine", nil) {
 				@Fields() {
 					if m.Spec.Hardware != nil && m.Spec.Hardware.Vendor != "" {
 						@Field("Vendor") {

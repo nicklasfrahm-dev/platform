@@ -70,7 +70,7 @@ Empty if disabled, without a memory limit, if GOMEMLIMIT is set through env,
 or if no memory would be left for the heap.
 */}}
 {{- define "service.goMemoryLimit" -}}
-{{- $config := .Values.goMemoryLimit -}}
+{{- $config := .Values.runtime.go.memoryLimit -}}
 {{- $overridden := or (hasKey .Values.env.fromLiterals "GOMEMLIMIT") (hasKey .Values.env.fromSecrets "GOMEMLIMIT") -}}
 {{- if and $config.enabled .Values.resources.memory (not $overridden) -}}
 {{- $memory := include "service.bytes" .Values.resources.memory | float64 -}}

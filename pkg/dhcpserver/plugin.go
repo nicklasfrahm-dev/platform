@@ -6,10 +6,11 @@ package dhcpserver
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
+	"os"
 
 	"github.com/coredhcp/coredhcp/handler"
-	"github.com/coredhcp/coredhcp/logger"
 	"github.com/coredhcp/coredhcp/plugins"
 	"github.com/insomniacslk/dhcp/dhcpv4"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -17,8 +18,8 @@ import (
 	metalv1alpha1 "github.com/nicklasfrahm-dev/platform/api/metal/v1alpha1"
 )
 
-//nolint:gochecknoglobals // idiomatic logger package pattern
-var log = logger.GetLogger("plugins/metal")
+//nolint:gochecknoglobals // package-level logger, same pattern as pkg/leaseprobe and cmd/kubedhcp
+var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "plugins/metal")
 
 // Plugin is this plugin's CoreDHCP registration.
 //
@@ -91,21 +92,21 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 
 	err := kubeClient.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.subnetName}, &subnet)
 	if err != nil {
-		log.Errorf("get subnet %s/%s: %v", s.namespace, s.subnetName, err)
+		log.Error("get subnet", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
 
 		return nil, true
 	}
 
 	allocatedIP, err := Allocate(ctx, kubeClient, s.namespace, &subnet, req.ClientHWAddr)
 	if err != nil {
-		log.Errorf("allocate for %s: %v", req.ClientHWAddr, err)
+		log.Error("allocate", "mac", req.ClientHWAddr.String(), "error", err)
 
 		return nil, true
 	}
 
 	mask, err := subnetMask(&subnet)
 	if err != nil {
-		log.Errorf("subnet mask for %s/%s: %v", s.namespace, s.subnetName, err)
+		log.Error("subnet mask", "namespace", s.namespace, "subnet", s.subnetName, "error", err)
 
 		return nil, true
 	}
@@ -129,7 +130,7 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		hostname:  req.HostName(),
 	})
 	if err != nil {
-		log.Errorf("record lease for %s: %v", req.ClientHWAddr, err)
+		log.Error("record lease", "mac", req.ClientHWAddr.String(), "error", err)
 	}
 
 	return resp, true
@@ -138,6 +139,6 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 func (s *server) release(req *dhcpv4.DHCPv4) {
 	err := deleteLease(context.Background(), kubeClient, s.namespace, req.ClientHWAddr)
 	if err != nil {
-		log.Errorf("delete lease for %s: %v", req.ClientHWAddr, err)
+		log.Error("delete lease", "mac", req.ClientHWAddr.String(), "error", err)
 	}
 }

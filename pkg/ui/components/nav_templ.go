@@ -24,7 +24,7 @@ func navItems() []navItem {
 		{ID: "overview", Label: "Overview", Href: "/app/", Icon: atoms.IconGrid},
 		{ID: "services", Label: "Services", Href: "/app/services", Icon: atoms.IconBox},
 		{ID: "clusters", Label: "Clusters", Href: "/app/clusters", Icon: atoms.IconKubernetes},
-		{ID: "machines", Label: "Machines", Href: "/app/machines", Icon: atoms.IconCPU},
+		{ID: "machines", Label: "Machines", Href: "/app/machines", Icon: atoms.IconServer},
 		{ID: "charts", Label: "Charts", Href: "/app/charts", Icon: atoms.IconHelm},
 		{ID: "configuration", Label: "Configuration", Href: "/app/configuration/", Icon: atoms.IconFolder},
 	}

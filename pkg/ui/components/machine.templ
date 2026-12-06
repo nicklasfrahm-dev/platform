@@ -60,7 +60,7 @@ templ NodeName(name string, machines MachineNames) {
 // MachineTable lists machines with the cluster nodes that run on them.
 templ MachineTable(machines []machine.Machine) {
 	if len(machines) == 0 {
-		@Empty(atoms.IconCPU, "No machines", "Add a machine to deploy/machines/.")
+		@Empty(atoms.IconServer, "No machines", "Add a machine to deploy/machines/.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">

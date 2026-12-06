@@ -97,7 +97,13 @@ func (r *Router) Register(mux *http.ServeMux) {
 		panic(err)
 	}
 
-	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", http.FileServerFS(static)))
+	assets, err := staticHandler(static)
+	if err != nil {
+		// The files are embedded at compile time, so this cannot fail.
+		panic(err)
+	}
+
+	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", assets))
 	mux.HandleFunc("GET /{$}", landing)
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 

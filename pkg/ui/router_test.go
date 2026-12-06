@@ -316,18 +316,78 @@ func TestStatic(t *testing.T) {
 	// The stylesheet must reference the vendored fonts, which must be served.
 	css := get(t, server.URL+"/app/static/app.css")
 	for _, font := range []string{
-		"vendor/fonts/inter-latin-wght-normal.woff2",
-		"vendor/fonts/jetbrains-mono-latin-wght-normal.woff2",
-		"vendor/fonts/jersey-10-latin-400-normal.woff2",
+		"vendor/fonts/inter-5.1.1-latin-wght-normal.woff2",
+		"vendor/fonts/jetbrains-mono-5.1.2-latin-wght-normal.woff2",
 	} {
 		if !strings.Contains(css, font) {
 			t.Fatalf("stylesheet does not load %s", font)
+		}
+
+		// Fonts are preloaded so that they are ready before the first paint.
+		if !strings.Contains(page, `<link rel="preload" href="/app/static/`+font+`"`) {
+			t.Fatalf("layout does not preload %s", font)
 		}
 
 		if get(t, server.URL+"/app/static/"+font) == "" {
 			t.Fatalf("%s is empty", font)
 		}
 	}
+}
+
+func TestStaticCaching(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		path  string
+		cache string
+	}{
+		{path: "/app/static/app.css", cache: "no-cache"},
+		{path: "/app/static/vendor/htmx-2.0.4.min.js", cache: "public, max-age=31536000, immutable"},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			status, header := request(t, server.URL+testCase.path, "")
+			etag := header.Get("ETag")
+
+			if status != http.StatusOK || etag == "" || header.Get("Cache-Control") != testCase.cache {
+				t.Fatalf("got %d with ETag %q and Cache-Control %q, want 200 with an ETag and %q",
+					status, etag, header.Get("Cache-Control"), testCase.cache)
+			}
+
+			if status, _ := request(t, server.URL+testCase.path, etag); status != http.StatusNotModified {
+				t.Fatalf("got %d for a cached copy, want %d", status, http.StatusNotModified)
+			}
+		})
+	}
+}
+
+// request gets url, optionally only if it does not match the ETag, and
+// returns the status and headers of the response.
+func request(t *testing.T, url, etag string) (int, http.Header) {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	return resp.StatusCode, resp.Header
 }
 
 func TestStreams(t *testing.T) {

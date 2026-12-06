@@ -9,7 +9,8 @@ package atoms
 import "github.com/a-h/templ"
 import templruntime "github.com/a-h/templ/runtime"
 
-// Skeleton marks a region whose data has not been streamed yet.
+// Skeleton marks a region whose data has not been streamed yet. It only
+// becomes visible if the data takes longer than 150ms.
 func Skeleton(rows int) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

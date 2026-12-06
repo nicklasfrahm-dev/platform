@@ -19,6 +19,7 @@ templ Base(title string, stream string, active string) {
 			<meta name="color-scheme" content="light dark"/>
 			<meta name="theme-color" content="#e91e63"/>
 			<title>{ title } · up</title>
+			@fontPreloads()
 			<link rel="stylesheet" href="/app/static/app.css"/>
 			<link rel="icon" type="image/png" href="/app/static/favicon.png"/>
 			<script src="/app/static/vendor/htmx-2.0.4.min.js"></script>
@@ -29,7 +30,7 @@ templ Base(title string, stream string, active string) {
 			<div class="shell">
 				<aside class="sidebar">
 					<a class="brand" href="/app/">
-						<span class="wordmark">up</span>
+						@atoms.Wordmark()
 						<span class="brand-tagline">control plane</span>
 					</a>
 					@components.Nav(active)

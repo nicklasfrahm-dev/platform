@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -74,6 +75,8 @@ type Router struct {
 	machines  MachineService
 	logger    *slog.Logger
 	heartbeat time.Duration
+	closed    chan struct{}
+	closeOnce sync.Once
 }
 
 // NewRouter creates a router for the web interface.
@@ -86,7 +89,15 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		machines:  services.Machines,
 		logger:    logger,
 		heartbeat: heartbeat,
+		closed:    make(chan struct{}),
 	}
+}
+
+// Close ends all event streams, so that they do not block a graceful
+// shutdown. Clients reconnect to another instance. It is safe to call Close
+// multiple times.
+func (r *Router) Close() {
+	r.closeOnce.Do(func() { close(r.closed) })
 }
 
 // Register registers the pages, event streams and assets on mux.

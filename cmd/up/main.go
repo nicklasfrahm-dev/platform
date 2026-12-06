@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -41,7 +40,7 @@ func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(logger)
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signalContext(logger)
 	defer stop()
 
 	auth, err := newAuthenticator(cfg)
@@ -76,13 +75,14 @@ func run() error {
 	chart.NewRouter(chartService).Register(mux)
 	cluster.NewRouter(clusterService).Register(mux)
 	machine.NewRouter(machineService).Register(mux)
-	ui.NewRouter(ui.Services{
+	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
 		Services:      serviceService,
 		Charts:        chartService,
 		Clusters:      clusterService,
 		Machines:      machineService,
-	}, logger, ui.DefaultHeartbeat).Register(mux)
+	}, logger, ui.DefaultHeartbeat)
+	uiRouter.Register(mux)
 	registerProbes(mux, configService)
 
 	handler, err := authenticate(ctx, cfg, logger, mux)
@@ -90,20 +90,51 @@ func run() error {
 		return err
 	}
 
-	return serve(ctx, logger, newServer(ctx, cfg.Addr, logRequests(logger, handler)))
+	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close))
 }
 
-// newServer creates a server whose request contexts derive from ctx, so that
-// event streams end on shutdown instead of blocking it.
-func newServer(ctx context.Context, addr string, handler http.Handler) *http.Server {
-	return &http.Server{
+// signalContext returns a context that is cancelled by the first SIGINT or
+// SIGTERM, which is logged. The default behaviour is restored afterwards, so
+// that a second signal terminates the process immediately instead of waiting
+// for the drain.
+func signalContext(logger *slog.Logger) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		select {
+		case sig := <-signals:
+			logger.InfoContext(ctx, "Received signal", slog.String("signal", sig.String()))
+		case <-ctx.Done():
+		}
+
+		signal.Stop(signals)
+		cancel()
+	}()
+
+	return ctx, cancel
+}
+
+// newServer creates a server that calls onShutdown when it starts shutting
+// down. Request contexts deliberately do not derive from the signal context,
+// so that in-flight requests are drained instead of cancelled. Long-lived
+// requests like event streams must instead be ended by onShutdown.
+func newServer(addr string, handler http.Handler, onShutdown ...func()) *http.Server {
+	server := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
 		ReadHeaderTimeout: readTimeout,
 		WriteTimeout:      writeTimeout,
 		IdleTimeout:       idleTimeout,
-		BaseContext:       func(_ net.Listener) context.Context { return ctx },
 	}
+
+	for _, f := range onShutdown {
+		server.RegisterOnShutdown(f)
+	}
+
+	return server
 }
 
 // prewarm loads the configuration and then the external data derived from it

@@ -48,6 +48,10 @@ spec:
               value: {{ .Values.platform.location | quote }}
             - name: TENANT
               value: {{ .Values.platform.tenant | quote }}
+            {{- with include "service.goMemoryLimit" . }}
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
             {{- range $key, $value :=  .Values.env.fromSecrets }}
             - name: {{ $key | quote }}
               valueFrom:

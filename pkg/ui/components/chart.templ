@@ -65,7 +65,7 @@ templ ChartTable(charts []chart.Chart) {
 templ ChartDetail(c chart.Chart) {
 	<div class="detail">
 		<div class="detail-main">
-			@Panel("Dependencies", nil) {
+			@IconPanel(atoms.IconBoxes, "Dependencies", nil) {
 				if len(c.Spec.Dependencies) == 0 {
 					@Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.")
 				} else {

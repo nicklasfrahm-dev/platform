@@ -84,7 +84,6 @@ func run() error {
 		Machines:      machineService,
 	}, logger, ui.DefaultHeartbeat).Register(mux)
 	registerProbes(mux, configService)
-	mux.Handle("GET /{$}", http.RedirectHandler("/app/", http.StatusFound))
 
 	handler, err := authenticate(ctx, cfg, logger, mux)
 	if err != nil {
@@ -156,8 +155,8 @@ func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
 }
 
 // authenticate requires users to sign in to everything but the probes, the
-// static assets and the signed out page. There is no way to turn it off, not
-// even for local development.
+// landing page, the static assets and the signed out page. There is no way to
+// turn it off, not even for local development.
 func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
 	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
 	if err != nil {
@@ -166,7 +165,7 @@ func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *ht
 
 	authenticator.Register(mux)
 
-	return authenticator.Require(mux, "/healthz", "/readyz", "/app/static/", auth.SignedOutPath), nil
+	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/", auth.SignedOutPath), nil
 }
 
 func registerProbes(mux *http.ServeMux, configService *configuration.Service) {

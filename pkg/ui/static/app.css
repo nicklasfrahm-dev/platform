@@ -237,6 +237,10 @@ a {
   color: var(--muted);
 }
 
+.nowrap {
+  white-space: nowrap;
+}
+
 .strong {
   font-weight: 600;
 }
@@ -599,6 +603,49 @@ body[data-connection="reconnecting"] .connection-dot {
 
 .card .button {
   width: 100%;
+}
+
+.card .card-footnote {
+  margin: 12px 0 0;
+  font-size: 12px;
+  text-align: center;
+}
+
+.features {
+  display: grid;
+  gap: 14px;
+  margin: -8px 0 32px;
+}
+
+.feature {
+  display: flex;
+  gap: 12px;
+}
+
+.feature-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--neutral-bg);
+  color: var(--text-secondary);
+}
+
+.feature-text {
+  display: grid;
+  line-height: 1.4;
+}
+
+.feature-title {
+  font-weight: 500;
+}
+
+.feature-description {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 @media (max-width: 640px) {

@@ -38,6 +38,7 @@ const (
 	pagePath     = "/app/clusters/cph02?tab=releases"
 	acceptHTML   = "text/html,application/xhtml+xml"
 	groupAdmins  = "org:admins"
+	username     = "octocat"
 )
 
 // provider is a minimal OpenID Connect issuer. It issues an ID token for the
@@ -167,7 +168,7 @@ func (p *provider) issue(audience, nonce string, lifetime time.Duration, groups 
 		"iat":                now.Unix(),
 		"exp":                now.Add(lifetime).Unix(),
 		"nonce":              nonce,
-		"preferred_username": "octocat",
+		"preferred_username": username,
 		"email":              "octocat@example.com",
 		"groups":             groups,
 	})
@@ -308,8 +309,8 @@ func TestSignIn(t *testing.T) {
 
 	res = serve(handler, http.MethodGet, pagePath, nil, session)
 
-	if res.status != http.StatusOK || res.body != "octocat" {
-		t.Fatalf("got %d %q, want %d %q", res.status, res.body, http.StatusOK, "octocat")
+	if res.status != http.StatusOK || res.body != username {
+		t.Fatalf("got %d %q, want %d %q", res.status, res.body, http.StatusOK, username)
 	}
 }
 
@@ -560,5 +561,54 @@ func TestLogout(t *testing.T) {
 
 	if session := cookie(t, res, "up_session"); session.MaxAge >= 0 {
 		t.Fatalf("session cookie not cleared: %+v", session)
+	}
+}
+
+func TestRequirePublicPatterns(t *testing.T) {
+	t.Parallel()
+
+	prov := newProvider(t)
+
+	authenticator, err := auth.New(t.Context(), auth.Config{
+		IssuerURL:   prov.server.URL,
+		ClientID:    clientID,
+		RedirectURL: redirectURL,
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handler := authenticator.Require(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		identity, _ := auth.FromContext(req.Context())
+		_, _ = io.WriteString(writer, identity.Name)
+	}), "/{$}", "/app/static/")
+	token := bearer(prov.sign(t, clientID, time.Hour, nil))
+
+	tests := []struct {
+		name   string
+		path   string
+		header http.Header
+		status int
+		body   string
+	}{
+		{name: "root anonymously", path: "/", status: http.StatusOK},
+		{name: "root signed in", path: "/", header: token, status: http.StatusOK, body: username},
+		{name: "below root", path: "/app/", status: http.StatusUnauthorized},
+		{name: "subtree", path: "/app/static/app.css", status: http.StatusOK},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			res := serve(handler, http.MethodGet, test.path, test.header)
+			if res.status != test.status {
+				t.Fatalf("got status %d, want %d", res.status, test.status)
+			}
+
+			if test.status == http.StatusOK && res.body != test.body {
+				t.Fatalf("got identity %q, want %q", res.body, test.body)
+			}
+		})
 	}
 }

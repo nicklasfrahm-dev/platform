@@ -98,6 +98,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 	}
 
 	mux.Handle("GET /app/static/", http.StripPrefix("/app/static/", http.FileServerFS(static)))
+	mux.HandleFunc("GET /{$}", landing)
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET "+auth.SignedOutPath, page(func(req *http.Request) templ.Component {
 		return pages.SignedOut(req.URL.Query().Get(auth.ReasonParam))
@@ -143,6 +144,18 @@ func (r *Router) Register(mux *http.ServeMux) {
 		return pages.Configuration(req.PathValue("path"))
 	}))
 	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
+}
+
+// landing introduces up to visitors and sends signed in users to the
+// overview.
+func landing(writer http.ResponseWriter, req *http.Request) {
+	if _, ok := auth.FromContext(req.Context()); ok {
+		http.Redirect(writer, req, "/app/", http.StatusFound)
+
+		return
+	}
+
+	templ.Handler(pages.Landing()).ServeHTTP(writer, req)
 }
 
 // page renders a page skeleton.

@@ -1,0 +1,54 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// feature is something up shows, listed on the landing page.
+type feature struct {
+	Icon        atoms.IconName
+	Title       string
+	Description string
+}
+
+func features() []feature {
+	return []feature{
+		{Icon: atoms.IconBox, Title: "Services", Description: "What is deployed where, with its layered values."},
+		{Icon: atoms.IconKubernetes, Title: "Clusters", Description: "Node pools, Kubernetes lifecycles and Talos updates."},
+		{Icon: atoms.IconCPU, Title: "Machines", Description: "The hardware behind every node."},
+		{Icon: atoms.IconHelm, Title: "Charts", Description: "Helm charts and their dependency updates."},
+	}
+}
+
+// Landing introduces up to visitors who are not signed in.
+templ Landing() {
+	@layouts.Plain("Control plane") {
+		<div class="card">
+			<h1>Control plane</h1>
+			<p>
+				up is the control plane of the nicklasfrahm.dev platform. It shows what the
+				GitOps repository deploys, live as commits land on main.
+			</p>
+			<ul class="features">
+				for _, f := range features() {
+					<li class="feature">
+						<span class="feature-icon">
+							@atoms.Icon(f.Icon)
+						</span>
+						<span class="feature-text">
+							<span class="feature-title">{ f.Title }</span>
+							<span class="feature-description">{ f.Description }</span>
+						</span>
+					</li>
+				}
+			</ul>
+			<a class="button" href={ templ.URL(auth.LoginPath) }>
+				@atoms.Icon(atoms.IconLogIn)
+				<span>Sign in</span>
+			</a>
+			<p class="card-footnote">Sign in with GitHub as a member of the <span class="nowrap">nicklasfrahm-dev</span> organization.</p>
+		</div>
+	}
+}

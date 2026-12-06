@@ -181,16 +181,20 @@ func (a *Authenticator) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST "+LogoutPath, a.logout)
 }
 
-// Require only passes authenticated requests to next. Requests to public
-// paths and to the sign in and sign out routes pass without authentication.
-// A public path ending in a slash matches all paths below it. Authorization
-// responses sent to the redirect URL complete the sign in.
+// Require only passes authenticated requests to next. Requests matching one
+// of the public ServeMux patterns, such as "/{$}" or "/app/static/", and the
+// sign in and sign out routes pass without authentication, but still carry
+// the identity if the user is signed in. Authorization responses sent to the
+// redirect URL complete the sign in.
 //
 // Browsers navigating to a page are sent to sign in, all other requests are
 // rejected. The context of authenticated requests carries the identity and
 // ends with the session, which also ends long-lived event streams.
 func (a *Authenticator) Require(next http.Handler, public ...string) http.Handler {
-	public = slices.Concat(public, []string{LoginPath, LogoutPath})
+	publicMux := http.NewServeMux()
+	for _, pattern := range slices.Concat(public, []string{LoginPath, LogoutPath}) {
+		publicMux.Handle(pattern, next)
+	}
 
 	return http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		if a.isCallback(req) {
@@ -199,13 +203,18 @@ func (a *Authenticator) Require(next http.Handler, public ...string) http.Handle
 			return
 		}
 
-		if isPublic(req.URL.Path, public) {
+		identity, err := a.authenticate(req)
+
+		if _, pattern := publicMux.Handler(req); pattern != "" {
+			if err == nil {
+				req = req.WithContext(WithIdentity(req.Context(), identity))
+			}
+
 			next.ServeHTTP(writer, req)
 
 			return
 		}
 
-		identity, err := a.authenticate(req)
 		if err != nil {
 			a.reject(writer, req, err)
 
@@ -437,17 +446,6 @@ func (a *Authenticator) setCookie(writer http.ResponseWriter, name, value, path 
 		HttpOnly: true,
 		Secure:   a.secure,
 		SameSite: http.SameSiteLaxMode,
-	})
-}
-
-// isPublic reports whether path is one of the public paths.
-func isPublic(path string, public []string) bool {
-	return slices.ContainsFunc(public, func(prefix string) bool {
-		if strings.HasSuffix(prefix, "/") {
-			return strings.HasPrefix(path, prefix)
-		}
-
-		return path == prefix
 	})
 }
 

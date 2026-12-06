@@ -583,3 +583,28 @@ func TestAccount(t *testing.T) {
 		}
 	}
 }
+
+func TestLanding(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	body := get(t, server.URL+"/")
+	for _, want := range []string{"control plane", `href="` + auth.LoginPath + `"`, "Machines"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("landing page does not contain %s:\n%s", want, body)
+		}
+	}
+
+	mux := http.NewServeMux()
+	ui.NewRouter(ui.Services{}, slog.New(slog.DiscardHandler), time.Hour).Register(mux)
+
+	req := httptest.NewRequestWithContext(auth.WithIdentity(t.Context(), auth.Identity{Name: "octocat"}),
+		http.MethodGet, "/", nil)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusFound || recorder.Header().Get("Location") != "/app/" {
+		t.Fatalf("got %d to %q, want signed in users sent to the overview", recorder.Code, recorder.Header().Get("Location"))
+	}
+}

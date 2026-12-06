@@ -5,6 +5,6 @@ metadata:
 spec:
   hardware:
     vendor: "FriendlyElec"
-    model: "NanoPiR5S"
+    model: "NanoPi R5S"
   interfaces:
     - mac: "32:de:fa:97:71:4f"

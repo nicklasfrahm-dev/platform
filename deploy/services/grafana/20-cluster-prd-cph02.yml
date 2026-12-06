@@ -51,6 +51,9 @@ grafana:
       allowed_groups: "nicklasfrahm-dev:platform"
       role_attribute_path: "contains(groups[*], 'nicklasfrahm-dev:platform') && 'Admin' || 'Viewer'"
       role_attribute_strict: true
+      # Dex does not emit a picture claim, so derive the GitHub avatar from
+      # the login that the GitHub connector puts into preferred_username.
+      avatar_attribute_path: "join('', ['https://github.com/', preferred_username, '.png'])"
     log:
       mode: console
     log.console:

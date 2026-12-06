@@ -18,6 +18,7 @@ const (
 	defaultGitURL   = "https://github.com/nicklasfrahm-dev/platform.git"
 	defaultBranch   = "main"
 	defaultMaxAge   = time.Minute
+	defaultIssuer   = "https://auth.nicklasfrahm.dev"
 	defaultClientID = "up"
 	defaultRedirect = "http://localhost:8080/"
 	shutdownTimeout = 15 * time.Second
@@ -46,9 +47,9 @@ type config struct {
 	GitHubApp *gitHubAppConfig
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
-	// OIDC holds the optional OpenID Connect configuration. Without it,
-	// the web interface and the API are not authenticated.
-	OIDC *auth.Config
+	// OIDC configures the sign in. It is always required, also for local
+	// development, and defaults to Dex.
+	OIDC auth.Config
 }
 
 type gitHubAppConfig struct {
@@ -94,13 +95,11 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		return nil, err
 	}
 
-	if issuer := getenv("UP_OIDC_ISSUER_URL"); issuer != "" {
-		cfg.OIDC = &auth.Config{
-			IssuerURL:     issuer,
-			ClientID:      envOr("UP_OIDC_CLIENT_ID", defaultClientID),
-			RedirectURL:   envOr("UP_OIDC_REDIRECT_URL", defaultRedirect),
-			AllowedGroups: splitList(getenv("UP_OIDC_ALLOWED_GROUPS")),
-		}
+	cfg.OIDC = auth.Config{
+		IssuerURL:     envOr("UP_OIDC_ISSUER_URL", defaultIssuer),
+		ClientID:      envOr("UP_OIDC_CLIENT_ID", defaultClientID),
+		RedirectURL:   envOr("UP_OIDC_REDIRECT_URL", defaultRedirect),
+		AllowedGroups: splitList(getenv("UP_OIDC_ALLOWED_GROUPS")),
 	}
 
 	return cfg, nil

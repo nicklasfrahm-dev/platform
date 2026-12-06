@@ -78,8 +78,9 @@ attribute matches the event name.
 
 ## Authentication
 
-If `UP_OIDC_ISSUER_URL` is set, users sign in with OpenID Connect against
-[Dex](https://auth.nicklasfrahm.dev), which delegates to GitHub and only lets
+Users always sign in with OpenID Connect against
+[Dex](https://auth.nicklasfrahm.dev), also during local development, which
+delegates to GitHub and only lets
 members of the `nicklasfrahm-dev` organization in. up is registered as the
 public client `up` in [`deploy/services/dex`](../../deploy/services/dex), so
 it needs no client secret and uses PKCE instead (`pkg/auth`). Dex redirects
@@ -99,9 +100,9 @@ to the root redirect to `/app/`.
   requested and only members of one of the groups are let in, such as
   `nicklasfrahm-dev:platform`.
 
-The probes, static assets and the signed out page are public. Without
-`UP_OIDC_ISSUER_URL`, the web interface and the API are not authenticated,
-which is the default for local development.
+The probes, static assets and the signed out page are public. Everything
+else requires a session or token; authentication cannot be turned off. up
+discovers the issuer on startup and fails to start if it cannot reach it.
 
 ## Configuration
 
@@ -117,7 +118,7 @@ which is the default for local development.
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
-| `UP_OIDC_ISSUER_URL`             |                                                    | OpenID Connect issuer. Omit to disable sign in.     |
+| `UP_OIDC_ISSUER_URL`             | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                              |
 | `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
@@ -138,12 +139,9 @@ The configuration is in [`.air.toml`](.air.toml).
 
 To build and run up once without watching, use `make run/up`.
 
-To sign in locally against Dex, which accepts `http://localhost:8080/` as a
-redirect URL of the client `up`, start up with the issuer:
-
-```bash
-UP_OIDC_ISSUER_URL=https://auth.nicklasfrahm.dev make watch/up
-```
+Locally, up signs you in against Dex like in production: Dex accepts
+`http://localhost:8080/`, the address of air's proxy, as a redirect URL of
+the client `up`.
 
 Code generators and air run via `go generate ./...` and `go tool` and are
 pinned as `tool` dependencies in `go.mod`.

@@ -4,9 +4,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 )
 
 const (
@@ -35,8 +38,9 @@ func TestLoadConfigDefaults(t *testing.T) {
 		GitBranch:    defaultBranch,
 		GitMaxAge:    defaultMaxAge,
 		EndOfLifeURL: "https://endoflife.date",
+		OIDC:         auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
 	}
-	if *cfg != want {
+	if !reflect.DeepEqual(*cfg, want) {
 		t.Fatalf("got %+v, want %+v", *cfg, want)
 	}
 }
@@ -66,7 +70,7 @@ func TestLoadConfigOIDC(t *testing.T) {
 	}
 
 	oidc := cfg.OIDC
-	if oidc == nil || oidc.IssuerURL != "https://auth.example.com" || oidc.ClientID != defaultClientID ||
+	if oidc.IssuerURL != "https://auth.example.com" || oidc.ClientID != defaultClientID ||
 		oidc.RedirectURL != defaultRedirect || !slices.Equal(oidc.AllowedGroups, []string{"org:platform", "org:admins"}) {
 		t.Fatalf("unexpected OIDC configuration: %+v", oidc)
 	}

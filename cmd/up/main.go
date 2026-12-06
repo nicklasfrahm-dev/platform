@@ -156,15 +156,10 @@ func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
 }
 
 // authenticate requires users to sign in to everything but the probes, the
-// static assets and the signed out page if OpenID Connect is configured.
+// static assets and the signed out page. There is no way to turn it off, not
+// even for local development.
 func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
-	if cfg.OIDC == nil {
-		logger.WarnContext(ctx, "Authentication is disabled, set UP_OIDC_ISSUER_URL to enable it")
-
-		return mux, nil
-	}
-
-	authenticator, err := auth.New(ctx, *cfg.OIDC, logger)
+	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure authentication: %w", err)
 	}

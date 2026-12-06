@@ -90,7 +90,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      # Lets the deploy action track deployments in the Environments view.
       deployments: write
     strategy:
       fail-fast: false

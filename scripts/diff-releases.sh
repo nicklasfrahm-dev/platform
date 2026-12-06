@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Renders every Argo CD release affected by the changes between <base-ref> and
 # the working tree the same way charts/argocd-apps does, and prints a Markdown
-# report with one collapsible diff per release. Exits non-zero if a release
-# fails to render in the working tree.
+# report with one collapsible diff per release. Version labels are normalized
+# by scripts/normalize-manifests.sh to keep the diffs brief. Exits non-zero if
+# a release fails to render in the working tree.
 #
 # Usage: scripts/diff-releases.sh <base-ref>
 set -euo pipefail
@@ -119,13 +120,14 @@ EOF
 render_to() {
   local output="$1"
   shift
-  if ! render "$@" >"$output" 2>"$output.err"; then
+  if ! render "$@" >"$output.raw" 2>"$output.err"; then
     {
       echo "# helm template failed:"
       sed 's/^/# /' "$output.err"
     } >"$output"
     return 1
   fi
+  "$head/scripts/normalize-manifests.sh" <"$output.raw" >"$output"
 }
 
 failed=0

@@ -43,7 +43,7 @@ type LeaseStatus struct {
 // +kubebuilder:printcolumn:name="VLAN",type="string",JSONPath=".spec.vlan"
 // +kubebuilder:printcolumn:name="MAC",type="string",JSONPath=".spec.mac"
 // +kubebuilder:printcolumn:name="IP",type="string",JSONPath=".spec.ip"
-// +kubebuilder:printcolumn:name="Expires At",type="date",JSONPath=".spec.expiresAt"
+// +kubebuilder:printcolumn:name="Expires At",type="string",JSONPath=".spec.expiresAt"
 // +kubebuilder:printcolumn:name="Last Seen",type="date",JSONPath=".status.lastSeenAt"
 type Lease struct {
 	metav1.TypeMeta   `json:",inline"`

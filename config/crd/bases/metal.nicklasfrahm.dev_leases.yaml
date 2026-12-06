@@ -26,7 +26,7 @@ spec:
       type: string
     - jsonPath: .spec.expiresAt
       name: Expires At
-      type: date
+      type: string
     - jsonPath: .status.lastSeenAt
       name: Last Seen
       type: date

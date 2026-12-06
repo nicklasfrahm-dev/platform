@@ -53,7 +53,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 		GitMaxAge:    defaultMaxAge,
 		EndOfLifeURL: "https://endoflife.date",
 		DatabaseURL:  testDatabaseURL,
-		OIDC:        auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
+		OIDC:         auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
 	}
 	if !reflect.DeepEqual(*cfg, want) {
 		t.Fatalf("got %+v, want %+v", *cfg, want)

@@ -60,39 +60,27 @@ func run() error {
 		logger,
 		cfg.GitMaxAge,
 	)
-	cacheOptions := cache.Options{
+	domains := newCaches(cfg, configService, cache.Options{
 		Store:    store,
 		Revision: revisionOf(configService),
 		TTL:      cache.DefaultTTL,
 		Logger:   logger,
-	}
-	serviceCache := service.NewCache(service.NewService(service.NewRepository(configService)), cacheOptions)
-	chartCache := chart.NewCache(chart.NewService(
-		chart.NewRepository(configService),
-		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
-		helmrepo.Newer,
-	), cacheOptions)
-	clusterCache := cluster.NewCache(cluster.NewService(
-		cluster.NewRepository(configService),
-		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
-		releases.NewTags(releases.DefaultTTL),
-	), cacheOptions)
-	machineCache := machine.NewCache(machine.NewService(machine.NewRepository(configService)), cacheOptions)
+	})
 
-	go prewarm(ctx, logger, configService, serviceCache, chartCache, clusterCache, machineCache)
+	go prewarm(ctx, logger, configService, domains.services, domains.charts, domains.clusters, domains.machines)
 
 	mux := http.NewServeMux()
 	configuration.NewRouter(configService).Register(mux)
-	service.NewRouter(serviceCache).Register(mux)
-	chart.NewRouter(chartCache).Register(mux)
-	cluster.NewRouter(clusterCache).Register(mux)
-	machine.NewRouter(machineCache).Register(mux)
+	service.NewRouter(domains.services).Register(mux)
+	chart.NewRouter(domains.charts).Register(mux)
+	cluster.NewRouter(domains.clusters).Register(mux)
+	machine.NewRouter(domains.machines).Register(mux)
 	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
-		Services:      serviceCache,
-		Charts:        chartCache,
-		Clusters:      clusterCache,
-		Machines:      machineCache,
+		Services:      domains.services,
+		Charts:        domains.charts,
+		Clusters:      domains.clusters,
+		Machines:      domains.machines,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	registerProbes(mux, configService)
@@ -103,6 +91,33 @@ func run() error {
 	}
 
 	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close))
+}
+
+// caches are the domain services, served from the cache.
+type caches struct {
+	services *service.Cache
+	charts   *chart.Cache
+	clusters *cluster.Cache
+	machines *machine.Cache
+}
+
+// newCaches creates the domain services, which build their resources from
+// the configuration, and the caches in front of them.
+func newCaches(cfg *config, configService *configuration.Service, opts cache.Options) caches {
+	return caches{
+		services: service.NewCache(service.NewService(service.NewRepository(configService)), opts),
+		charts: chart.NewCache(chart.NewService(
+			chart.NewRepository(configService),
+			helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
+			helmrepo.Newer,
+		), opts),
+		clusters: cluster.NewCache(cluster.NewService(
+			cluster.NewRepository(configService),
+			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+			releases.NewTags(releases.DefaultTTL),
+		), opts),
+		machines: machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+	}
 }
 
 // signalContext returns a context that is cancelled by the first SIGINT or

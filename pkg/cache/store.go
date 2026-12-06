@@ -29,6 +29,8 @@ type Table struct {
 }
 
 // The tables of the cache, as created by the migrations.
+//
+//nolint:gochecknoglobals // The tables are fixed by the migrations.
 var (
 	Services  = Table{Name: "services"}
 	Instances = Table{Name: "instances", Scope: "service"}

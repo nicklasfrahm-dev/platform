@@ -95,7 +95,7 @@ func (c *Collection[T]) List(ctx context.Context, scope string) ([]T, State, err
 
 		state, raw, err = c.opts.Store.List(ctx, c.table, scope)
 
-		return state, err
+		return state, err //nolint:wrapcheck // read wraps unexpected errors.
 	})
 	if err != nil {
 		return nil, State{}, err
@@ -119,6 +119,8 @@ func (c *Collection[T]) List(ctx context.Context, scope string) ([]T, State, err
 
 // Get returns a single resource together with the state it was read at. It
 // returns ErrNotFound if the resource does not exist.
+//
+//nolint:ireturn // The resource is of the type the collection caches.
 func (c *Collection[T]) Get(ctx context.Context, scope, name string) (T, State, error) {
 	var resource T
 
@@ -131,7 +133,7 @@ func (c *Collection[T]) Get(ctx context.Context, scope, name string) (T, State, 
 
 		state, raw, err = c.opts.Store.Get(ctx, c.table, scope, name)
 
-		return state, err
+		return state, err //nolint:wrapcheck // read wraps unexpected errors.
 	})
 	if err != nil {
 		return resource, state, err

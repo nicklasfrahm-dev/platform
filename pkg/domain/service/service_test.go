@@ -23,6 +23,7 @@ const (
 	dexHEL01    = "deploy/clusters/stg-hel01/platform/dex.yml"
 	contentJSON = "application/json"
 	cph02       = "prd-cph02"
+	tempo       = "tempo"
 )
 
 // revision is the commit of the test configuration.
@@ -60,7 +61,7 @@ func newTestService() *service.Service {
 		"deploy/services/unused/00-base.yml":             {Data: []byte("{}")},
 		dexCPH02:                                         release(dex, "1.2.0"),
 		dexHEL01:                                         release(dex, "1.3.0"),
-		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release("tempo", "0.1.2"),
+		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release(tempo, "0.1.2"),
 	}}))
 }
 
@@ -79,7 +80,7 @@ func TestServiceList(t *testing.T) {
 		valueFiles int
 	}{
 		{name: dex, instances: 2, clusters: []string{cph02, "stg-hel01"}, valueFiles: 3},
-		{name: "tempo", instances: 1, clusters: []string{cph02}, valueFiles: 0},
+		{name: tempo, instances: 1, clusters: []string{cph02}, valueFiles: 0},
 		{name: "unused", instances: 0, clusters: []string{}, valueFiles: 1},
 	}
 
@@ -214,7 +215,7 @@ func TestServiceAllInstances(t *testing.T) {
 	}{
 		{service: dex, name: "prd-cph02.platform"},
 		{service: dex, name: "stg-hel01.platform"},
-		{service: "tempo", name: "prd-cph02.monitoring"},
+		{service: tempo, name: "prd-cph02.monitoring"},
 	}
 
 	if len(list.Items) != len(tests) {
@@ -232,7 +233,7 @@ func TestServiceAllInstances(t *testing.T) {
 	// The instances are the same as those listed per service.
 	var want []service.Instance
 
-	for _, name := range []string{dex, "tempo"} {
+	for _, name := range []string{dex, tempo} {
 		instances, err := svc.Instances(t.Context(), name)
 		if err != nil {
 			t.Fatal(err)

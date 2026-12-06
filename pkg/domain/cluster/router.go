@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -47,7 +48,7 @@ func (r *Router) ListClusters(ctx context.Context, _ ListClustersRequestObject) 
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list clusters: %w", err)
 		}
 
 		return ListClustersdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -62,7 +63,7 @@ func (r *Router) GetCluster(ctx context.Context, req GetClusterRequestObject) (G
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get cluster: %w", err)
 		}
 
 		return GetClusterdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

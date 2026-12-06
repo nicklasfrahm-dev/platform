@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -48,7 +49,7 @@ func (r *Router) ListServices(ctx context.Context, _ ListServicesRequestObject) 
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list services: %w", err)
 		}
 
 		return ListServicesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -63,7 +64,7 @@ func (r *Router) GetService(ctx context.Context, req GetServiceRequestObject) (G
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get service: %w", err)
 		}
 
 		return GetServicedefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -81,7 +82,7 @@ func (r *Router) ListInstances(
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list instances: %w", err)
 		}
 
 		return ListInstancesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

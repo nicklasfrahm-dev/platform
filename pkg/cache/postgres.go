@@ -19,6 +19,9 @@ import (
 // refreshes of a table. The second key is the hash of the table name.
 const lockNamespace = 0x7570
 
+// stateQuery reads the state of the table given as the first argument.
+const stateQuery = "SELECT revision, committed_at, refreshed_at FROM cache_state WHERE kind = $1"
+
 // migrations are the goose migrations of the schema.
 //
 //go:embed migrations/*.sql
@@ -55,41 +58,9 @@ func (p *Postgres) Close() {
 	p.pool.Close()
 }
 
-// migrate applies all pending migrations. A session lock makes replicas that
-// start at the same time migrate one after the other.
-func (p *Postgres) migrate(ctx context.Context) error {
-	fsys, err := fs.Sub(migrations, "migrations")
-	if err != nil {
-		return fmt.Errorf("failed to open migrations: %w", err)
-	}
-
-	locker, err := lock.NewPostgresSessionLocker()
-	if err != nil {
-		return fmt.Errorf("failed to create migration lock: %w", err)
-	}
-
-	db := stdlib.OpenDBFromPool(p.pool)
-	defer db.Close()
-
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithSessionLocker(locker))
-	if err != nil {
-		return fmt.Errorf("failed to prepare migrations: %w", err)
-	}
-
-	_, err = provider.Up(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to migrate database: %w", err)
-	}
-
-	return nil
-}
-
 // State returns the state of a table.
 func (p *Postgres) State(ctx context.Context, table Table) (State, error) {
-	return scanState(p.pool.QueryRow(ctx,
-		"SELECT revision, committed_at, refreshed_at FROM cache_state WHERE kind = $1",
-		table.Name,
-	))
+	return scanState(p.pool.QueryRow(ctx, stateQuery, table.Name))
 }
 
 // Replace atomically replaces all rows of a table. Refreshes of the same
@@ -98,16 +69,13 @@ func (p *Postgres) State(ctx context.Context, table Table) (State, error) {
 func (p *Postgres) Replace(ctx context.Context, table Table, state State, rows []Row) (State, error) {
 	stored := state
 
-	err := pgx.BeginFunc(ctx, p.pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", lockNamespace, table.Name)
+	err := pgx.BeginFunc(ctx, p.pool, func(transaction pgx.Tx) error {
+		_, err := transaction.Exec(ctx, "SELECT pg_advisory_xact_lock($1, hashtext($2))", lockNamespace, table.Name)
 		if err != nil {
 			return fmt.Errorf("failed to lock table: %w", err)
 		}
 
-		current, err := scanState(tx.QueryRow(ctx,
-			"SELECT revision, committed_at, refreshed_at FROM cache_state WHERE kind = $1",
-			table.Name,
-		))
+		current, err := scanState(transaction.QueryRow(ctx, stateQuery, table.Name))
 		if err != nil && !errors.Is(err, ErrNotCached) {
 			return err
 		}
@@ -118,44 +86,7 @@ func (p *Postgres) Replace(ctx context.Context, table Table, state State, rows [
 			return nil
 		}
 
-		identifier := pgx.Identifier{table.Name}
-
-		_, err = tx.Exec(ctx, "DELETE FROM "+identifier.Sanitize())
-		if err != nil {
-			return fmt.Errorf("failed to clear table: %w", err)
-		}
-
-		columns := []string{"name", "ordinal", "data"}
-		if table.Scope != "" {
-			columns = append([]string{table.Scope}, columns...)
-		}
-
-		_, err = tx.CopyFrom(ctx, identifier, columns, pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
-			values := []any{rows[i].Name, i, string(rows[i].Data)}
-			if table.Scope != "" {
-				values = append([]any{rows[i].Scope}, values...)
-			}
-
-			return values, nil
-		}))
-		if err != nil {
-			return fmt.Errorf("failed to insert rows: %w", err)
-		}
-
-		_, err = tx.Exec(ctx, `
-			INSERT INTO cache_state (kind, revision, committed_at, refreshed_at)
-			VALUES ($1, $2, $3, $4)
-			ON CONFLICT (kind) DO UPDATE SET
-				revision = excluded.revision,
-				committed_at = excluded.committed_at,
-				refreshed_at = excluded.refreshed_at`,
-			table.Name, state.Revision.Commit, state.Revision.CommittedAt, state.RefreshedAt,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to update state: %w", err)
-		}
-
-		return nil
+		return replaceRows(ctx, transaction, table, state, rows)
 	})
 	if err != nil {
 		return State{}, err //nolint:wrapcheck // The errors are wrapped inside the transaction.
@@ -235,6 +166,77 @@ func (p *Postgres) Get(ctx context.Context, table Table, scope, name string) (St
 	}
 
 	return state, data, nil
+}
+
+// migrate applies all pending migrations. A session lock makes replicas that
+// start at the same time migrate one after the other.
+func (p *Postgres) migrate(ctx context.Context) error {
+	fsys, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		return fmt.Errorf("failed to open migrations: %w", err)
+	}
+
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return fmt.Errorf("failed to create migration lock: %w", err)
+	}
+
+	db := stdlib.OpenDBFromPool(p.pool)
+	defer func() { _ = db.Close() }()
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, fsys, goose.WithSessionLocker(locker))
+	if err != nil {
+		return fmt.Errorf("failed to prepare migrations: %w", err)
+	}
+
+	_, err = provider.Up(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to migrate database: %w", err)
+	}
+
+	return nil
+}
+
+// replaceRows replaces all rows of a table and records its state.
+func replaceRows(ctx context.Context, transaction pgx.Tx, table Table, state State, rows []Row) error {
+	identifier := pgx.Identifier{table.Name}
+
+	_, err := transaction.Exec(ctx, "DELETE FROM "+identifier.Sanitize())
+	if err != nil {
+		return fmt.Errorf("failed to clear table: %w", err)
+	}
+
+	columns := []string{"name", "ordinal", "data"}
+	if table.Scope != "" {
+		columns = append([]string{table.Scope}, columns...)
+	}
+
+	_, err = transaction.CopyFrom(ctx, identifier, columns, pgx.CopyFromSlice(len(rows), func(i int) ([]any, error) {
+		values := []any{rows[i].Name, i, string(rows[i].Data)}
+		if table.Scope != "" {
+			values = append([]any{rows[i].Scope}, values...)
+		}
+
+		return values, nil
+	}))
+	if err != nil {
+		return fmt.Errorf("failed to insert rows: %w", err)
+	}
+
+	_, err = transaction.Exec(ctx, `
+		INSERT INTO cache_state (kind, revision, committed_at, refreshed_at)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (kind) DO UPDATE SET
+			revision = excluded.revision,
+			committed_at = excluded.committed_at,
+			refreshed_at = excluded.refreshed_at`,
+		table.Name, state.Revision.Commit, state.Revision.CommittedAt, state.RefreshedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("failed to update state: %w", err)
+	}
+
+	return nil
 }
 
 // selectJoined selects the state of a table joined with the rows matching

@@ -3,6 +3,7 @@ package chart
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -47,7 +48,7 @@ func (r *Router) ListCharts(ctx context.Context, _ ListChartsRequestObject) (Lis
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list charts: %w", err)
 		}
 
 		return ListChartsdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -62,7 +63,7 @@ func (r *Router) GetChart(ctx context.Context, req GetChartRequestObject) (GetCh
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get chart: %w", err)
 		}
 
 		return GetChartdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

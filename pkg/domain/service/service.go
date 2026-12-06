@@ -141,6 +141,7 @@ func (s *Service) AllInstances(ctx context.Context) (InstanceList, error) {
 	slices.Sort(names)
 
 	instances := make([]Instance, 0, len(state.Releases))
+
 	for _, name := range names {
 		for _, release := range releases[name] {
 			instances = append(instances, newInstance(release, state.ValueFiles[name], state.Revision.Commit))

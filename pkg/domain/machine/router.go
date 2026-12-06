@@ -3,6 +3,7 @@ package machine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -47,7 +48,7 @@ func (r *Router) ListMachines(ctx context.Context, _ ListMachinesRequestObject) 
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to list machines: %w", err)
 		}
 
 		return ListMachinesdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
@@ -62,7 +63,7 @@ func (r *Router) GetMachine(ctx context.Context, req GetMachineRequestObject) (G
 	if err != nil {
 		status, ok := errorStatus(err)
 		if !ok {
-			return nil, err
+			return nil, fmt.Errorf("failed to get machine: %w", err)
 		}
 
 		return GetMachinedefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil

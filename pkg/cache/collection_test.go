@@ -1,51 +1,67 @@
-package cache
+package cache_test
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 )
 
-var (
-	epoch   = time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
-	older   = Revision{Commit: "older", CommittedAt: epoch.Add(-time.Hour)}
-	current = Revision{Commit: "current", CommittedAt: epoch}
-	newer   = Revision{Commit: "newer", CommittedAt: epoch.Add(time.Hour)}
+var errLoad = errors.New("load failed")
 
-	errLoad = errors.New("load failed")
-)
+// epoch is the time of the clock of collections in tests.
+func epoch() time.Time {
+	return time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+}
+
+// revision returns a revision committed offset after the epoch.
+func revision(commit string, offset time.Duration) cache.Revision {
+	return cache.Revision{Commit: commit, CommittedAt: epoch().Add(offset)}
+}
+
+// The revisions of the tests, in the order they were committed.
+func olderRevision() cache.Revision   { return revision("older", -time.Hour) }
+func currentRevision() cache.Revision { return revision("current", 0) }
+func newerRevision() cache.Revision   { return revision("newer", time.Hour) }
+
+// itemTable is the table of items, which are grouped.
+func itemTable() cache.Table {
+	return cache.Table{Name: "items", Scope: "group"}
+}
 
 // memoryStore is a Store backed by memory.
 type memoryStore struct {
 	mu     sync.Mutex
-	states map[string]State
-	rows   map[string][]Row
+	states map[string]cache.State
+	rows   map[string][]cache.Row
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{states: map[string]State{}, rows: map[string][]Row{}}
+	return &memoryStore{states: map[string]cache.State{}, rows: map[string][]cache.Row{}}
 }
 
-func (m *memoryStore) State(_ context.Context, table Table) (State, error) {
+func (m *memoryStore) State(_ context.Context, table cache.Table) (cache.State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	state, ok := m.states[table.Name]
 	if !ok {
-		return State{}, ErrNotCached
+		return cache.State{}, cache.ErrNotCached
 	}
 
 	return state, nil
 }
 
-func (m *memoryStore) Replace(_ context.Context, table Table, state State, rows []Row) (State, error) {
+func (m *memoryStore) Replace(
+	_ context.Context, table cache.Table, state cache.State, rows []cache.Row,
+) (cache.State, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -59,13 +75,13 @@ func (m *memoryStore) Replace(_ context.Context, table Table, state State, rows 
 	return state, nil
 }
 
-func (m *memoryStore) List(_ context.Context, table Table, scope string) (State, []json.RawMessage, error) {
+func (m *memoryStore) List(_ context.Context, table cache.Table, scope string) (cache.State, []json.RawMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	state, ok := m.states[table.Name]
 	if !ok {
-		return State{}, nil, ErrNotCached
+		return cache.State{}, nil, cache.ErrNotCached
 	}
 
 	resources := []json.RawMessage{}
@@ -79,13 +95,15 @@ func (m *memoryStore) List(_ context.Context, table Table, scope string) (State,
 	return state, resources, nil
 }
 
-func (m *memoryStore) Get(_ context.Context, table Table, scope, name string) (State, json.RawMessage, error) {
+func (m *memoryStore) Get(
+	_ context.Context, table cache.Table, scope, name string,
+) (cache.State, json.RawMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	state, ok := m.states[table.Name]
 	if !ok {
-		return State{}, nil, ErrNotCached
+		return cache.State{}, nil, cache.ErrNotCached
 	}
 
 	for _, row := range m.rows[table.Name] {
@@ -94,7 +112,7 @@ func (m *memoryStore) Get(_ context.Context, table Table, scope, name string) (S
 		}
 	}
 
-	return state, nil, ErrNotFound
+	return state, nil, cache.ErrNotFound
 }
 
 // item is a cached resource in tests.
@@ -106,7 +124,7 @@ type item struct {
 // source builds items from the revision it serves and counts the loads.
 type source struct {
 	mu       sync.Mutex
-	revision Revision
+	revision cache.Revision
 	items    []item
 	err      error
 	loads    atomic.Int32
@@ -114,7 +132,7 @@ type source struct {
 	release chan struct{}
 }
 
-func (s *source) Revision(context.Context) (Revision, error) {
+func (s *source) Revision(context.Context) (cache.Revision, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -134,30 +152,28 @@ func (s *source) load(context.Context) ([]item, string, error) {
 	return slices.Clone(s.items), s.revision.Commit, s.err
 }
 
-var table = Table{Name: "items", Scope: "group"}
-
-func newTestCollection(store Store, src *source) *Collection[item] {
-	collection := NewCollection(
-		Options{
+func newTestCollection(store cache.Store, src *source) *cache.Collection[item] {
+	collection := cache.NewCollection(
+		cache.Options{
 			Store:    store,
 			Revision: src.Revision,
-			TTL:      DefaultTTL,
-			Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+			TTL:      cache.DefaultTTL,
+			Logger:   slog.New(slog.DiscardHandler),
 		},
-		table,
+		itemTable(),
 		src.load,
 		func(resource item) (string, string) { return resource.Group, resource.Name },
 	)
-	collection.now = func() time.Time { return epoch }
+	collection.SetClock(epoch)
 
 	return collection
 }
 
-// fill stores items as if they had been cached at revision and refreshedAt.
-func fill(t *testing.T, store Store, revision Revision, refreshedAt time.Time, items ...item) {
+// fill stores items as if they had been cached from revision at refreshedAt.
+func fill(t *testing.T, store cache.Store, revision cache.Revision, refreshedAt time.Time, items ...item) {
 	t.Helper()
 
-	rows := make([]Row, 0, len(items))
+	rows := make([]cache.Row, 0, len(items))
 
 	for _, resource := range items {
 		data, err := json.Marshal(resource)
@@ -165,38 +181,42 @@ func fill(t *testing.T, store Store, revision Revision, refreshedAt time.Time, i
 			t.Fatal(err)
 		}
 
-		rows = append(rows, Row{Scope: resource.Group, Name: resource.Name, Data: data})
+		rows = append(rows, cache.Row{Scope: resource.Group, Name: resource.Name, Data: data})
 	}
 
-	_, err := store.Replace(t.Context(), table, State{Revision: revision, RefreshedAt: refreshedAt}, rows)
+	_, err := store.Replace(t.Context(), itemTable(), cache.State{Revision: revision, RefreshedAt: refreshedAt}, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func TestCollectionList(t *testing.T) {
-	t.Parallel()
+// listCase is a read of a collection whose table may already hold an item.
+type listCase struct {
+	name string
+	// stored is the revision of the cached item, if any.
+	stored *cache.Revision
+	// served is the revision this replica serves.
+	served    cache.Revision
+	loadErr   error
+	want      []item
+	wantRev   cache.Revision
+	wantLoads int32
+	wantErr   error
+}
 
-	cached := item{Group: "a", Name: "cached"}
-	loaded := item{Group: "a", Name: "loaded"}
+var (
+	cachedItem = item{Group: "a", Name: "cached"} //nolint:gochecknoglobals // Shared by the test cases.
+	loadedItem = item{Group: "a", Name: "loaded"} //nolint:gochecknoglobals // Shared by the test cases.
+)
 
-	tests := []struct {
-		name string
-		// stored are the cached items, if any.
-		stored    *Revision
-		storedAge time.Duration
-		// served is the revision this replica serves.
-		served    Revision
-		loadErr   error
-		want      []item
-		wantRev   Revision
-		wantLoads int32
-		wantErr   error
-	}{
+func listCases() []listCase {
+	older, current, newer := olderRevision(), currentRevision(), newerRevision()
+
+	return []listCase{
 		{
 			name:      "empty table is refreshed",
 			served:    current,
-			want:      []item{loaded},
+			want:      []item{loadedItem},
 			wantRev:   current,
 			wantLoads: 1,
 		},
@@ -208,55 +228,54 @@ func TestCollectionList(t *testing.T) {
 			wantErr:   errLoad,
 		},
 		{
-			name:      "fresh items are served",
-			stored:    &current,
-			storedAge: time.Minute,
-			served:    current,
-			want:      []item{cached},
-			wantRev:   current,
+			name:    "fresh items are served",
+			stored:  &current,
+			served:  current,
+			want:    []item{cachedItem},
+			wantRev: current,
 		},
 		{
 			name:      "items from an older commit are refreshed first",
 			stored:    &older,
-			storedAge: time.Minute,
 			served:    current,
-			want:      []item{loaded},
+			want:      []item{loadedItem},
 			wantRev:   current,
 			wantLoads: 1,
 		},
 		{
 			name:      "items from an older commit are served if they cannot be refreshed",
 			stored:    &older,
-			storedAge: time.Minute,
 			served:    current,
 			loadErr:   errLoad,
-			want:      []item{cached},
+			want:      []item{cachedItem},
 			wantRev:   older,
 			wantLoads: 1,
 		},
 		{
-			name:      "items from a newer commit of another replica are served",
-			stored:    &newer,
-			storedAge: time.Minute,
-			served:    current,
-			want:      []item{cached},
-			wantRev:   newer,
+			name:    "items from a newer commit of another replica are served",
+			stored:  &newer,
+			served:  current,
+			want:    []item{cachedItem},
+			wantRev: newer,
 		},
 	}
+}
 
-	for _, testCase := range tests {
+func TestCollectionList(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range listCases() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
 			store := newMemoryStore()
 			if testCase.stored != nil {
-				fill(t, store, *testCase.stored, epoch.Add(-testCase.storedAge), cached)
+				fill(t, store, *testCase.stored, epoch().Add(-time.Minute), cachedItem)
 			}
 
-			src := &source{revision: testCase.served, items: []item{loaded}, err: testCase.loadErr}
-			collection := newTestCollection(store, src)
+			src := &source{revision: testCase.served, items: []item{loadedItem}, err: testCase.loadErr}
 
-			got, state, err := collection.List(t.Context(), "a")
+			got, state, err := newTestCollection(store, src).List(t.Context(), "a")
 			if !errors.Is(err, testCase.wantErr) {
 				t.Fatalf("got error %v, want %v", err, testCase.wantErr)
 			}
@@ -279,10 +298,12 @@ func TestCollectionList(t *testing.T) {
 func TestCollectionServesStaleWhileRevalidating(t *testing.T) {
 	t.Parallel()
 
-	store := newMemoryStore()
-	fill(t, store, current, epoch.Add(-DefaultTTL), item{Group: "a", Name: "stale"})
+	stale, fresh := item{Group: "a", Name: "stale"}, item{Group: "a", Name: "fresh"}
 
-	src := &source{revision: current, items: []item{{Group: "a", Name: "fresh"}}, release: make(chan struct{})}
+	store := newMemoryStore()
+	fill(t, store, currentRevision(), epoch().Add(-cache.DefaultTTL), stale)
+
+	src := &source{revision: currentRevision(), items: []item{fresh}, release: make(chan struct{})}
 	collection := newTestCollection(store, src)
 
 	// The stale items are served without waiting for the blocked refresh.
@@ -291,12 +312,12 @@ func TestCollectionServesStaleWhileRevalidating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(got, []item{{Group: "a", Name: "stale"}}) {
+	if !slices.Equal(got, []item{stale}) {
 		t.Fatalf("got %v, want the stale items", got)
 	}
 
 	// Joining the refresh in flight does not start another one.
-	result := collection.start(t.Context())
+	result := collection.StartRefresh(t.Context())
 
 	close(src.release)
 
@@ -313,7 +334,7 @@ func TestCollectionServesStaleWhileRevalidating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !slices.Equal(got, []item{{Group: "a", Name: "fresh"}}) || !state.RefreshedAt.Equal(epoch) {
+	if !slices.Equal(got, []item{fresh}) || !state.RefreshedAt.Equal(epoch()) {
 		t.Fatalf("got %v refreshed at %v, want the fresh items", got, state.RefreshedAt)
 	}
 }
@@ -321,17 +342,17 @@ func TestCollectionServesStaleWhileRevalidating(t *testing.T) {
 func TestCollectionDeduplicatesRefreshes(t *testing.T) {
 	t.Parallel()
 
-	src := &source{revision: current, items: []item{{Group: "a", Name: "x"}}, release: make(chan struct{})}
+	src := &source{revision: currentRevision(), items: []item{{Group: "a", Name: "x"}}, release: make(chan struct{})}
 	collection := newTestCollection(newMemoryStore(), src)
 
 	const readers = 10
 
-	var wg sync.WaitGroup
+	var group sync.WaitGroup
 
 	errs := make(chan error, readers)
 
 	for range readers {
-		wg.Go(func() {
+		group.Go(func() {
 			_, _, err := collection.List(t.Context(), "a")
 			errs <- err
 		})
@@ -344,7 +365,7 @@ func TestCollectionDeduplicatesRefreshes(t *testing.T) {
 
 	time.Sleep(10 * time.Millisecond)
 	close(src.release)
-	wg.Wait()
+	group.Wait()
 	close(errs)
 
 	for err := range errs {
@@ -362,9 +383,9 @@ func TestCollectionGet(t *testing.T) {
 	t.Parallel()
 
 	store := newMemoryStore()
-	fill(t, store, current, epoch, item{Group: "a", Name: "x"})
+	fill(t, store, currentRevision(), epoch(), item{Group: "a", Name: "x"})
 
-	collection := newTestCollection(store, &source{revision: current})
+	collection := newTestCollection(store, &source{revision: currentRevision()})
 
 	got, _, err := collection.Get(t.Context(), "a", "x")
 	if err != nil || got != (item{Group: "a", Name: "x"}) {
@@ -372,7 +393,7 @@ func TestCollectionGet(t *testing.T) {
 	}
 
 	_, _, err = collection.Get(t.Context(), "b", "x")
-	if !errors.Is(err, ErrNotFound) {
-		t.Fatalf("got error %v, want %v", err, ErrNotFound)
+	if !errors.Is(err, cache.ErrNotFound) {
+		t.Fatalf("got error %v, want %v", err, cache.ErrNotFound)
 	}
 }

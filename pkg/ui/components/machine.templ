@@ -144,9 +144,7 @@ templ MachineDetail(m machine.Machine) {
 								for _, node := range m.Status.Nodes {
 									<tr>
 										<td>
-											<a class="cell-title" href={ ClusterURL(node.Cluster) }>
-												<span>{ node.Cluster }</span>
-											</a>
+											@atoms.Link(ClusterURL(node.Cluster), node.Cluster)
 										</td>
 										<td>{ node.Pool }</td>
 										<td>

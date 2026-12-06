@@ -4,9 +4,12 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"os"
 	"time"
+
+	"log/slog"
 
 	"github.com/go-logr/logr"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -14,7 +17,7 @@ import (
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
-	ctrlzap "sigs.k8s.io/controller-runtime/pkg/log/zap"
+	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	metalv1alpha1 "github.com/nicklasfrahm-dev/platform/api/metal/v1alpha1"
@@ -55,27 +58,38 @@ func parseFlags() flags {
 	flag.StringVar(&opts.dhcpNamespace, "dhcp-namespace", "kubedhcp",
 		"Namespace holding the Subnet, Reservation, and Lease CRs.")
 
-	zapOptions := ctrlzap.Options{Development: true}
-	zapOptions.BindFlags(flag.CommandLine)
 	flag.Parse()
 
-	ctrl.SetLogger(ctrlzap.New(ctrlzap.UseFlagOptions(&zapOptions)))
+	ctrl.SetLogger(logr.FromSlogHandler(slog.NewJSONHandler(os.Stdout, nil)))
 
 	return opts
 }
 
-// addDHCPServer wires up a manager.Runnable that serves DHCP for every
-// Subnet in opts.dhcpNamespace that declares an interface. Which
-// interfaces actually go live is decided by those Subnets, not by a flag
-// here: a namespace with no such Subnet yet runs the lease prober only.
+// addDHCPServer wires up a controller that watches every Subnet in
+// opts.dhcpNamespace and starts, restarts, or stops a DHCP listener to
+// match each one's spec.interface, continuously -- not just at startup.
+// Which interfaces actually go live is decided by those Subnets, not by a
+// flag here: a namespace with no such Subnet yet runs the lease prober
+// only.
 func addDHCPServer(mgr ctrl.Manager, opts flags, setupLog logr.Logger) {
 	dhcpserver.SetClient(mgr.GetClient())
 
-	runnable := &dhcpRunnable{namespace: opts.dhcpNamespace, client: mgr.GetClient()}
+	subnetController := &dhcpserver.SubnetController{Start: startSubnetServer, Namespace: opts.dhcpNamespace}
 
-	err := mgr.Add(runnable)
+	err := subnetController.SetupWithManager(mgr)
 	if err != nil {
-		setupLog.Error(err, "unable to add dhcp server", "namespace", opts.dhcpNamespace)
+		setupLog.Error(err, "unable to create controller", "controller", "Subnet")
+		os.Exit(1)
+	}
+
+	err = mgr.Add(manager.RunnableFunc(func(ctx context.Context) error {
+		<-ctx.Done()
+		subnetController.StopAll()
+
+		return nil
+	}))
+	if err != nil {
+		setupLog.Error(err, "unable to add dhcp server shutdown hook")
 		os.Exit(1)
 	}
 

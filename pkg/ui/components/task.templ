@@ -1,0 +1,230 @@
+package components
+
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// TasksURL is where tasks are listed and created.
+const TasksURL = "/app/tasks"
+
+// TaskErrorID is the element that shows why a task could not be created.
+const TaskErrorID = "task-error"
+
+// ChartUpgrade is the state of the upgrade of a chart's dependencies.
+type ChartUpgrade struct {
+	// Enabled reports whether tasks can be created.
+	Enabled bool
+	// Active is the task that is upgrading the chart, if any.
+	Active *task.Task
+}
+
+// TaskTable lists tasks. Without enabled, tasks cannot be created.
+templ TaskTable(tasks []task.Task, enabled bool) {
+	if len(tasks) == 0 {
+		if enabled {
+			@Empty(atoms.IconTasks, "No tasks", "Upgrade the dependencies of a chart to start a task.")
+		} else {
+			@Empty(atoms.IconTasks, "No tasks", "Tasks open pull requests as a GitHub App, which is not configured.")
+		}
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Task</th>
+						<th>State</th>
+						<th>Pull request</th>
+						<th class="hide-sm">Created</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, t := range tasks {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ TaskURL(t.Metadata.Name) }>
+									<span class="cell-stack">
+										<span class="mono">{ t.Metadata.Name }</span>
+										<span class="cell-description">{ taskSummary(t) }</span>
+									</span>
+								</a>
+							</td>
+							<td>
+								@phaseBadge(t.Status.Phase)
+							</td>
+							<td>
+								if t.Status.PullRequest != nil {
+									@atoms.ExternalLink(templ.URL(t.Status.PullRequest.Url), pullRequestLabel(*t.Status.PullRequest))
+								} else {
+									@atoms.Muted("none")
+								}
+							</td>
+							<td class="hide-sm">
+								@atoms.Timestamp(t.Status.CreatedAt)
+							</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+			@FilterEmpty("tasks")
+		</div>
+	}
+}
+
+// TaskDetail describes a task and its pull request.
+templ TaskDetail(t task.Task) {
+	<div class="detail">
+		<div class="detail-main">
+			if t.Status.Message != "" {
+				<div class="alert" role="alert">
+					@atoms.Icon(atoms.IconAlert)
+					<div>
+						<p class="alert-title">Task failed</p>
+						<p class="alert-message">{ t.Status.Message }</p>
+					</div>
+				</div>
+			}
+			@IconPanel(atoms.IconCommit, "Pull request", nil) {
+				if pr := t.Status.PullRequest; pr != nil {
+					@Fields() {
+						@Field("Pull request") {
+							@atoms.ExternalLink(templ.URL(pr.Url), pullRequestLabel(*pr))
+						}
+						if pr.Title != "" {
+							@Field("Title") {
+								{ pr.Title }
+							}
+						}
+						@Field("Branch") {
+							@atoms.Code(pr.Branch)
+						}
+						@Field("State") {
+							@pullRequestBadge(pr.State)
+						}
+					}
+				} else {
+					@Empty(atoms.IconCommit, "No pull request", "The task has not opened its pull request.")
+				}
+			}
+		</div>
+		<aside class="detail-aside">
+			@IconPanel(atoms.IconInfo, "Details", nil) {
+				@Fields() {
+					@Field("ID") {
+						<span class="mono">{ t.Metadata.Name }</span>
+					}
+					@Field("Type") {
+						@atoms.Chip(string(t.Spec.Type))
+					}
+					@Field("Target") {
+						@taskTarget(t)
+					}
+					@Field("State") {
+						@phaseBadge(t.Status.Phase)
+					}
+					@Field("Created") {
+						@atoms.Timestamp(t.Status.CreatedAt)
+					}
+					@Field("Updated") {
+						@atoms.Timestamp(t.Status.UpdatedAt)
+					}
+				}
+			}
+		</aside>
+	</div>
+}
+
+// ChartUpgradeAction links the task upgrading a chart or offers to start one
+// if any dependency has an update.
+templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
+	switch {
+		case upgrade.Active != nil:
+			<a class="panel-action" href={ TaskURL(upgrade.Active.Metadata.Name) }>
+				@atoms.Icon(atoms.IconTasks)
+				<span>Upgrading in <span class="mono">{ upgrade.Active.Metadata.Name }</span></span>
+				@phaseBadge(upgrade.Active.Status.Phase)
+			</a>
+		case c.Status.Updates == 0:
+		case !upgrade.Enabled:
+			<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">
+				@atoms.Icon(atoms.IconRocket)
+				<span>Upgrade dependencies</span>
+			</button>
+		default:
+			<form
+				method="post"
+				action={ templ.URL(TasksURL) }
+				hx-post={ TasksURL }
+				hx-target={ "#" + TaskErrorID }
+				hx-disabled-elt="find button"
+			>
+				<input type="hidden" name="type" value={ string(task.ChartUpgrade) }/>
+				<input type="hidden" name="target" value={ c.Metadata.Name }/>
+				<button class="button button-small" type="submit">
+					@atoms.Icon(atoms.IconRocket)
+					<span>Upgrade dependencies</span>
+				</button>
+			</form>
+	}
+}
+
+// taskTarget links the object a task changes.
+templ taskTarget(t task.Task) {
+	switch t.Spec.Type {
+		case task.ChartUpgrade:
+			<a class="link" href={ ChartURL(t.Spec.Target) }>{ t.Spec.Target }</a>
+		default:
+			<span class="mono">{ t.Spec.Target }</span>
+	}
+}
+
+// phaseBadge shows the phase of a task.
+templ phaseBadge(phase task.TaskPhase) {
+	@atoms.Badge(string(phase), phaseTone(phase))
+}
+
+// pullRequestBadge shows the state of a pull request.
+templ pullRequestBadge(state task.PullRequestState) {
+	switch state {
+		case task.PullRequestStateMerged:
+			@atoms.Badge("merged", atoms.ToneSuccess)
+		case task.PullRequestStateClosed:
+			@atoms.Badge("closed", atoms.ToneDanger)
+		default:
+			@atoms.Badge("open", atoms.ToneInfo)
+	}
+}
+
+func phaseTone(phase task.TaskPhase) atoms.Tone {
+	switch phase {
+	case task.TaskPhaseRunning:
+		return atoms.ToneInfo
+	case task.TaskPhaseCompleted:
+		return atoms.ToneSuccess
+	case task.TaskPhaseFailed:
+		return atoms.ToneDanger
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
+// taskSummary describes what a task does.
+func taskSummary(t task.Task) string {
+	switch t.Spec.Type {
+	case task.ChartUpgrade:
+		return "Upgrade the dependencies of " + t.Spec.Target
+	default:
+		return string(t.Spec.Type) + " " + t.Spec.Target
+	}
+}
+
+func pullRequestLabel(pr task.PullRequest) string {
+	return "#" + strconv.Itoa(pr.Number)
+}

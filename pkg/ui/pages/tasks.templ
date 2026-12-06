@@ -1,0 +1,31 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Tasks lists all tasks.
+templ Tasks() {
+	@layouts.Base("Tasks", streamURL("tasks"), "tasks") {
+		@components.PageHeader(components.Trail("tasks", ""), atoms.IconTasks, "Tasks", "Changes proposed as pull requests.") {
+			@atoms.Search("Search tasks", "#tasks")
+		}
+		@components.Panel("", nil) {
+			<div id="tasks" sse-swap="tasks">
+				@atoms.Skeleton(8)
+			</div>
+		}
+	}
+}
+
+// Task shows a task and its pull request.
+templ Task(id string) {
+	@layouts.Base(id, streamURL("tasks", id), "tasks") {
+		@components.PageHeader(components.Trail("tasks", id), atoms.IconTasks, id, "")
+		<div sse-swap="task">
+			@atoms.Skeleton(6)
+		</div>
+	}
+}

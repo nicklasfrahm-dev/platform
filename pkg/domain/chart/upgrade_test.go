@@ -1,0 +1,183 @@
+package chart_test
+
+import (
+	"errors"
+	"testing"
+	"testing/fstest"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+)
+
+const (
+	// currentDex is the version of the dex dependency in dexChart.
+	currentDex = "0.24.1"
+	// patchVersion is the version after a patch update of 1.0.0.
+	patchVersion = "1.0.1"
+	// multiChart has dependencies with updates of different sizes.
+	multiChart = `# The app.
+name: app
+version: 1.4.2 # bumped by up
+appVersion: v9.0.0
+dependencies:
+  - name: a
+    version: 1.0.0
+    repository: https://example.com
+  - name: b
+    version: '2.3.4'
+    repository: https://example.com
+  - name: c
+    version: 1.0.0
+    repository: https://example.com
+`
+	// multiChartUpgraded is multiChart after the upgrade.
+	multiChartUpgraded = `# The app.
+name: app
+version: 2.0.0 # bumped by up
+appVersion: v9.0.0
+dependencies:
+  - name: a
+    version: 1.0.1
+    repository: https://example.com
+  - name: b
+    version: '3.0.0'
+    repository: https://example.com
+  - name: c
+    version: 1.0.0
+    repository: https://example.com
+`
+	// flowChart declares its dependency in flow style.
+	flowChart = "name: app\nversion: 0.1.0\nappVersion: v1.0.0\ndependencies:\n" +
+		"  - {name: a, version: 1.0.0, repository: r}\n"
+)
+
+func newUpgradeService(source string, upstream staticUpstream) *chart.Service {
+	return chart.NewService(chart.NewRepository(staticSource{files: fstest.MapFS{
+		"charts/app/Chart.yaml": {Data: []byte(source)},
+	}}), upstream, helmrepo.Newer)
+}
+
+type planUpgradeTest struct {
+	name     string
+	source   string
+	upstream staticUpstream
+	version  string
+	content  string
+	err      error
+}
+
+func planUpgradeTests() []planUpgradeTest {
+	return []planUpgradeTest{
+		{
+			name:     "minor update keeps quotes and comments",
+			source:   dexChart,
+			upstream: staticUpstream{dexName: latestDex},
+			version:  "1.3.0",
+			content: `apiVersion: v2
+type: application
+name: dex
+description: Dex.
+version: 1.3.0
+appVersion: "0.25.0"
+dependencies:
+  - name: dex
+    version: 0.25.0
+    repository: "https://charts.dexidp.io"
+    condition: dex.enabled
+`,
+		},
+		{
+			name:     "largest change wins",
+			source:   multiChart,
+			upstream: staticUpstream{"a": patchVersion, "b": "3.0.0", "c": "1.0.0"},
+			version:  "2.0.0",
+			content:  multiChartUpgraded,
+		},
+		{
+			name:     "patch update of a prefixed app version",
+			source:   flowChart,
+			upstream: staticUpstream{"a": patchVersion},
+			version:  "0.1.1",
+			content: "name: app\nversion: 0.1.1\nappVersion: v1.0.1\ndependencies:\n" +
+				"  - {name: a, version: 1.0.1, repository: r}\n",
+		},
+		{
+			name:     "up to date",
+			source:   dexChart,
+			upstream: staticUpstream{dexName: currentDex},
+			err:      chart.ErrUpToDate,
+		},
+		{
+			name:     "failed lookups are skipped",
+			source:   dexChart,
+			upstream: staticUpstream{},
+			err:      chart.ErrUpToDate,
+		},
+		{
+			name:     "invalid chart version",
+			source:   "name: app\nversion: latest\ndependencies:\n  - {name: a, version: 1.0.0, repository: r}\n",
+			upstream: staticUpstream{"a": patchVersion},
+			err:      chart.ErrInvalidVersion,
+		},
+	}
+}
+
+func TestPlanUpgrade(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range planUpgradeTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := newUpgradeService(testCase.source, testCase.upstream)
+
+			upgrade, err := service.PlanUpgrade(t.Context(), "app")
+			if !errors.Is(err, testCase.err) {
+				t.Fatalf("got error %v, want %v", err, testCase.err)
+			}
+
+			if testCase.err != nil {
+				return
+			}
+
+			if upgrade.NewVersion != testCase.version {
+				t.Errorf("got version %s, want %s", upgrade.NewVersion, testCase.version)
+			}
+
+			if upgrade.File != "charts/app/Chart.yaml" || upgrade.Revision != revision {
+				t.Errorf("got %s at %s, want charts/app/Chart.yaml at %s", upgrade.File, upgrade.Revision, revision)
+			}
+
+			if string(upgrade.Content) != testCase.content {
+				t.Errorf("got content:\n%s\nwant:\n%s", upgrade.Content, testCase.content)
+			}
+		})
+	}
+}
+
+func TestPlanUpgradeNotFound(t *testing.T) {
+	t.Parallel()
+
+	_, err := newTestService().PlanUpgrade(t.Context(), "missing")
+	if !errors.Is(err, chart.ErrNotFound) {
+		t.Fatalf("got %v, want %v", err, chart.ErrNotFound)
+	}
+}
+
+func TestPlanUpgradeDependencies(t *testing.T) {
+	t.Parallel()
+
+	upgrade, err := newTestService().PlanUpgrade(t.Context(), dexName)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := chart.DependencyUpgrade{Name: dexName, From: currentDex, To: latestDex, Level: chart.Minor}
+	if len(upgrade.Dependencies) != 1 || upgrade.Dependencies[0] != want {
+		t.Fatalf("got %+v, want [%+v]", upgrade.Dependencies, want)
+	}
+
+	if upgrade.Level != chart.Minor || upgrade.AppVersion != currentDex || upgrade.NewAppVersion != latestDex {
+		t.Fatalf("got %s bump with app version %s → %s", upgrade.Level, upgrade.AppVersion, upgrade.NewAppVersion)
+	}
+}

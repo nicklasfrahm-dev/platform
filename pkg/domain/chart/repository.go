@@ -22,7 +22,9 @@ type ConfigurationSource interface {
 // Definition is a parsed Chart.yaml file.
 type Definition struct {
 	// Path is the directory of the chart, relative to the repository root.
-	Path         string       `yaml:"-"`
+	Path string `yaml:"-"`
+	// Source is the content of the Chart.yaml file.
+	Source       []byte       `yaml:"-"`
 	Name         string       `yaml:"name"`
 	Version      string       `yaml:"version"`
 	AppVersion   string       `yaml:"appVersion"`
@@ -98,6 +100,7 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		}
 
 		definition.Path = chartPath
+		definition.Source = data
 		charts = append(charts, definition)
 	}
 

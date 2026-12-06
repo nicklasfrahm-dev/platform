@@ -61,11 +61,12 @@ templ ChartTable(charts []chart.Chart) {
 	}
 }
 
-// ChartDetail describes a chart and its dependencies.
-templ ChartDetail(c chart.Chart) {
+// ChartDetail describes a chart and its dependencies, next to the upgrade of
+// its dependencies.
+templ ChartDetail(c chart.Chart, upgrade ChartUpgrade) {
 	<div class="detail">
 		<div class="detail-main">
-			@IconPanel(atoms.IconBoxes, "Dependencies", nil) {
+			@IconPanel(atoms.IconBoxes, "Dependencies", ChartUpgradeAction(c, upgrade)) {
 				if len(c.Spec.Dependencies) == 0 {
 					@Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.")
 				} else {

@@ -1,0 +1,234 @@
+package ui_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+)
+
+// doneTask is a completed upgrade of the dex chart.
+const doneTask = "00000001"
+
+// fakeTasks keeps tasks in memory and opens pull requests instantly.
+type fakeTasks struct {
+	mu      sync.Mutex
+	enabled bool
+	tasks   []task.Task
+}
+
+func newFakeTasks() *fakeTasks {
+	return &fakeTasks{enabled: true, tasks: []task.Task{newFakeTask(doneTask, task.TaskPhaseCompleted)}}
+}
+
+func newFakeTask(name string, phase task.TaskPhase) task.Task {
+	return task.Task{
+		Metadata: meta.ObjectMeta{Name: name},
+		Spec:     task.TaskSpec{Type: task.ChartUpgrade, Target: dex},
+		Status: task.TaskStatus{
+			Phase:     phase,
+			CreatedAt: time.Unix(0, 0),
+			UpdatedAt: time.Unix(0, 0),
+			PullRequest: &task.PullRequest{
+				Number: 42,
+				Url:    "https://github.com/nicklasfrahm-dev/platform/pull/42",
+				Branch: task.BranchPrefix + name,
+				State:  task.PullRequestStateMerged,
+			},
+		},
+	}
+}
+
+func (f *fakeTasks) Enabled() bool { return f.enabled }
+
+func (f *fakeTasks) List(context.Context) (task.TaskList, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return task.TaskList{Items: append([]task.Task(nil), f.tasks...)}, nil
+}
+
+func (f *fakeTasks) Get(_ context.Context, name string) (task.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for _, t := range f.tasks {
+		if t.Metadata.Name == name {
+			return t, nil
+		}
+	}
+
+	return task.Task{}, fmt.Errorf("%w: %s", task.ErrNotFound, name)
+}
+
+func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if !f.enabled {
+		return task.Task{}, task.ErrDisabled
+	}
+
+	if spec.Type != task.ChartUpgrade || spec.Target != dex {
+		return task.Task{}, fmt.Errorf("%w: unsupported", task.ErrInvalid)
+	}
+
+	if active, ok := task.Active(f.tasks, spec); ok {
+		return task.Task{}, fmt.Errorf("%w: %s", task.ErrConflict, active.Metadata.Name)
+	}
+
+	created := newFakeTask(fmt.Sprintf("%08d", len(f.tasks)+1), task.TaskPhaseRunning)
+	f.tasks = append(f.tasks, created)
+
+	return created, nil
+}
+
+// taskResponse is the response to a submitted task form.
+type taskResponse struct {
+	status int
+	header http.Header
+	body   string
+}
+
+// taskForm is the form that creates a task of the given type for dex.
+func taskForm(taskType string) url.Values {
+	return url.Values{"type": {taskType}, "target": {dex}}
+}
+
+// postTask submits the form that creates a task without following redirects.
+func postTask(t *testing.T, server string, form url.Values, header http.Header) taskResponse {
+	t.Helper()
+
+	body := strings.NewReader(form.Encode())
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server+"/app/tasks", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	maps.Copy(req.Header, header)
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return taskResponse{status: resp.StatusCode, header: resp.Header, body: string(data)}
+}
+
+type createTaskTest struct {
+	name     string
+	form     url.Values
+	header   http.Header
+	status   int
+	location string
+	redirect string
+	body     string
+}
+
+func createTaskTests() []createTaskTest {
+	upgradeDex := taskForm(string(task.ChartUpgrade))
+	htmx := http.Header{"Hx-Request": {"true"}}
+
+	return []createTaskTest{
+		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/tasks/00000002"},
+		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, redirect: "/app/tasks/00000002"},
+		{name: "htmx error", form: taskForm("Unknown"), header: htmx, status: http.StatusOK, body: `role="alert"`},
+		{name: "form error", form: taskForm("Unknown"), status: http.StatusUnprocessableEntity, body: "invalid task"},
+		{
+			name:   "cross-origin",
+			form:   upgradeDex,
+			header: http.Header{"Sec-Fetch-Site": {"cross-site"}},
+			status: http.StatusForbidden,
+		},
+	}
+}
+
+func TestCreateTask(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range createTaskTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServer(t)
+
+			resp := postTask(t, server.URL, testCase.form, testCase.header)
+			if resp.status != testCase.status {
+				t.Fatalf("got status %d, want %d: %s", resp.status, testCase.status, resp.body)
+			}
+
+			if got := resp.header.Get("Location"); got != testCase.location {
+				t.Errorf("got Location %q, want %q", got, testCase.location)
+			}
+
+			if got := resp.header.Get("Hx-Redirect"); got != testCase.redirect {
+				t.Errorf("got HX-Redirect %q, want %q", got, testCase.redirect)
+			}
+
+			if !strings.Contains(resp.body, testCase.body) {
+				t.Errorf("body does not contain %q:\n%s", testCase.body, resp.body)
+			}
+		})
+	}
+}
+
+func TestChartUpgradeAction(t *testing.T) {
+	t.Parallel()
+
+	running := newFakeTasks()
+	running.tasks = append(running.tasks, newFakeTask("00000002", task.TaskPhaseRunning))
+
+	tests := []struct {
+		name  string
+		tasks *fakeTasks
+		want  string
+	}{
+		{name: "update available", tasks: newFakeTasks(), want: `hx-post="/app/tasks"`},
+		{name: "task running", tasks: running, want: `href="/app/tasks/00000002"`},
+		{name: "disabled", tasks: &fakeTasks{}, want: `disabled title="Tasks require a GitHub App."`},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServerWithTasks(t, testCase.tasks)
+
+			_, data := openStream(t, server.URL+"/app/events/charts/dex").next(t, 3)
+			if !strings.Contains(data, testCase.want) {
+				t.Fatalf("chart does not contain %q:\n%s", testCase.want, data)
+			}
+		})
+	}
+}
+
+func TestTaskTableDisabled(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServerWithTasks(t, &fakeTasks{})
+
+	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	if !strings.Contains(data, "GitHub App") {
+		t.Fatalf("tasks do not explain that a GitHub App is missing:\n%s", data)
+	}
+}

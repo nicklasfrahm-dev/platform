@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
@@ -44,7 +45,7 @@ func run() error {
 	ctx, stop := signalContext(logger)
 	defer stop()
 
-	auth, err := newAuthenticator(cfg)
+	configService, app, err := newConfigService(cfg, logger)
 	if err != nil {
 		return err
 	}
@@ -55,17 +56,17 @@ func run() error {
 	}
 	defer store.Close()
 
-	configService := configuration.NewService(
-		configuration.NewGitRepository(cfg.GitURL, cfg.GitBranch, auth),
-		logger,
-		cfg.GitMaxAge,
-	)
 	domains := newCaches(cfg, configService, cache.Options{
 		Store:    store,
 		Revision: revisionOf(configService),
 		TTL:      cache.DefaultTTL,
 		Logger:   logger,
 	})
+
+	taskService, err := newTaskService(cfg, app, domains.chartService, logger)
+	if err != nil {
+		return err
+	}
 
 	go prewarm(ctx, logger, configService, domains.services, domains.charts, domains.clusters, domains.machines)
 
@@ -75,12 +76,14 @@ func run() error {
 	chart.NewRouter(domains.charts).Register(mux)
 	cluster.NewRouter(domains.clusters).Register(mux)
 	machine.NewRouter(domains.machines).Register(mux)
+	task.NewRouter(taskService).Register(mux)
 	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
 		Services:      domains.services,
 		Charts:        domains.charts,
 		Clusters:      domains.clusters,
 		Machines:      domains.machines,
+		Tasks:         taskService,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	registerProbes(mux, configService)
@@ -99,18 +102,24 @@ type caches struct {
 	charts   *chart.Cache
 	clusters *cluster.Cache
 	machines *machine.Cache
+	// chartService plans chart upgrades, which need the current Chart.yaml
+	// and upstream versions instead of the cached charts.
+	chartService *chart.Service
 }
 
 // newCaches creates the domain services, which build their resources from
 // the configuration, and the caches in front of them.
 func newCaches(cfg *config, configService *configuration.Service, opts cache.Options) caches {
+	chartService := chart.NewService(
+		chart.NewRepository(configService),
+		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
+		helmrepo.Newer,
+	)
+
 	return caches{
-		services: service.NewCache(service.NewService(service.NewRepository(configService)), opts),
-		charts: chart.NewCache(chart.NewService(
-			chart.NewRepository(configService),
-			helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
-			helmrepo.Newer,
-		), opts),
+		services:     service.NewCache(service.NewService(service.NewRepository(configService)), opts),
+		charts:       chart.NewCache(chartService, opts),
+		chartService: chartService,
 		clusters: cluster.NewCache(cluster.NewService(
 			cluster.NewRepository(configService),
 			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
@@ -215,10 +224,30 @@ func prewarm(ctx context.Context, logger *slog.Logger, configService *configurat
 	}
 }
 
-//nolint:ireturn // The implementation depends on the configuration.
-func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
+// newConfigService creates the configuration service. It reads the repository
+// as the GitHub App, which is also returned, or anonymously without one.
+func newConfigService(cfg *config, logger *slog.Logger) (*configuration.Service, *configuration.GitHubApp, error) {
+	app, err := newGitHubApp(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var auth configuration.Authenticator = configuration.Anonymous{}
+	if app != nil {
+		auth = app
+	}
+
+	return configuration.NewService(
+		configuration.NewGitRepository(cfg.GitURL, cfg.GitBranch, auth),
+		logger,
+		cfg.GitMaxAge,
+	), app, nil
+}
+
+// newGitHubApp returns nil if no GitHub App is configured.
+func newGitHubApp(cfg *config) (*configuration.GitHubApp, error) {
 	if cfg.GitHubApp == nil {
-		return configuration.Anonymous{}, nil
+		return nil, nil //nolint:nilnil // A missing GitHub App is valid.
 	}
 
 	app, err := configuration.NewGitHubApp(
@@ -232,6 +261,33 @@ func newAuthenticator(cfg *config) (configuration.Authenticator, error) {
 	}
 
 	return app, nil
+}
+
+// newTaskService creates the task service. Tasks open pull requests as the
+// GitHub App, so without one they can only be listed, which shows none.
+func newTaskService(
+	cfg *config,
+	app *configuration.GitHubApp,
+	chartService *chart.Service,
+	logger *slog.Logger,
+) (*task.Service, error) {
+	drivers := task.Drivers{task.ChartUpgrade: task.NewChartUpgradeDriver(chartService)}
+
+	if app == nil {
+		return task.NewService(nil, drivers, logger), nil
+	}
+
+	apiURL := cfg.GitHubApp.APIURL
+	if apiURL == "" {
+		apiURL = configuration.DefaultGitHubAPIURL
+	}
+
+	store, err := task.NewGitHub(apiURL, cfg.GitURL, cfg.GitBranch, app)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure tasks: %w", err)
+	}
+
+	return task.NewService(store, drivers, logger), nil
 }
 
 // authenticate requires users to sign in to everything but the probes, the

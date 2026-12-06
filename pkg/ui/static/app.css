@@ -554,6 +554,56 @@ body[data-connection="reconnecting"] .connection-dot {
   height: 16px;
 }
 
+/* Buttons in panel headers, such as starting a task. */
+.button-small {
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.button-small .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* htmx disables the button while its form is submitted. */
+.button.htmx-request,
+form.htmx-request .button {
+  cursor: progress;
+}
+
+.panel-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-decoration: none;
+}
+
+.panel-action:hover {
+  color: var(--text);
+}
+
+.panel-action .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.task-error:not(:empty) {
+  margin-bottom: 16px;
+}
+
 /* Pages outside of a session, such as after signing out, look like the
    Dex sign in pages: a card on a Game of Life board. */
 .plain {

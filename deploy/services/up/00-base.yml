@@ -1,0 +1,39 @@
+# up, the control plane of the platform (cmd/up), deployed with the generic
+# service chart. The image is published by .github/workflows/release.yaml
+# with the version of the repository's release.
+image:
+  repository: "ghcr.io/nicklasfrahm-dev/platform/up"
+  tag: "0.118.0"
+
+# up listens on :8080 (UP_ADDR), the chart's default container port.
+
+resources:
+  cpu: 50m
+  # up keeps a snapshot of the GitOps repository in memory.
+  memory: 128Mi
+
+# A fixed pair of replicas: up serves a few long-lived event streams, which
+# do not need autoscaling, and every replica revalidates the repository on
+# its own.
+autoscaling:
+  enabled: false
+  minReplicas: 2
+
+probes:
+  liveness:
+    port: 8080
+    path: /healthz
+  readiness:
+    port: 8080
+    path: /readyz
+  startup:
+    port: 8080
+    # Ready once the first snapshot of the repository has been cloned.
+    path: /readyz
+    periodSeconds: 10
+    failureThreshold: 30
+
+env:
+  fromLiterals:
+    # Only the platform team may sign in, as for kontinuum's admins.
+    UP_OIDC_ALLOWED_GROUPS: "nicklasfrahm-dev:platform"

@@ -4,9 +4,7 @@ import (
 	"context"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -34,8 +32,8 @@ func TestReconcileRecordsLastSeenWhenReachable(t *testing.T) {
 	t.Parallel()
 
 	lease := &metalv1alpha1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "lease-1", Namespace: "kubedhcp"},
-		Spec:       metalv1alpha1.LeaseSpec{VLAN: "0011", MAC: "aa:bb:cc:dd:ee:ff", IP: "10.0.11.110"},
+		Name: "lease-1", Namespace: "kubedhcp",
+		Spec: metalv1alpha1.LeaseSpec{VLAN: "0011", MAC: "aa:bb:cc:dd:ee:ff", IP: "10.0.11.110"},
 	}
 
 	reconciler := &leaseprobe.Controller{
@@ -43,7 +41,7 @@ func TestReconcileRecordsLastSeenWhenReachable(t *testing.T) {
 		Probe:  func(_ context.Context, _ string) bool { return true },
 	}
 
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: lease.Name, Namespace: lease.Namespace}}
+	req := ctrl.Request{Name: lease.Name, Namespace: lease.Namespace}
 
 	_, err := reconciler.Reconcile(context.Background(), req)
 	if err != nil {
@@ -66,8 +64,8 @@ func TestReconcileLeavesLastSeenUnsetWhenUnreachable(t *testing.T) {
 	t.Parallel()
 
 	lease := &metalv1alpha1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "lease-2", Namespace: "kubedhcp"},
-		Spec:       metalv1alpha1.LeaseSpec{VLAN: "0011", MAC: "aa:bb:cc:dd:ee:00", IP: "10.0.11.111"},
+		Name: "lease-2", Namespace: "kubedhcp",
+		Spec: metalv1alpha1.LeaseSpec{VLAN: "0011", MAC: "aa:bb:cc:dd:ee:00", IP: "10.0.11.111"},
 	}
 
 	reconciler := &leaseprobe.Controller{
@@ -75,7 +73,7 @@ func TestReconcileLeavesLastSeenUnsetWhenUnreachable(t *testing.T) {
 		Probe:  func(_ context.Context, _ string) bool { return false },
 	}
 
-	req := ctrl.Request{NamespacedName: types.NamespacedName{Name: lease.Name, Namespace: lease.Namespace}}
+	req := ctrl.Request{Name: lease.Name, Namespace: lease.Namespace}
 
 	_, err := reconciler.Reconcile(context.Background(), req)
 	if err != nil {

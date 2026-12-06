@@ -1,0 +1,24 @@
+package atoms
+
+import "strings"
+
+func initial(name string) string {
+	if name == "" {
+		return "?"
+	}
+
+	return strings.ToUpper(name[:1])
+}
+
+// Avatar renders the initial of a name on a neutral tile.
+templ Avatar(name string) {
+	<span class="avatar" aria-hidden="true">{ initial(name) }</span>
+}
+
+// AvatarIcon renders an icon on a neutral tile, for objects whose kind is
+// more telling than their initial.
+templ AvatarIcon(icon IconName) {
+	<span class="avatar" aria-hidden="true">
+		@Icon(icon)
+	</span>
+}

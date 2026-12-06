@@ -1,0 +1,269 @@
+package cluster_test
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+)
+
+const (
+	talosPinned = "v1.14.7"
+	talosLatest = "v1.15.2"
+)
+
+var errUnavailable = errors.New("unavailable")
+
+// revision is the commit of the test configuration.
+const revision = "abc"
+
+// checkType fails if a resource or list has an unexpected type or version.
+func checkType(t *testing.T, apiVersion, kind, resourceVersion, wantKind string) {
+	t.Helper()
+
+	if apiVersion != meta.APIVersion || kind != wantKind || resourceVersion != revision {
+		t.Fatalf("got %s %s at %q, want %s %s at %q",
+			apiVersion, kind, resourceVersion, meta.APIVersion, wantKind, revision)
+	}
+}
+
+type staticSource struct {
+	files fstest.MapFS
+}
+
+func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
+	return &configuration.Snapshot{FS: s.files, Revision: configuration.Revision{Commit: revision}}, nil
+}
+
+type staticLifecycles struct {
+	cycles []endoflife.Cycle
+	err    error
+}
+
+func (s staticLifecycles) Cycles(context.Context, string) ([]endoflife.Cycle, error) {
+	return s.cycles, s.err
+}
+
+type staticReleases struct {
+	tags []string
+	err  error
+}
+
+func (s staticReleases) Versions(context.Context, string) ([]string, error) {
+	return s.tags, s.err
+}
+
+func day(value string) endoflife.Milestone {
+	date, _ := time.Parse(time.DateOnly, value)
+
+	return endoflife.Milestone{Date: date}
+}
+
+func metaYAML(version string) *fstest.MapFile {
+	return metaWithTalos(version, talosPinned)
+}
+
+func metaWithTalos(version, talos string) *fstest.MapFile {
+	return &fstest.MapFile{Data: []byte(`name: cph02
+endpoint: https://cph02.example.com:6443
+domain: example.com
+kubernetesVersion: ` + version + `
+talosVersion: ` + talos + `
+pools:
+  - name: controlplane
+    role: controlplane
+    nodes:
+      - name: alpaca
+        host: 10.0.20.1
+  - name: pi4
+    role: worker
+    nodes:
+      - name: fox
+        host: 10.0.20.6
+      - name: genet
+        host: 10.0.20.7
+`)}
+}
+
+func newService(version string, lifecycles cluster.LifecycleSource) *cluster.Service {
+	return newServiceWith(metaYAML(version), lifecycles, staticReleases{tags: []string{talosPinned}})
+}
+
+func newServiceWith(
+	file *fstest.MapFile,
+	lifecycles cluster.LifecycleSource,
+	releases cluster.ReleaseSource,
+) *cluster.Service {
+	release := func(chart string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte("chart:\n  name: " + chart + "\n  tag: 1.0.0\n")}
+	}
+
+	svc := cluster.NewService(cluster.NewRepository(staticSource{files: fstest.MapFS{
+		"clusters/cph02/meta.yaml":                         file,
+		"clusters/cph02/README.md":                         {Data: []byte("ignored")},
+		"clusters/empty/README.md":                         {Data: []byte("no meta.yaml")},
+		"deploy/clusters/prd-cph02/platform/dex.yml":       release("dex"),
+		"deploy/clusters/prd-cph02/kube-system/cilium.yml": release("cilium"),
+		"deploy/clusters/stg-hel01/platform/dex.yml":       release("dex"),
+	}}), lifecycles, releases)
+	cluster.SetClock(svc, func() time.Time { return time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC) })
+
+	return svc
+}
+
+func TestServiceGet(t *testing.T) {
+	t.Parallel()
+
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkType(t, got.APIVersion, got.Kind, got.Metadata.ResourceVersion, cluster.KindCluster)
+
+	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Metadata.Name != "cph02" {
+		t.Fatalf("unexpected cluster: %+v", got)
+	}
+
+	worker := got.Spec.Pools[1]
+	if worker.Role != cluster.Worker || worker.Nodes[0].Hostname != "fox.example.com" {
+		t.Fatalf("unexpected pool: %+v", worker)
+	}
+
+	_, err = newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "empty")
+	if !errors.Is(err, cluster.ErrNotFound) {
+		t.Fatalf("got error %v, want %v", err, cluster.ErrNotFound)
+	}
+}
+
+func TestServiceLifecycle(t *testing.T) {
+	t.Parallel()
+
+	cycles := []endoflife.Cycle{
+		{Cycle: "1.37", Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: "1.37.5"},
+		{Cycle: "1.36", Support: day("2027-04-28"), EOL: day("2027-06-28"), Latest: "1.36.3"},
+		{Cycle: "1.35", Support: day("2026-12-28"), EOL: day("2027-02-28"), Latest: "1.35.11"},
+	}
+
+	known := staticLifecycles{cycles: cycles}
+	unavailable := staticLifecycles{err: errUnavailable}
+
+	tests := []struct {
+		name    string
+		version string
+		source  staticLifecycles
+		phase   cluster.LifecyclePhase
+		patch   bool
+	}{
+		{name: "supported with patch", version: "v1.37.3", source: known, phase: cluster.Supported, patch: true},
+		{name: "maintenance", version: "1.36.3", source: known, phase: cluster.Maintenance},
+		{name: "unsupported", version: "v1.35.11", source: known, phase: cluster.Unsupported},
+		{name: "unknown cycle", version: "v1.20.0", source: known, phase: cluster.Unknown},
+		{name: "not pinned", version: `""`, source: known, phase: cluster.Unknown},
+		{name: "invalid", version: "latest", source: known, phase: cluster.Unknown},
+		{name: "source unavailable", version: "v1.37.3", source: unavailable, phase: cluster.Unknown},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			list, err := newService(testCase.version, testCase.source).List(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, cluster.KindClusterList)
+
+			if len(list.Items) != 1 {
+				t.Fatalf("got %d clusters, want 1", len(list.Items))
+			}
+
+			lifecycle := list.Items[0].Status.Kubernetes
+			if lifecycle.Phase != testCase.phase || lifecycle.PatchAvailable != testCase.patch {
+				t.Fatalf("got %+v, want phase %s and patch %t", lifecycle, testCase.phase, testCase.patch)
+			}
+
+			if lifecycle.Phase == cluster.Unknown && lifecycle.Message == "" {
+				t.Fatal("unknown phase without a message")
+			}
+		})
+	}
+}
+
+func TestServiceDeployment(t *testing.T) {
+	t.Parallel()
+
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	deployment := got.Status.Deployment
+	if deployment == nil || deployment.Name != "prd-cph02" || deployment.Environment != "prd" {
+		t.Fatalf("unexpected deployment: %+v", deployment)
+	}
+
+	// Releases are sorted by tenant and service.
+	if len(deployment.Releases) != 2 || deployment.Releases[0].Service != "cilium" ||
+		deployment.Releases[0].Tenant != "kube-system" || deployment.Releases[0].Chart.Name != "cilium" {
+		t.Fatalf("unexpected releases: %+v", deployment.Releases)
+	}
+}
+
+func TestServiceTalos(t *testing.T) {
+	t.Parallel()
+
+	tags := []string{"v1.13.7", talosPinned, "v1.14.9", talosLatest, "v1.16.0-alpha.1", "pkg/v1.99.0"}
+	known := staticReleases{tags: tags}
+
+	tests := []struct {
+		name     string
+		pinned   string
+		releases staticReleases
+		state    cluster.TalosState
+		latest   string
+		patch    string
+	}{
+		{name: "update available", pinned: talosPinned, releases: known,
+			state: cluster.TalosUpdateAvailable, latest: talosLatest, patch: "v1.14.9"},
+		{name: "up to date", pinned: talosLatest, releases: known,
+			state: cluster.TalosUpToDate, latest: talosLatest, patch: talosLatest},
+		{name: "not pinned", pinned: `""`, releases: known, state: cluster.TalosUnknown},
+		{name: "invalid", pinned: "latest", releases: known, state: cluster.TalosUnknown},
+		{
+			name: "unavailable", pinned: talosPinned,
+			releases: staticReleases{err: errUnavailable}, state: cluster.TalosUnknown,
+		},
+		{name: "no releases", pinned: talosPinned, releases: staticReleases{}, state: cluster.TalosUnknown},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.pinned), staticLifecycles{}, testCase.releases)
+
+			got, err := svc.Get(t.Context(), "cph02")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			talos := got.Status.Talos
+			if talos.State != testCase.state || talos.LatestVersion != testCase.latest || talos.LatestPatch != testCase.patch {
+				t.Fatalf("got %+v, want state %s, latest %q and patch %q",
+					talos, testCase.state, testCase.latest, testCase.patch)
+			}
+
+			if talos.State == cluster.TalosUnknown && talos.Message == "" {
+				t.Fatal("unknown state without a message")
+			}
+		})
+	}
+}

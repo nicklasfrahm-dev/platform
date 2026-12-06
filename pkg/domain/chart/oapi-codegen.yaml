@@ -1,0 +1,10 @@
+package: chart
+output: api.gen.go
+generate:
+  models: true
+  std-http-server: true
+  strict-server: true
+output-options:
+  prefer-skip-optional-pointer: true
+import-mapping:
+  ../../meta/openapi.yaml: github.com/nicklasfrahm-dev/platform/pkg/meta

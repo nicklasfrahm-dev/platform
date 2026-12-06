@@ -4,8 +4,6 @@ import (
 	"sync"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -75,7 +73,7 @@ func reconcileTestSubnet(t *testing.T, reconciler *dhcpserver.SubnetController) 
 	t.Helper()
 
 	_, err := reconciler.Reconcile(t.Context(), ctrl.Request{
-		NamespacedName: types.NamespacedName{Namespace: testNamespace, Name: testSubnetName},
+		Namespace: testNamespace, Name: testSubnetName,
 	})
 	if err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -86,8 +84,8 @@ func TestSubnetControllerStartsListenerWhenInterfaceDeclared(t *testing.T) {
 	t.Parallel()
 
 	subnet := &metalv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{Name: testSubnetName, Namespace: testNamespace},
-		Spec:       metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
+		Name: testSubnetName, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()
@@ -112,8 +110,8 @@ func TestSubnetControllerRestartsOnInterfaceChange(t *testing.T) {
 	t.Parallel()
 
 	subnet := &metalv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{Name: testSubnetName, Namespace: testNamespace},
-		Spec:       metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
+		Name: testSubnetName, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()
@@ -149,8 +147,8 @@ func TestSubnetControllerStopsWhenInterfaceCleared(t *testing.T) {
 	t.Parallel()
 
 	subnet := &metalv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{Name: testSubnetName, Namespace: testNamespace},
-		Spec:       metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
+		Name: testSubnetName, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()
@@ -177,8 +175,8 @@ func TestSubnetControllerStopsOnDelete(t *testing.T) {
 	t.Parallel()
 
 	subnet := &metalv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{Name: testSubnetName, Namespace: testNamespace},
-		Spec:       metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
+		Name: testSubnetName, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()

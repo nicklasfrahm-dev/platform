@@ -1,0 +1,31 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Charts lists all charts.
+templ Charts() {
+	@layouts.Base("Charts", streamURL("charts"), "charts") {
+		@components.PageHeader(components.Trail("charts", ""), "Charts", "Helm charts maintained in the charts directory of the repository.") {
+			@atoms.Search("Search charts", "#charts")
+		}
+		@components.Panel("", nil) {
+			<div id="charts" sse-swap="charts">
+				@atoms.Skeleton(8)
+			</div>
+		}
+	}
+}
+
+// Chart shows a chart and its dependencies.
+templ Chart(name string) {
+	@layouts.Base(name, streamURL("charts", name), "charts") {
+		@components.PageHeader(components.Trail("charts", name), name, "")
+		<div sse-swap="chart">
+			@atoms.Skeleton(6)
+		</div>
+	}
+}

@@ -1,0 +1,82 @@
+package components
+
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Stat highlights a single number and links to its details.
+templ Stat(icon atoms.IconName, label string, value int, hint string, href templ.SafeURL) {
+	<a class="stat" href={ href }>
+		<span class="stat-header">
+			<span class="stat-label">{ label }</span>
+			<span class="stat-icon">
+				@atoms.Icon(icon)
+			</span>
+		</span>
+		<span class="stat-value">{ strconv.Itoa(value) }</span>
+		<span class="stat-hint">{ hint }</span>
+	</a>
+}
+
+// Overview summarizes the platform.
+templ Overview(revision configuration.Revision, services []service.Resource, charts []chart.Chart, links ClusterLinks) {
+	{{ clusters := clusterSummaries(services) }}
+	<div class="stats">
+		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
+		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services"))
+		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/"))
+		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
+	</div>
+	<div class="grid-2">
+		@Panel("Clusters", nil) {
+			if len(clusters) == 0 {
+				@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
+			} else {
+				<ul class="cluster-list">
+					for _, cluster := range clusters {
+						<li class="cluster">
+							<span class="cluster-icon">
+								@atoms.Icon(atoms.IconKubernetes)
+							</span>
+							<span class="cluster-name">
+								if name, ok := links[cluster.Name]; ok {
+									<a class="mono link" href={ ClusterURL(name) }>{ cluster.Name }</a>
+								} else {
+									<span class="mono">{ cluster.Name }</span>
+								}
+								<span class="muted">{ cluster.Location }</span>
+							</span>
+							@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
+							<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
+						</li>
+					}
+				</ul>
+			}
+		}
+		@Panel("Source", nil) {
+			@Source(revision)
+		}
+	</div>
+}
+
+// chartsHint summarizes how many charts have dependency updates.
+func chartsHint(charts []chart.Chart) string {
+	outdated := 0
+
+	for _, c := range charts {
+		if c.Status.Updates > 0 {
+			outdated++
+		}
+	}
+
+	if outdated == 0 {
+		return "dependencies up to date"
+	}
+
+	return plural(outdated, "chart") + " with dependency updates"
+}

@@ -1,0 +1,33 @@
+package layouts
+
+import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+
+// Plain is the frame of pages shown outside of a session, such as after
+// signing out. Like the Dex sign in pages, it shows the wordmark above the
+// content on a Game of Life board. It has neither navigation nor an event
+// stream.
+templ Plain(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="theme-color" content="#e91e63"/>
+			<title>{ title } · up</title>
+			@fontPreloads()
+			<link rel="stylesheet" href="/app/static/app.css"/>
+			<link rel="icon" type="image/png" href="/app/static/favicon.png"/>
+			<script src="/app/static/life.js" defer></script>
+		</head>
+		<body>
+			<main class="plain">
+				<canvas class="life" aria-hidden="true"></canvas>
+				<div class="plain-content">
+					@atoms.Wordmark()
+					{ children... }
+				</div>
+			</main>
+		</body>
+	</html>
+}

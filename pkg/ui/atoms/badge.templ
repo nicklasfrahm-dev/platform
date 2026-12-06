@@ -1,0 +1,23 @@
+package atoms
+
+// Tone selects the color scheme of an atom.
+type Tone string
+
+const (
+	ToneNeutral Tone = "neutral"
+	ToneAccent  Tone = "accent"
+	ToneInfo    Tone = "info"
+	ToneSuccess Tone = "success"
+	ToneWarning Tone = "warning"
+	ToneDanger  Tone = "danger"
+)
+
+// Badge renders a short label, such as a status or an environment.
+templ Badge(label string, tone Tone) {
+	<span class={ "badge badge-" + string(tone) }>{ label }</span>
+}
+
+// Chip renders a monospaced value, such as a version or a cluster name.
+templ Chip(label string) {
+	<span class="chip">{ label }</span>
+}

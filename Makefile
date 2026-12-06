@@ -50,6 +50,7 @@ LDFLAGS := \
   -X $(MODULE)/pkg/probe.BuildTime=$(BUILD_TIME)
 
 SERVICES := $(notdir $(wildcard cmd/*))
+WATCHABLE := $(patsubst cmd/%/.air.toml,%,$(wildcard cmd/*/.air.toml))
 
 .DEFAULT_GOAL := help
 
@@ -81,6 +82,11 @@ generate: ## Run go generate for all packages, and regenerate api/ deepcopy code
 .PHONY: manifests
 manifests: ## Generate CRD YAML manifests from api/ Go types
 	controller-gen crd paths=./api/... output:crd:artifacts:config=$(CRD_OUTPUT_DIR)
+
+##> watch/<name> ## Run a service with hot reload (needs cmd/<name>/.air.toml)
+.PHONY: $(addprefix watch/,$(WATCHABLE))
+$(addprefix watch/,$(WATCHABLE)): watch/%:
+	go tool air -c cmd/$*/.air.toml
 
 ##@ Build
 

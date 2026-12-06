@@ -1,0 +1,41 @@
+package components
+
+import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+
+// navItem is an entry of the main navigation.
+type navItem struct {
+	ID    string
+	Label string
+	Href  string
+	Icon  atoms.IconName
+}
+
+func navItems() []navItem {
+	return []navItem{
+		{ID: "overview", Label: "Overview", Href: "/app/", Icon: atoms.IconGrid},
+		{ID: "services", Label: "Services", Href: "/app/services", Icon: atoms.IconBox},
+		{ID: "clusters", Label: "Clusters", Href: "/app/clusters", Icon: atoms.IconKubernetes},
+		{ID: "machines", Label: "Machines", Href: "/app/machines", Icon: atoms.IconCPU},
+		{ID: "charts", Label: "Charts", Href: "/app/charts", Icon: atoms.IconHelm},
+		{ID: "configuration", Label: "Configuration", Href: "/app/configuration/", Icon: atoms.IconFolder},
+	}
+}
+
+// Nav renders the main navigation and highlights the active section.
+templ Nav(active string) {
+	<nav class="nav" aria-label="Main">
+		<p class="nav-section">Platform</p>
+		for _, item := range navItems() {
+			<a
+				class={ "nav-item", templ.KV("active", item.ID == active) }
+				href={ templ.URL(item.Href) }
+				if item.ID == active {
+					aria-current="page"
+				}
+			>
+				@atoms.Icon(item.Icon)
+				<span>{ item.Label }</span>
+			</a>
+		}
+	</nav>
+}

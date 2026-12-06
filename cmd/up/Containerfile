@@ -1,0 +1,22 @@
+# Build natively and cross-compile, which is much faster than emulation.
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.26-trixie AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+  go build -trimpath -ldflags="-s -w" -o /out/up ./cmd/up
+
+FROM gcr.io/distroless/static-debian13:nonroot
+
+COPY --from=build /out/up /up
+
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/up"]

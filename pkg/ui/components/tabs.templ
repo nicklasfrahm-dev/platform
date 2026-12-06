@@ -1,0 +1,59 @@
+package components
+
+import (
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Tab is an entry of a tab bar. Its ID is the value of the tab query parameter.
+type Tab struct {
+	ID    string
+	Label string
+	Icon  atoms.IconName
+	Count int
+}
+
+// TabParam is the query parameter that selects a tab.
+const TabParam = "tab"
+
+// SelectTab returns the tab with the given ID, or the first tab if no tab
+// has that ID.
+func SelectTab(tabs []Tab, id string) string {
+	for _, tab := range tabs {
+		if tab.ID == id {
+			return id
+		}
+	}
+
+	return tabs[0].ID
+}
+
+// Tabs renders a tab bar. Tabs are links that set the tab query parameter, so
+// they work without JavaScript; the client switches them without a reload.
+templ Tabs(tabs []Tab, active string) {
+	<nav class="tabs" role="tablist" data-tabs>
+		for _, tab := range tabs {
+			<a
+				class={ "tab", templ.KV("active", tab.ID == active) }
+				role="tab"
+				href={ templ.URL("?" + TabParam + "=" + tab.ID) }
+				aria-selected={ strconv.FormatBool(tab.ID == active) }
+				data-tab={ tab.ID }
+			>
+				if tab.Icon != "" {
+					@atoms.Icon(tab.Icon)
+				}
+				{ tab.Label }
+				<span class="tab-count">{ strconv.Itoa(tab.Count) }</span>
+			</a>
+		}
+	</nav>
+}
+
+// TabPanel holds the content of the tab with the given ID.
+templ TabPanel(id string, active string) {
+	<div class="tab-panel" role="tabpanel" data-tab-panel={ id } hidden?={ id != active }>
+		{ children... }
+	</div>
+}

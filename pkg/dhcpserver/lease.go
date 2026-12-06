@@ -43,7 +43,7 @@ func recordLease(ctx context.Context, k8sClient client.Client, want grant) error
 		}
 
 		lease = metalv1alpha1.Lease{
-			ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace},
+			Name: key.Name, Namespace: key.Namespace,
 		}
 		lease.Spec = leaseSpec(want)
 
@@ -80,7 +80,7 @@ func leaseSpec(want grant) metalv1alpha1.LeaseSpec {
 // a server restart that lost nothing, since Leases are the durable copy).
 func deleteLease(ctx context.Context, k8sClient client.Client, namespace string, mac net.HardwareAddr) error {
 	lease := metalv1alpha1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: leaseName(mac), Namespace: namespace},
+		Name: leaseName(mac), Namespace: namespace,
 	}
 
 	err := k8sClient.Delete(ctx, &lease)

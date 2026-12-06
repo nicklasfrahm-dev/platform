@@ -1,0 +1,14 @@
+package layouts
+
+// fonts are the web fonts of app.css, which every page preloads so that they
+// are ready before the first paint and the text does not change size.
+var fonts = []string{
+	"/app/static/vendor/fonts/inter-5.1.1-latin-wght-normal.woff2",
+	"/app/static/vendor/fonts/jetbrains-mono-5.1.2-latin-wght-normal.woff2",
+}
+
+templ fontPreloads() {
+	for _, font := range fonts {
+		<link rel="preload" href={ font } as="font" type="font/woff2" crossorigin/>
+	}
+}

@@ -5,7 +5,6 @@ import (
 	"net"
 	"testing"
 
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -37,7 +36,7 @@ func newScheme(t *testing.T) *runtime.Scheme {
 
 func testSubnet() *metalv1alpha1.Subnet {
 	return &metalv1alpha1.Subnet{
-		ObjectMeta: metav1.ObjectMeta{Name: testSubnetName, Namespace: testNamespace},
+		Name: testSubnetName, Namespace: testNamespace,
 		Spec: metalv1alpha1.SubnetSpec{
 			CIDR:      "10.1.20.0/24",
 			PoolStart: testPoolStart,
@@ -63,8 +62,8 @@ func TestAllocateReservationWins(t *testing.T) {
 
 	mac := mustMAC(t, "aa:bb:cc:dd:ee:01")
 	reservation := &metalv1alpha1.Reservation{
-		ObjectMeta: metav1.ObjectMeta{Name: "r1", Namespace: testNamespace},
-		Spec:       metalv1alpha1.ReservationSpec{MAC: mac.String(), IP: "10.1.20.5", VLAN: testSubnetName},
+		Name: "r1", Namespace: testNamespace,
+		Spec: metalv1alpha1.ReservationSpec{MAC: mac.String(), IP: "10.1.20.5", VLAN: testSubnetName},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(reservation).Build()
@@ -84,8 +83,8 @@ func TestAllocateReusesExistingLease(t *testing.T) {
 
 	mac := mustMAC(t, "aa:bb:cc:dd:ee:02")
 	lease := &metalv1alpha1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "aa-bb-cc-dd-ee-02", Namespace: testNamespace},
-		Spec:       metalv1alpha1.LeaseSpec{MAC: mac.String(), IP: testPoolMiddle, VLAN: testSubnetName},
+		Name: "aa-bb-cc-dd-ee-02", Namespace: testNamespace,
+		Spec: metalv1alpha1.LeaseSpec{MAC: mac.String(), IP: testPoolMiddle, VLAN: testSubnetName},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(lease).Build()
@@ -104,8 +103,8 @@ func TestAllocateSkipsTakenIPs(t *testing.T) {
 	t.Parallel()
 
 	taken := &metalv1alpha1.Lease{
-		ObjectMeta: metav1.ObjectMeta{Name: "taken", Namespace: testNamespace},
-		Spec:       metalv1alpha1.LeaseSpec{MAC: "aa:bb:cc:dd:ee:03", IP: testPoolStart, VLAN: testSubnetName},
+		Name: "taken", Namespace: testNamespace,
+		Spec: metalv1alpha1.LeaseSpec{MAC: "aa:bb:cc:dd:ee:03", IP: testPoolStart, VLAN: testSubnetName},
 	}
 
 	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(taken).Build()
@@ -131,8 +130,8 @@ func TestAllocatePoolExhausted(t *testing.T) {
 	for i, ip := range ips {
 		mac := mustMAC(t, "aa:bb:cc:dd:ee:1"+string(rune('0'+i)))
 		leases = append(leases, &metalv1alpha1.Lease{
-			ObjectMeta: metav1.ObjectMeta{Name: "l" + ip, Namespace: testNamespace},
-			Spec:       metalv1alpha1.LeaseSpec{MAC: mac.String(), IP: ip, VLAN: testSubnetName},
+			Name: "l" + ip, Namespace: testNamespace,
+			Spec: metalv1alpha1.LeaseSpec{MAC: mac.String(), IP: ip, VLAN: testSubnetName},
 		})
 	}
 

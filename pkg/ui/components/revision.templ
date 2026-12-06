@@ -1,0 +1,48 @@
+package components
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Revision shows which commit of the configuration the UI is displaying.
+templ Revision(revision configuration.Revision) {
+	<div class="revision" title={ revision.Commit }>
+		<div class="revision-commit">
+			@atoms.Icon(atoms.IconCommit)
+			<span class="mono">{ shortCommit(revision.Commit) }</span>
+			<span class="muted">on { revision.Branch }</span>
+		</div>
+		<dl class="revision-times">
+			<dt>Committed</dt>
+			<dd>
+				@atoms.Timestamp(revision.CommittedAt)
+			</dd>
+			<dt>Synced</dt>
+			<dd>
+				@atoms.Timestamp(revision.FetchedAt)
+			</dd>
+		</dl>
+	</div>
+}
+
+// Source describes the configuration snapshot in detail.
+templ Source(revision configuration.Revision) {
+	@Fields() {
+		@Field("Repository") {
+			@atoms.ExternalLink(templ.URL(revision.Repository), revision.Repository)
+		}
+		@Field("Branch") {
+			@atoms.Chip(revision.Branch)
+		}
+		@Field("Commit") {
+			@atoms.Code(revision.Commit)
+		}
+		@Field("Committed") {
+			@atoms.Timestamp(revision.CommittedAt)
+		}
+		@Field("Last synced") {
+			@atoms.Timestamp(revision.FetchedAt)
+		}
+	}
+}

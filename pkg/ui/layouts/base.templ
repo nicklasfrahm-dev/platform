@@ -1,0 +1,59 @@
+// Package layouts contains the page frames of the UI.
+package layouts
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+)
+
+// Base is the frame of every page: a sidebar with the navigation and the
+// current revision next to the page content. It connects to the page's event
+// stream, which fills every element with a matching sse-swap attribute. The
+// "revision" and "error" events are sent by every stream.
+templ Base(title string, stream string, active string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="theme-color" content="#e91e63"/>
+			<title>{ title } · up</title>
+			@fontPreloads()
+			<link rel="stylesheet" href="/app/static/app.css"/>
+			<link rel="icon" type="image/png" href="/app/static/favicon.png"/>
+			<script src="/app/static/vendor/htmx-2.0.4.min.js"></script>
+			<script src="/app/static/vendor/htmx-ext-sse-2.2.2.js"></script>
+			<script src="/app/static/app.js" defer></script>
+		</head>
+		<body hx-ext="sse" sse-connect={ stream } data-connection="connecting">
+			<div class="shell">
+				<aside class="sidebar">
+					<a class="brand" href="/app/">
+						@atoms.Wordmark()
+						<span class="brand-tagline">control plane</span>
+					</a>
+					@components.Nav(active)
+					<div class="sidebar-footer">
+						<div class="connection" role="status">
+							<span class="connection-dot"></span>
+							<span class="connection-label connection-connecting">Connecting</span>
+							<span class="connection-label connection-live">Live</span>
+							<span class="connection-label connection-reconnecting">Reconnecting</span>
+						</div>
+						<div sse-swap="revision">
+							@atoms.Skeleton(2)
+						</div>
+						@components.Account()
+					</div>
+				</aside>
+				<main class="main">
+					<div class="content">
+						<div sse-swap="error"></div>
+						{ children... }
+					</div>
+				</main>
+			</div>
+		</body>
+	</html>
+}

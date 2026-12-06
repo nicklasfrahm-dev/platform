@@ -1,0 +1,102 @@
+package components
+
+import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+
+// PageHeader introduces a page with a breadcrumb trail and a title. Its
+// children are rendered as actions on the right, such as a search field.
+templ PageHeader(trail []Crumb, title, description string) {
+	<header class="page-header">
+		<div class="page-heading">
+			if len(trail) > 0 {
+				@PageCrumbs(trail)
+			}
+			<h1 class="page-title">{ title }</h1>
+			if description != "" {
+				<p class="page-description">{ description }</p>
+			}
+		</div>
+		<div class="page-actions">
+			{ children... }
+		</div>
+	</header>
+}
+
+// Panel groups related content under a title. The toolbar, if any, is
+// rendered next to the title.
+templ Panel(title string, toolbar templ.Component) {
+	<section class="panel">
+		if title != "" || toolbar != nil {
+			<header class="panel-header">
+				<h2 class="panel-title">{ title }</h2>
+				if toolbar != nil {
+					@toolbar
+				}
+			</header>
+		}
+		{ children... }
+	</section>
+}
+
+// Field renders a labelled value inside a Fields list.
+templ Field(label string) {
+	<div class="field">
+		<dt>{ label }</dt>
+		<dd>
+			{ children... }
+		</dd>
+	</div>
+}
+
+// Fields lists labelled values.
+templ Fields() {
+	<dl class="fields">
+		{ children... }
+	</dl>
+}
+
+// Empty renders an empty state.
+templ Empty(icon atoms.IconName, title, description string) {
+	<div class="empty">
+		<span class="empty-icon">
+			@atoms.Icon(icon)
+		</span>
+		<p class="empty-title">{ title }</p>
+		if description != "" {
+			<p class="empty-description">{ description }</p>
+		}
+	</div>
+}
+
+// FilterEmpty is shown by the client when a search matches no rows.
+templ FilterEmpty(noun string) {
+	<p class="filter-empty" data-filter-empty hidden>No { noun } match your search.</p>
+}
+
+// Alert reports a problem that prevented data from being streamed.
+templ Alert(message string) {
+	<div class="alert" role="alert">
+		@atoms.Icon(atoms.IconAlert)
+		<div>
+			<p class="alert-title">Something went wrong</p>
+			<p class="alert-message">{ message }</p>
+		</div>
+	</div>
+}
+
+// PageCrumbs renders a breadcrumb trail. The last crumb is the current page.
+templ PageCrumbs(trail []Crumb) {
+	<nav class="page-crumbs" aria-label="Breadcrumbs">
+		for i, c := range trail {
+			if i > 0 {
+				<span class="page-crumb-separator" aria-hidden="true">
+					@atoms.Icon(atoms.IconChevron)
+				</span>
+			}
+			if c.Href != "" {
+				<a class="page-crumb" href={ c.Href }>{ c.Label }</a>
+			} else {
+				<span class="page-crumb current" aria-current="page">{ c.Label }</span>
+			}
+		}
+	</nav>
+}

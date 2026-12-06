@@ -40,7 +40,7 @@ func run() error {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(logger)
 
-	ctx, stop := signalContext()
+	ctx, stop := signalContext(logger)
 	defer stop()
 
 	auth, err := newAuthenticator(cfg)
@@ -94,13 +94,27 @@ func run() error {
 }
 
 // signalContext returns a context that is cancelled by the first SIGINT or
-// SIGTERM. The default behaviour is restored afterwards, so that a second
-// signal terminates the process immediately instead of waiting for the drain.
-func signalContext() (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	context.AfterFunc(ctx, stop)
+// SIGTERM, which is logged. The default behaviour is restored afterwards, so
+// that a second signal terminates the process immediately instead of waiting
+// for the drain.
+func signalContext(logger *slog.Logger) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
 
-	return ctx, stop
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		select {
+		case sig := <-signals:
+			logger.InfoContext(ctx, "Received signal", slog.String("signal", sig.String()))
+		case <-ctx.Done():
+		}
+
+		signal.Stop(signals)
+		cancel()
+	}()
+
+	return ctx, cancel
 }
 
 // newServer creates a server that calls onShutdown when it starts shutting

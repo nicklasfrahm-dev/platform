@@ -1,14 +1,42 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
+
+// The test signals the whole process, so it must not run in parallel.
+//
+//nolint:paralleltest
+func TestSignalContext(t *testing.T) {
+	var logs bytes.Buffer
+
+	ctx, stop := signalContext(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer stop()
+
+	err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-ctx.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("context was not cancelled by the signal")
+	}
+
+	if got := logs.String(); !strings.Contains(got, "signal=terminated") {
+		t.Fatalf("got logs %q, want the signal to be logged", got)
+	}
+}
 
 func TestServeDrainsRequests(t *testing.T) {
 	t.Parallel()

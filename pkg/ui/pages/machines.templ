@@ -9,7 +9,7 @@ import (
 // Machines lists all machines.
 templ Machines() {
 	@layouts.Base("Machines", streamURL("machines"), "machines") {
-		@components.PageHeader(components.Trail("machines", ""), "Machines", "Physical machines defined in deploy/machines and the cluster nodes that run on them.") {
+		@components.PageHeader(components.Trail("machines", ""), atoms.IconServer, "Machines", "The hardware behind every node.") {
 			@atoms.Search("Search machines", "#machines")
 		}
 		@components.Panel("", nil) {
@@ -23,7 +23,7 @@ templ Machines() {
 // Machine shows a machine with its network interfaces and cluster nodes.
 templ Machine(name string) {
 	@layouts.Base(name, streamURL("machines", name), "machines") {
-		@components.PageHeader(components.Trail("machines", name), name, "")
+		@components.PageHeader(components.Trail("machines", name), atoms.IconServer, name, "")
 		<div sse-swap="machine">
 			@atoms.Skeleton(6)
 		</div>

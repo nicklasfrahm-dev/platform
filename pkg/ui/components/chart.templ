@@ -29,7 +29,6 @@ templ ChartTable(charts []chart.Chart) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ChartURL(c.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconHelm)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										if c.Spec.Description != "" {
@@ -66,7 +65,7 @@ templ ChartTable(charts []chart.Chart) {
 templ ChartDetail(c chart.Chart) {
 	<div class="detail">
 		<div class="detail-main">
-			@Panel("Dependencies", nil) {
+			@IconPanel(atoms.IconBoxes, "Dependencies", nil) {
 				if len(c.Spec.Dependencies) == 0 {
 					@Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.")
 				} else {
@@ -110,7 +109,7 @@ templ ChartDetail(c chart.Chart) {
 			}
 		</div>
 		<aside class="detail-aside">
-			@Panel("Details", nil) {
+			@IconPanel(atoms.IconInfo, "Details", nil) {
 				@Fields() {
 					@Field("Name") {
 						<span class="mono">{ c.Spec.Name }</span>

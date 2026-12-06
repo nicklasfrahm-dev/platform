@@ -21,11 +21,3 @@ templ Avatar(name, picture string) {
 		}
 	</span>
 }
-
-// AvatarIcon renders an icon on a neutral tile, for objects whose kind is
-// more telling than their initial.
-templ AvatarIcon(icon IconName) {
-	<span class="avatar" aria-hidden="true">
-		@Icon(icon)
-	</span>
-}

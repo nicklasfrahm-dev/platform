@@ -9,7 +9,7 @@ import (
 // Charts lists all charts.
 templ Charts() {
 	@layouts.Base("Charts", streamURL("charts"), "charts") {
-		@components.PageHeader(components.Trail("charts", ""), "Charts", "Helm charts maintained in the charts directory of the repository.") {
+		@components.PageHeader(components.Trail("charts", ""), atoms.IconHelm, "Charts", "Helm charts and their updates.") {
 			@atoms.Search("Search charts", "#charts")
 		}
 		@components.Panel("", nil) {
@@ -23,7 +23,7 @@ templ Charts() {
 // Chart shows a chart and its dependencies.
 templ Chart(name string) {
 	@layouts.Base(name, streamURL("charts", name), "charts") {
-		@components.PageHeader(components.Trail("charts", name), name, "")
+		@components.PageHeader(components.Trail("charts", name), atoms.IconHelm, name, "")
 		<div sse-swap="chart">
 			@atoms.Skeleton(6)
 		</div>

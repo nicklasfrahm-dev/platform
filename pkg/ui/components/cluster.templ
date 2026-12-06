@@ -106,15 +106,6 @@ func talosSummary(talos cluster.TalosStatus) string {
 	}
 }
 
-// deploymentTitle names the releases panel after the deployed cluster.
-func deploymentTitle(c cluster.Cluster) string {
-	if c.Status.Deployment == nil {
-		return "Releases"
-	}
-
-	return "Releases in " + c.Status.Deployment.Name
-}
-
 func versionOrDefault(version string) string {
 	if version == "" {
 		return "Talos default"
@@ -159,7 +150,6 @@ templ Releases(c cluster.Cluster) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ServiceURL(release.Service) }>
-									@atoms.AvatarIcon(atoms.IconBox)
 									<span>{ release.Service }</span>
 								</a>
 							</td>
@@ -218,7 +208,6 @@ templ ClusterTable(clusters []cluster.Cluster) {
 						<tr class="row-link">
 							<td>
 								<a class="cell-title" href={ ClusterURL(c.Metadata.Name) }>
-									@atoms.AvatarIcon(atoms.IconKubernetes)
 									<span class="cell-stack">
 										<span>{ c.Metadata.Name }</span>
 										<span class="cell-description mono">{ c.Spec.Endpoint }</span>
@@ -269,13 +258,13 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 		<div class="detail-main">
 			@Tabs(tabs, active)
 			@TabPanel("releases", active) {
-				@Panel(deploymentTitle(c), nil) {
+				@IconPanel(atoms.IconRocket, "Releases", nil) {
 					@Releases(c)
 				}
 			}
 			@TabPanel("nodes", active) {
 				for _, pool := range c.Spec.Pools {
-					@Panel(pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
+					@IconPanel(atoms.IconServer, pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
 						if len(pool.Nodes) == 0 {
 							@Empty(atoms.IconServer, "No nodes", "This pool has no nodes.")
 						} else {
@@ -311,7 +300,28 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 			}
 		</div>
 		<aside class="detail-aside">
-			@Panel("Kubernetes", Lifecycle(c.Status.Kubernetes)) {
+			@IconPanel(atoms.IconInfo, "Details", nil) {
+				@Fields() {
+					@Field("Endpoint") {
+						@atoms.Code(c.Spec.Endpoint)
+					}
+					if c.Spec.Domain != "" {
+						@Field("Domain") {
+							@atoms.Code(c.Spec.Domain)
+						}
+					}
+					@Field("Talos") {
+						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))
+					}
+					@Field("Nodes") {
+						{ strconv.Itoa(c.Status.Nodes) } in { plural(len(c.Spec.Pools), "pool") }
+					}
+					@Field("Source") {
+						<a class="link" href={ ConfigurationURL("clusters/" + c.Metadata.Name) }>clusters/{ c.Metadata.Name }/meta.yaml</a>
+					}
+				}
+			}
+			@IconPanel(atoms.IconKubernetes, "Kubernetes", Lifecycle(c.Status.Kubernetes)) {
 				<p class={ "lifecycle-summary lifecycle-" + string(c.Status.Kubernetes.Phase) }>
 					{ lifecycleSummary(c.Status.Kubernetes) }
 				</p>
@@ -355,7 +365,7 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 					@atoms.ExternalLink(templ.URL("https://endoflife.date/kubernetes"), "endoflife.date")
 				</p>
 			}
-			@Panel("Talos", Talos(c.Status.Talos)) {
+			@IconPanel(atoms.IconTalos, "Talos", Talos(c.Status.Talos)) {
 				<p class={ "lifecycle-summary talos-" + string(c.Status.Talos.State) }>
 					{ talosSummary(c.Status.Talos) }
 				</p>
@@ -378,27 +388,6 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 					Releases from { " " }
 					@atoms.ExternalLink(templ.URL("https://github.com/siderolabs/talos/releases"), "siderolabs/talos")
 				</p>
-			}
-			@Panel("Cluster", nil) {
-				@Fields() {
-					@Field("Endpoint") {
-						@atoms.Code(c.Spec.Endpoint)
-					}
-					if c.Spec.Domain != "" {
-						@Field("Domain") {
-							@atoms.Code(c.Spec.Domain)
-						}
-					}
-					@Field("Talos") {
-						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))
-					}
-					@Field("Nodes") {
-						{ strconv.Itoa(c.Status.Nodes) } in { plural(len(c.Spec.Pools), "pool") }
-					}
-					@Field("Source") {
-						<a class="link" href={ ConfigurationURL("clusters/" + c.Metadata.Name) }>clusters/{ c.Metadata.Name }/meta.yaml</a>
-					}
-				}
 			}
 		</aside>
 	</div>

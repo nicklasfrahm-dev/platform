@@ -9,7 +9,7 @@ import (
 // Configuration browses a directory of the configuration repository.
 templ Configuration(dir string) {
 	@layouts.Base("Configuration", "/app/events/configuration/"+dir, "configuration") {
-		@components.PageHeader(components.Trail("configuration", ""), "Configuration", "Browse the GitOps repository at the revision the control plane is serving.") {
+		@components.PageHeader(components.Trail("configuration", ""), atoms.IconFolderGit, "Configuration", "The GitOps repository as it is served.") {
 			@atoms.Search("Filter files", "#entries")
 		}
 		@components.Panel("", components.Breadcrumbs(dir)) {

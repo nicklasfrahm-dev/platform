@@ -11,7 +11,7 @@ import (
 // Clusters lists all clusters.
 templ Clusters() {
 	@layouts.Base("Clusters", streamURL("clusters"), "clusters") {
-		@components.PageHeader(components.Trail("clusters", ""), "Clusters", "Kubernetes clusters defined in the clusters directory, with the lifecycle of their Kubernetes version.") {
+		@components.PageHeader(components.Trail("clusters", ""), atoms.IconKubernetes, "Clusters", "Kubernetes clusters and their lifecycles.") {
 			@atoms.Search("Search clusters", "#clusters")
 		}
 		@components.Panel("", nil) {
@@ -26,7 +26,7 @@ templ Clusters() {
 // parameter selects the tab, which the stream renders as active.
 templ Cluster(name string, tab string) {
 	@layouts.Base(name, streamURL("clusters", name)+"?"+url.Values{components.TabParam: {tab}}.Encode(), "clusters") {
-		@components.PageHeader(components.Trail("clusters", name), name, "")
+		@components.PageHeader(components.Trail("clusters", name), atoms.IconKubernetes, name, "")
 		<div sse-swap="cluster">
 			@atoms.Skeleton(6)
 		</div>

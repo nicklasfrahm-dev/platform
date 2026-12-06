@@ -26,7 +26,7 @@ func features() []feature {
 	return []feature{
 		{Icon: atoms.IconBox, Title: "Services", Description: "What is deployed where, with its layered values."},
 		{Icon: atoms.IconKubernetes, Title: "Clusters", Description: "Node pools, Kubernetes lifecycles and Talos updates."},
-		{Icon: atoms.IconCPU, Title: "Machines", Description: "The hardware behind every node."},
+		{Icon: atoms.IconServer, Title: "Machines", Description: "The hardware behind every node."},
 		{Icon: atoms.IconHelm, Title: "Charts", Description: "Helm charts and their dependency updates."},
 	}
 }

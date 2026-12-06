@@ -201,10 +201,11 @@ func TestCollectionList(t *testing.T) {
 			wantLoads: 1,
 		},
 		{
-			name:    "empty table fails if it cannot be refreshed",
-			served:  current,
-			loadErr: errLoad,
-			wantErr: errLoad,
+			name:      "empty table fails if it cannot be refreshed",
+			served:    current,
+			loadErr:   errLoad,
+			wantLoads: 1,
+			wantErr:   errLoad,
 		},
 		{
 			name:      "fresh items are served",

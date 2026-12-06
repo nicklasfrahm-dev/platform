@@ -196,6 +196,56 @@ func TestServiceInstances(t *testing.T) {
 	}
 }
 
+func TestServiceAllInstances(t *testing.T) {
+	t.Parallel()
+
+	svc := newTestService()
+
+	list, err := svc.AllInstances(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkType(t, list.APIVersion, list.Kind, list.Metadata.ResourceVersion, service.KindInstanceList)
+
+	tests := []struct {
+		service string
+		name    string
+	}{
+		{service: dex, name: "prd-cph02.platform"},
+		{service: dex, name: "stg-hel01.platform"},
+		{service: "tempo", name: "prd-cph02.monitoring"},
+	}
+
+	if len(list.Items) != len(tests) {
+		t.Fatalf("got %d instances, want %d", len(list.Items), len(tests))
+	}
+
+	for index, testCase := range tests {
+		instance := list.Items[index]
+		if instance.Spec.Service != testCase.service || instance.Metadata.Name != testCase.name {
+			t.Errorf("instance %d: got %s/%s, want %s/%s",
+				index, instance.Spec.Service, instance.Metadata.Name, testCase.service, testCase.name)
+		}
+	}
+
+	// The instances are the same as those listed per service.
+	var want []service.Instance
+
+	for _, name := range []string{dex, "tempo"} {
+		instances, err := svc.Instances(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want = append(want, instances.Items...)
+	}
+
+	if !reflect.DeepEqual(list.Items, want) {
+		t.Fatalf("got %+v, want %+v", list.Items, want)
+	}
+}
+
 func TestServiceNotFound(t *testing.T) {
 	t.Parallel()
 

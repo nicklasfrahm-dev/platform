@@ -65,7 +65,10 @@ help: ## Show this help message
 
 .PHONY: dev
 dev: ## Start all services via Docker Compose (--profile dev)
-	docker compose --profile dev up
+	mkdir -p "$$(go env GOMODCACHE)" "$$(go env GOCACHE)"
+	HOST_UID="$$(id -u)" HOST_GID="$$(id -g)" \
+		HOST_GOMODCACHE="$$(go env GOMODCACHE)" HOST_GOCACHE="$$(go env GOCACHE)" \
+		docker compose --profile dev up
 
 .PHONY: generate
 generate: ## Run go generate for all packages

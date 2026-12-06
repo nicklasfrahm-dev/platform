@@ -7,3 +7,7 @@ env:
     # Dex redirects back to the root of up, registered for the client "up"
     # in deploy/services/dex/00-base.yml.
     UP_OIDC_REDIRECT_URL: "https://up.nicklasfrahm.dev/"
+  fromSecrets:
+    # The cache, deployed as up-postgres.
+    UP_DATABASE_URL:
+      up-postgres-cluster-app: uri

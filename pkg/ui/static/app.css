@@ -182,6 +182,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+/* Selected text is highlighted in the accent color. */
+::selection {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
 h1,
 h2,
 p,

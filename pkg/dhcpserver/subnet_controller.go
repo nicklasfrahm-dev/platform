@@ -21,8 +21,8 @@ type Server interface {
 	Stop()
 }
 
-// StartFunc starts serving subnetName (in namespace) on interfaceName.
-type StartFunc func(namespace, subnetName, interfaceName string) (Server, error)
+// StartFunc starts serving subnet on its declared interface.
+type StartFunc func(subnet *metalv1alpha1.Subnet) (Server, error)
 
 // running is what SubnetController remembers about one Subnet's listener,
 // so it can tell "already correct" from "interface changed" from "new".
@@ -83,7 +83,7 @@ func (c *SubnetController) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 		c.stop(req.NamespacedName)
 	}
 
-	srv, err := c.Start(subnet.Namespace, subnet.Name, subnet.Spec.Interface)
+	srv, err := c.Start(&subnet)
 	if err != nil {
 		return ctrl.Result{}, fmt.Errorf("start dhcp server for %s on %s: %w", req.NamespacedName, subnet.Spec.Interface, err)
 	}

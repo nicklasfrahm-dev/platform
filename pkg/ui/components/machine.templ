@@ -161,7 +161,7 @@ templ MachineDetail(m machine.Machine) {
 			}
 			@IconPanel(atoms.IconKubernetes, "Cluster", nil) {
 				if len(m.Status.Nodes) == 0 {
-					@Empty(atoms.IconKubernetes, "Unassigned", "No node in clusters/*/meta.yaml is named "+m.Metadata.Name+".")
+					@Empty(atoms.IconKubernetes, "Unassigned", "This machine is currently not enrolled into any cluster and available for deployment.")
 				} else {
 					<div class="table-wrap">
 						<table class="table">

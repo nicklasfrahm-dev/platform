@@ -430,7 +430,7 @@ func MachineDetail(m machine.Machine) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(m.Status.Nodes) == 0 {
-				templ_7745c5c3_Err = Empty(atoms.IconKubernetes, "Unassigned", "No node in clusters/*/meta.yaml is named "+m.Metadata.Name+".").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Empty(atoms.IconKubernetes, "Unassigned", "This machine is currently not enrolled into any cluster and available for deployment.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

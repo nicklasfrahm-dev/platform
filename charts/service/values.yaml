@@ -132,9 +132,8 @@ lifecycle:
   loadBalancerPropagationDelay: 60
   # Seconds the application gets to shut down gracefully after SIGTERM. The
   # pod's terminationGracePeriodSeconds is the sum of this and
-  # loadBalancerPropagationDelay. Defaults to Kubernetes' default of 30s when
-  # unset.
-  terminationGracePeriod: null
+  # loadBalancerPropagationDelay.
+  terminationGracePeriod: 30
 
 probes:
   liveness:

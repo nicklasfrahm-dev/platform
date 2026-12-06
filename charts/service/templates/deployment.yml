@@ -30,12 +30,7 @@ spec:
       {{- end }}
     spec:
       {{- $lbDelay := int .Values.lifecycle.loadBalancerPropagationDelay }}
-      {{- $gracePeriod := .Values.lifecycle.terminationGracePeriod }}
-      {{- if kindIs "invalid" $gracePeriod }}
-      {{- /* Kubernetes' default terminationGracePeriodSeconds. */}}
-      {{- $gracePeriod = 30 }}
-      {{- end }}
-      terminationGracePeriodSeconds: {{ add $lbDelay $gracePeriod }}
+      terminationGracePeriodSeconds: {{ add $lbDelay (int .Values.lifecycle.terminationGracePeriod) }}
       containers:
         - name: {{ .Release.Name | quote }}
           image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}

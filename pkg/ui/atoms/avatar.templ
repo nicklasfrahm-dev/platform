@@ -10,9 +10,16 @@ func initial(name string) string {
 	return strings.ToUpper(name[:1])
 }
 
-// Avatar renders the initial of a name on a neutral tile.
-templ Avatar(name string) {
-	<span class="avatar" aria-hidden="true">{ initial(name) }</span>
+// Avatar renders the initial of a name on a neutral tile, covered by the
+// picture if there is one. A picture that fails to load renders nothing, so
+// the initial shows through.
+templ Avatar(name, picture string) {
+	<span class="avatar" aria-hidden="true">
+		{ initial(name) }
+		if picture != "" {
+			<img src={ picture } alt="" referrerpolicy="no-referrer"/>
+		}
+	</span>
 }
 
 // AvatarIcon renders an icon on a neutral tile, for objects whose kind is

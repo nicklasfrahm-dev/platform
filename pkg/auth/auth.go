@@ -59,9 +59,17 @@ const (
 	scopeProfile  = "profile"
 	scopeEmail    = "email"
 	scopeGroups   = "groups"
-	paramCode     = "code"
-	paramState    = "state"
-	paramError    = "error"
+	// scopeFederatedID asks Dex for the federated_claims claim, which names
+	// the connector and the user ID at the upstream provider.
+	scopeFederatedID = "federated:id"
+	// githubConnector is the ID of the GitHub connector of Dex. Dex does not
+	// emit a picture claim, so the avatar of its users is derived from their
+	// GitHub user ID, which unlike the login does not change on renames.
+	githubConnector = "github"
+	githubAvatarURL = "https://avatars.githubusercontent.com/u/"
+	paramCode       = "code"
+	paramState      = "state"
+	paramError      = "error"
 )
 
 var (
@@ -96,16 +104,26 @@ type Identity struct {
 	Name   string
 	Email  string
 	Groups []string
+	// Picture is the URL of the avatar, or empty if it is unknown.
+	Picture string
 	// Expiry is the end of the session.
 	Expiry time.Time
 }
 
 // claims are the claims of an ID token beyond the standard ones.
 type claims struct {
-	Name              string   `json:"name"`
-	PreferredUsername string   `json:"preferred_username"` //nolint:tagliatelle // Standard claim.
-	Email             string   `json:"email"`
-	Groups            []string `json:"groups"`
+	Name              string          `json:"name"`
+	PreferredUsername string          `json:"preferred_username"` //nolint:tagliatelle // Standard claim.
+	Email             string          `json:"email"`
+	Groups            []string        `json:"groups"`
+	Picture           string          `json:"picture"`
+	Federated         federatedClaims `json:"federated_claims"` //nolint:tagliatelle // Dex claim.
+}
+
+// federatedClaims identify the user at the upstream provider of Dex.
+type federatedClaims struct {
+	ConnectorID string `json:"connector_id"` //nolint:tagliatelle // Dex claim.
+	UserID      string `json:"user_id"`      //nolint:tagliatelle // Dex claim.
 }
 
 // loginFlow is the state of a sign in between LoginPath and the redirect URL.
@@ -152,7 +170,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 		return nil, fmt.Errorf("failed to discover issuer: %w", err)
 	}
 
-	scopes := []string{oidc.ScopeOpenID, scopeProfile, scopeEmail}
+	scopes := []string{oidc.ScopeOpenID, scopeProfile, scopeEmail, scopeFederatedID}
 	if len(cfg.AllowedGroups) > 0 {
 		scopes = append(scopes, scopeGroups)
 	}
@@ -264,6 +282,7 @@ func (a *Authenticator) identity(token *oidc.IDToken) (Identity, error) {
 		Name:    cmp.Or(extra.Name, extra.PreferredUsername, extra.Email, token.Subject),
 		Email:   extra.Email,
 		Groups:  extra.Groups,
+		Picture: picture(extra),
 		Expiry:  token.Expiry,
 	}
 
@@ -274,6 +293,21 @@ func (a *Authenticator) identity(token *oidc.IDToken) (Identity, error) {
 	}
 
 	return identity, nil
+}
+
+// picture returns the URL of the avatar: the picture claim if the issuer
+// sends one, the GitHub avatar for users of the GitHub connector of Dex, and
+// empty otherwise.
+func picture(extra claims) string {
+	if extra.Picture != "" {
+		return extra.Picture
+	}
+
+	if extra.Federated.ConnectorID == githubConnector && extra.Federated.UserID != "" {
+		return githubAvatarURL + url.PathEscape(extra.Federated.UserID)
+	}
+
+	return ""
 }
 
 // reject sends browsers navigating to a page to sign in, or tells them that

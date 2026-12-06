@@ -109,7 +109,7 @@ templ ChartDetail(c chart.Chart) {
 			}
 		</div>
 		<aside class="detail-aside">
-			@Panel("Details", nil) {
+			@IconPanel(atoms.IconInfo, "Details", nil) {
 				@Fields() {
 					@Field("Name") {
 						<span class="mono">{ c.Spec.Name }</span>

@@ -3,12 +3,12 @@ type: application
 name: cert-manager
 description: Deploy cert-manager.
 icon: https://artifacthub.io/image/6d75ecff-a328-495b-a7fc-12cd84499974
-version: 1.0.1
-appVersion: "1.19.1"
+version: 1.1.0
+appVersion: "1.21.3"
 dependencies:
   - repository: https://charts.jetstack.io
     name: cert-manager
-    version: 1.19.1
+    version: 1.21.3
     condition: cert-manager.enabled
     tags:
       - security

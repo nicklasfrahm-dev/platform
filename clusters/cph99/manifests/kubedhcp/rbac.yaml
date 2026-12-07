@@ -1,0 +1,59 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubedhcp
+  namespace: kubedhcp
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubedhcp
+rules:
+  - apiGroups:
+      - metal.nicklasfrahm.dev
+    resources:
+      - subnets
+      - reservations
+      - leases
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+  - apiGroups:
+      - metal.nicklasfrahm.dev
+    resources:
+      - leases/status
+    verbs:
+      - get
+      - update
+      - patch
+  # Leader election (--leader-elect).
+  - apiGroups:
+      - coordination.k8s.io
+    resources:
+      - leases
+    verbs:
+      - get
+      - list
+      - watch
+      - create
+      - update
+      - patch
+      - delete
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubedhcp
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubedhcp
+subjects:
+  - kind: ServiceAccount
+    name: kubedhcp
+    namespace: kubedhcp

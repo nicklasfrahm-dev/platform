@@ -1,0 +1,17 @@
+# kubedhcp on cph99. cph99 is not managed by ArgoCD, and charts/service can't
+# express hostNetwork, capabilities or the talos.dev ServiceAccount, so this is
+# applied by hand. On a fresh cluster, install the CRDs first so the Subnet
+# can be admitted:
+#
+#   kubectl --context admin@cph99 apply --server-side -k config/crd
+#   kubectl --context admin@cph99 wait --for=condition=Established -f config/crd/bases
+#   kubectl --context admin@cph99 apply --server-side -k clusters/cph99/manifests/kubedhcp
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../../config/crd
+  - namespace.yaml
+  - rbac.yaml
+  - talos-serviceaccount.yaml
+  - deployment.yaml
+  - subnet.yaml

@@ -1,0 +1,74 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kubedhcp
+  namespace: kubedhcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: kubedhcp
+  # A single hostNetwork pod pinned to one node: a RollingUpdate would
+  # deadlock, as the new pod can't bind the host ports the old one holds.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: kubedhcp
+    spec:
+      serviceAccountName: kubedhcp
+      # DHCP is served on the node's second NIC, which only exists in the
+      # host network namespace.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      nodeSelector:
+        kubernetes.io/hostname: zebra
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: kubedhcp
+          image: ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/kubedhcp:dev
+          imagePullPolicy: Always
+          args:
+            - --dhcp-namespace=kubedhcp
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: healthz
+              containerPort: 8081
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: healthz
+          resources:
+            requests:
+              cpu: 10m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                # Bind the DHCP server port 67.
+                - NET_BIND_SERVICE
+                # Raw ICMP socket for probing addresses before leasing them;
+                # Talos disables unprivileged ping sockets (pkg/leaseprobe).
+                - NET_RAW
+          volumeMounts:
+            # Talos API credentials, generated from the talos.dev
+            # ServiceAccount in talos-serviceaccount.yaml.
+            - name: talos-secrets
+              mountPath: /var/run/secrets/talos.dev
+      volumes:
+        - name: talos-secrets
+          secret:
+            secretName: kubedhcp-talos-secrets

@@ -1,0 +1,11 @@
+apiVersion: metal.nicklasfrahm.dev/v1alpha1
+kind: Subnet
+metadata:
+  name: vlan0120
+  namespace: kubedhcp
+spec:
+  cidr: 10.1.20.0/24
+  poolStart: 10.1.20.10
+  poolEnd: 10.1.20.200
+  router: 10.1.20.1
+  interface: enp1s0u3

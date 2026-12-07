@@ -3,12 +3,12 @@ type: application
 name: envoy-gateway
 description: Deploy Envoy Gateway as a Kubernetes-native API gateway.
 icon: https://www.envoyproxy.io/theme/images/envoy-logo.svg
-version: 0.1.1
-appVersion: "v1.8.0"
+version: 0.2.0
+appVersion: "v1.10.0"
 dependencies:
   - repository: oci://docker.io/envoyproxy
     name: gateway-helm
-    version: v1.8.0
+    version: v1.10.0
     condition: gateway-helm.enabled
     tags:
       - networking

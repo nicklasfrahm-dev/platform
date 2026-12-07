@@ -46,3 +46,13 @@ env:
   fromLiterals:
     # Only the platform team may sign in, as for kontinuum's admins.
     UP_OIDC_ALLOWED_GROUPS: "nicklasfrahm-dev:platform"
+  fromSecrets:
+    # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
+    # the pull requests of tasks. The Secret up-github-app is created manually
+    # from the values in Infisical (prd, /platform/up).
+    UP_GITHUB_APP_ID:
+      up-github-app: app-id
+    UP_GITHUB_APP_INSTALLATION_ID:
+      up-github-app: installation-id
+    UP_GITHUB_APP_PRIVATE_KEY:
+      up-github-app: private-key

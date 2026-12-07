@@ -46,7 +46,7 @@ paths:
         - name: id
           in: path
           required: true
-          description: ID of the task.
+          description: ID of the task, a UUID v7.
           schema:
             type: string
       responses:

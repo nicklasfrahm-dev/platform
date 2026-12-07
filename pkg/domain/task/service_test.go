@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 )
 
@@ -109,6 +110,21 @@ func TestCreate(t *testing.T) {
 	got, err := service.Get(t.Context(), created.Metadata.Name)
 	if err != nil || got.Metadata.Name != created.Metadata.Name {
 		t.Fatalf("got %+v, %v, want the created task", got, err)
+	}
+}
+
+func TestCreateID(t *testing.T) {
+	t.Parallel()
+
+	created, err := newService(&fakeStore{}, fakeDriver{}).Create(t.Context(),
+		task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	id, err := uuid.Parse(created.Metadata.Name)
+	if err != nil || id.Version() != 7 || id.String() != created.Metadata.Name {
+		t.Fatalf("got ID %q, want a UUID v7", created.Metadata.Name)
 	}
 }
 
@@ -216,10 +232,19 @@ func TestGetNotFound(t *testing.T) {
 
 	service := newService(&fakeStore{}, fakeDriver{})
 
-	for _, id := range []string{"0badc0de", "not-an-id"} {
-		_, err := service.Get(t.Context(), id)
+	for _, name := range []string{
+		// An unknown UUID v7.
+		"019af5d2-3c4e-7a1b-9c2d-000000000000",
+		// Not the canonical form of a UUID v7.
+		"019AF5D2-3C4E-7A1B-9C2D-000000000000",
+		// A UUID v4.
+		"5f0b7c1e-2d3a-4b5c-8d6e-7f8091a2b3c4",
+		"3f9a1c2b",
+		"not-an-id",
+	} {
+		_, err := service.Get(t.Context(), name)
 		if !errors.Is(err, task.ErrNotFound) {
-			t.Fatalf("got %v for %s, want %v", err, id, task.ErrNotFound)
+			t.Fatalf("got %v for %s, want %v", err, name, task.ErrNotFound)
 		}
 	}
 }

@@ -17,7 +17,10 @@ import (
 )
 
 // doneTask is a completed upgrade of the dex chart.
-const doneTask = "00000001"
+const doneTask = "019af5d2-3c4e-7a1b-9c2d-000000000001"
+
+// runningTask is the next task the fake creates or that is running.
+const runningTask = "019af5d2-3c4e-7a1b-9c2d-000000000002"
 
 // fakeTasks keeps tasks in memory and opens pull requests instantly.
 type fakeTasks struct {
@@ -86,7 +89,7 @@ func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, er
 		return task.Task{}, fmt.Errorf("%w: %s", task.ErrConflict, active.Metadata.Name)
 	}
 
-	created := newFakeTask(fmt.Sprintf("%08d", len(f.tasks)+1), task.TaskPhaseRunning)
+	created := newFakeTask(fmt.Sprintf("019af5d2-3c4e-7a1b-9c2d-%012d", len(f.tasks)+1), task.TaskPhaseRunning)
 	f.tasks = append(f.tasks, created)
 
 	return created, nil
@@ -150,8 +153,8 @@ func createTaskTests() []createTaskTest {
 	htmx := http.Header{"Hx-Request": {"true"}}
 
 	return []createTaskTest{
-		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/tasks/00000002"},
-		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, redirect: "/app/tasks/00000002"},
+		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/tasks/" + runningTask},
+		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, redirect: "/app/tasks/" + runningTask},
 		{name: "htmx error", form: taskForm("Unknown"), header: htmx, status: http.StatusOK, body: `role="alert"`},
 		{name: "form error", form: taskForm("Unknown"), status: http.StatusUnprocessableEntity, body: "invalid task"},
 		{
@@ -196,7 +199,7 @@ func TestChartUpgradeAction(t *testing.T) {
 	t.Parallel()
 
 	running := newFakeTasks()
-	running.tasks = append(running.tasks, newFakeTask("00000002", task.TaskPhaseRunning))
+	running.tasks = append(running.tasks, newFakeTask(runningTask, task.TaskPhaseRunning))
 
 	tests := []struct {
 		name  string
@@ -204,7 +207,7 @@ func TestChartUpgradeAction(t *testing.T) {
 		want  string
 	}{
 		{name: "update available", tasks: newFakeTasks(), want: `hx-post="/app/tasks"`},
-		{name: "task running", tasks: running, want: `href="/app/tasks/00000002"`},
+		{name: "task running", tasks: running, want: `href="/app/tasks/` + runningTask + `"`},
 		{name: "disabled", tasks: &fakeTasks{}, want: `disabled title="Tasks require a GitHub App."`},
 	}
 

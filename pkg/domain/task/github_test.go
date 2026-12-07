@@ -18,8 +18,10 @@ import (
 
 const (
 	repositoryURL = "https://github.com/nicklasfrahm-dev/platform.git"
-	taskID        = "3f9a1c2b"
-	marker        = `<!-- up:task {"id":"3f9a1c2b","type":"ChartUpgrade","target":"cert-manager"} -->`
+	taskID        = "019af5d2-3c4e-7a1b-9c2d-3e4f5a6b7c8d"
+	mergedID      = "019af5d2-3c4e-7a1b-9c2d-000000000006"
+	closedID      = "019af5d2-3c4e-7a1b-9c2d-000000000005"
+	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
 )
 
 type staticToken struct{}
@@ -61,9 +63,9 @@ func newFakeGitHub() *fakeGitHub {
 			},
 			"GET " + repoPath + "issues": {body: `[
 				{"number":7,"state":"open","body":"x\n\n` + quote(marker) + `","pull_request":{"merged_at":null}},
-				{"number":6,"state":"closed","body":"` + other("00000006") + `",
+				{"number":6,"state":"closed","body":"` + other(mergedID) + `",
 					"pull_request":{"merged_at":"2026-01-01T00:00:00Z"}},
-				{"number":5,"state":"closed","body":"` + other("00000005") + `","pull_request":{"merged_at":null}},
+				{"number":5,"state":"closed","body":"` + other(closedID) + `","pull_request":{"merged_at":null}},
 				{"number":4,"state":"open","body":"no marker","pull_request":{}},
 				{"number":3,"state":"open","body":"` + quote(marker) + `"}
 			]`},
@@ -218,8 +220,8 @@ func TestGitHubList(t *testing.T) {
 		state task.PullRequestState
 	}{
 		{id: taskID, phase: task.TaskPhaseRunning, state: task.PullRequestStateOpen},
-		{id: "00000006", phase: task.TaskPhaseCompleted, state: task.PullRequestStateMerged},
-		{id: "00000005", phase: task.TaskPhaseFailed, state: task.PullRequestStateClosed},
+		{id: mergedID, phase: task.TaskPhaseCompleted, state: task.PullRequestStateMerged},
+		{id: closedID, phase: task.TaskPhaseFailed, state: task.PullRequestStateClosed},
 	}
 
 	if len(tasks) != len(want) {
@@ -249,7 +251,7 @@ func TestGitHubGet(t *testing.T) {
 		t.Fatalf("got %+v, %v, want pull request 7", got, err)
 	}
 
-	_, err = store.Get(t.Context(), "00000000")
+	_, err = store.Get(t.Context(), "019af5d2-3c4e-7a1b-9c2d-000000000000")
 	if !errors.Is(err, task.ErrNotFound) {
 		t.Fatalf("got %v, want %v", err, task.ErrNotFound)
 	}

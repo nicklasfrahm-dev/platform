@@ -7,8 +7,6 @@ package task
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
@@ -25,8 +24,6 @@ const (
 	// KindTaskList is the kind of lists of tasks.
 	KindTaskList = "TaskList"
 
-	// idBytes is the number of random bytes of a task ID.
-	idBytes = 4
 	// runTimeout bounds planning a task and opening its pull request.
 	runTimeout = 2 * time.Minute
 	// listTTL is how long the stored tasks are cached.
@@ -376,21 +373,20 @@ func newTask(id string, spec TaskSpec, status TaskStatus) Task {
 	}
 }
 
-// newID returns a random task ID, such as 3f9a1c2b.
+// newID returns a task ID: a UUID v7, which sorts by creation time.
 func newID() (string, error) {
-	random := make([]byte, idBytes)
-
-	_, err := rand.Read(random)
+	id, err := uuid.NewV7()
 	if err != nil {
 		return "", fmt.Errorf("failed to generate task ID: %w", err)
 	}
 
-	return hex.EncodeToString(random), nil
+	return id.String(), nil
 }
 
-// validID reports whether id has the format of a task ID.
+// validID reports whether id is a task ID: a UUID v7 in its canonical,
+// lowercase form, so that every task has exactly one branch name.
 func validID(id string) bool {
-	decoded, err := hex.DecodeString(id)
+	parsed, err := uuid.Parse(id)
 
-	return err == nil && len(decoded) == idBytes && hex.EncodeToString(decoded) == id
+	return err == nil && parsed.Version() == 7 && parsed.String() == id
 }

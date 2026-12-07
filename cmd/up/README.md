@@ -42,8 +42,8 @@ The domains are:
   cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
   without a node are unassigned.
 - **task**: Changes to the repository that are proposed as pull requests,
-  listed under **Tasks** in the web interface. Each task has an ID, a `type`,
-  a `target` and a phase:
+  listed under **Tasks** in the web interface. Each task has an ID, which is
+  a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
 
   | Phase       | Meaning                                                        |
   | ----------- | -------------------------------------------------------------- |

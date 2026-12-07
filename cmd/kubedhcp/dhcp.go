@@ -36,7 +36,7 @@ var registerMetalPlugin sync.Once
 
 // runningServer adapts a *server.Servers plus the Talos interface it was
 // bound to into dhcpserver.Server: stopping it tears down the listener and
-// hands the interface back to Talos's default management.
+// removes the interface's LinkConfig.
 type runningServer struct {
 	coreDHCP *server.Servers
 	iface    string
@@ -61,29 +61,44 @@ func (r runningServer) Stop() {
 	}
 }
 
-// startSubnetServer ensures subnet's declared interface carries the address
-// its clients need a route back from, then runs a CoreDHCP server bound to
-// that interface, serving subnet via pkg/dhcpserver's plugin. It implements
-// dhcpserver.StartFunc.
-//
-//nolint:ireturn // dhcpserver.StartFunc is defined to return this interface
-func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) {
+// Resync re-applies the interface address, restoring it if something outside
+// kubedhcp (such as a full `tman apply`) replaced the machine config. An
+// unchanged config costs no ApplyConfiguration call.
+func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
+	return ensureLinkAddress(ctx, subnet)
+}
+
+// ensureLinkAddress gives subnet's declared interface the address its clients
+// need a route back from.
+func ensureLinkAddress(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	addr, err := linkAddress(subnet)
 	if err != nil {
-		return nil, fmt.Errorf("compute link address: %w", err)
+		return fmt.Errorf("compute link address: %w", err)
 	}
-
-	ctx := context.Background()
 
 	talos, err := talosnet.NewClient(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("dial talos: %w", err)
+		return fmt.Errorf("dial talos: %w", err)
 	}
 	defer talos.Close() //nolint:errcheck // nothing actionable left to do with a close error here
 
 	err = talos.EnsureLinkAddress(ctx, subnet.Spec.Interface, addr)
 	if err != nil {
-		return nil, fmt.Errorf("ensure link address: %w", err)
+		return fmt.Errorf("ensure link address: %w", err)
+	}
+
+	return nil
+}
+
+// startSubnetServer ensures subnet's declared interface carries its address,
+// then runs a CoreDHCP server bound to that interface, serving subnet via
+// pkg/dhcpserver's plugin. It implements dhcpserver.StartFunc.
+//
+//nolint:ireturn // dhcpserver.StartFunc is defined to return this interface
+func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) {
+	err := ensureLinkAddress(context.Background(), subnet)
+	if err != nil {
+		return nil, err
 	}
 
 	var regErr error

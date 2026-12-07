@@ -1,8 +1,10 @@
 package dhcpserver_test
 
 import (
+	"context"
 	"sync"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -18,18 +20,30 @@ const (
 	testInterfaceB = "end0"
 )
 
-// fakeServer is a dhcpserver.Server stub that records whether Stop was called.
+// fakeServer is a dhcpserver.Server stub that records whether Stop was called
+// and counts resyncs on its starter.
 type fakeServer struct {
 	stopped *bool
+	starter *fakeStarter
 }
 
 func (s fakeServer) Stop() { *s.stopped = true }
+
+func (s fakeServer) Resync(context.Context, *metalv1alpha1.Subnet) error {
+	s.starter.mu.Lock()
+	defer s.starter.mu.Unlock()
+
+	s.starter.resyncs++
+
+	return nil
+}
 
 // fakeStarter is a dhcpserver.StartFunc that records every call and hands
 // back a fakeServer whose stopped flag the test can inspect.
 type fakeStarter struct {
 	mu         sync.Mutex
 	calls      []string
+	resyncs    int
 	lastServer map[string]*bool
 }
 
@@ -47,7 +61,7 @@ func (s *fakeStarter) start(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, er
 	stopped := false
 	s.lastServer[key] = &stopped
 
-	return fakeServer{stopped: &stopped}, nil
+	return fakeServer{stopped: &stopped, starter: s}, nil
 }
 
 func (s *fakeStarter) callLog() []string {
@@ -55,6 +69,13 @@ func (s *fakeStarter) callLog() []string {
 	defer s.mu.Unlock()
 
 	return append([]string(nil), s.calls...)
+}
+
+func (s *fakeStarter) resyncCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return s.resyncs
 }
 
 // isLastStopped reports whether the most recently started server for
@@ -105,6 +126,44 @@ func TestSubnetControllerStartsListenerWhenInterfaceDeclared(t *testing.T) {
 
 	if got := len(starter.callLog()); got != 1 {
 		t.Fatalf("calls after no-op reconcile = %d, want 1 (still)", got)
+	}
+}
+
+func TestSubnetControllerResyncsRunningListener(t *testing.T) {
+	t.Parallel()
+
+	subnet := &metalv1alpha1.Subnet{
+		Name: testSubnetName, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA},
+	}
+
+	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()
+	starter := newFakeStarter()
+	reconciler := &dhcpserver.SubnetController{
+		Client: k8sClient, Start: starter.start, Namespace: testNamespace, ResyncInterval: time.Minute,
+	}
+	req := ctrl.Request{Namespace: testNamespace, Name: testSubnetName}
+
+	first, err := reconciler.Reconcile(t.Context(), req)
+	if err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+
+	if starter.resyncCount() != 0 || first.RequeueAfter != time.Minute {
+		t.Fatalf("after start: resyncs = %d, requeue = %s; want 0 and 1m", starter.resyncCount(), first.RequeueAfter)
+	}
+
+	second, err := reconciler.Reconcile(t.Context(), req)
+	if err != nil {
+		t.Fatalf("second reconcile: %v", err)
+	}
+
+	if got := len(starter.callLog()); got != 1 {
+		t.Errorf("starts = %d, want 1 (a resync must not restart the listener)", got)
+	}
+
+	if starter.resyncCount() != 1 || second.RequeueAfter != time.Minute {
+		t.Errorf("after resync: resyncs = %d, requeue = %s; want 1 and 1m", starter.resyncCount(), second.RequeueAfter)
 	}
 }
 

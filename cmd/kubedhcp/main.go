@@ -45,6 +45,7 @@ type flags struct {
 	leaderElect   bool
 	probeInterval time.Duration
 	dhcpNamespace string
+	linkResync    time.Duration
 }
 
 func parseFlags() flags {
@@ -57,6 +58,8 @@ func parseFlags() flags {
 	flag.DurationVar(&opts.probeInterval, "probe-interval", time.Minute, "How often each Lease's IP is re-probed.")
 	flag.StringVar(&opts.dhcpNamespace, "dhcp-namespace", "kubedhcp",
 		"Namespace holding the Subnet, Reservation, and Lease CRs.")
+	flag.DurationVar(&opts.linkResync, "link-resync-interval", time.Minute,
+		"How often a served interface's address is re-asserted on the node; 0 disables.")
 
 	flag.Parse()
 
@@ -74,7 +77,11 @@ func parseFlags() flags {
 func addDHCPServer(mgr ctrl.Manager, opts flags, setupLog logr.Logger) {
 	dhcpserver.SetClient(mgr.GetClient())
 
-	subnetController := &dhcpserver.SubnetController{Start: startSubnetServer, Namespace: opts.dhcpNamespace}
+	subnetController := &dhcpserver.SubnetController{
+		Start:          startSubnetServer,
+		Namespace:      opts.dhcpNamespace,
+		ResyncInterval: opts.linkResync,
+	}
 
 	err := subnetController.SetupWithManager(mgr)
 	if err != nil {

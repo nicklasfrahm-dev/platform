@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
@@ -19,6 +20,11 @@ import (
 type Server interface {
 	// Stop shuts the listener down. It does not block until fully stopped.
 	Stop()
+
+	// Resync re-asserts whatever host state the listener depends on, such as
+	// its interface address, which something outside kubedhcp may have
+	// reverted since Start (e.g. a full machine config re-apply).
+	Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error
 }
 
 // StartFunc starts serving subnet on its declared interface.
@@ -44,6 +50,10 @@ type SubnetController struct {
 
 	// Namespace restricts which Subnets this controller watches.
 	Namespace string
+
+	// ResyncInterval is how often a running listener's host state is
+	// re-asserted. Zero disables periodic resyncs.
+	ResyncInterval time.Duration
 
 	mu      sync.Mutex
 	servers map[types.NamespacedName]running
@@ -76,7 +86,12 @@ func (c *SubnetController) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	c.mu.Unlock()
 
 	if found && current.interfaceName == subnet.Spec.Interface {
-		return ctrl.Result{}, nil
+		err = current.server.Resync(ctx, &subnet)
+		if err != nil {
+			return ctrl.Result{}, fmt.Errorf("resync %s on %s: %w", req.NamespacedName, subnet.Spec.Interface, err)
+		}
+
+		return ctrl.Result{RequeueAfter: c.ResyncInterval}, nil
 	}
 
 	if found {
@@ -92,7 +107,7 @@ func (c *SubnetController) Reconcile(ctx context.Context, req ctrl.Request) (ctr
 	c.serverMap()[req.NamespacedName] = running{interfaceName: subnet.Spec.Interface, server: srv}
 	c.mu.Unlock()
 
-	return ctrl.Result{}, nil
+	return ctrl.Result{RequeueAfter: c.ResyncInterval}, nil
 }
 
 // StopAll stops every listener this controller has started. Call it on

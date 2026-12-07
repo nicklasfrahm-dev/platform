@@ -65,9 +65,10 @@ The domains are:
   task in a hidden marker in its description. Tasks are listed from the
   labelled pull requests, cached for 30 seconds. A task only lives in the
   memory of the replica that runs it until its pull request is open, and if
-  it fails before that. Tasks require the GitHub App, which needs the
-  **Contents** and **Pull requests** repository permissions with read and
-  write access. Without it, tasks are disabled.
+  it fails before that. Tasks require the GitHub App, which needs read and
+  write access to the **Contents** and **Pull requests** repository
+  permissions and read access to **Issues**, to list the labelled pull
+  requests. Without it, tasks are disabled.
 
 ### Cache
 

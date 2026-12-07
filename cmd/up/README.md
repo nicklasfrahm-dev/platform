@@ -185,7 +185,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 ## Deployment
 
 Merging to `main` releases the repository and publishes the image
-`ghcr.io/nicklasfrahm-dev/platform/images/up:<version>` for `linux/amd64` and
+`ghcr.io/nicklasfrahm-dev/images/up:<version>` for `linux/amd64` and
 `linux/arm64` ([`release.yaml`](../../.github/workflows/release.yaml)). up runs
 on `prd-cph02` in the `platform` tenant with the generic
 [`service`](../../charts/service) chart, configured in

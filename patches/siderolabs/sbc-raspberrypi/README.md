@@ -112,7 +112,7 @@ CI runs `publishInstaller` on every push to `main` that touches `patches/`
 pushes to:
 
 ```
-ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi:v1.14.7
 ```
 
 ```bash
@@ -136,13 +136,13 @@ Point `talosctl upgrade` or a machine config at the tag it pushes:
 
 ```bash
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+  --image ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi:v1.14.7
 ```
 
 ```yaml
 machine:
   install:
-    image: ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi:v1.14.7
+    image: ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi:v1.14.7
 ```
 
 Internally this runs the exact same splice as `buildImage`, then

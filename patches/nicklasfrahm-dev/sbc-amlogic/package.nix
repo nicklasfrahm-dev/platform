@@ -25,7 +25,7 @@ let
   pkgsVersion = "v1.14.0-66-ga1a4897";
   # Where `publishInstaller` pushes to. Override at runtime with
   # ODROID_C4_INSTALLER_IMAGE if you don't want this one.
-  installerImage = "ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4";
+  installerImage = "ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4";
 
   # Signed Amlogic BL2/BL30/BL31 blobs and the x86-64-only signing tool.
   amlogicBootFip = fetchFromGitHub {

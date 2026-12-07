@@ -174,8 +174,8 @@ jobs:
         run: |
           {
             echo "value<<EOF"
-            echo "ghcr.io/${{ github.repository }}/images/${SERVICE}:${VERSION}"
-            [ "${REF_NAME}" = "main" ] && echo "ghcr.io/${{ github.repository }}/images/${SERVICE}:latest"
+            echo "ghcr.io/${{ github.repository_owner }}/images/${SERVICE}:${VERSION}"
+            [ "${REF_NAME}" = "main" ] && echo "ghcr.io/${{ github.repository_owner }}/images/${SERVICE}:latest"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 

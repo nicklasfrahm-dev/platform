@@ -2,6 +2,7 @@ package chart_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -179,5 +180,57 @@ func TestPlanUpgradeDependencies(t *testing.T) {
 
 	if upgrade.Level != chart.Minor || upgrade.AppVersion != currentDex || upgrade.NewAppVersion != latestDex {
 		t.Fatalf("got %s bump with app version %s → %s", upgrade.Level, upgrade.AppVersion, upgrade.NewAppVersion)
+	}
+}
+
+func TestPlanUpgradePrefixes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		source   string
+		upstream string
+		content  string
+	}{
+		{
+			// Jetstack publishes v1.21.3, which the repository spells 1.21.3.
+			name:     "upstream adds a prefix",
+			source:   "version: 1.0.1\nappVersion: \"1.19.1\"\ndependencies:\n  - name: a\n    version: 1.19.1\n",
+			upstream: "v1.21.3",
+			content:  "version: 1.1.0\nappVersion: \"1.21.3\"\ndependencies:\n  - name: a\n    version: 1.21.3\n",
+		},
+		{
+			name:     "upstream drops the prefix",
+			source:   "version: 1.0.1\nappVersion: v1.19.1\ndependencies:\n  - name: a\n    version: v1.19.1\n",
+			upstream: "1.21.3",
+			content:  "version: 1.1.0\nappVersion: v1.21.3\ndependencies:\n  - name: a\n    version: v1.21.3\n",
+		},
+		{
+			name:     "app version keeps its own prefix",
+			source:   "version: 1.0.1\nappVersion: v1.19.1\ndependencies:\n  - name: a\n    version: 1.19.1\n",
+			upstream: "v1.19.2",
+			content:  "version: 1.0.2\nappVersion: v1.19.2\ndependencies:\n  - name: a\n    version: 1.19.2\n",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			upgrade, err := newUpgradeService(testCase.source, staticUpstream{"a": testCase.upstream}).
+				PlanUpgrade(t.Context(), "app")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if string(upgrade.Content) != testCase.content {
+				t.Errorf("got content:\n%s\nwant:\n%s", upgrade.Content, testCase.content)
+			}
+
+			// The description of the pull request shows what is written.
+			if to := upgrade.Dependencies[0].To; !strings.Contains(testCase.content, "    version: "+to+"\n") {
+				t.Errorf("got dependency upgrade to %s, which is not written", to)
+			}
+		})
 	}
 }

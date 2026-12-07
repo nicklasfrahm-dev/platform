@@ -129,17 +129,20 @@ func (s *Service) planUpgrade(
 			return Upgrade{}, fmt.Errorf("failed to compare versions of %s: %w", dep.Name, err)
 		}
 
+		// Upstream may spell versions differently, such as v1.2.3 for 1.2.3.
+		target := withPrefixOf(dep.Version, latest.version)
+
 		upgrade.Dependencies = append(upgrade.Dependencies, DependencyUpgrade{
 			Name:  dep.Name,
 			From:  dep.Version,
-			To:    latest.version,
+			To:    target,
 			Level: level,
 		})
 		upgrade.Level = max(upgrade.Level, level)
-		targets[index] = latest.version
+		targets[index] = target
 
-		if trimmed := strings.TrimPrefix(definition.AppVersion, "v"); trimmed == dep.Version {
-			upgrade.NewAppVersion = strings.TrimSuffix(definition.AppVersion, trimmed) + latest.version
+		if strings.TrimPrefix(definition.AppVersion, "v") == strings.TrimPrefix(dep.Version, "v") {
+			upgrade.NewAppVersion = withPrefixOf(definition.AppVersion, target)
 		}
 	}
 
@@ -160,6 +163,18 @@ func (s *Service) planUpgrade(
 	}
 
 	return upgrade, nil
+}
+
+// withPrefixOf spells version like current: with a "v" prefix if and only if
+// current has one. Helm ignores the prefix when it resolves dependencies, so
+// only the spelling of the repository is kept.
+func withPrefixOf(current, version string) string {
+	trimmed := strings.TrimPrefix(version, "v")
+	if strings.HasPrefix(current, "v") {
+		return "v" + trimmed
+	}
+
+	return trimmed
 }
 
 // semanticVersion is the release part of a semantic version.

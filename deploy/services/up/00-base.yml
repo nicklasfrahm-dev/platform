@@ -51,8 +51,8 @@ env:
     # the pull requests of tasks. The Secret up-github-app is created manually
     # from the values in Infisical (prd, /platform/up).
     UP_GITHUB_APP_ID:
-      up-github-app: app-id
+      up-github-app: UP_GITHUB_APP_ID
     UP_GITHUB_APP_INSTALLATION_ID:
-      up-github-app: installation-id
+      up-github-app: UP_GITHUB_APP_INSTALLATION_ID
     UP_GITHUB_APP_PRIVATE_KEY:
-      up-github-app: private-key
+      up-github-app: UP_GITHUB_APP_PRIVATE_KEY

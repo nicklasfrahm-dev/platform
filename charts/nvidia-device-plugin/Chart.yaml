@@ -3,12 +3,12 @@ type: application
 name: nvidia-device-plugin
 description: Deploy NVIDIA device plugin.
 icon: https://www.logo.wine/a/logo/Nvidia/Nvidia-Light-Vertical-Dark-Background-Logo.wine.svg
-version: 1.0.0
-appVersion: "0.18.0"
+version: 1.1.0
+appVersion: "0.20.2"
 dependencies:
   - repository: https://nvidia.github.io/k8s-device-plugin
     name: nvidia-device-plugin
-    version: 0.18.0
+    version: 0.20.2
     condition: nvidia-device-plugin.enabled
     tags:
       - gpu

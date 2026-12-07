@@ -55,7 +55,20 @@ func discoverAndCheckOffer(t *testing.T, handle dhcpv4HandlerFunc, mac net.Hardw
 		t.Fatalf("offer = %+v, want YourIPAddr %s", offer, testPoolStart)
 	}
 
+	checkServerIdentifier(t, "offer", offer)
+
 	return offer
+}
+
+// checkServerIdentifier asserts option 54, which RFC 2131 requires in every
+// OFFER and ACK; NetworkManager rejects leases without it.
+func checkServerIdentifier(t *testing.T, kind string, reply *dhcpv4.DHCPv4) {
+	t.Helper()
+
+	want := testSubnet().Spec.Router
+	if got := reply.ServerIdentifier(); got == nil || got.String() != want {
+		t.Errorf("%s server identifier = %v, want %s", kind, got, want)
+	}
 }
 
 func requestAndCheckLease(
@@ -77,6 +90,8 @@ func requestAndCheckLease(
 	if !stop || ack == nil || ack.YourIPAddr.String() != testPoolStart {
 		t.Fatalf("ack = %+v, stop = %v, want YourIPAddr %s", ack, stop, testPoolStart)
 	}
+
+	checkServerIdentifier(t, "ack", ack)
 
 	var lease metalv1alpha1.Lease
 

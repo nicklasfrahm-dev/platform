@@ -117,6 +117,10 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 	if subnet.Spec.Router != "" {
 		if router := net.ParseIP(subnet.Spec.Router); router != nil {
 			resp.UpdateOption(dhcpv4.OptRouter(router))
+			// The router address is also the one kubedhcp holds on the served
+			// interface, so it doubles as option 54, which RFC 2131 requires in
+			// OFFER and ACK (NetworkManager rejects leases without it).
+			resp.UpdateOption(dhcpv4.OptServerIdentifier(router))
 		}
 	}
 

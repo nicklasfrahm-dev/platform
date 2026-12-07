@@ -1193,6 +1193,13 @@ a.page-crumb:hover {
   inset: 0;
 }
 
+/* Other links in a row, such as pull requests or clusters, are raised above
+   the stretched link of the row, which would otherwise catch their clicks. */
+.row-link a:not(.cell-title) {
+  position: relative;
+  z-index: 1;
+}
+
 .row-chevron {
   color: var(--faint);
 }

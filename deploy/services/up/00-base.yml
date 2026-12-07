@@ -2,7 +2,7 @@
 # service chart. The image is published by .github/workflows/release.yaml
 # with the version of the repository's release.
 image:
-  repository: "ghcr.io/nicklasfrahm-dev/platform/up"
+  repository: "ghcr.io/nicklasfrahm-dev/platform/images/up"
   tag: "0.118.0"
 
 # up listens on :8080 (UP_ADDR), the chart's default container port.

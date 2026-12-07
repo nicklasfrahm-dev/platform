@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
 const (
@@ -269,5 +271,34 @@ func TestActive(t *testing.T) {
 		if _, ok := task.Active(tasks, spec); ok != testCase.want {
 			t.Errorf("got %v for %s, want %v", ok, testCase.phase, testCase.want)
 		}
+	}
+}
+
+func TestInProgress(t *testing.T) {
+	t.Parallel()
+
+	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	other := task.TaskSpec{Type: task.ChartUpgrade, Target: "dex"}
+	newTask := func(name string, spec task.TaskSpec, phase task.TaskPhase) task.Task {
+		return task.Task{Metadata: meta.ObjectMeta{Name: name}, Spec: spec, Status: task.TaskStatus{Phase: phase}}
+	}
+
+	tasks := []task.Task{
+		newTask("running", spec, task.TaskPhaseRunning),
+		newTask("completed", spec, task.TaskPhaseCompleted),
+		newTask("other", other, task.TaskPhaseRunning),
+		newTask("open", spec, task.TaskPhaseOpen),
+		newTask("failed", spec, task.TaskPhaseFailed),
+	}
+
+	inProgress := task.InProgress(tasks, spec)
+
+	names := make([]string, 0, len(inProgress))
+	for _, found := range inProgress {
+		names = append(names, found.Metadata.Name)
+	}
+
+	if strings.Join(names, ",") != "running,open" {
+		t.Fatalf("got %v, want [running open]", names)
 	}
 }

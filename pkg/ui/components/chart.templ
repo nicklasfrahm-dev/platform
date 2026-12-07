@@ -108,6 +108,11 @@ templ ChartDetail(c chart.Chart, upgrade ChartUpgrade) {
 					</div>
 				}
 			}
+			if len(upgrade.Tasks) > 0 {
+				@IconPanel(atoms.IconTasks, "Open tasks", nil) {
+					@TaskTable(upgrade.Tasks, upgrade.Enabled)
+				}
+			}
 		</div>
 		<aside class="detail-aside">
 			@IconPanel(atoms.IconInfo, "Details", nil) {

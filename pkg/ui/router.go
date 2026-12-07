@@ -355,8 +355,9 @@ func (r *Router) chartUpgrade(ctx context.Context, name string) components.Chart
 		return upgrade
 	}
 
-	if active, ok := task.Active(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: name}); ok {
-		upgrade.Active = &active
+	upgrade.Tasks = task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: name})
+	if len(upgrade.Tasks) > 0 {
+		upgrade.Active = &upgrade.Tasks[0]
 	}
 
 	return upgrade

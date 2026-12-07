@@ -205,14 +205,23 @@ func TestChartUpgradeAction(t *testing.T) {
 	running := newFakeTasks()
 	running.tasks = append(running.tasks, newFakeTask(runningTask, task.TaskPhaseRunning))
 
+	const openTasks = "Open tasks"
+
+	// Completed tasks are not open, so only a running task shows the panel.
 	tests := []struct {
-		name  string
-		tasks *fakeTasks
-		want  string
+		name   string
+		tasks  *fakeTasks
+		want   []string
+		absent string
 	}{
-		{name: "update available", tasks: newFakeTasks(), want: `hx-post="/app/tasks"`},
-		{name: "task running", tasks: running, want: `href="/app/tasks/` + runningTask + `"`},
-		{name: "disabled", tasks: &fakeTasks{}, want: `disabled title="Tasks require a GitHub App."`},
+		{name: "update available", tasks: newFakeTasks(), want: []string{`hx-post="/app/tasks"`}, absent: openTasks},
+		{name: "task running", tasks: running, want: []string{`href="/app/tasks/` + runningTask + `"`, openTasks}},
+		{
+			name:   "disabled",
+			tasks:  &fakeTasks{},
+			want:   []string{`disabled title="Tasks require a GitHub App."`},
+			absent: openTasks,
+		},
 	}
 
 	for _, testCase := range tests {
@@ -222,8 +231,14 @@ func TestChartUpgradeAction(t *testing.T) {
 			server, _ := newTestServerWithTasks(t, testCase.tasks)
 
 			_, data := openStream(t, server.URL+"/app/events/charts/dex").next(t, 3)
-			if !strings.Contains(data, testCase.want) {
-				t.Fatalf("chart does not contain %q:\n%s", testCase.want, data)
+			for _, want := range testCase.want {
+				if !strings.Contains(data, want) {
+					t.Errorf("chart does not contain %q:\n%s", want, data)
+				}
+			}
+
+			if testCase.absent != "" && strings.Contains(data, testCase.absent) {
+				t.Errorf("chart contains %q:\n%s", testCase.absent, data)
 			}
 		})
 	}

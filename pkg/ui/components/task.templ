@@ -20,6 +20,8 @@ type ChartUpgrade struct {
 	Enabled bool
 	// Active is the task that is upgrading the chart, if any.
 	Active *task.Task
+	// Tasks are the open and running tasks that change the chart.
+	Tasks []task.Task
 }
 
 // TaskTable lists tasks. Without enabled, tasks cannot be created.

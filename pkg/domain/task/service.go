@@ -235,16 +235,29 @@ func (s *Service) driver(ctx context.Context, spec TaskSpec) (Driver, error) {
 	return driver, nil
 }
 
-// Active returns the open or running task with the given spec, if any.
+// Active returns the first open or running task with the given spec, if any.
 func Active(tasks []Task, spec TaskSpec) (Task, bool) {
+	inProgress := InProgress(tasks, spec)
+	if len(inProgress) == 0 {
+		return Task{}, false
+	}
+
+	return inProgress[0], true
+}
+
+// InProgress returns the open and running tasks with the given spec, in
+// their order in tasks.
+func InProgress(tasks []Task, spec TaskSpec) []Task {
+	var inProgress []Task
+
 	for _, task := range tasks {
 		phase := task.Status.Phase
 		if task.Spec == spec && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
-			return task, true
+			inProgress = append(inProgress, task)
 		}
 	}
 
-	return Task{}, false
+	return inProgress
 }
 
 // start tracks a new task unless an equal task is already in progress on

@@ -28,7 +28,7 @@ spec:
         - operator: Exists
       containers:
         - name: kubedhcp
-          image: ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/kubedhcp:dev
+          image: ghcr.io/nicklasfrahm-dev/images/kubedhcp:dev
           imagePullPolicy: Always
           args:
             - --dhcp-namespace=kubedhcp

@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
@@ -56,7 +58,7 @@ func run() error {
 	}
 	defer store.Close()
 
-	domains := newCaches(cfg, configService, cache.Options{
+	domains := newCaches(cfg, configService, app, cache.Options{
 		Store:    store,
 		Revision: revisionOf(configService),
 		TTL:      cache.DefaultTTL,
@@ -68,21 +70,17 @@ func run() error {
 		return err
 	}
 
-	go prewarm(ctx, logger, configService, domains.services, domains.charts, domains.clusters, domains.machines)
+	go prewarm(ctx, logger, configService, domains.warmers()...)
 
 	mux := http.NewServeMux()
-	configuration.NewRouter(configService).Register(mux)
-	service.NewRouter(domains.services).Register(mux)
-	chart.NewRouter(domains.charts).Register(mux)
-	cluster.NewRouter(domains.clusters).Register(mux)
-	machine.NewRouter(domains.machines).Register(mux)
-	task.NewRouter(taskService).Register(mux)
+	registerAPI(mux, configService, domains, taskService)
 	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
 		Services:      domains.services,
 		Charts:        domains.charts,
 		Clusters:      domains.clusters,
 		Machines:      domains.machines,
+		Artifacts:     domains.artifacts,
 		Tasks:         taskService,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
@@ -108,11 +106,49 @@ type caches struct {
 	// serviceService plans chart releases, which need the current release
 	// files instead of the cached instances.
 	serviceService *service.Service
+	// artifacts are served from a cache if a GitHub App is configured, as
+	// the GitHub API does not serve packages anonymously.
+	artifacts registry.Reader
+}
+
+// registerAPI registers the API routes of every domain on mux.
+func registerAPI(mux *http.ServeMux, configService *configuration.Service, domains caches, taskService *task.Service) {
+	configuration.NewRouter(configService).Register(mux)
+	service.NewRouter(domains.services).Register(mux)
+	chart.NewRouter(domains.charts).Register(mux)
+	cluster.NewRouter(domains.clusters).Register(mux)
+	machine.NewRouter(domains.machines).Register(mux)
+	registry.NewRouter(domains.artifacts).Register(mux)
+	task.NewRouter(taskService).Register(mux)
+}
+
+// warmers returns the caches to fill on startup.
+func (c caches) warmers() []warmer {
+	warmers := []warmer{c.services, c.charts, c.clusters, c.machines}
+
+	if artifacts, ok := c.artifacts.(*registry.Cache); ok {
+		warmers = append(warmers, artifacts)
+	}
+
+	return warmers
 }
 
 // newCaches creates the domain services, which build their resources from
-// the configuration, and the caches in front of them.
-func newCaches(cfg *config, configService *configuration.Service, opts cache.Options) caches {
+// the configuration or, given a GitHub App, from the GitHub API, and the
+// caches in front of them.
+func newCaches(
+	cfg *config,
+	configService *configuration.Service,
+	app *configuration.GitHubApp,
+	opts cache.Options,
+) caches {
+	var artifacts registry.Reader = registry.Unconfigured{}
+	if app != nil {
+		artifacts = registry.NewCache(registry.NewService(
+			registry.NewRepository(configService, app, cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)),
+		), opts)
+	}
+
 	chartService := chart.NewService(
 		chart.NewRepository(configService),
 		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
@@ -131,7 +167,8 @@ func newCaches(cfg *config, configService *configuration.Service, opts cache.Opt
 			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
 			releases.NewTags(releases.DefaultTTL),
 		), opts),
-		machines: machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+		machines:  machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+		artifacts: artifacts,
 	}
 }
 

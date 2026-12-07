@@ -1,0 +1,21 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Registry lists the OCI artifacts linked to the repository.
+templ Registry() {
+	@layouts.Base("Registry", streamURL("registry"), "registry") {
+		@components.PageHeader(components.Trail("registry", ""), atoms.IconPackage, "Registry", "The OCI artifacts published from the repository.") {
+			@atoms.Search("Search artifacts", "#artifacts")
+		}
+		@components.Panel("", nil) {
+			<div id="artifacts" sse-swap="artifacts">
+				@atoms.Skeleton(4)
+			</div>
+		}
+	}
+}

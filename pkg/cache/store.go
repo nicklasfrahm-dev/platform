@@ -42,6 +42,7 @@ var (
 	Charts    = Table{Name: "charts"}
 	Clusters  = Table{Name: "clusters", Version: 1}
 	Machines  = Table{Name: "machines"}
+	Artifacts = Table{Name: "artifacts"}
 )
 
 // Revision identifies the configuration commit resources were built from.

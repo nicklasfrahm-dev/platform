@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
@@ -49,6 +50,8 @@ const (
 	dexStream = "/app/events/services/dex"
 	// instancesStream is the event stream of the instances tab of cph02.
 	instancesStream = "/app/events/clusters/cph02?tab=instances"
+	// registryStream is the event stream of the registry page.
+	registryStream = "/app/events/registry"
 )
 
 var errNotFound = errors.New(notFound)
@@ -248,6 +251,24 @@ func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error)
 	}, nil
 }
 
+type fakeArtifacts struct{}
+
+func (fakeArtifacts) List(context.Context) (registry.ArtifactList, error) {
+	return registry.ArtifactList{Items: []registry.Artifact{{
+		Metadata: meta.ObjectMeta{Name: "charts/dex"},
+		Spec:     registry.ArtifactSpec{Reference: "ghcr.io/nicklasfrahm-dev/charts/dex"},
+		Status: registry.ArtifactStatus{
+			Visibility: "public",
+			URL:        "https://github.com/orgs/nicklasfrahm-dev/packages/container/package/charts%2Fdex",
+			Versions:   []registry.ArtifactVersion{{Digest: "sha256:dex", Tags: []string{dexVersion}}},
+		},
+	}, {
+		Metadata: meta.ObjectMeta{Name: "images/up"},
+		Spec:     registry.ArtifactSpec{Reference: "ghcr.io/nicklasfrahm-dev/images/up"},
+		Status:   registry.ArtifactStatus{Visibility: "public", LatestVersion: "0.132.0"},
+	}}}, nil
+}
+
 func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
@@ -287,6 +308,7 @@ func newTestRouterWithTasks(
 		Clusters:      fakeClusters{},
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
+		Artifacts:     fakeArtifacts{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -317,6 +339,7 @@ func TestPages(t *testing.T) {
 		{path: "/app/machines/alpaca", stream: "/app/events/machines/alpaca"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
+		{path: "/app/registry", stream: registryStream},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
@@ -468,6 +491,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
+		{path: registryStream, events: []string{"artifacts"}, want: "ghcr.io/nicklasfrahm-dev/charts/dex"},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
@@ -496,6 +520,40 @@ func TestStreams(t *testing.T) {
 				t.Fatalf("events do not contain %q:\n%s", testCase.want, data)
 			}
 		})
+	}
+}
+
+func TestRegistryIcons(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	// Charts and container images are told apart by their icons.
+	_, data := openStream(t, server.URL+registryStream).next(t, 1)
+	for _, want := range []string{"lucide-helm", "lucide-container"} {
+		if !strings.Contains(data, want) {
+			t.Fatalf("artifacts do not contain %q:\n%s", want, data)
+		}
+	}
+}
+
+func TestRegistryUnconfigured(t *testing.T) {
+	t.Parallel()
+
+	router := ui.NewRouter(ui.Services{
+		Configuration: fakeConfiguration{events: pubsub.NewBroker[configuration.Revision]()},
+		Artifacts:     registry.Unconfigured{},
+	}, slog.New(slog.DiscardHandler), time.Hour)
+
+	mux := http.NewServeMux()
+	router.Register(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	names, data := openStream(t, server.URL+registryStream).next(t, 2)
+	if names[0] != evError || !strings.Contains(data, "GitHub App") {
+		t.Fatalf("got events %v, want an error explaining the GitHub App:\n%s", names, data)
 	}
 }
 

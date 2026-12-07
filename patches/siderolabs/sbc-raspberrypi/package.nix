@@ -18,7 +18,7 @@ let
   talosVersion = "v1.14.7";
   # Where `publishInstaller` pushes to. Override at runtime with
   # SBC_RASPBERRYPI_INSTALLER_IMAGE if you don't want this one.
-  installerImage = "ghcr.io/nicklasfrahm-dev/platform/images/siderolabs/sbc-raspberrypi";
+  installerImage = "ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi";
 
   src = fetchFromGitHub {
     owner = "siderolabs";

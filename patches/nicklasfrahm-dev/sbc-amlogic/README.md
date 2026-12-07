@@ -175,10 +175,10 @@ odroid-c4:v1.14.7-sd    # single-microSD layout (sd mode)
 ```bash
 # USB system disk:
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+  --image ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
 # single microSD:
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/platform/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-sd
+  --image ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-sd
 ```
 
 Using the wrong tag would make the installer treat the disk as the other

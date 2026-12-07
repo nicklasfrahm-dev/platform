@@ -54,7 +54,7 @@ func TestDefaultDHCPInterfaces(t *testing.T) {
 func TestLinkAddressPatch(t *testing.T) {
 	t.Parallel()
 
-	patch, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, []string{managementLink})
+	patch, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, nil, []string{managementLink})
 	if err != nil {
 		t.Fatalf("LinkAddressPatch: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestLinkAddressPatchQuotesInterfaceNames(t *testing.T) {
 
 	hostile := "eth0\n---\napiVersion: v1alpha1\nkind: DHCPv4Config\nname: injected"
 
-	patch, err := talosnet.LinkAddressPatch(hostile, subnetAddress, nil)
+	patch, err := talosnet.LinkAddressPatch(hostile, subnetAddress, nil, nil)
 	if err != nil {
 		t.Fatalf("LinkAddressPatch: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestLinkAddressPatchQuotesInterfaceNames(t *testing.T) {
 func mergedWithLink(t *testing.T, current string, keepDHCP []string) []byte {
 	t.Helper()
 
-	patchYAML, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, keepDHCP)
+	patchYAML, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, nil, keepDHCP)
 	if err != nil {
 		t.Fatalf("LinkAddressPatch: %v", err)
 	}

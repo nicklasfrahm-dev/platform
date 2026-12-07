@@ -19,8 +19,18 @@ func DefaultDHCPInterfaces(items []resource.Resource) []string {
 }
 
 // LinkAddressPatch exposes linkAddressPatch for testing.
-func LinkAddressPatch(iface string, addr netip.Prefix, keepDHCP []string) (string, error) {
-	return linkAddressPatch(iface, addr, keepDHCP)
+func LinkAddressPatch(iface string, addr netip.Prefix, existing []netip.Prefix, keepDHCP []string) (string, error) {
+	return linkAddressPatch(iface, addr, existing, keepDHCP)
+}
+
+// LinkAddresses exposes linkAddresses for testing.
+func LinkAddresses(cfg []byte, iface string) ([]netip.Prefix, bool, error) {
+	return linkAddresses(cfg, iface)
+}
+
+// MergePatch exposes mergePatch for testing.
+func MergePatch(current []byte, patchYAML string) ([]byte, error) {
+	return mergePatch(current, patchYAML)
 }
 
 // CheckDefaultRouteLinksKept exposes checkDefaultRouteLinksKept for testing.

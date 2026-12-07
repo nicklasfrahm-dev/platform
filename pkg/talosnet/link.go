@@ -11,6 +11,7 @@ import (
 
 	"github.com/cosi-project/runtime/pkg/resource"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/resources/config"
@@ -40,8 +41,8 @@ var (
 // EnsureLinkAddress brings iface up carrying exactly addr, applied
 // immediately through the Talos API. Interfaces that Talos currently runs
 // default DHCP on, other than iface, get an explicit DHCPv4Config in the same
-// patch: the LinkConfig alone would otherwise end their DHCP. Documents merge
-// by kind and name, so repeated calls converge rather than accumulate.
+// patch: the LinkConfig alone would otherwise end their DHCP. Calling it again
+// with the same arguments leaves the config byte-for-byte unchanged.
 func (c *Client) EnsureLinkAddress(ctx context.Context, iface string, addr netip.Prefix) error {
 	protected, err := c.defaultRouteInterfaces(ctx)
 	if err != nil {
@@ -59,12 +60,22 @@ func (c *Client) EnsureLinkAddress(ctx context.Context, iface string, addr netip
 
 	keep := slices.DeleteFunc(defaults, func(name string) bool { return name == iface })
 
-	patch, err := linkAddressPatch(iface, addr, keep)
+	current, err := c.currentConfig(ctx)
 	if err != nil {
 		return err
 	}
 
-	return c.applyPatch(ctx, patch, protected)
+	existing, _, err := linkAddresses(current, iface)
+	if err != nil {
+		return err
+	}
+
+	patch, err := linkAddressPatch(iface, addr, existing, keep)
+	if err != nil {
+		return err
+	}
+
+	return c.applyPatch(ctx, current, patch, protected)
 }
 
 // RemoveLinkConfig deletes the LinkConfig document for iface, if any. Any
@@ -81,12 +92,47 @@ func (c *Client) RemoveLinkConfig(ctx context.Context, iface string) error {
 		return fmt.Errorf("%w: %s", errManagementInterface, iface)
 	}
 
+	current, err := c.currentConfig(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, found, err := linkAddresses(current, iface)
+	if err != nil || !found {
+		return err
+	}
+
 	patch, err := linkDeletePatch(iface)
 	if err != nil {
 		return err
 	}
 
-	return c.applyPatch(ctx, patch, protected)
+	return c.applyPatch(ctx, current, patch, protected)
+}
+
+// linkAddresses returns the addresses of the LinkConfig document named iface
+// in cfg, and whether such a document exists.
+func linkAddresses(cfg []byte, iface string) ([]netip.Prefix, bool, error) {
+	provider, err := configloader.NewFromBytes(cfg)
+	if err != nil {
+		return nil, false, fmt.Errorf("parse current config: %w", err)
+	}
+
+	for _, doc := range provider.Documents() {
+		link, ok := doc.(config.NetworkCommonLinkConfig)
+		if !ok || doc.Kind() != linkConfigKind || link.Name() != iface {
+			continue
+		}
+
+		addrs := make([]netip.Prefix, 0, len(link.Addresses()))
+		for _, a := range link.Addresses() {
+			addrs = append(addrs, a.Address())
+		}
+
+		return addrs, true, nil
+	}
+
+	return nil, false, nil
 }
 
 // defaultRouteInterfaces returns the links currently carrying a default
@@ -157,8 +203,14 @@ func defaultDHCPInterfaces(items []resource.Resource) []string {
 	return slices.Compact(ifaces)
 }
 
-// configAPIVersion is the apiVersion of the named Talos config documents.
-const configAPIVersion = "v1alpha1"
+const (
+	// configAPIVersion is the apiVersion of the named Talos config documents.
+	configAPIVersion = "v1alpha1"
+
+	linkConfigKind  = "LinkConfig"
+	dhcpv4Kind      = "DHCPv4Config"
+	deleteDirective = "delete"
+)
 
 // patchDocument is one named Talos config document in a strategic merge patch.
 type patchDocument struct {
@@ -172,23 +224,39 @@ type patchDocument struct {
 
 type patchAddress struct {
 	Address string `yaml:"address"`
+	Patch   string `yaml:"$patch,omitempty"`
 }
 
 // linkAddressPatch renders the LinkConfig for iface plus a DHCPv4Config for
-// each link in keepDHCP. Documents are marshaled rather than formatted so a
+// each link in keepDHCP. Talos's strategic merge appends to address lists, so
+// the patch only adds addr when existing lacks it, and deletes every other
+// existing address by key. Documents are marshaled rather than formatted so a
 // name from a Subnet CR can never inject extra YAML.
-func linkAddressPatch(iface string, addr netip.Prefix, keepDHCP []string) (string, error) {
+func linkAddressPatch(iface string, addr netip.Prefix, existing []netip.Prefix, keepDHCP []string) (string, error) {
+	var addresses []patchAddress
+
+	if !slices.Contains(existing, addr) {
+		addresses = append(addresses, patchAddress{Address: addr.String()})
+	}
+
+	stale := slices.DeleteFunc(slices.Clone(existing), func(p netip.Prefix) bool { return p == addr })
+	slices.SortFunc(stale, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
+
+	for _, old := range slices.Compact(stale) {
+		addresses = append(addresses, patchAddress{Address: old.String(), Patch: deleteDirective})
+	}
+
 	docs := make([]patchDocument, 0, 1+len(keepDHCP))
 	docs = append(docs, patchDocument{
 		APIVersion: configAPIVersion,
-		Kind:       "LinkConfig",
+		Kind:       linkConfigKind,
 		Name:       iface,
 		Up:         true,
-		Addresses:  []patchAddress{{Address: addr.String()}},
+		Addresses:  addresses,
 	})
 
 	for _, name := range keepDHCP {
-		docs = append(docs, patchDocument{APIVersion: configAPIVersion, Kind: "DHCPv4Config", Name: name})
+		docs = append(docs, patchDocument{APIVersion: configAPIVersion, Kind: dhcpv4Kind, Name: name})
 	}
 
 	return renderDocuments(docs)
@@ -197,7 +265,7 @@ func linkAddressPatch(iface string, addr netip.Prefix, keepDHCP []string) (strin
 // linkDeletePatch renders a patch that removes iface's LinkConfig document.
 func linkDeletePatch(iface string) (string, error) {
 	return renderDocuments([]patchDocument{
-		{APIVersion: configAPIVersion, Kind: "LinkConfig", Name: iface, Patch: "delete"},
+		{APIVersion: configAPIVersion, Kind: linkConfigKind, Name: iface, Patch: deleteDirective},
 	})
 }
 
@@ -216,30 +284,15 @@ func renderDocuments(docs []patchDocument) (string, error) {
 	return strings.Join(rendered, "---\n"), nil
 }
 
-// applyPatch merges patchYAML into the node's current machine config and
-// sends the result, the same way `talosctl patch mc` does: read the live
-// config, merge client-side, send the full result (the ApplyConfiguration RPC
-// does not merge server-side). protected holds the default-route links that
-// must not lose their addressing.
-func (c *Client) applyPatch(ctx context.Context, patchYAML string, protected map[string]bool) error {
-	patch, err := configpatcher.LoadPatch([]byte(patchYAML))
-	if err != nil {
-		return fmt.Errorf("load patch: %w", err)
-	}
-
-	current, err := c.currentConfig(ctx)
+// applyPatch merges patchYAML into current, the node's machine config, and
+// sends the result, the same way `talosctl patch mc` does: merge client-side,
+// send the full result (the ApplyConfiguration RPC does not merge
+// server-side). protected holds the default-route links that must not lose
+// their addressing.
+func (c *Client) applyPatch(ctx context.Context, current []byte, patchYAML string, protected map[string]bool) error {
+	mergedBytes, err := mergePatch(current, patchYAML)
 	if err != nil {
 		return err
-	}
-
-	merged, err := configpatcher.Apply(configpatcher.WithBytes(current), []configpatcher.Patch{patch})
-	if err != nil {
-		return fmt.Errorf("apply patch: %w", err)
-	}
-
-	mergedBytes, err := merged.Bytes()
-	if err != nil {
-		return fmt.Errorf("render merged config: %w", err)
 	}
 
 	if configUnchanged(current, mergedBytes) {
@@ -260,6 +313,26 @@ func (c *Client) applyPatch(ctx context.Context, patchYAML string, protected map
 	}
 
 	return nil
+}
+
+// mergePatch applies a strategic merge patch to a machine config.
+func mergePatch(current []byte, patchYAML string) ([]byte, error) {
+	patch, err := configpatcher.LoadPatch([]byte(patchYAML))
+	if err != nil {
+		return nil, fmt.Errorf("load patch: %w", err)
+	}
+
+	merged, err := configpatcher.Apply(configpatcher.WithBytes(current), []configpatcher.Patch{patch})
+	if err != nil {
+		return nil, fmt.Errorf("apply patch: %w", err)
+	}
+
+	mergedBytes, err := merged.Bytes()
+	if err != nil {
+		return nil, fmt.Errorf("render merged config: %w", err)
+	}
+
+	return mergedBytes, nil
 }
 
 // configUnchanged reports whether applying a patch would leave the machine

@@ -222,8 +222,17 @@
 
   window.addEventListener("popstate", syncTabs);
 
+  // Pages with a streamed title, such as tasks, also use it for the document.
+  function syncDocumentTitle() {
+    var title = document.querySelector("[data-document-title]");
+    if (title && title.textContent.trim()) {
+      document.title = title.textContent.trim() + " · up";
+    }
+  }
+
   // Re-apply enhancements whenever the server swaps in new content.
   document.addEventListener("htmx:sseMessage", function () {
+    syncDocumentTitle();
     setConnection("live");
     applyFilters();
     updateTimestamps();

@@ -236,12 +236,32 @@ func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error)
 func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
-	server, _, events := newTestRouter(t)
+	server, _, events := newTestRouterWithTasks(t, newFakeTasks())
+
+	return server, events
+}
+
+func newTestServerWithTasks(
+	t *testing.T,
+	tasks ui.TaskService,
+) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
+	t.Helper()
+
+	server, _, events := newTestRouterWithTasks(t, tasks)
 
 	return server, events
 }
 
 func newTestRouter(t *testing.T) (*httptest.Server, *ui.Router, *pubsub.Broker[configuration.Revision]) {
+	t.Helper()
+
+	return newTestRouterWithTasks(t, newFakeTasks())
+}
+
+func newTestRouterWithTasks(
+	t *testing.T,
+	tasks ui.TaskService,
+) (*httptest.Server, *ui.Router, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
 	events := pubsub.NewBroker[configuration.Revision]()
@@ -251,6 +271,7 @@ func newTestRouter(t *testing.T) (*httptest.Server, *ui.Router, *pubsub.Broker[c
 		Charts:        fakeCharts{},
 		Clusters:      fakeClusters{},
 		Machines:      fakeMachines{},
+		Tasks:         tasks,
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -282,6 +303,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
+		{path: "/app/tasks", stream: "/app/events/tasks"},
+		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
 	}
 
 	for _, testCase := range tests {
@@ -427,6 +450,9 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/machines/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},
+		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
+		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
+		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}

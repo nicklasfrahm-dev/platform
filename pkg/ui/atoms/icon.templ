@@ -32,6 +32,7 @@ const (
 	IconLogOut     IconName = "log-out"
 	IconNetwork    IconName = "ethernet-port"
 	IconTalos      IconName = "talos"
+	IconTasks      IconName = "list-checks"
 )
 
 // Icon renders a 24×24 Lucide icon that inherits the current text color.
@@ -155,6 +156,12 @@ templ Icon(name IconName) {
 				<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
 				<polyline points="16 17 21 12 16 7"></polyline>
 				<line x1="21" x2="9" y1="12" y2="12"></line>
+			case IconTasks:
+				<path d="m3 17 2 2 4-4"></path>
+				<path d="m3 7 2 2 4-4"></path>
+				<path d="M13 6h8"></path>
+				<path d="M13 12h8"></path>
+				<path d="M13 18h8"></path>
 		}
 	</svg>
 }

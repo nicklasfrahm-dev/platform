@@ -41,6 +41,34 @@ The domains are:
   with their hardware and network interfaces. Each machine is linked to the
   cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
   without a node are unassigned.
+- **task**: Changes to the repository that are proposed as pull requests,
+  listed under **Tasks** in the web interface. Each task has an ID, which is
+  a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
+
+  | Phase       | Meaning                                                        |
+  | ----------- | -------------------------------------------------------------- |
+  | `Open`      | Created, but not started yet.                                  |
+  | `Running`   | Opening its pull request, or waiting for it to be merged.      |
+  | `Completed` | Its pull request was merged.                                   |
+  | `Failed`    | It could not open its pull request, or it was closed unmerged. |
+
+  The only type is `ChartUpgrade`, started from the page of a chart with
+  outdated dependencies. It upgrades all dependencies of the chart to their
+  latest upstream version in `Chart.yaml`, bumps the chart's version by the
+  largest change of any dependency (major, minor or patch) and moves
+  `appVersion` along if it was the version of an upgraded dependency. Only the
+  values are replaced, so comments and formatting are kept.
+
+  Tasks are backed by their pull requests, so all replicas see the same tasks
+  and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
+  pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
+  task in a hidden marker in its description. Tasks are listed from the
+  labelled pull requests, cached for 30 seconds. A task only lives in the
+  memory of the replica that runs it until its pull request is open, and if
+  it fails before that. Tasks require the GitHub App, which needs read and
+  write access to the **Contents** and **Pull requests** repository
+  permissions and read access to **Issues**, to list the labelled pull
+  requests. Without it, tasks are disabled.
 
 ### Cache
 
@@ -100,7 +128,9 @@ The web interface in `pkg/ui` is built with [templ](https://templ.guide) and
 Every page connects to an event stream at `/app/events/...`. The stream sends
 rendered fragments on connect and again whenever a new commit of the
 configuration is loaded. htmx swaps them into the elements whose `sse-swap`
-attribute matches the event name.
+attribute matches the event name. Pages showing data that changes outside of
+the repository, such as tasks and the chart pages linking them, are also
+rendered on every heartbeat.
 
 ## Authentication
 
@@ -143,6 +173,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_APP_ID`               |                                                    | GitHub App ID. Omit for anonymous access.           |
 | `UP_GITHUB_APP_INSTALLATION_ID`  |                                                    | Installation ID of the GitHub App.                  |
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
+| `UP_GITHUB_APP_PRIVATE_KEY`      |                                                    | PEM-encoded private key, instead of the file.       |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
 | `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |

@@ -32,6 +32,11 @@ func ChartURL(name string) templ.SafeURL {
 	return templ.URL("/app/charts/" + url.PathEscape(name))
 }
 
+// TaskURL returns the UI page of a task.
+func TaskURL(id string) templ.SafeURL {
+	return templ.URL(TasksURL + "/" + url.PathEscape(id))
+}
+
 // ConfigurationURL returns the UI page of a configuration directory.
 func ConfigurationURL(dir string) templ.SafeURL {
 	return templ.URL(path.Join("/app/configuration", dir) + "/")

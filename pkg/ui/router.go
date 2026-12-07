@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
 )
@@ -57,6 +58,14 @@ type MachineService interface {
 	Get(ctx context.Context, name string) (machine.Machine, error)
 }
 
+// TaskService provides tasks.
+type TaskService interface {
+	Enabled() bool
+	List(ctx context.Context) (task.TaskList, error)
+	Get(ctx context.Context, id string) (task.Task, error)
+	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
+}
+
 // Services are the domain services the web interface renders.
 type Services struct {
 	Configuration ConfigurationService
@@ -64,6 +73,7 @@ type Services struct {
 	Charts        ChartService
 	Clusters      ClusterService
 	Machines      MachineService
+	Tasks         TaskService
 }
 
 // Router serves the web interface.
@@ -73,6 +83,7 @@ type Router struct {
 	charts    ChartService
 	clusters  ClusterService
 	machines  MachineService
+	tasks     TaskService
 	logger    *slog.Logger
 	heartbeat time.Duration
 	closed    chan struct{}
@@ -87,6 +98,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		charts:    services.Charts,
 		clusters:  services.Clusters,
 		machines:  services.Machines,
+		tasks:     services.Tasks,
 		logger:    logger,
 		heartbeat: heartbeat,
 		closed:    make(chan struct{}),
@@ -151,13 +163,29 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/charts/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Chart(req.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /app/events/charts/{name}", r.stream(r.chartDetail))
+	// Charts link the task upgrading them, whose state changes on GitHub.
+	mux.HandleFunc("GET /app/events/charts/{name}", r.poll(r.chartDetail))
+
+	r.registerTasks(mux)
 
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
 		return pages.Configuration(req.PathValue("path"))
 	}))
 	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
+}
+
+// registerTasks registers the task pages. Tasks change when their pull
+// requests do, not only with the repository, so their streams poll.
+func (r *Router) registerTasks(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/tasks", page(func(*http.Request) templ.Component { return pages.Tasks() }))
+	mux.HandleFunc("GET /app/events/tasks", r.poll(r.taskList))
+	mux.Handle("POST /app/tasks", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.createTask)))
+
+	mux.HandleFunc("GET /app/tasks/{id}", page(func(req *http.Request) templ.Component {
+		return pages.Task(req.PathValue("id"))
+	}))
+	mux.HandleFunc("GET /app/events/tasks/{id}", r.poll(r.taskDetail))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -312,7 +340,95 @@ func (r *Router) chartDetail(ctx context.Context, req *http.Request) ([]fragment
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "chart", component: components.ChartDetail(c)}}, nil
+	return []fragment{{event: "chart", component: components.ChartDetail(c, r.chartUpgrade(ctx, c.Metadata.Name))}}, nil
+}
+
+// chartUpgrade finds the task upgrading a chart. Charts still render without
+// it if the tasks cannot be loaded.
+func (r *Router) chartUpgrade(ctx context.Context, name string) components.ChartUpgrade {
+	upgrade := components.ChartUpgrade{Enabled: r.tasks.Enabled()}
+
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to find chart upgrade", slog.Any("error", err))
+
+		return upgrade
+	}
+
+	upgrade.Tasks = task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: name})
+	if len(upgrade.Tasks) > 0 {
+		upgrade.Active = &upgrade.Tasks[0]
+	}
+
+	return upgrade
+}
+
+func (r *Router) taskList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "tasks", component: components.TaskTable(tasks.Items, r.tasks.Enabled())}}, nil
+}
+
+func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	detail, err := r.tasks.Get(ctx, req.PathValue("id"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{
+		{event: "task", component: components.TaskDetail(detail)},
+		{event: "title", component: components.TaskTitle(detail)},
+	}, nil
+}
+
+// createTask creates a task from a form and stays on the page of the object
+// the task changes, such as the chart, which then shows the task. Forms
+// submitted by htmx reload the page via HX-Refresh and errors are swapped
+// into the page; plain forms are redirected or receive the error as text.
+func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
+	htmx := req.Header.Get("Hx-Request") == "true"
+
+	err := req.ParseForm()
+	if err != nil {
+		http.Error(writer, "Invalid form", http.StatusBadRequest)
+
+		return
+	}
+
+	created, err := r.tasks.Create(req.Context(), task.TaskSpec{
+		Type:   task.TaskType(req.PostForm.Get("type")),
+		Target: req.PostForm.Get("target"),
+	})
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to create task", slog.Any("error", err))
+
+		if htmx {
+			templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)
+
+			return
+		}
+
+		status, ok := task.ErrorStatus(err)
+		if !ok {
+			status = http.StatusInternalServerError
+		}
+
+		http.Error(writer, err.Error(), status)
+
+		return
+	}
+
+	if htmx {
+		writer.Header().Set("Hx-Refresh", "true")
+		writer.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
 }
 
 func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {

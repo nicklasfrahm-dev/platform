@@ -24,6 +24,7 @@ templ Charts() {
 templ Chart(name string) {
 	@layouts.Base(name, streamURL("charts", name), "charts") {
 		@components.PageHeader(components.Trail("charts", name), atoms.IconHelm, name, "")
+		<div id={ components.TaskErrorID } class="task-error"></div>
 		<div sse-swap="chart">
 			@atoms.Skeleton(6)
 		</div>

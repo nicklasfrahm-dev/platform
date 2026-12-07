@@ -13,9 +13,14 @@ import (
 )
 
 const (
-	envLogLevel    = "UP_LOG_LEVEL"
-	envMaxAge      = "UP_GIT_MAX_AGE"
-	envAppID       = "UP_GITHUB_APP_ID"
+	envLogLevel   = "UP_LOG_LEVEL"
+	envMaxAge     = "UP_GIT_MAX_AGE"
+	envAppID      = "UP_GITHUB_APP_ID"
+	envPrivateKey = "UP_GITHUB_APP_PRIVATE_KEY"
+	// envInstallationID is the variable of the GitHub App installation.
+	envInstallationID = "UP_GITHUB_APP_INSTALLATION_ID"
+	// testKey is the private key of the GitHub App in tests.
+	testKey        = "key"
 	envDatabaseURL = "UP_DATABASE_URL"
 
 	testDatabaseURL = "postgres://up@localhost:5432/up"
@@ -96,14 +101,14 @@ func TestLoadConfigGitHubApp(t *testing.T) {
 
 	keyFile := filepath.Join(t.TempDir(), "key.pem")
 
-	err := os.WriteFile(keyFile, []byte("key"), 0o600)
+	err := os.WriteFile(keyFile, []byte(testKey), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	cfg, err := loadConfig(lookup(map[string]string{
 		envAppID:                         "1",
-		"UP_GITHUB_APP_INSTALLATION_ID":  "2",
+		envInstallationID:                "2",
 		"UP_GITHUB_APP_PRIVATE_KEY_FILE": keyFile,
 	}))
 	if err != nil {
@@ -111,7 +116,24 @@ func TestLoadConfigGitHubApp(t *testing.T) {
 	}
 
 	app := cfg.GitHubApp
-	if app == nil || app.AppID != 1 || app.InstallationID != 2 || string(app.PrivateKey) != "key" {
+	if app == nil || app.AppID != 1 || app.InstallationID != 2 || string(app.PrivateKey) != testKey {
+		t.Fatalf("unexpected GitHub App: %+v", app)
+	}
+}
+
+func TestLoadConfigGitHubAppKey(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(lookup(map[string]string{
+		envAppID:          "1",
+		envInstallationID: "2",
+		envPrivateKey:     testKey,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if app := cfg.GitHubApp; app == nil || string(app.PrivateKey) != testKey {
 		t.Fatalf("unexpected GitHub App: %+v", app)
 	}
 }
@@ -126,6 +148,13 @@ func TestLoadConfigErrors(t *testing.T) {
 		{name: "invalid log level", env: map[string]string{envLogLevel: "loud"}},
 		{name: "invalid max age", env: map[string]string{envMaxAge: "soon"}},
 		{name: "incomplete github app", env: map[string]string{envAppID: "1"}},
+		{name: "github app without key", env: map[string]string{
+			envAppID: "1", envInstallationID: "2",
+		}},
+		{name: "ambiguous github app key", env: map[string]string{
+			envAppID: "1", envInstallationID: "2",
+			envPrivateKey: testKey, "UP_GITHUB_APP_PRIVATE_KEY_FILE": "/key.pem",
+		}},
 		{name: "missing database url", env: map[string]string{envDatabaseURL: ""}},
 	}
 

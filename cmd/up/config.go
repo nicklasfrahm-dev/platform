@@ -30,7 +30,11 @@ const (
 
 var (
 	errIncompleteGitHubApp = errors.New(
-		"UP_GITHUB_APP_ID, UP_GITHUB_APP_INSTALLATION_ID and UP_GITHUB_APP_PRIVATE_KEY_FILE must be set together",
+		"UP_GITHUB_APP_ID, UP_GITHUB_APP_INSTALLATION_ID and UP_GITHUB_APP_PRIVATE_KEY or " +
+			"UP_GITHUB_APP_PRIVATE_KEY_FILE must be set together",
+	)
+	errAmbiguousPrivateKey = errors.New(
+		"only one of UP_GITHUB_APP_PRIVATE_KEY and UP_GITHUB_APP_PRIVATE_KEY_FILE may be set",
 	)
 	errMissingDatabaseURL = errors.New("UP_DATABASE_URL must be set")
 )
@@ -131,17 +135,20 @@ func splitList(value string) []string {
 }
 
 // loadGitHubAppConfig returns nil if no GitHub App is configured, in which
-// case the repository is accessed anonymously.
+// case the repository is accessed anonymously. The private key is either set
+// directly, such as from a Kubernetes Secret, or read from a file.
 func loadGitHubAppConfig(getenv func(string) string) (*gitHubAppConfig, error) {
 	appID := getenv("UP_GITHUB_APP_ID")
 	installationID := getenv("UP_GITHUB_APP_INSTALLATION_ID")
+	key := getenv("UP_GITHUB_APP_PRIVATE_KEY")
 	keyFile := getenv("UP_GITHUB_APP_PRIVATE_KEY_FILE")
+	hasKey := key != "" || keyFile != ""
 
-	if appID == "" && installationID == "" && keyFile == "" {
+	if appID == "" && installationID == "" && !hasKey {
 		return nil, nil //nolint:nilnil // A missing GitHub App is valid.
 	}
 
-	if appID == "" || installationID == "" || keyFile == "" {
+	if appID == "" || installationID == "" || !hasKey {
 		return nil, errIncompleteGitHubApp
 	}
 
@@ -149,20 +156,49 @@ func loadGitHubAppConfig(getenv func(string) string) (*gitHubAppConfig, error) {
 
 	var err error
 
-	cfg.AppID, err = strconv.ParseInt(appID, 10, 64)
+	cfg.AppID, cfg.InstallationID, err = parseGitHubAppIDs(appID, installationID)
 	if err != nil {
-		return nil, fmt.Errorf("invalid UP_GITHUB_APP_ID: %w", err)
+		return nil, err
 	}
 
-	cfg.InstallationID, err = strconv.ParseInt(installationID, 10, 64)
+	cfg.PrivateKey, err = privateKey(key, keyFile)
 	if err != nil {
-		return nil, fmt.Errorf("invalid UP_GITHUB_APP_INSTALLATION_ID: %w", err)
+		return nil, err
 	}
 
-	cfg.PrivateKey, err = os.ReadFile(keyFile) //nolint:gosec // The path is configured by the operator.
+	return cfg, nil
+}
+
+// parseGitHubAppIDs parses the IDs of the GitHub App and its installation.
+func parseGitHubAppIDs(appID, installationID string) (int64, int64, error) {
+	app, err := strconv.ParseInt(appID, 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid UP_GITHUB_APP_ID: %w", err)
+	}
+
+	installation, err := strconv.ParseInt(installationID, 10, 64)
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid UP_GITHUB_APP_INSTALLATION_ID: %w", err)
+	}
+
+	return app, installation, nil
+}
+
+// privateKey returns the private key of the GitHub App, which is either set
+// directly or read from keyFile.
+func privateKey(key, keyFile string) ([]byte, error) {
+	if key != "" && keyFile != "" {
+		return nil, errAmbiguousPrivateKey
+	}
+
+	if key != "" {
+		return []byte(key), nil
+	}
+
+	data, err := os.ReadFile(keyFile) //nolint:gosec // The path is configured by the operator.
 	if err != nil {
 		return nil, fmt.Errorf("failed to read UP_GITHUB_APP_PRIVATE_KEY_FILE: %w", err)
 	}
 
-	return cfg, nil
+	return data, nil
 }

@@ -28,6 +28,17 @@ type renderFunc func(ctx context.Context, req *http.Request) ([]fragment, error)
 // Heartbeats keep the connection alive and drive the revalidation of the
 // configuration, which in turn publishes new revisions.
 func (r *Router) stream(render renderFunc) http.HandlerFunc {
+	return r.events(render, false)
+}
+
+// poll serves the event stream of a page that also shows data changing
+// outside of the configuration, such as pull requests. It sends all fragments
+// on every heartbeat, too.
+func (r *Router) poll(render renderFunc) http.HandlerFunc {
+	return r.events(render, true)
+}
+
+func (r *Router) events(render renderFunc, poll bool) http.HandlerFunc {
 	return func(response http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 
@@ -62,7 +73,7 @@ func (r *Router) stream(render renderFunc) http.HandlerFunc {
 			case <-revisions:
 				dirty = true
 			case <-heartbeat.C:
-				dirty = false
+				dirty = poll
 
 				// The result is irrelevant: a new revision arrives via the
 				// subscription once it has been loaded.

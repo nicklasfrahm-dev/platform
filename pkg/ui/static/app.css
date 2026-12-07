@@ -554,16 +554,26 @@ body[data-connection="reconnecting"] .connection-dot {
   height: 16px;
 }
 
-/* Buttons in panel headers, such as starting a task. */
+/* Buttons in panel headers, such as starting a task, are tonal: accent text
+   on the soft accent, like the active navigation item. Small text on the
+   solid accent is hard to read, in particular dark text in dark mode. */
 .button-small {
   gap: 6px;
   height: 30px;
   padding: 0 12px;
   border: 0;
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
+}
+
+/* Fading would lower the contrast, so hovering outlines the button. */
+.button-small:hover {
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px var(--ring);
 }
 
 .button-small .icon {

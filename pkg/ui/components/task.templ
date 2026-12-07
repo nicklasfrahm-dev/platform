@@ -48,8 +48,8 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 							<td>
 								<a class="cell-title" href={ TaskURL(t.Metadata.Name) }>
 									<span class="cell-stack">
-										<span class="mono">{ t.Metadata.Name }</span>
-										<span class="cell-description">{ taskSummary(t) }</span>
+										<span>{ taskTitle(t) }</span>
+										<span class="cell-description mono">{ t.Metadata.Name }</span>
 									</span>
 								</a>
 							</td>
@@ -213,6 +213,16 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 	default:
 		return atoms.ToneNeutral
 	}
+}
+
+// taskTitle is the title of a task's pull request, or what the task does if
+// it has not opened one.
+func taskTitle(t task.Task) string {
+	if t.Status.PullRequest != nil && t.Status.PullRequest.Title != "" {
+		return t.Status.PullRequest.Title
+	}
+
+	return taskSummary(t)
 }
 
 // taskSummary describes what a task does.

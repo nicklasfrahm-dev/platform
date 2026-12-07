@@ -19,6 +19,9 @@ import (
 // doneTask is a completed upgrade of the dex chart.
 const doneTask = "019af5d2-3c4e-7a1b-9c2d-000000000001"
 
+// dexPullRequest is the title of the pull requests of the fake tasks.
+const dexPullRequest = "feat(charts): upgrade dependencies of dex"
+
 // runningTask is the next task the fake creates or that is running.
 const runningTask = "019af5d2-3c4e-7a1b-9c2d-000000000002"
 
@@ -44,6 +47,7 @@ func newFakeTask(name string, phase task.TaskPhase) task.Task {
 			PullRequest: &task.PullRequest{
 				Number: 42,
 				Url:    "https://github.com/nicklasfrahm-dev/platform/pull/42",
+				Title:  dexPullRequest,
 				Branch: task.BranchPrefix + name,
 				State:  task.PullRequestStateMerged,
 			},
@@ -233,5 +237,25 @@ func TestTaskTableDisabled(t *testing.T) {
 	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
 	if !strings.Contains(data, "GitHub App") {
 		t.Fatalf("tasks do not explain that a GitHub App is missing:\n%s", data)
+	}
+}
+
+func TestTaskTableTitles(t *testing.T) {
+	t.Parallel()
+
+	// A task that failed before opening its pull request has no title.
+	failed := newFakeTask(runningTask, task.TaskPhaseFailed)
+	failed.Status.PullRequest = nil
+
+	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
+		newFakeTask(doneTask, task.TaskPhaseCompleted),
+		failed,
+	}})
+
+	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	for _, want := range []string{dexPullRequest, "Upgrade the dependencies of dex"} {
+		if !strings.Contains(data, want) {
+			t.Errorf("tasks do not contain %q:\n%s", want, data)
+		}
 	}
 }

@@ -173,6 +173,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_APP_ID`               |                                                    | GitHub App ID. Omit for anonymous access.           |
 | `UP_GITHUB_APP_INSTALLATION_ID`  |                                                    | Installation ID of the GitHub App.                  |
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
+| `UP_GITHUB_APP_PRIVATE_KEY`      |                                                    | PEM-encoded private key, instead of the file.       |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
 | `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |

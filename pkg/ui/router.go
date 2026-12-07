@@ -384,9 +384,10 @@ func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment,
 	}, nil
 }
 
-// createTask creates a task from a form and opens its page. Forms submitted
-// by htmx are redirected via HX-Redirect and errors are swapped into the
-// page; plain forms are redirected or receive the error as text.
+// createTask creates a task from a form and stays on the page of the object
+// the task changes, such as the chart, which then shows the task. Forms
+// submitted by htmx reload the page via HX-Refresh and errors are swapped
+// into the page; plain forms are redirected or receive the error as text.
 func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	htmx := req.Header.Get("Hx-Request") == "true"
 
@@ -420,16 +421,14 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	location := string(components.TaskURL(created.Metadata.Name))
-
 	if htmx {
-		writer.Header().Set("Hx-Redirect", location)
+		writer.Header().Set("Hx-Refresh", "true")
 		writer.WriteHeader(http.StatusOK)
 
 		return
 	}
 
-	http.Redirect(writer, req, location, http.StatusSeeOther)
+	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
 }
 
 func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {

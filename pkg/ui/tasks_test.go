@@ -148,7 +148,7 @@ type createTaskTest struct {
 	header   http.Header
 	status   int
 	location string
-	redirect string
+	refresh  string
 	body     string
 }
 
@@ -157,8 +157,9 @@ func createTaskTests() []createTaskTest {
 	htmx := http.Header{"Hx-Request": {"true"}}
 
 	return []createTaskTest{
-		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/tasks/" + runningTask},
-		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, redirect: "/app/tasks/" + runningTask},
+		// Starting a task stays on the chart, which then shows the task.
+		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/charts/dex"},
+		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, refresh: "true"},
 		{name: "htmx error", form: taskForm("Unknown"), header: htmx, status: http.StatusOK, body: `role="alert"`},
 		{name: "form error", form: taskForm("Unknown"), status: http.StatusUnprocessableEntity, body: "invalid task"},
 		{
@@ -188,8 +189,8 @@ func TestCreateTask(t *testing.T) {
 				t.Errorf("got Location %q, want %q", got, testCase.location)
 			}
 
-			if got := resp.header.Get("Hx-Redirect"); got != testCase.redirect {
-				t.Errorf("got HX-Redirect %q, want %q", got, testCase.redirect)
+			if got := resp.header.Get("Hx-Refresh"); got != testCase.refresh {
+				t.Errorf("got HX-Refresh %q, want %q", got, testCase.refresh)
 			}
 
 			if !strings.Contains(resp.body, testCase.body) {

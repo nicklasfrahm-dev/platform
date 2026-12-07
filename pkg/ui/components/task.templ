@@ -223,6 +223,17 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 	}
 }
 
+// TaskTargetURL returns the UI page of the object a task changes, or the page
+// of the task itself if the object has none.
+func TaskTargetURL(t task.Task) templ.SafeURL {
+	switch t.Spec.Type {
+	case task.ChartUpgrade:
+		return ChartURL(t.Spec.Target)
+	default:
+		return TaskURL(t.Metadata.Name)
+	}
+}
+
 // taskTitle is the title of a task's pull request, or what the task does if
 // it has not opened one.
 func taskTitle(t task.Task) string {

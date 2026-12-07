@@ -373,12 +373,15 @@ func (r *Router) taskList(ctx context.Context, _ *http.Request) ([]fragment, err
 }
 
 func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
-	t, err := r.tasks.Get(ctx, req.PathValue("id"))
+	detail, err := r.tasks.Get(ctx, req.PathValue("id"))
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "task", component: components.TaskDetail(t)}}, nil
+	return []fragment{
+		{event: "task", component: components.TaskDetail(detail)},
+		{event: "title", component: components.TaskTitle(detail)},
+	}, nil
 }
 
 // createTask creates a task from a form and opens its page. Forms submitted

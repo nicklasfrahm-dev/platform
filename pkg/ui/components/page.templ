@@ -6,6 +6,29 @@ import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 // the icon of the kind of objects the page shows. Its children are rendered as
 // actions on the right, such as a search field.
 templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) {
+	@pageHeader(trail, icon, pageTitle(title), description) {
+		{ children... }
+	}
+}
+
+// StreamedPageHeader is a PageHeader whose title is streamed as the given
+// event, such as the title of a pull request. The placeholder is shown until
+// the stream connects. The client also uses the title for the document.
+templ StreamedPageHeader(trail []Crumb, icon atoms.IconName, event, placeholder string) {
+	@pageHeader(trail, icon, streamedPageTitle(event, placeholder), "") {
+		{ children... }
+	}
+}
+
+templ pageTitle(title string) {
+	{ title }
+}
+
+templ streamedPageTitle(event, placeholder string) {
+	<span sse-swap={ event } data-document-title>{ placeholder }</span>
+}
+
+templ pageHeader(trail []Crumb, icon atoms.IconName, title templ.Component, description string) {
 	<header class="page-header">
 		<div class="page-heading">
 			if len(trail) > 0 {
@@ -16,7 +39,9 @@ templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) 
 					@atoms.Icon(icon)
 				</span>
 				<div class="page-titles">
-					<h1 class="page-title">{ title }</h1>
+					<h1 class="page-title">
+						@title
+					</h1>
 					if description != "" {
 						<p class="page-description">{ description }</p>
 					}

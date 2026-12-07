@@ -137,7 +137,7 @@ func Task(id string) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.PageHeader(components.Trail("tasks", id), atoms.IconTasks, id, "").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.StreamedPageHeader(components.Trail("tasks", id), atoms.IconTasks, "title", id).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

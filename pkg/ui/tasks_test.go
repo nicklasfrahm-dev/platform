@@ -274,3 +274,15 @@ func TestTaskTableTitles(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskPageTitle(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	// The ID is shown until the stream sends the title of the task.
+	body := get(t, server.URL+"/app/tasks/"+doneTask)
+	if want := `<span sse-swap="title" data-document-title>` + doneTask + `</span>`; !strings.Contains(body, want) {
+		t.Fatalf("page does not contain %s:\n%s", want, body)
+	}
+}

@@ -143,6 +143,12 @@ templ TaskDetail(t task.Task) {
 	</div>
 }
 
+// TaskTitle is the title of a task: the title of its pull request, or what
+// it does if it has not opened one.
+templ TaskTitle(t task.Task) {
+	{ taskTitle(t) }
+}
+
 // ChartUpgradeAction links the task upgrading a chart or offers to start one
 // if any dependency has an update.
 templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {

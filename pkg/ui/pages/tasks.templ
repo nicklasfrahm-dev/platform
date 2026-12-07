@@ -23,7 +23,7 @@ templ Tasks() {
 // Task shows a task and its pull request.
 templ Task(id string) {
 	@layouts.Base(id, streamURL("tasks", id), "tasks") {
-		@components.PageHeader(components.Trail("tasks", id), atoms.IconTasks, id, "")
+		@components.StreamedPageHeader(components.Trail("tasks", id), atoms.IconTasks, "title", id)
 		<div sse-swap="task">
 			@atoms.Skeleton(6)
 		</div>

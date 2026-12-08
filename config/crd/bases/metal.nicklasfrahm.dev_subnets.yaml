@@ -67,12 +67,6 @@ spec:
                   declared but not yet served: nothing binds to a live interface for it
                   until this field names one.
                 type: string
-              masquerade:
-                description: |-
-                  Masquerade source-NATs this subnet's traffic behind the node's address
-                  on its default-route interface, giving clients outbound access without
-                  any route back to the subnet upstream.
-                type: boolean
               poolEnd:
                 description: PoolEnd is the last address kubedhcp may lease out.
                 type: string
@@ -82,6 +76,16 @@ spec:
               router:
                 description: Router is the default gateway advertised to clients on
                   this subnet.
+                type: string
+              uplink:
+                default: Routed
+                description: |-
+                  Uplink sets how this subnet reaches beyond the node, through the node's
+                  default-route interface.
+                enum:
+                - Masquerade
+                - Routed
+                - Isolated
                 type: string
             required:
             - cidr

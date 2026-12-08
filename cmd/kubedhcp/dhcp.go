@@ -37,7 +37,7 @@ var registerMetalPlugin sync.Once
 
 // runningServer adapts a *server.Servers plus the Talos interface it was
 // bound to into dhcpserver.Server: stopping it tears down the listener,
-// removes the subnet's masquerade rule, and removes the interface's
+// removes the subnet's uplink rules, and removes the interface's
 // LinkConfig.
 type runningServer struct {
 	coreDHCP *server.Servers
@@ -50,7 +50,7 @@ func (r runningServer) Stop() {
 
 	err := hostnat.Remove(r.key)
 	if err != nil {
-		log.Error("Remove masquerade rule", "subnet", r.key, "error", err)
+		log.Error("Remove uplink rules", "subnet", r.key, "error", err)
 	}
 
 	ctx := context.Background()
@@ -77,8 +77,8 @@ func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet)
 }
 
 // ensureHost gives subnet's declared interface the address its clients need
-// a route back from, and source-NATs the subnet out of the node's
-// default-route interface when spec.masquerade asks for it.
+// a route back from, and syncs the subnet's uplink rules (masquerade,
+// isolation, or none) with spec.uplink.
 func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	addr, err := linkAddress(subnet)
 	if err != nil {
@@ -96,12 +96,11 @@ func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 		return fmt.Errorf("ensure link address: %w", err)
 	}
 
-	key := subnetKey(subnet)
-
-	if !subnet.Spec.Masquerade {
-		err = hostnat.Remove(key)
+	mode := uplinkMode(subnet)
+	if mode == hostnat.ModeRouted {
+		err = hostnat.Remove(subnetKey(subnet))
 		if err != nil {
-			return fmt.Errorf("remove masquerade rule: %w", err)
+			return fmt.Errorf("remove uplink rules: %w", err)
 		}
 
 		return nil
@@ -117,12 +116,22 @@ func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 		return fmt.Errorf("find uplink: %w", err)
 	}
 
-	err = hostnat.Ensure(key, cidr, uplink)
+	err = hostnat.Sync(subnetKey(subnet), cidr, uplink, mode)
 	if err != nil {
-		return fmt.Errorf("ensure masquerade rule: %w", err)
+		return fmt.Errorf("sync uplink rules: %w", err)
 	}
 
 	return nil
+}
+
+// uplinkMode maps spec.uplink to a hostnat mode. The CRD defaults the field
+// to Routed, so an empty value only appears from clients that skip defaulting.
+func uplinkMode(subnet *metalv1alpha1.Subnet) hostnat.Mode {
+	if subnet.Spec.Uplink == "" {
+		return hostnat.ModeRouted
+	}
+
+	return hostnat.Mode(subnet.Spec.Uplink)
 }
 
 func subnetKey(subnet *metalv1alpha1.Subnet) string {

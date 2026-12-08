@@ -31,12 +31,31 @@ type SubnetSpec struct {
 	// +optional
 	DNSServers []string `json:"dnsServers,omitempty"`
 
-	// Masquerade source-NATs this subnet's traffic behind the node's address
-	// on its default-route interface, giving clients outbound access without
-	// any route back to the subnet upstream.
+	// Uplink sets how this subnet reaches beyond the node, through the node's
+	// default-route interface.
+	// +kubebuilder:default=Routed
 	// +optional
-	Masquerade bool `json:"masquerade,omitempty"`
+	Uplink UplinkMode `json:"uplink,omitempty"`
 }
+
+// UplinkMode is how a subnet's traffic crosses the node's default-route
+// interface.
+// +kubebuilder:validation:Enum=Masquerade;Routed;Isolated
+type UplinkMode string
+
+const (
+	// UplinkMasquerade source-NATs the subnet behind the node's address, so
+	// clients get outbound access without any route back to them upstream.
+	UplinkMasquerade UplinkMode = "Masquerade"
+
+	// UplinkRouted forwards the subnet's traffic unchanged; reaching clients
+	// relies on the upstream network routing the subnet via the node.
+	UplinkRouted UplinkMode = "Routed"
+
+	// UplinkIsolated drops traffic between the subnet and the uplink in both
+	// directions.
+	UplinkIsolated UplinkMode = "Isolated"
+)
 
 // Subnet is the Schema for the subnets API.
 // +kubebuilder:object:root=true

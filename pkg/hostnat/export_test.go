@@ -3,17 +3,32 @@ package hostnat
 import (
 	"net/netip"
 
-	"github.com/google/nftables"
+	"github.com/google/nftables/expr"
 )
 
 var (
 	ErrNotIPv4       = errNotIPv4
 	ErrInterfaceName = errInterfaceName
+	ErrUnknownMode   = errUnknownMode
 )
 
-// MasqueradeRule exposes masqueradeRule for testing.
-func MasqueradeRule(key string, cidr netip.Prefix, outIface string) (*nftables.Rule, error) {
-	return masqueradeRule(key, cidr, outIface)
+// Rule is the exported view of a desiredRule for testing.
+type Rule struct {
+	Chain   string
+	Comment string
+	Exprs   []expr.Any
+}
+
+// DesiredRules exposes desiredRules for testing.
+func DesiredRules(key string, cidr netip.Prefix, uplink string, mode Mode) ([]Rule, error) {
+	rules, err := desiredRules(key, cidr, uplink, mode)
+
+	out := make([]Rule, 0, len(rules))
+	for _, rule := range rules {
+		out = append(out, Rule{Chain: rule.chain, Comment: rule.comment, Exprs: rule.exprs})
+	}
+
+	return out, err
 }
 
 // OwnedBy exposes ownedBy for testing.

@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"gopkg.in/yaml.v3"
 )
@@ -41,6 +42,8 @@ type State struct {
 	// ValueFiles maps service names to the paths of their value files.
 	ValueFiles map[string][]string
 	Releases   []Release
+	// Charts maps the charts in charts/ to their versions.
+	Charts map[string]string
 }
 
 // Repository reads services from the configuration repository.
@@ -70,7 +73,12 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, err
 	}
 
-	return &State{Revision: snapshot.Revision, ValueFiles: valueFiles, Releases: releases}, nil
+	charts, err := chart.Versions(snapshot.FS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read chart versions: %w", err)
+	}
+
+	return &State{Revision: snapshot.Revision, ValueFiles: valueFiles, Releases: releases, Charts: charts}, nil
 }
 
 func readValueFiles(fsys fs.FS) (map[string][]string, error) {

@@ -302,7 +302,7 @@ func Releases(c cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Chip(release.Chart.Tag).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = releaseVersion(release.Chart.Tag, release.LatestVersion, release.UpdateAvailable).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

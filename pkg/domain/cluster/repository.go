@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"gopkg.in/yaml.v3"
 )
@@ -85,6 +86,8 @@ type State struct {
 	Revision configuration.Revision
 	Clusters []Meta
 	Deployed []DeployedCluster
+	// Charts maps the charts in charts/ to their versions.
+	Charts map[string]string
 }
 
 // Repository reads clusters from the configuration repository.
@@ -115,7 +118,12 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, err
 	}
 
-	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed}, nil
+	charts, err := chart.Versions(snapshot.FS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read chart versions: %w", err)
+	}
+
+	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed, Charts: charts}, nil
 }
 
 // ReadMetas reads the meta.yaml of every cluster in fsys, sorted by directory.

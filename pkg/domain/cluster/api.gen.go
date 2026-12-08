@@ -213,10 +213,16 @@ type Problem struct {
 type Release struct {
 	Chart ChartReference `json:"chart"`
 
+	// LatestVersion Version of the chart in charts/, if the chart is maintained there.
+	LatestVersion string `json:"latestVersion,omitempty"`
+
 	// ReleaseFile Release file, relative to the repository root.
 	ReleaseFile string `json:"releaseFile"`
 	Service     string `json:"service"`
 	Tenant      string `json:"tenant"`
+
+	// UpdateAvailable Whether the chart in charts/ is newer than the deployed tag.
+	UpdateAvailable bool `json:"updateAvailable"`
 }
 
 // TalosState upToDate: the latest stable release. updateAvailable: a later release

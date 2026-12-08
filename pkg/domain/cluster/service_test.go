@@ -16,6 +16,7 @@ import (
 const (
 	talosPinned = "v1.14.7"
 	talosLatest = "v1.15.2"
+	cilium      = "cilium"
 )
 
 var errUnavailable = errors.New("unavailable")
@@ -109,8 +110,10 @@ func newServiceWith(
 		"clusters/cph02/README.md":                         {Data: []byte("ignored")},
 		"clusters/empty/README.md":                         {Data: []byte("no meta.yaml")},
 		"deploy/clusters/prd-cph02/platform/dex.yml":       release("dex"),
-		"deploy/clusters/prd-cph02/kube-system/cilium.yml": release("cilium"),
+		"deploy/clusters/prd-cph02/kube-system/cilium.yml": release(cilium),
 		"deploy/clusters/stg-hel01/platform/dex.yml":       release("dex"),
+		"charts/cilium/Chart.yaml":                         {Data: []byte("name: cilium\nversion: 1.1.0\n")},
+		"charts/dex/Chart.yaml":                            {Data: []byte("name: dex\nversion: 1.0.0\n")},
 	}}), lifecycles, releases)
 	cluster.SetClock(svc, func() time.Time { return time.Date(2027, 5, 1, 0, 0, 0, 0, time.UTC) })
 
@@ -211,9 +214,43 @@ func TestServiceDeployment(t *testing.T) {
 	}
 
 	// Releases are sorted by tenant and service.
-	if len(deployment.Releases) != 2 || deployment.Releases[0].Service != "cilium" ||
-		deployment.Releases[0].Tenant != "kube-system" || deployment.Releases[0].Chart.Name != "cilium" {
+	if len(deployment.Releases) != 2 || deployment.Releases[0].Service != cilium ||
+		deployment.Releases[0].Tenant != "kube-system" || deployment.Releases[0].Chart.Name != cilium {
 		t.Fatalf("unexpected releases: %+v", deployment.Releases)
+	}
+}
+
+func TestServiceReleaseUpdates(t *testing.T) {
+	t.Parallel()
+
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Releases are compared with the version of their chart in charts/.
+	tests := []struct {
+		service string
+		latest  string
+		update  bool
+	}{
+		{service: cilium, latest: "1.1.0", update: true},
+		{service: "dex", latest: "1.0.0", update: false},
+	}
+
+	releases := got.Status.Deployment.Releases
+	if len(releases) != len(tests) {
+		t.Fatalf("got %d releases, want %d", len(releases), len(tests))
+	}
+
+	for index, testCase := range tests {
+		release := releases[index]
+		if release.Service != testCase.service || release.LatestVersion != testCase.latest ||
+			release.UpdateAvailable != testCase.update {
+			t.Errorf("got %s with update %t to %q, want %s with update %t to %q",
+				release.Service, release.UpdateAvailable, release.LatestVersion,
+				testCase.service, testCase.update, testCase.latest)
+		}
 	}
 }
 

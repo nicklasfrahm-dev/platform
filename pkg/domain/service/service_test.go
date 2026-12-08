@@ -24,6 +24,8 @@ const (
 	contentJSON = "application/json"
 	cph02       = "prd-cph02"
 	tempo       = "tempo"
+	// dexLatest is the version of the dex chart in charts/.
+	dexLatest = "1.3.0"
 )
 
 // revision is the commit of the test configuration.
@@ -60,8 +62,9 @@ func newTestService() *service.Service {
 		"deploy/services/dex/README.md":                  {Data: []byte("not a value file")},
 		"deploy/services/unused/00-base.yml":             {Data: []byte("{}")},
 		dexCPH02:                                         release(dex, "1.2.0"),
-		dexHEL01:                                         release(dex, "1.3.0"),
+		dexHEL01:                                         release(dex, dexLatest),
 		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release(tempo, "0.1.2"),
+		"charts/dex/Chart.yaml":                          {Data: []byte("name: dex\nversion: 1.3.0\n")},
 	}}))
 }
 
@@ -136,9 +139,11 @@ func expectedInstances() []expectedInstance {
 				ReleaseFile: dexCPH02,
 			},
 			status: service.InstanceStatus{
-				Environment: "prd",
-				Location:    "cph02",
-				ValueFiles:  []string{dexBase, "deploy/services/dex/10-env-prd.yml", dexCPH02},
+				Environment:     "prd",
+				Location:        "cph02",
+				ValueFiles:      []string{dexBase, "deploy/services/dex/10-env-prd.yml", dexCPH02},
+				LatestVersion:   dexLatest,
+				UpdateAvailable: true,
 			},
 		},
 		{
@@ -147,13 +152,14 @@ func expectedInstances() []expectedInstance {
 				Service:     dex,
 				Cluster:     "stg-hel01",
 				Tenant:      "platform",
-				Chart:       service.ChartReference{Name: dex, Tag: "1.3.0"},
+				Chart:       service.ChartReference{Name: dex, Tag: dexLatest},
 				ReleaseFile: dexHEL01,
 			},
 			status: service.InstanceStatus{
-				Environment: "stg",
-				Location:    "hel01",
-				ValueFiles:  []string{dexBase, "deploy/services/dex/20-cluster-stg-hel01.yml", dexHEL01},
+				Environment:   "stg",
+				Location:      "hel01",
+				ValueFiles:    []string{dexBase, "deploy/services/dex/20-cluster-stg-hel01.yml", dexHEL01},
+				LatestVersion: dexLatest,
 			},
 		},
 	}

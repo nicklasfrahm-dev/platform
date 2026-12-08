@@ -516,7 +516,7 @@ func InstanceGrid(instances []service.Instance, links ClusterLinks) templ.Compon
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Chip(instance.Spec.Chart.Tag).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = releaseVersion(instance.Spec.Chart.Tag, instance.Status.LatestVersion, instance.Status.UpdateAvailable).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

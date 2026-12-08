@@ -159,7 +159,7 @@ templ Releases(c cluster.Cluster) {
 							<td>
 								<span class="update">
 									<span>{ release.Chart.Name }</span>
-									@atoms.Chip(release.Chart.Tag)
+									@releaseVersion(release.Chart.Tag, release.LatestVersion, release.UpdateAvailable)
 								</span>
 							</td>
 							<td class="shrink row-chevron">

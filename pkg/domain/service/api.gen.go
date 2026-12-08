@@ -71,7 +71,13 @@ type InstanceSpec struct {
 // InstanceStatus The release as resolved from the repository.
 type InstanceStatus struct {
 	Environment string `json:"environment"`
-	Location    string `json:"location"`
+
+	// LatestVersion Version of the chart in charts/, if the chart is maintained there.
+	LatestVersion string `json:"latestVersion,omitempty"`
+	Location      string `json:"location"`
+
+	// UpdateAvailable Whether the chart in charts/ is newer than the deployed tag.
+	UpdateAvailable bool `json:"updateAvailable"`
 
 	// ValueFiles Existing value files applied to the instance, in order of precedence.
 	ValueFiles []string `json:"valueFiles"`

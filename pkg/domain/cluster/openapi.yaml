@@ -220,7 +220,7 @@ components:
             $ref: "#/components/schemas/Release"
     Release:
       type: object
-      required: [service, tenant, chart, releaseFile]
+      required: [service, tenant, chart, releaseFile, updateAvailable]
       properties:
         service:
           type: string
@@ -231,6 +231,12 @@ components:
         releaseFile:
           type: string
           description: Release file, relative to the repository root.
+        latestVersion:
+          type: string
+          description: Version of the chart in charts/, if the chart is maintained there.
+        updateAvailable:
+          type: boolean
+          description: Whether the chart in charts/ is newer than the deployed tag.
     ChartReference:
       type: object
       required: [name, tag]

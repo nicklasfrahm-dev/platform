@@ -184,6 +184,19 @@ templ updatesBadge(c chart.Chart) {
 	}
 }
 
+// releaseVersion shows the chart version deployed by a release and whether
+// a newer version of the chart in charts/ can be deployed.
+templ releaseVersion(tag, latest string, updateAvailable bool) {
+	<span class="update">
+		@atoms.Chip(tag)
+		if updateAvailable {
+			<span title={ "Version " + latest + " of the chart can be deployed." }>
+				@atoms.Badge(latest+" available", atoms.ToneWarning)
+			</span>
+		}
+	</span>
+}
+
 // latestVersion shows the latest upstream version of a dependency.
 templ latestVersion(status chart.DependencyStatus) {
 	switch  {

@@ -26,6 +26,11 @@ type Table struct {
 	// service of an instance. Resources of an unscoped table are only
 	// identified by their name.
 	Scope string
+	// Version is the version of the JSON of the resources. Bump it when rows
+	// written before a change cannot be read correctly after it, such as when
+	// a field is renamed, so that the table is refreshed as soon as the change
+	// is deployed instead of serving the old rows until they expire.
+	Version int
 }
 
 // The tables of the cache, as created by the migrations.
@@ -33,9 +38,9 @@ type Table struct {
 //nolint:gochecknoglobals // The tables are fixed by the migrations.
 var (
 	Services  = Table{Name: "services"}
-	Instances = Table{Name: "instances", Scope: "service"}
+	Instances = Table{Name: "instances", Scope: "service", Version: 1}
 	Charts    = Table{Name: "charts"}
-	Clusters  = Table{Name: "clusters"}
+	Clusters  = Table{Name: "clusters", Version: 1}
 	Machines  = Table{Name: "machines"}
 )
 
@@ -49,6 +54,21 @@ type Revision struct {
 type State struct {
 	Revision    Revision
 	RefreshedAt time.Time
+	// Version is the version of the table the rows were written with.
+	Version int
+}
+
+// Supersedes reports whether the stored rows of state s are kept instead of
+// being replaced by rows of state next. Rows written with a newer version of
+// the table, or from a newer commit with the same version, are kept, so that
+// replicas running older code or serving an older commit cannot overwrite
+// them.
+func (s State) Supersedes(next State) bool {
+	if s.Version != next.Version {
+		return s.Version > next.Version
+	}
+
+	return s.Revision.CommittedAt.After(next.Revision.CommittedAt)
 }
 
 // Row is a cached resource.
@@ -67,8 +87,8 @@ type Store interface {
 	// State returns the state of a table.
 	State(ctx context.Context, table Table) (State, error)
 	// Replace atomically replaces all rows of a table. It keeps the stored
-	// rows if they were built from a newer commit and returns the state that
-	// is stored afterwards.
+	// rows if their state supersedes the given one, see State.Supersedes, and
+	// returns the state that is stored afterwards.
 	Replace(ctx context.Context, table Table, state State, rows []Row) (State, error)
 	// List returns the resources of a table in the order they were stored. In
 	// scoped tables, only the resources of the given scope are returned.

@@ -8,6 +8,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"gopkg.in/yaml.v3"
 )
@@ -69,7 +70,7 @@ type DeployedCluster struct {
 	Name        string
 	Environment string
 	Location    string
-	Releases    []Release
+	Instances   []Instance
 }
 
 // releaseFile is the part of a release file that describes the chart.
@@ -85,6 +86,8 @@ type State struct {
 	Revision configuration.Revision
 	Clusters []Meta
 	Deployed []DeployedCluster
+	// Charts maps the charts in charts/ to their versions.
+	Charts map[string]string
 }
 
 // Repository reads clusters from the configuration repository.
@@ -115,7 +118,12 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, err
 	}
 
-	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed}, nil
+	charts, err := chart.Versions(snapshot.FS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read chart versions: %w", err)
+	}
+
+	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed, Charts: charts}, nil
 }
 
 // ReadMetas reads the meta.yaml of every cluster in fsys, sorted by directory.
@@ -187,12 +195,12 @@ func readDeployed(fsys fs.FS) ([]DeployedCluster, error) {
 		}
 
 		for _, match := range matches {
-			release, err := readRelease(fsys, match)
+			instance, err := readInstance(fsys, match)
 			if err != nil {
 				return nil, err
 			}
 
-			cluster.Releases = append(cluster.Releases, release)
+			cluster.Instances = append(cluster.Instances, instance)
 		}
 
 		deployed = append(deployed, cluster)
@@ -201,20 +209,20 @@ func readDeployed(fsys fs.FS) ([]DeployedCluster, error) {
 	return deployed, nil
 }
 
-func readRelease(fsys fs.FS, file string) (Release, error) {
+func readInstance(fsys fs.FS, file string) (Instance, error) {
 	data, err := fs.ReadFile(fsys, file)
 	if err != nil {
-		return Release{}, fmt.Errorf("failed to read release file: %w", err)
+		return Instance{}, fmt.Errorf("failed to read release file: %w", err)
 	}
 
 	var parsed releaseFile
 
 	err = yaml.Unmarshal(data, &parsed)
 	if err != nil {
-		return Release{}, fmt.Errorf("failed to parse release file %s: %w", file, err)
+		return Instance{}, fmt.Errorf("failed to parse release file %s: %w", file, err)
 	}
 
-	return Release{
+	return Instance{
 		Service:     strings.TrimSuffix(path.Base(file), releaseExt),
 		Tenant:      path.Base(path.Dir(file)),
 		Chart:       ChartReference{Name: parsed.Chart.Name, Tag: parsed.Chart.Tag},

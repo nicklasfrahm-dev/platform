@@ -131,6 +131,7 @@ func TestPostgres(t *testing.T) {
 		{name: "scoped table is listed per scope", test: testPostgresScopes},
 		{name: "missing resource is not found", test: testPostgresNotFound},
 		{name: "replace keeps rows from a newer commit", test: testPostgresKeepsNewer},
+		{name: "replace keeps rows of a newer version", test: testPostgresKeepsNewerVersion},
 		{name: "replace removes rows that are gone", test: testPostgresRemovesRows},
 	}
 
@@ -242,6 +243,38 @@ func testPostgresKeepsNewer(t *testing.T, store *cache.Postgres) {
 
 	if got := listNames(t, store, cache.Charts, ""); !slices.Equal(got, []string{"new"}) {
 		t.Fatalf("got %v, want the rows of the newer commit", got)
+	}
+}
+
+func testPostgresKeepsNewerVersion(t *testing.T, store *cache.Postgres) {
+	t.Helper()
+
+	ctx := t.Context()
+	newer := cache.State{Revision: olderRevision(), RefreshedAt: epoch(), Version: 2}
+
+	_, err := store.Replace(ctx, cache.Clusters, newer, []cache.Row{row(t, "", "v2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	older := cache.State{Revision: newerRevision(), RefreshedAt: epoch(), Version: 1}
+
+	state, err := store.Replace(ctx, cache.Clusters, older, []cache.Row{row(t, "", "v1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if state.Version != newer.Version || state.Revision.Commit != newer.Revision.Commit {
+		t.Fatalf("got state %+v, want the state of the newer version", state)
+	}
+
+	stored, err := store.State(ctx, cache.Clusters)
+	if err != nil || stored.Version != newer.Version {
+		t.Fatalf("got stored state %+v, %v, want version %d", stored, err, newer.Version)
+	}
+
+	if got := listNames(t, store, cache.Clusters, ""); !slices.Equal(got, []string{"v2"}) {
+		t.Fatalf("got %v, want the rows of the newer version", got)
 	}
 }
 

@@ -297,6 +297,36 @@ func rewrite(source []byte, version, appVersion string, dependencies map[int]str
 	return replaceScalars(source, append(replacements, dependencyReplacements...))
 }
 
+// SetValue sets the scalar at the given path of mapping keys in a YAML
+// document, such as chart.tag in a release file. Only the value itself is
+// replaced, so that comments, quotes and indentation are kept.
+func SetValue(source []byte, keys []string, value string) ([]byte, error) {
+	var document yaml.Node
+
+	err := yaml.Unmarshal(source, &document)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse: %w", err)
+	}
+
+	if document.Kind != yaml.DocumentNode || len(document.Content) == 0 {
+		return nil, fmt.Errorf("%w: empty document", ErrUnexpectedFormat)
+	}
+
+	node := document.Content[0]
+	for _, key := range keys {
+		node = mappingValue(node, key)
+		if node == nil {
+			return nil, fmt.Errorf("%w: missing %s", ErrUnexpectedFormat, strings.Join(keys, "."))
+		}
+	}
+
+	if node.Kind != yaml.ScalarNode {
+		return nil, fmt.Errorf("%w: %s is not a scalar", ErrUnexpectedFormat, strings.Join(keys, "."))
+	}
+
+	return replaceScalars(source, []replacement{{node: node, value: value}})
+}
+
 // dependencyVersions replaces the versions of the dependencies at the given
 // indices of the dependencies node.
 func dependencyVersions(dependencyNodes *yaml.Node, dependencies map[int]string) ([]replacement, error) {

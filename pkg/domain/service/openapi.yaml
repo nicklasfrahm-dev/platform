@@ -181,7 +181,7 @@ components:
     InstanceStatus:
       type: object
       description: The release as resolved from the repository.
-      required: [environment, location, valueFiles]
+      required: [environment, location, valueFiles, updateAvailable]
       properties:
         environment:
           type: string
@@ -192,6 +192,12 @@ components:
           description: Existing value files applied to the instance, in order of precedence.
           items:
             type: string
+        latestVersion:
+          type: string
+          description: Version of the chart in charts/, if the chart is maintained there.
+        updateAvailable:
+          type: boolean
+          description: Whether the chart in charts/ is newer than the deployed tag.
     ChartReference:
       type: object
       required: [name, tag]

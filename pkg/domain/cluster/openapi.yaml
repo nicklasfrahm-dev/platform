@@ -207,20 +207,21 @@ components:
       type: object
       description: |
         The directory in deploy/clusters whose location matches the cluster,
-        such as prd-cph02 for cph02, and the releases deployed to it.
-      required: [name, environment, releases]
+        such as prd-cph02 for cph02, and the instances deployed to it.
+      required: [name, environment, instances]
       properties:
         name:
           type: string
         environment:
           type: string
-        releases:
+        instances:
           type: array
           items:
-            $ref: "#/components/schemas/Release"
-    Release:
+            $ref: "#/components/schemas/Instance"
+    Instance:
       type: object
-      required: [service, tenant, chart, releaseFile]
+      description: A service deployed to a tenant of the cluster by a release file.
+      required: [service, tenant, chart, releaseFile, updateAvailable]
       properties:
         service:
           type: string
@@ -231,6 +232,12 @@ components:
         releaseFile:
           type: string
           description: Release file, relative to the repository root.
+        latestVersion:
+          type: string
+          description: Version of the chart in charts/, if the chart is maintained there.
+        updateAvailable:
+          type: boolean
+          description: Whether the chart in charts/ is newer than the deployed tag.
     ChartReference:
       type: object
       required: [name, tag]

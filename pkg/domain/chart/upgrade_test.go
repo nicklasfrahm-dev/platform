@@ -234,3 +234,42 @@ func TestPlanUpgradePrefixes(t *testing.T) {
 		})
 	}
 }
+
+func TestSetValue(t *testing.T) {
+	t.Parallel()
+
+	const (
+		release = "# Deployed by ArgoCD.\nchart:\n  name: dex\n  tag: \"1.0.0\" # pinned\nreplicas: 2\n"
+		key     = "chart"
+	)
+
+	tests := []struct {
+		name    string
+		keys    []string
+		want    string
+		wantErr error
+	}{
+		{
+			name: "keeps quotes and comments",
+			keys: []string{key, "tag"},
+			want: "# Deployed by ArgoCD.\nchart:\n  name: dex\n  tag: \"1.1.0\" # pinned\nreplicas: 2\n",
+		},
+		{name: "missing key", keys: []string{key, "version"}, wantErr: chart.ErrUnexpectedFormat},
+		{name: "not a scalar", keys: []string{key}, wantErr: chart.ErrUnexpectedFormat},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := chart.SetValue([]byte(release), testCase.keys, "1.1.0")
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("got error %v, want %v", err, testCase.wantErr)
+			}
+
+			if string(got) != testCase.want {
+				t.Errorf("got %q, want %q", got, testCase.want)
+			}
+		})
+	}
+}

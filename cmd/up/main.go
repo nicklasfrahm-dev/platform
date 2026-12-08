@@ -63,7 +63,7 @@ func run() error {
 		Logger:   logger,
 	})
 
-	taskService, err := newTaskService(cfg, app, domains.chartService, logger)
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger)
 	if err != nil {
 		return err
 	}
@@ -105,6 +105,9 @@ type caches struct {
 	// chartService plans chart upgrades, which need the current Chart.yaml
 	// and upstream versions instead of the cached charts.
 	chartService *chart.Service
+	// serviceService plans chart releases, which need the current release
+	// files instead of the cached instances.
+	serviceService *service.Service
 }
 
 // newCaches creates the domain services, which build their resources from
@@ -116,10 +119,13 @@ func newCaches(cfg *config, configService *configuration.Service, opts cache.Opt
 		helmrepo.Newer,
 	)
 
+	serviceService := service.NewService(service.NewRepository(configService))
+
 	return caches{
-		services:     service.NewCache(service.NewService(service.NewRepository(configService)), opts),
-		charts:       chart.NewCache(chartService, opts),
-		chartService: chartService,
+		services:       service.NewCache(serviceService, opts),
+		charts:         chart.NewCache(chartService, opts),
+		chartService:   chartService,
+		serviceService: serviceService,
 		clusters: cluster.NewCache(cluster.NewService(
 			cluster.NewRepository(configService),
 			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
@@ -269,9 +275,13 @@ func newTaskService(
 	cfg *config,
 	app *configuration.GitHubApp,
 	chartService *chart.Service,
+	serviceService *service.Service,
 	logger *slog.Logger,
 ) (*task.Service, error) {
-	drivers := task.Drivers{task.ChartUpgrade: task.NewChartUpgradeDriver(chartService)}
+	drivers := task.Drivers{
+		task.ChartUpgrade: task.NewChartUpgradeDriver(chartService),
+		task.ChartRelease: task.NewChartReleaseDriver(serviceService),
+	}
 
 	if app == nil {
 		return task.NewService(nil, drivers, logger), nil

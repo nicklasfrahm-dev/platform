@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
@@ -112,7 +113,7 @@ func (s *Service) Instances(ctx context.Context, name string) (InstanceList, err
 
 	instances := make([]Instance, 0, len(releases))
 	for _, release := range releases {
-		instances = append(instances, newInstance(release, valueFiles, state.Revision.Commit))
+		instances = append(instances, newInstance(release, valueFiles, state.Charts, state.Revision.Commit))
 	}
 
 	return InstanceList{
@@ -144,7 +145,7 @@ func (s *Service) AllInstances(ctx context.Context) (InstanceList, error) {
 
 	for _, name := range names {
 		for _, release := range releases[name] {
-			instances = append(instances, newInstance(release, state.ValueFiles[name], state.Revision.Commit))
+			instances = append(instances, newInstance(release, state.ValueFiles[name], state.Charts, state.Revision.Commit))
 		}
 	}
 
@@ -196,8 +197,9 @@ func newResource(name string, state *State, releases []Release) Resource {
 }
 
 // newInstance resolves the value files of a release in the same order as
-// the ArgoCD ApplicationSet in charts/argocd-apps, skipping missing files.
-func newInstance(release Release, valueFiles []string, revision string) Instance {
+// the ArgoCD ApplicationSet in charts/argocd-apps, skipping missing files,
+// and compares its chart with the version in charts/.
+func newInstance(release Release, valueFiles []string, charts map[string]string, revision string) Instance {
 	environment, location := splitCluster(release.Cluster)
 	dir := path.Join(servicesDir, release.Service)
 
@@ -218,6 +220,8 @@ func newInstance(release Release, valueFiles []string, revision string) Instance
 
 	applied = append(applied, release.Path)
 
+	latest := charts[release.Chart.Name]
+
 	metadata := meta.Object(release.Cluster+"."+release.Tenant, revision)
 	metadata.Labels = map[string]string{
 		LabelService: release.Service,
@@ -237,9 +241,11 @@ func newInstance(release Release, valueFiles []string, revision string) Instance
 			ReleaseFile: release.Path,
 		},
 		Status: InstanceStatus{
-			Environment: environment,
-			Location:    location,
-			ValueFiles:  applied,
+			Environment:     environment,
+			Location:        location,
+			ValueFiles:      applied,
+			LatestVersion:   latest,
+			UpdateAvailable: helmrepo.Newer(latest, release.Chart.Tag),
 		},
 	}
 }

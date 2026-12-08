@@ -128,38 +128,38 @@ templ Talos(talos cluster.TalosStatus) {
 	</span>
 }
 
-// Releases lists the releases deployed to a cluster.
-templ Releases(c cluster.Cluster) {
+// Instances lists the instances deployed to a cluster.
+templ Instances(c cluster.Cluster) {
 	if c.Status.Deployment == nil {
 		@Empty(atoms.IconKubernetes, "Not deployed", "No directory in deploy/clusters ends with -"+c.Metadata.Name+".")
-	} else if len(c.Status.Deployment.Releases) == 0 {
-		@Empty(atoms.IconBox, "No releases", "Add a release file to deploy/clusters/"+c.Status.Deployment.Name+"/<tenant>/.")
+	} else if len(c.Status.Deployment.Instances) == 0 {
+		@Empty(atoms.IconBox, "No instances", "Add a release file to deploy/clusters/"+c.Status.Deployment.Name+"/<tenant>/.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">
 				<thead>
 					<tr>
-						<th>Service</th>
+						<th>Instance</th>
 						<th>Tenant</th>
 						<th>Chart</th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
 				<tbody>
-					for _, release := range c.Status.Deployment.Releases {
+					for _, instance := range c.Status.Deployment.Instances {
 						<tr class="row-link">
 							<td>
-								<a class="cell-title" href={ ServiceURL(release.Service) }>
-									<span>{ release.Service }</span>
+								<a class="cell-title" href={ ServiceURL(instance.Service) }>
+									<span>{ instance.Service }</span>
 								</a>
 							</td>
 							<td>
-								@atoms.Code(release.Tenant)
+								@atoms.Code(instance.Tenant)
 							</td>
 							<td>
 								<span class="update">
-									<span>{ release.Chart.Name }</span>
-									@atoms.Chip(release.Chart.Tag)
+									<span>{ instance.Chart.Name }</span>
+									@instanceVersion(instance.Chart.Tag, instance.LatestVersion, instance.UpdateAvailable, instance.Chart.Name)
 								</span>
 							</td>
 							<td class="shrink row-chevron">
@@ -175,14 +175,14 @@ templ Releases(c cluster.Cluster) {
 
 // ClusterTabs are the tabs of the cluster page. Nodes is the default.
 func ClusterTabs(c cluster.Cluster) []Tab {
-	releases := 0
+	instances := 0
 	if c.Status.Deployment != nil {
-		releases = len(c.Status.Deployment.Releases)
+		instances = len(c.Status.Deployment.Instances)
 	}
 
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
-		{ID: "releases", Label: "Releases", Icon: atoms.IconRocket, Count: releases},
+		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
 	}
 }
 
@@ -230,7 +230,7 @@ templ ClusterTable(clusters []cluster.Cluster) {
 								if c.Status.Deployment != nil {
 									<span class="cell-stack">
 										<span class="mono">{ c.Status.Deployment.Name }</span>
-										<span class="cell-description">{ plural(len(c.Status.Deployment.Releases), "release") }</span>
+										<span class="cell-description">{ plural(len(c.Status.Deployment.Instances), "instance") }</span>
 									</span>
 								} else {
 									@atoms.Muted("not deployed")
@@ -257,9 +257,9 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 	<div class="detail">
 		<div class="detail-main">
 			@Tabs(tabs, active)
-			@TabPanel("releases", active) {
-				@IconPanel(atoms.IconRocket, "Releases", nil) {
-					@Releases(c)
+			@TabPanel("instances", active) {
+				@IconPanel(atoms.IconScanBox, "Instances", nil) {
+					@Instances(c)
 				}
 			}
 			@TabPanel("nodes", active) {

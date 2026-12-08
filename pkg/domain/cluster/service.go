@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 	"golang.org/x/mod/semver"
@@ -113,29 +114,35 @@ func (s *Service) external(ctx context.Context) external {
 func (s *Service) newCluster(definition Meta, state *State, data external) Cluster {
 	cluster := newCluster(definition, state.Revision.Commit, s.lifecycle(definition, data.cycles, data.cyclesErr))
 	cluster.Status.Talos = talosStatus(definition.TalosVersion, data.talos, data.talosErr)
-	cluster.Status.Deployment = deployment(definition, state.Deployed)
+	cluster.Status.Deployment = deployment(definition, state.Deployed, state.Charts)
 
 	return cluster
 }
 
 // deployment links a cluster to the directory in deploy/clusters with the
-// same location, such as prd-cph02 for cph02.
-func deployment(definition Meta, deployed []DeployedCluster) *Deployment {
+// same location, such as prd-cph02 for cph02. The instances are compared with
+// the versions of the charts in charts/, which are published once merged.
+func deployment(definition Meta, deployed []DeployedCluster, charts map[string]string) *Deployment {
 	for _, candidate := range deployed {
 		if candidate.Location != definition.Dir {
 			continue
 		}
 
-		releases := slices.Clone(candidate.Releases)
-		slices.SortFunc(releases, func(a, b Release) int {
+		instances := slices.Clone(candidate.Instances)
+		slices.SortFunc(instances, func(a, b Instance) int {
 			return cmp.Or(cmp.Compare(a.Tenant, b.Tenant), cmp.Compare(a.Service, b.Service))
 		})
 
-		if releases == nil {
-			releases = []Release{}
+		for i := range instances {
+			instances[i].LatestVersion = charts[instances[i].Chart.Name]
+			instances[i].UpdateAvailable = helmrepo.Newer(instances[i].LatestVersion, instances[i].Chart.Tag)
 		}
 
-		return &Deployment{Name: candidate.Name, Environment: candidate.Environment, Releases: releases}
+		if instances == nil {
+			instances = []Instance{}
+		}
+
+		return &Deployment{Name: candidate.Name, Environment: candidate.Environment, Instances: instances}
 	}
 
 	return nil

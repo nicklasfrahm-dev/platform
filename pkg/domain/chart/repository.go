@@ -65,9 +65,20 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("failed to get configuration: %w", err)
 	}
 
-	dirs, err := fs.ReadDir(snapshot.FS, chartsDir)
+	charts, err := ReadDefinitions(snapshot.FS)
+	if err != nil {
+		return nil, err
+	}
+
+	return &State{Revision: snapshot.Revision, Charts: charts}, nil
+}
+
+// ReadDefinitions reads the Chart.yaml of every chart in fsys, sorted by
+// directory. Directories without a Chart.yaml are ignored.
+func ReadDefinitions(fsys fs.FS) ([]Definition, error) {
+	dirs, err := fs.ReadDir(fsys, chartsDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &State{Revision: snapshot.Revision}, nil
+		return nil, nil
 	}
 
 	if err != nil {
@@ -83,7 +94,7 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 
 		chartPath := path.Join(chartsDir, dir.Name())
 
-		data, err := fs.ReadFile(snapshot.FS, path.Join(chartPath, "Chart.yaml"))
+		data, err := fs.ReadFile(fsys, path.Join(chartPath, "Chart.yaml"))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -104,5 +115,21 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		charts = append(charts, definition)
 	}
 
-	return &State{Revision: snapshot.Revision, Charts: charts}, nil
+	return charts, nil
+}
+
+// Versions maps the name of every chart in fsys, as published to the chart
+// registry, to the version in its Chart.yaml.
+func Versions(fsys fs.FS) (map[string]string, error) {
+	definitions, err := ReadDefinitions(fsys)
+	if err != nil {
+		return nil, err
+	}
+
+	versions := make(map[string]string, len(definitions))
+	for _, definition := range definitions {
+		versions[definition.Name] = definition.Version
+	}
+
+	return versions, nil
 }

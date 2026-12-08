@@ -132,7 +132,7 @@ templ InstanceGrid(instances []service.Instance, links ClusterLinks) {
 							<dt>Chart</dt>
 							<dd>
 								@atoms.Link(ChartURL(instance.Spec.Chart.Name), instance.Spec.Chart.Name)
-								@atoms.Chip(instance.Spec.Chart.Tag)
+								@instanceVersion(instance.Spec.Chart.Tag, instance.Status.LatestVersion, instance.Status.UpdateAvailable, instance.Spec.Chart.Name)
 							</dd>
 						</div>
 					</dl>

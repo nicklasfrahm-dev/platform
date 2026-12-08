@@ -20,7 +20,7 @@ import (
 const lockNamespace = 0x7570
 
 // stateQuery reads the state of the table given as the first argument.
-const stateQuery = "SELECT revision, committed_at, refreshed_at FROM cache_state WHERE kind = $1"
+const stateQuery = "SELECT revision, committed_at, refreshed_at, version FROM cache_state WHERE kind = $1"
 
 // migrations are the goose migrations of the schema.
 //
@@ -64,8 +64,8 @@ func (p *Postgres) State(ctx context.Context, table Table) (State, error) {
 }
 
 // Replace atomically replaces all rows of a table. Refreshes of the same
-// table are serialized, so that a refresh from an older commit cannot
-// overwrite one from a newer commit.
+// table are serialized, so that a refresh from an older commit or with an
+// older version of the table cannot overwrite a newer one.
 func (p *Postgres) Replace(ctx context.Context, table Table, state State, rows []Row) (State, error) {
 	stored := state
 
@@ -80,7 +80,7 @@ func (p *Postgres) Replace(ctx context.Context, table Table, state State, rows [
 			return err
 		}
 
-		if err == nil && current.Revision.CommittedAt.After(state.Revision.CommittedAt) {
+		if err == nil && current.Supersedes(state) {
 			stored = current
 
 			return nil
@@ -115,7 +115,7 @@ func (p *Postgres) List(ctx context.Context, table Table, scope string) (State, 
 	for rows.Next() {
 		var data []byte
 
-		err := rows.Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt, &data)
+		err := rows.Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt, &state.Version, &data)
 		if err != nil {
 			return State{}, nil, fmt.Errorf("failed to read %s: %w", table.Name, err)
 		}
@@ -152,7 +152,7 @@ func (p *Postgres) Get(ctx context.Context, table Table, scope, name string) (St
 	var data []byte
 
 	err := p.pool.QueryRow(ctx, selectJoined(table, join), args...).
-		Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt, &data)
+		Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt, &state.Version, &data)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return State{}, nil, ErrNotCached
 	}
@@ -224,13 +224,14 @@ func replaceRows(ctx context.Context, transaction pgx.Tx, table Table, state Sta
 	}
 
 	_, err = transaction.Exec(ctx, `
-		INSERT INTO cache_state (kind, revision, committed_at, refreshed_at)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO cache_state (kind, revision, committed_at, refreshed_at, version)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (kind) DO UPDATE SET
 			revision = excluded.revision,
 			committed_at = excluded.committed_at,
-			refreshed_at = excluded.refreshed_at`,
-		table.Name, state.Revision.Commit, state.Revision.CommittedAt, state.RefreshedAt,
+			refreshed_at = excluded.refreshed_at,
+			version = excluded.version`,
+		table.Name, state.Revision.Commit, state.Revision.CommittedAt, state.RefreshedAt, state.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("failed to update state: %w", err)
@@ -242,14 +243,14 @@ func replaceRows(ctx context.Context, transaction pgx.Tx, table Table, state Sta
 // selectJoined selects the state of a table joined with the rows matching
 // join, so that both are read from the same snapshot.
 func selectJoined(table Table, join string) string {
-	return "SELECT s.revision, s.committed_at, s.refreshed_at, t.data FROM cache_state s " +
+	return "SELECT s.revision, s.committed_at, s.refreshed_at, s.version, t.data FROM cache_state s " +
 		"LEFT JOIN " + pgx.Identifier{table.Name}.Sanitize() + " t ON " + join + " WHERE s.kind = $1"
 }
 
 func scanState(row pgx.Row) (State, error) {
 	var state State
 
-	err := row.Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt)
+	err := row.Scan(&state.Revision.Commit, &state.Revision.CommittedAt, &state.RefreshedAt, &state.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return State{}, ErrNotCached
 	}

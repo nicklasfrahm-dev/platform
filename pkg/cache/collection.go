@@ -54,8 +54,9 @@ type Options struct {
 //   - Older resources are still served while they are refreshed in the
 //     background.
 //   - Resources built from an older commit than the configuration this
-//     replica serves are refreshed before they are served, so that new
-//     commits show up without waiting for the TTL.
+//     replica serves, or written with an older version of the table, are
+//     refreshed before they are served, so that new commits and changes of
+//     the resources show up without waiting for the TTL.
 //   - Only the very first read of an empty table has to wait for a refresh.
 //
 // Concurrent refreshes within a replica are deduplicated.
@@ -86,6 +87,17 @@ func (c *Collection[T]) Warm(ctx context.Context) error {
 // List returns all resources of a scope, or of the whole table if it is
 // unscoped, together with the state they were read at.
 func (c *Collection[T]) List(ctx context.Context, scope string) ([]T, State, error) {
+	return c.list(ctx, c.table, scope)
+}
+
+// ListAll returns the resources of all scopes in the order they were stored,
+// together with the state they were read at.
+func (c *Collection[T]) ListAll(ctx context.Context) ([]T, State, error) {
+	// Without a scope, the store reads the table as a whole.
+	return c.list(ctx, Table{Name: c.table.Name, Version: c.table.Version}, "")
+}
+
+func (c *Collection[T]) list(ctx context.Context, table Table, scope string) ([]T, State, error) {
 	var raw []json.RawMessage
 
 	var state State
@@ -93,7 +105,7 @@ func (c *Collection[T]) List(ctx context.Context, scope string) ([]T, State, err
 	err := c.read(ctx, func(ctx context.Context) (State, error) {
 		var err error
 
-		state, raw, err = c.opts.Store.List(ctx, c.table, scope)
+		state, raw, err = c.opts.Store.List(ctx, table, scope)
 
 		return state, err //nolint:wrapcheck // read wraps unexpected errors.
 	})
@@ -184,10 +196,15 @@ func (c *Collection[T]) read(ctx context.Context, fetch func(ctx context.Context
 	return err
 }
 
-// outdated reports whether the resources were built from an older commit
-// than the configuration this replica serves. Resources built from a newer
-// commit by another replica are not outdated.
+// outdated reports whether the resources were written with an older version
+// of the table or built from an older commit than the configuration this
+// replica serves. Resources built from a newer commit by another replica are
+// not outdated.
 func (c *Collection[T]) outdated(ctx context.Context, state State) bool {
+	if state.Version < c.table.Version {
+		return true
+	}
+
 	current, err := c.opts.Revision(ctx)
 	if err != nil {
 		return false
@@ -257,7 +274,8 @@ func (c *Collection[T]) replace(ctx context.Context) (State, error) {
 			return State{}, err
 		}
 
-		state, err := c.opts.Store.Replace(ctx, c.table, State{Revision: revision, RefreshedAt: c.now()}, rows)
+		state, err := c.opts.Store.Replace(ctx, c.table,
+			State{Revision: revision, RefreshedAt: c.now(), Version: c.table.Version}, rows)
 		if err != nil {
 			return State{}, fmt.Errorf("failed to replace %s: %w", c.table.Name, err)
 		}

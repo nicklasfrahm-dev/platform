@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -38,6 +39,7 @@ type ServiceService interface {
 	List(ctx context.Context) (service.ServiceList, error)
 	Get(ctx context.Context, name string) (service.Resource, error)
 	Instances(ctx context.Context, name string) (service.InstanceList, error)
+	AllInstances(ctx context.Context) (service.InstanceList, error)
 }
 
 // ChartService provides charts.
@@ -331,36 +333,64 @@ func (r *Router) chartList(ctx context.Context, _ *http.Request) ([]fragment, er
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "charts", component: components.ChartTable(charts.Items)}}, nil
+	return []fragment{{event: "charts", component: components.ChartTable(charts.Items, r.chartInstances(ctx))}}, nil
 }
 
 func (r *Router) chartDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
-	c, err := r.charts.Get(ctx, req.PathValue("name"))
+	detail, err := r.charts.Get(ctx, req.PathValue("name"))
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "chart", component: components.ChartDetail(c, r.chartUpgrade(ctx, c.Metadata.Name))}}, nil
+	upgrade, release := r.chartTasks(ctx, detail)
+	release.Instances = r.chartInstances(ctx)[detail.Spec.Name]
+
+	return []fragment{{event: "chart", component: components.ChartDetail(detail, upgrade, release)}}, nil
 }
 
-// chartUpgrade finds the task upgrading a chart. Charts still render without
-// it if the tasks cannot be loaded.
-func (r *Router) chartUpgrade(ctx context.Context, name string) components.ChartUpgrade {
+// chartInstances groups all instances by the name of their chart. Charts
+// still render without instances if they cannot be loaded.
+func (r *Router) chartInstances(ctx context.Context) components.ChartInstances {
+	instances, err := r.services.AllInstances(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to find chart instances", slog.Any("error", err))
+
+		return components.ChartInstances{}
+	}
+
+	return components.NewChartInstances(instances.Items)
+}
+
+// chartTasks finds the tasks upgrading the dependencies of a chart and
+// releasing it to its instances. Charts still render without them if the
+// tasks cannot be loaded.
+func (r *Router) chartTasks(
+	ctx context.Context,
+	detail chart.Chart,
+) (components.ChartUpgrade, components.ChartRelease) {
 	upgrade := components.ChartUpgrade{Enabled: r.tasks.Enabled()}
+	release := components.ChartRelease{Enabled: upgrade.Enabled}
 
 	tasks, err := r.tasks.List(ctx)
 	if err != nil {
-		r.logger.WarnContext(ctx, "Failed to find chart upgrade", slog.Any("error", err))
+		r.logger.WarnContext(ctx, "Failed to find chart tasks", slog.Any("error", err))
 
-		return upgrade
+		return upgrade, release
 	}
 
-	upgrade.Tasks = task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: name})
-	if len(upgrade.Tasks) > 0 {
-		upgrade.Active = &upgrade.Tasks[0]
+	upgrades := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: detail.Metadata.Name})
+	if len(upgrades) > 0 {
+		upgrade.Active = &upgrades[0]
 	}
 
-	return upgrade
+	releases := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartRelease, Target: detail.Spec.Name})
+	if len(releases) > 0 {
+		release.Active = &releases[0]
+	}
+
+	upgrade.Tasks = slices.Concat(upgrades, releases)
+
+	return upgrade, release
 }
 
 func (r *Router) taskList(ctx context.Context, _ *http.Request) ([]fragment, error) {

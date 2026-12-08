@@ -63,12 +63,15 @@ func (e TaskPhase) Valid() bool {
 
 // Defines values for TaskType.
 const (
+	ChartRelease TaskType = "ChartRelease"
 	ChartUpgrade TaskType = "ChartUpgrade"
 )
 
 // Valid indicates whether the value is a known member of the TaskType enum.
 func (e TaskType) Valid() bool {
 	switch e {
+	case ChartRelease:
+		return true
 	case ChartUpgrade:
 		return true
 	default:
@@ -146,6 +149,8 @@ type TaskSpec struct {
 
 	// Type What the task does. ChartUpgrade upgrades all dependencies of a chart
 	// to their latest upstream version and bumps the chart's version.
+	// ChartRelease deploys the version of a chart in charts/ to all of its
+	// outdated instances, whose target is the name of the chart.
 	Type TaskType `json:"type"`
 }
 
@@ -167,6 +172,8 @@ type TaskStatus struct {
 
 // TaskType What the task does. ChartUpgrade upgrades all dependencies of a chart
 // to their latest upstream version and bumps the chart's version.
+// ChartRelease deploys the version of a chart in charts/ to all of its
+// outdated instances, whose target is the name of the chart.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

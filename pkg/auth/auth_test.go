@@ -35,7 +35,7 @@ const (
 	apiPath      = "/api/v1/services"
 	overview     = "/app/"
 	subject      = "1234"
-	pagePath     = "/app/clusters/cph02?tab=releases"
+	pagePath     = "/app/clusters/cph02?tab=instances"
 	acceptHTML   = "text/html,application/xhtml+xml"
 	groupAdmins  = "org:admins"
 	username     = "octocat"

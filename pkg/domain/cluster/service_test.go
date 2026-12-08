@@ -213,14 +213,14 @@ func TestServiceDeployment(t *testing.T) {
 		t.Fatalf("unexpected deployment: %+v", deployment)
 	}
 
-	// Releases are sorted by tenant and service.
-	if len(deployment.Releases) != 2 || deployment.Releases[0].Service != cilium ||
-		deployment.Releases[0].Tenant != "kube-system" || deployment.Releases[0].Chart.Name != cilium {
-		t.Fatalf("unexpected releases: %+v", deployment.Releases)
+	// Instances are sorted by tenant and service.
+	if len(deployment.Instances) != 2 || deployment.Instances[0].Service != cilium ||
+		deployment.Instances[0].Tenant != "kube-system" || deployment.Instances[0].Chart.Name != cilium {
+		t.Fatalf("unexpected instances: %+v", deployment.Instances)
 	}
 }
 
-func TestServiceReleaseUpdates(t *testing.T) {
+func TestServiceInstanceUpdates(t *testing.T) {
 	t.Parallel()
 
 	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
@@ -228,7 +228,7 @@ func TestServiceReleaseUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Releases are compared with the version of their chart in charts/.
+	// Instances are compared with the version of their chart in charts/.
 	tests := []struct {
 		service string
 		latest  string
@@ -238,17 +238,17 @@ func TestServiceReleaseUpdates(t *testing.T) {
 		{service: "dex", latest: "1.0.0", update: false},
 	}
 
-	releases := got.Status.Deployment.Releases
-	if len(releases) != len(tests) {
-		t.Fatalf("got %d releases, want %d", len(releases), len(tests))
+	instances := got.Status.Deployment.Instances
+	if len(instances) != len(tests) {
+		t.Fatalf("got %d instances, want %d", len(instances), len(tests))
 	}
 
 	for index, testCase := range tests {
-		release := releases[index]
-		if release.Service != testCase.service || release.LatestVersion != testCase.latest ||
-			release.UpdateAvailable != testCase.update {
+		instance := instances[index]
+		if instance.Service != testCase.service || instance.LatestVersion != testCase.latest ||
+			instance.UpdateAvailable != testCase.update {
 			t.Errorf("got %s with update %t to %q, want %s with update %t to %q",
-				release.Service, release.UpdateAvailable, release.LatestVersion,
+				instance.Service, instance.UpdateAvailable, instance.LatestVersion,
 				testCase.service, testCase.update, testCase.latest)
 		}
 	}

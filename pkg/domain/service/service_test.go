@@ -26,6 +26,8 @@ const (
 	tempo       = "tempo"
 	// dexLatest is the version of the dex chart in charts/.
 	dexLatest = "1.3.0"
+	// dexDeployed is the version of the dex chart deployed to prd-cph02.
+	dexDeployed = "1.2.0"
 )
 
 // revision is the commit of the test configuration.
@@ -61,7 +63,7 @@ func newTestService() *service.Service {
 		"deploy/services/dex/20-cluster-stg-hel01.yml":   {Data: []byte("{}")},
 		"deploy/services/dex/README.md":                  {Data: []byte("not a value file")},
 		"deploy/services/unused/00-base.yml":             {Data: []byte("{}")},
-		dexCPH02:                                         release(dex, "1.2.0"),
+		dexCPH02:                                         release(dex, dexDeployed),
 		dexHEL01:                                         release(dex, dexLatest),
 		"deploy/clusters/prd-cph02/monitoring/tempo.yml": release(tempo, "0.1.2"),
 		"charts/dex/Chart.yaml":                          {Data: []byte("name: dex\nversion: 1.3.0\n")},
@@ -135,7 +137,7 @@ func expectedInstances() []expectedInstance {
 				Service:     dex,
 				Cluster:     cph02,
 				Tenant:      "platform",
-				Chart:       service.ChartReference{Name: dex, Tag: "1.2.0"},
+				Chart:       service.ChartReference{Name: dex, Tag: dexDeployed},
 				ReleaseFile: dexCPH02,
 			},
 			status: service.InstanceStatus{

@@ -120,7 +120,7 @@ func (s *Service) newCluster(definition Meta, state *State, data external) Clust
 }
 
 // deployment links a cluster to the directory in deploy/clusters with the
-// same location, such as prd-cph02 for cph02. The releases are compared with
+// same location, such as prd-cph02 for cph02. The instances are compared with
 // the versions of the charts in charts/, which are published once merged.
 func deployment(definition Meta, deployed []DeployedCluster, charts map[string]string) *Deployment {
 	for _, candidate := range deployed {
@@ -128,21 +128,21 @@ func deployment(definition Meta, deployed []DeployedCluster, charts map[string]s
 			continue
 		}
 
-		releases := slices.Clone(candidate.Releases)
-		slices.SortFunc(releases, func(a, b Release) int {
+		instances := slices.Clone(candidate.Instances)
+		slices.SortFunc(instances, func(a, b Instance) int {
 			return cmp.Or(cmp.Compare(a.Tenant, b.Tenant), cmp.Compare(a.Service, b.Service))
 		})
 
-		for i := range releases {
-			releases[i].LatestVersion = charts[releases[i].Chart.Name]
-			releases[i].UpdateAvailable = helmrepo.Newer(releases[i].LatestVersion, releases[i].Chart.Tag)
+		for i := range instances {
+			instances[i].LatestVersion = charts[instances[i].Chart.Name]
+			instances[i].UpdateAvailable = helmrepo.Newer(instances[i].LatestVersion, instances[i].Chart.Tag)
 		}
 
-		if releases == nil {
-			releases = []Release{}
+		if instances == nil {
+			instances = []Instance{}
 		}
 
-		return &Deployment{Name: candidate.Name, Environment: candidate.Environment, Releases: releases}
+		return &Deployment{Name: candidate.Name, Environment: candidate.Environment, Instances: instances}
 	}
 
 	return nil

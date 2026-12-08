@@ -217,8 +217,8 @@ func Talos(talos cluster.TalosStatus) templ.Component {
 	})
 }
 
-// Releases lists the releases deployed to a cluster.
-func Releases(c cluster.Cluster) templ.Component {
+// Instances lists the instances deployed to a cluster.
+func Instances(c cluster.Cluster) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context
 		if templ_7745c5c3_CtxErr := ctx.Err(); templ_7745c5c3_CtxErr != nil {
@@ -240,25 +240,25 @@ func Releases(c cluster.Cluster) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		} else if len(c.Status.Deployment.Releases) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconBox, "No releases", "Add a release file to deploy/clusters/"+c.Status.Deployment.Name+"/<tenant>/.").Render(ctx, templ_7745c5c3_Buffer)
+		} else if len(c.Status.Deployment.Instances) == 0 {
+			templ_7745c5c3_Err = Empty(atoms.IconBox, "No instances", "Add a release file to deploy/clusters/"+c.Status.Deployment.Name+"/<tenant>/.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 		} else {
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<div class=\"table-wrap\"><table class=\"table\"><thead><tr><th>Service</th><th>Tenant</th><th>Chart</th><th class=\"shrink\"><span class=\"sr-only\">Open</span></th></tr></thead> <tbody>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "<div class=\"table-wrap\"><table class=\"table\"><thead><tr><th>Instance</th><th>Tenant</th><th>Chart</th><th class=\"shrink\"><span class=\"sr-only\">Open</span></th></tr></thead> <tbody>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-			for _, release := range c.Status.Deployment.Releases {
+			for _, instance := range c.Status.Deployment.Instances {
 				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 8, "<tr class=\"row-link\"><td><a class=\"cell-title\" href=\"")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var6 string
-				templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ServiceURL(release.Service)).ResolveURL(ctx)
+				templ_7745c5c3_Var6, templ_7745c5c3_Err = templruntime.NewAttributeExpression(ServiceURL(instance.Service)).ResolveURL(ctx)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 152, Col: 64}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 152, Col: 65}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var6)
 				if templ_7745c5c3_Err != nil {
@@ -269,9 +269,9 @@ func Releases(c cluster.Cluster) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var7 string
-				templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(release.Service)
+				templ_7745c5c3_Var7, templ_7745c5c3_Err = templ.JoinStringErrs(instance.Service)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 153, Col: 32}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 153, Col: 33}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var7))
 				if templ_7745c5c3_Err != nil {
@@ -281,7 +281,7 @@ func Releases(c cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Code(release.Tenant).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.Code(instance.Tenant).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -290,9 +290,9 @@ func Releases(c cluster.Cluster) templ.Component {
 					return templ_7745c5c3_Err
 				}
 				var templ_7745c5c3_Var8 string
-				templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(release.Chart.Name)
+				templ_7745c5c3_Var8, templ_7745c5c3_Err = templ.JoinStringErrs(instance.Chart.Name)
 				if templ_7745c5c3_Err != nil {
-					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 161, Col: 35}
+					return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 161, Col: 36}
 				}
 				_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var8))
 				if templ_7745c5c3_Err != nil {
@@ -302,7 +302,7 @@ func Releases(c cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = releaseVersion(release.Chart.Tag, release.LatestVersion, release.UpdateAvailable).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = instanceVersion(instance.Chart.Tag, instance.LatestVersion, instance.UpdateAvailable, instance.Chart.Name).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -330,14 +330,14 @@ func Releases(c cluster.Cluster) templ.Component {
 
 // ClusterTabs are the tabs of the cluster page. Nodes is the default.
 func ClusterTabs(c cluster.Cluster) []Tab {
-	releases := 0
+	instances := 0
 	if c.Status.Deployment != nil {
-		releases = len(c.Status.Deployment.Releases)
+		instances = len(c.Status.Deployment.Instances)
 	}
 
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
-		{ID: "releases", Label: "Releases", Icon: atoms.IconRocket, Count: releases},
+		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
 	}
 }
 
@@ -456,9 +456,9 @@ func ClusterTable(clusters []cluster.Cluster) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					var templ_7745c5c3_Var14 string
-					templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(plural(len(c.Status.Deployment.Releases), "release"))
+					templ_7745c5c3_Var14, templ_7745c5c3_Err = templ.JoinStringErrs(plural(len(c.Status.Deployment.Instances), "instance"))
 					if templ_7745c5c3_Err != nil {
-						return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 233, Col: 95}
+						return templ.Error{Err: templ_7745c5c3_Err, FileName: `components/cluster.templ`, Line: 233, Col: 97}
 					}
 					_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ.EscapeString(templ_7745c5c3_Var14))
 					if templ_7745c5c3_Err != nil {
@@ -570,19 +570,19 @@ func ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) templ.C
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = Releases(c).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Instances(c).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = IconPanel(atoms.IconRocket, "Releases", nil).Render(templ.WithChildren(ctx, templ_7745c5c3_Var18), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = IconPanel(atoms.IconScanBox, "Instances", nil).Render(templ.WithChildren(ctx, templ_7745c5c3_Var18), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = TabPanel("releases", active).Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = TabPanel("instances", active).Render(templ.WithChildren(ctx, templ_7745c5c3_Var17), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

@@ -131,11 +131,11 @@ func Overview(revision configuration.Revision, services []service.Resource, char
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconGlobe, "Instances", instanceCount(services), "releases across clusters", templ.URL("/app/services")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconGlobe, "Instances", instanceCount(services), "across clusters", templ.URL("/app/services")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one release", templ.URL("/app/configuration/deploy/clusters/")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

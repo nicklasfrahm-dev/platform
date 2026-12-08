@@ -143,11 +143,27 @@ type ClusterStatus struct {
 }
 
 // Deployment The directory in deploy/clusters whose location matches the cluster,
-// such as prd-cph02 for cph02, and the releases deployed to it.
+// such as prd-cph02 for cph02, and the instances deployed to it.
 type Deployment struct {
-	Environment string    `json:"environment"`
-	Name        string    `json:"name"`
-	Releases    []Release `json:"releases"`
+	Environment string     `json:"environment"`
+	Instances   []Instance `json:"instances"`
+	Name        string     `json:"name"`
+}
+
+// Instance A service deployed to a tenant of the cluster by a release file.
+type Instance struct {
+	Chart ChartReference `json:"chart"`
+
+	// LatestVersion Version of the chart in charts/, if the chart is maintained there.
+	LatestVersion string `json:"latestVersion,omitempty"`
+
+	// ReleaseFile Release file, relative to the repository root.
+	ReleaseFile string `json:"releaseFile"`
+	Service     string `json:"service"`
+	Tenant      string `json:"tenant"`
+
+	// UpdateAvailable Whether the chart in charts/ is newer than the deployed tag.
+	UpdateAvailable bool `json:"updateAvailable"`
 }
 
 // Lifecycle Lifecycle of the cluster's Kubernetes version according to endoflife.date.
@@ -207,22 +223,6 @@ type Problem struct {
 	Status int    `json:"status"`
 	Title  string `json:"title"`
 	Type   string `json:"type,omitempty"`
-}
-
-// Release defines model for Release.
-type Release struct {
-	Chart ChartReference `json:"chart"`
-
-	// LatestVersion Version of the chart in charts/, if the chart is maintained there.
-	LatestVersion string `json:"latestVersion,omitempty"`
-
-	// ReleaseFile Release file, relative to the repository root.
-	ReleaseFile string `json:"releaseFile"`
-	Service     string `json:"service"`
-	Tenant      string `json:"tenant"`
-
-	// UpdateAvailable Whether the chart in charts/ is newer than the deployed tag.
-	UpdateAvailable bool `json:"updateAvailable"`
 }
 
 // TalosState upToDate: the latest stable release. updateAvailable: a later release

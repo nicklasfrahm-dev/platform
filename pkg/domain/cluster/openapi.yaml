@@ -207,19 +207,20 @@ components:
       type: object
       description: |
         The directory in deploy/clusters whose location matches the cluster,
-        such as prd-cph02 for cph02, and the releases deployed to it.
-      required: [name, environment, releases]
+        such as prd-cph02 for cph02, and the instances deployed to it.
+      required: [name, environment, instances]
       properties:
         name:
           type: string
         environment:
           type: string
-        releases:
+        instances:
           type: array
           items:
-            $ref: "#/components/schemas/Release"
-    Release:
+            $ref: "#/components/schemas/Instance"
+    Instance:
       type: object
+      description: A service deployed to a tenant of the cluster by a release file.
       required: [service, tenant, chart, releaseFile, updateAvailable]
       properties:
         service:

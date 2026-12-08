@@ -31,6 +31,7 @@ const (
 	readme      = "README.md"
 	clusterName = "prd-cph02"
 	dexVersion  = "1.2.0"
+	dexLatest   = "1.3.0"
 	appVersion  = "0.24.1"
 	evError     = "error"
 	evRevision  = "revision"
@@ -40,8 +41,14 @@ const (
 	evCluster   = "cluster"
 	alpaca      = "alpaca"
 	poolCP      = "controlplane"
-	// releasesHidden marks the releases tab as inactive.
-	releasesHidden = `data-tab-panel="releases" hidden`
+	// instancesHidden marks the instances tab as inactive.
+	instancesHidden = `data-tab-panel="instances" hidden`
+	// nodesHidden marks the nodes tab as inactive.
+	nodesHidden = `data-tab-panel="nodes" hidden`
+	// dexStream is the event stream of the dex service.
+	dexStream = "/app/events/services/dex"
+	// instancesStream is the event stream of the instances tab of cph02.
+	instancesStream = "/app/events/clusters/cph02?tab=instances"
 )
 
 var errNotFound = errors.New(notFound)
@@ -102,6 +109,10 @@ func (fakeServices) Get(_ context.Context, name string) (service.Resource, error
 	}, nil
 }
 
+func (f fakeServices) AllInstances(ctx context.Context) (service.InstanceList, error) {
+	return f.Instances(ctx, dex)
+}
+
 func (fakeServices) Instances(context.Context, string) (service.InstanceList, error) {
 	return service.InstanceList{Items: []service.Instance{{
 		Metadata: meta.ObjectMeta{Name: "prd-cph02.platform"},
@@ -113,9 +124,11 @@ func (fakeServices) Instances(context.Context, string) (service.InstanceList, er
 			ReleaseFile: dexRelease,
 		},
 		Status: service.InstanceStatus{
-			Environment: "prd",
-			Location:    location,
-			ValueFiles:  []string{dexRelease},
+			Environment:     "prd",
+			Location:        location,
+			ValueFiles:      []string{dexRelease},
+			LatestVersion:   dexLatest,
+			UpdateAvailable: true,
 		},
 	}}}, nil
 }
@@ -184,11 +197,13 @@ func (fakeClusters) Get(_ context.Context, name string) (cluster.Cluster, error)
 			Deployment: &cluster.Deployment{
 				Name:        clusterName,
 				Environment: "prd",
-				Releases: []cluster.Release{{
-					Service:     dex,
-					Tenant:      "platform",
-					Chart:       cluster.ChartReference{Name: dex, Tag: dexVersion},
-					ReleaseFile: dexRelease,
+				Instances: []cluster.Instance{{
+					Service:         dex,
+					Tenant:          "platform",
+					Chart:           cluster.ChartReference{Name: dex, Tag: dexVersion},
+					ReleaseFile:     dexRelease,
+					LatestVersion:   dexLatest,
+					UpdateAvailable: true,
 				}},
 			},
 			Kubernetes: cluster.Lifecycle{
@@ -294,10 +309,10 @@ func TestPages(t *testing.T) {
 	}{
 		{path: "/app/", stream: "/app/events/overview"},
 		{path: "/app/services", stream: "/app/events/services"},
-		{path: "/app/services/dex", stream: "/app/events/services/dex"},
+		{path: "/app/services/dex", stream: dexStream},
 		{path: "/app/clusters", stream: "/app/events/clusters"},
 		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02?tab="},
-		{path: "/app/clusters/cph02?tab=releases", stream: "/app/events/clusters/cph02?tab=releases"},
+		{path: "/app/clusters/cph02?tab=instances", stream: instancesStream},
 		{path: "/app/machines", stream: "/app/events/machines"},
 		{path: "/app/machines/alpaca", stream: "/app/events/machines/alpaca"},
 		{path: "/app/charts", stream: "/app/events/charts"},
@@ -433,12 +448,12 @@ func TestStreams(t *testing.T) {
 	}{
 		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
 		{path: "/app/events/services", events: []string{"services"}, want: `href="/app/clusters/cph02">prd-cph02`},
-		{path: "/app/events/services/dex", events: []string{"service", "instances"}, want: dexVersion},
+		{path: dexStream, events: []string{"service", "instances"}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/clusters", events: []string{"clusters"}, want: "Maintenance"},
-		{path: "/app/events/clusters/cph02", events: []string{evCluster}, want: releasesHidden},
-		{path: "/app/events/clusters/cph02?tab=releases", events: []string{evCluster}, want: `data-tab-panel="nodes" hidden`},
-		{path: "/app/events/clusters/cph02?tab=unknown", events: []string{evCluster}, want: releasesHidden},
+		{path: "/app/events/clusters/cph02", events: []string{evCluster}, want: instancesHidden},
+		{path: instancesStream, events: []string{evCluster}, want: nodesHidden},
+		{path: "/app/events/clusters/cph02?tab=unknown", events: []string{evCluster}, want: instancesHidden},
 		{path: "/app/events/clusters/nope", events: []string{evError}, want: notFound},
 		{
 			path:   "/app/events/clusters/cph02?tab=nodes",

@@ -4,11 +4,26 @@ import (
 	"strconv"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
-// ChartTable lists charts.
-templ ChartTable(charts []chart.Chart) {
+// ChartInstances maps the names of charts to the instances that deploy them.
+type ChartInstances map[string][]service.Instance
+
+// NewChartInstances groups instances by the name of their chart.
+func NewChartInstances(instances []service.Instance) ChartInstances {
+	grouped := make(ChartInstances)
+	for _, instance := range instances {
+		grouped[instance.Spec.Chart.Name] = append(grouped[instance.Spec.Chart.Name], instance)
+	}
+
+	return grouped
+}
+
+// ChartTable lists charts and whether their instances deploy the version of
+// the chart in charts/.
+templ ChartTable(charts []chart.Chart, instances ChartInstances) {
 	if len(charts) == 0 {
 		@Empty(atoms.IconHelm, "No charts", "Add a chart with a Chart.yaml to charts/.")
 	} else {
@@ -21,6 +36,7 @@ templ ChartTable(charts []chart.Chart) {
 						<th class="hide-sm">App version</th>
 						<th class="num hide-sm">Dependencies</th>
 						<th>Updates</th>
+						<th>Release</th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
@@ -49,6 +65,9 @@ templ ChartTable(charts []chart.Chart) {
 							<td>
 								@updatesBadge(c)
 							</td>
+							<td>
+								@releaseBadge(ChartRelease{Instances: instances[c.Spec.Name]})
+							</td>
 							<td class="shrink row-chevron">
 								@atoms.Icon(atoms.IconChevron)
 							</td>
@@ -63,7 +82,7 @@ templ ChartTable(charts []chart.Chart) {
 
 // ChartDetail describes a chart and its dependencies, next to the upgrade of
 // its dependencies.
-templ ChartDetail(c chart.Chart, upgrade ChartUpgrade) {
+templ ChartDetail(c chart.Chart, upgrade ChartUpgrade, release ChartRelease) {
 	<div class="detail">
 		<div class="detail-main">
 			@IconPanel(atoms.IconBoxes, "Dependencies", ChartUpgradeAction(c, upgrade)) {
@@ -107,6 +126,9 @@ templ ChartDetail(c chart.Chart, upgrade ChartUpgrade) {
 						</table>
 					</div>
 				}
+			}
+			@IconPanel(atoms.IconScanBox, "Instances", ChartReleaseAction(c, release)) {
+				@chartInstances(release.Instances)
 			}
 			if len(upgrade.Tasks) > 0 {
 				@IconPanel(atoms.IconTasks, "Open tasks", nil) {
@@ -184,12 +206,71 @@ templ updatesBadge(c chart.Chart) {
 	}
 }
 
-// releaseVersion shows the chart version deployed by a release and whether
-// a newer version of the chart in charts/ can be deployed.
-templ releaseVersion(tag, latest string, updateAvailable bool) {
+// chartInstances lists the instances that deploy a chart.
+templ chartInstances(instances []service.Instance) {
+	if len(instances) == 0 {
+		@Empty(atoms.IconScanBox, "Not deployed", "No release file in deploy/clusters deploys this chart.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Instance</th>
+						<th>Cluster</th>
+						<th>Tenant</th>
+						<th>Version</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, instance := range instances {
+						<tr>
+							<td>
+								@atoms.Link(ServiceURL(instance.Spec.Service), instance.Spec.Service)
+							</td>
+							<td>
+								<span class="mono">{ instance.Spec.Cluster }</span>
+							</td>
+							<td>
+								@atoms.Code(instance.Spec.Tenant)
+							</td>
+							<td>
+								@instanceVersion(instance.Spec.Chart.Tag, instance.Status.LatestVersion, instance.Status.UpdateAvailable, "")
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// releaseBadge shows whether all instances of a chart deploy the version of
+// the chart in charts/.
+templ releaseBadge(release ChartRelease) {
+	switch {
+		case len(release.Instances) == 0:
+			@atoms.Muted("not deployed")
+		case release.Outdated() > 0:
+			<span title={ "Outdated: " + strconv.Itoa(release.Outdated()) + " of " + plural(len(release.Instances), "instance") }>
+				@atoms.Badge("pending release", atoms.ToneWarning)
+			</span>
+		default:
+			@atoms.Badge("released", atoms.ToneSuccess)
+	}
+}
+
+// instanceVersion shows the chart version deployed by an instance and whether
+// a newer version of the chart in charts/ can be deployed. With the name of
+// the chart, the newer version links the chart, which releases it to all of
+// its instances.
+templ instanceVersion(tag, latest string, updateAvailable bool, chartName string) {
 	<span class="update">
 		@atoms.Chip(tag)
-		if updateAvailable {
+		if updateAvailable && chartName != "" {
+			<a class="badge-link" href={ ChartURL(chartName) } title={ "Release version " + latest + " from the chart." }>
+				@atoms.Badge(latest+" available", atoms.ToneWarning)
+			</a>
+		} else if updateAvailable {
 			<span title={ "Version " + latest + " of the chart can be deployed." }>
 				@atoms.Badge(latest+" available", atoms.ToneWarning)
 			</span>

@@ -200,6 +200,13 @@ func TestCreateTask(t *testing.T) {
 	}
 }
 
+// Shared by the tests of the actions that start tasks.
+const (
+	taskRunningCase = "task running"
+	disabledCase    = "disabled"
+	disabledButton  = `disabled title="Tasks require a GitHub App."`
+)
+
 func TestChartUpgradeAction(t *testing.T) {
 	t.Parallel()
 
@@ -216,11 +223,11 @@ func TestChartUpgradeAction(t *testing.T) {
 		absent string
 	}{
 		{name: "update available", tasks: newFakeTasks(), want: []string{`hx-post="/app/tasks"`}, absent: openTasks},
-		{name: "task running", tasks: running, want: []string{`href="/app/tasks/` + runningTask + `"`, openTasks}},
+		{name: taskRunningCase, tasks: running, want: []string{`href="/app/tasks/` + runningTask + `"`, openTasks}},
 		{
-			name:   "disabled",
+			name:   disabledCase,
 			tasks:  &fakeTasks{},
-			want:   []string{`disabled title="Tasks require a GitHub App."`},
+			want:   []string{disabledButton},
 			absent: openTasks,
 		},
 	}
@@ -285,5 +292,85 @@ func TestTaskPageTitle(t *testing.T) {
 	body := get(t, server.URL+"/app/tasks/"+doneTask)
 	if want := `<span sse-swap="title" data-document-title>` + doneTask + `</span>`; !strings.Contains(body, want) {
 		t.Fatalf("page does not contain %s:\n%s", want, body)
+	}
+}
+
+func TestChartReleaseAction(t *testing.T) {
+	t.Parallel()
+
+	releasing := newFakeTask(runningTask, task.TaskPhaseRunning)
+	releasing.Spec = task.TaskSpec{Type: task.ChartRelease, Target: dex}
+
+	running := newFakeTasks()
+	running.tasks = append(running.tasks, releasing)
+
+	const release = "Release to 1 instance"
+
+	tests := []struct {
+		name  string
+		tasks *fakeTasks
+		want  []string
+	}{
+		{
+			name:  "outdated instance",
+			tasks: newFakeTasks(),
+			want:  []string{clusterName, dexLatest + " available", `value="ChartRelease"`, release},
+		},
+		{name: taskRunningCase, tasks: running, want: []string{`href="/app/tasks/` + runningTask + `"`, "Open tasks"}},
+		{name: disabledCase, tasks: &fakeTasks{}, want: []string{disabledButton, release}},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServerWithTasks(t, testCase.tasks)
+
+			_, data := openStream(t, server.URL+"/app/events/charts/dex").next(t, 3)
+			for _, want := range testCase.want {
+				if !strings.Contains(data, want) {
+					t.Errorf("chart does not contain %q:\n%s", want, data)
+				}
+			}
+		})
+	}
+}
+
+func TestChartTableRelease(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	// The only instance of the chart deploys an older version.
+	_, data := openStream(t, server.URL+"/app/events/charts").next(t, 3)
+	if !strings.Contains(data, "pending release") {
+		t.Fatalf("charts do not show the pending release:\n%s", data)
+	}
+}
+
+func TestInstanceVersionLinksChart(t *testing.T) {
+	t.Parallel()
+
+	const link = `class="badge-link" href="/app/charts/dex"`
+
+	tests := []struct {
+		path   string
+		events int
+	}{
+		{path: dexStream, events: 4},
+		{path: instancesStream, events: 3},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.path, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServer(t)
+
+			_, data := openStream(t, server.URL+testCase.path).next(t, testCase.events)
+			if !strings.Contains(data, link) || !strings.Contains(data, dexLatest+" available") {
+				t.Errorf("newer version does not link the chart:\n%s", data)
+			}
+		})
 	}
 }

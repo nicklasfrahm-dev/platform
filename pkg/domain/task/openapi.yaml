@@ -112,7 +112,9 @@ components:
       description: |
         What the task does. ChartUpgrade upgrades all dependencies of a chart
         to their latest upstream version and bumps the chart's version.
-      enum: [ChartUpgrade]
+        ChartRelease deploys the version of a chart in charts/ to all of its
+        outdated instances, whose target is the name of the chart.
+      enum: [ChartUpgrade, ChartRelease]
     TaskSpec:
       type: object
       required: [type, target]

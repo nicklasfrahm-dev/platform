@@ -109,7 +109,7 @@ func Clusters() templ.Component {
 	})
 }
 
-// Cluster shows a cluster with its node pools and releases. The tab query
+// Cluster shows a cluster with its node pools and instances. The tab query
 // parameter selects the tab, which the stream renders as active.
 func Cluster(name string, tab string) templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {

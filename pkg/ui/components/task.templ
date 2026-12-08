@@ -4,6 +4,7 @@ import (
 	"strconv"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
@@ -24,11 +25,35 @@ type ChartUpgrade struct {
 	Tasks []task.Task
 }
 
+// ChartRelease is the state of the release of a chart to its instances.
+type ChartRelease struct {
+	// Enabled reports whether tasks can be created.
+	Enabled bool
+	// Active is the task that is releasing the chart, if any.
+	Active *task.Task
+	// Instances are the instances that deploy the chart.
+	Instances []service.Instance
+}
+
+// Outdated returns the number of instances that deploy an older version of
+// the chart than the one in charts/.
+func (r ChartRelease) Outdated() int {
+	outdated := 0
+
+	for _, instance := range r.Instances {
+		if instance.Status.UpdateAvailable {
+			outdated++
+		}
+	}
+
+	return outdated
+}
+
 // TaskTable lists tasks. Without enabled, tasks cannot be created.
 templ TaskTable(tasks []task.Task, enabled bool) {
 	if len(tasks) == 0 {
 		if enabled {
-			@Empty(atoms.IconTasks, "No tasks", "Upgrade the dependencies of a chart to start a task.")
+			@Empty(atoms.IconTasks, "No tasks", "Upgrade or release a chart to start a task.")
 		} else {
 			@Empty(atoms.IconTasks, "No tasks", "Tasks open pull requests as a GitHub App, which is not configured.")
 		}
@@ -183,10 +208,46 @@ templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 	}
 }
 
+// ChartReleaseAction links the task releasing a chart or offers to start one
+// if any instance deploys an older version of the chart.
+templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
+	switch {
+		case release.Active != nil:
+			<a class="panel-action" href={ TaskURL(release.Active.Metadata.Name) }>
+				@atoms.Icon(atoms.IconTasks)
+				<span>Releasing in <span class="mono">{ release.Active.Metadata.Name }</span></span>
+				@phaseBadge(release.Active.Status.Phase)
+			</a>
+		case release.Outdated() == 0:
+		case !release.Enabled:
+			<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">
+				@atoms.Icon(atoms.IconRocket)
+				<span>Release to { plural(release.Outdated(), "instance") }</span>
+			</button>
+		default:
+			<form
+				method="post"
+				action={ templ.URL(TasksURL) }
+				hx-post={ TasksURL }
+				hx-target={ "#" + TaskErrorID }
+				hx-disabled-elt="find button"
+			>
+				<input type="hidden" name="type" value={ string(task.ChartRelease) }/>
+				<input type="hidden" name="target" value={ c.Spec.Name }/>
+				<button class="button button-small" type="submit">
+					@atoms.Icon(atoms.IconRocket)
+					<span>Release to { plural(release.Outdated(), "instance") }</span>
+				</button>
+			</form>
+	}
+}
+
 // taskTarget links the object a task changes.
 templ taskTarget(t task.Task) {
 	switch t.Spec.Type {
 		case task.ChartUpgrade:
+			<a class="link" href={ ChartURL(t.Spec.Target) }>{ t.Spec.Target }</a>
+		case task.ChartRelease:
 			<a class="link" href={ ChartURL(t.Spec.Target) }>{ t.Spec.Target }</a>
 		default:
 			<span class="mono">{ t.Spec.Target }</span>
@@ -229,6 +290,8 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 	switch t.Spec.Type {
 	case task.ChartUpgrade:
 		return ChartURL(t.Spec.Target)
+	case task.ChartRelease:
+		return ChartURL(t.Spec.Target)
 	default:
 		return TaskURL(t.Metadata.Name)
 	}
@@ -249,6 +312,8 @@ func taskSummary(t task.Task) string {
 	switch t.Spec.Type {
 	case task.ChartUpgrade:
 		return "Upgrade the dependencies of " + t.Spec.Target
+	case task.ChartRelease:
+		return "Release " + t.Spec.Target + " to all instances"
 	default:
 		return string(t.Spec.Type) + " " + t.Spec.Target
 	}

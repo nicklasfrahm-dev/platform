@@ -34,6 +34,8 @@ type Release struct {
 	Tenant  string
 	Path    string
 	Chart   ChartReference
+	// Source is the content of the release file.
+	Source []byte
 }
 
 // State is the raw service configuration at a single revision.
@@ -159,6 +161,7 @@ func readReleases(fsys fs.FS) ([]Release, error) {
 			Tenant:  tenant,
 			Path:    match,
 			Chart:   ChartReference{Name: release.Chart.Name, Tag: release.Chart.Tag},
+			Source:  data,
 		})
 	}
 

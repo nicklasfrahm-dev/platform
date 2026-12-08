@@ -66,7 +66,7 @@ func (m *memoryStore) Replace(
 	defer m.mu.Unlock()
 
 	stored, ok := m.states[table.Name]
-	if ok && stored.Revision.CommittedAt.After(state.Revision.CommittedAt) {
+	if ok && stored.Supersedes(state) {
 		return stored, nil
 	}
 
@@ -153,6 +153,11 @@ func (s *source) load(context.Context) ([]item, string, error) {
 }
 
 func newTestCollection(store cache.Store, src *source) *cache.Collection[item] {
+	return newTableCollection(store, src, itemTable())
+}
+
+// newTableCollection creates a collection of items stored in table.
+func newTableCollection(store cache.Store, src *source, table cache.Table) *cache.Collection[item] {
 	collection := cache.NewCollection(
 		cache.Options{
 			Store:    store,
@@ -160,7 +165,7 @@ func newTestCollection(store cache.Store, src *source) *cache.Collection[item] {
 			TTL:      cache.DefaultTTL,
 			Logger:   slog.New(slog.DiscardHandler),
 		},
-		itemTable(),
+		table,
 		src.load,
 		func(resource item) (string, string) { return resource.Group, resource.Name },
 	)
@@ -171,6 +176,13 @@ func newTestCollection(store cache.Store, src *source) *cache.Collection[item] {
 
 // fill stores items as if they had been cached from revision at refreshedAt.
 func fill(t *testing.T, store cache.Store, revision cache.Revision, refreshedAt time.Time, items ...item) {
+	t.Helper()
+
+	fillState(t, store, cache.State{Revision: revision, RefreshedAt: refreshedAt}, items...)
+}
+
+// fillState stores items as if they had been cached with state.
+func fillState(t *testing.T, store cache.Store, state cache.State, items ...item) {
 	t.Helper()
 
 	rows := make([]cache.Row, 0, len(items))
@@ -184,7 +196,7 @@ func fill(t *testing.T, store cache.Store, revision cache.Revision, refreshedAt 
 		rows = append(rows, cache.Row{Scope: resource.Group, Name: resource.Name, Data: data})
 	}
 
-	_, err := store.Replace(t.Context(), itemTable(), cache.State{Revision: revision, RefreshedAt: refreshedAt}, rows)
+	_, err := store.Replace(t.Context(), itemTable(), state, rows)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,5 +407,119 @@ func TestCollectionGet(t *testing.T) {
 	_, _, err = collection.Get(t.Context(), "b", "x")
 	if !errors.Is(err, cache.ErrNotFound) {
 		t.Fatalf("got error %v, want %v", err, cache.ErrNotFound)
+	}
+}
+
+func TestStateSupersedes(t *testing.T) {
+	t.Parallel()
+
+	older, current := olderRevision(), currentRevision()
+
+	tests := []struct {
+		name         string
+		stored, next cache.State
+		want         bool
+	}{
+		{
+			name:   "newer commit is kept",
+			stored: cache.State{Revision: current},
+			next:   cache.State{Revision: older},
+			want:   true,
+		},
+		{
+			name:   "older commit is replaced",
+			stored: cache.State{Revision: older},
+			next:   cache.State{Revision: current},
+		},
+		{
+			name:   "newer version is kept even from an older commit",
+			stored: cache.State{Revision: older, Version: 2},
+			next:   cache.State{Revision: current, Version: 1},
+			want:   true,
+		},
+		{
+			name:   "older version is replaced even from a newer commit",
+			stored: cache.State{Revision: current, Version: 1},
+			next:   cache.State{Revision: older, Version: 2},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := testCase.stored.Supersedes(testCase.next); got != testCase.want {
+				t.Errorf("got %t, want %t", got, testCase.want)
+			}
+		})
+	}
+}
+
+func TestCollectionRefreshesOlderVersions(t *testing.T) {
+	t.Parallel()
+
+	const version = 1
+
+	tests := []struct {
+		name        string
+		stored      int
+		want        item
+		wantVersion int
+		wantLoads   int32
+	}{
+		{name: "older version is refreshed first", stored: 0, want: loadedItem, wantVersion: version, wantLoads: 1},
+		{name: "same version is served", stored: version, want: cachedItem, wantVersion: version},
+		{name: "newer version of another replica is served", stored: version + 1, want: cachedItem, wantVersion: version + 1},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := newMemoryStore()
+			fillState(t, store, cache.State{
+				Revision:    currentRevision(),
+				RefreshedAt: epoch(),
+				Version:     testCase.stored,
+			}, cachedItem)
+
+			table := itemTable()
+			table.Version = version
+
+			src := &source{revision: currentRevision(), items: []item{loadedItem}}
+
+			got, state, err := newTableCollection(store, src, table).List(t.Context(), "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(got, []item{testCase.want}) || state.Version != testCase.wantVersion {
+				t.Errorf("got %v at version %d, want %v at version %d", got, state.Version, testCase.want, testCase.wantVersion)
+			}
+
+			if loads := src.loads.Load(); loads != testCase.wantLoads {
+				t.Errorf("got %d loads, want %d", loads, testCase.wantLoads)
+			}
+		})
+	}
+}
+
+func TestCollectionListAll(t *testing.T) {
+	t.Parallel()
+
+	other := item{Group: "b", Name: "other"}
+
+	store := newMemoryStore()
+	fill(t, store, currentRevision(), epoch(), other, cachedItem)
+
+	src := &source{revision: currentRevision()}
+
+	got, _, err := newTestCollection(store, src).ListAll(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []item{other, cachedItem}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v in the stored order", got, want)
 	}
 }

@@ -87,3 +87,19 @@ func (c *Cache) Instances(ctx context.Context, name string) (InstanceList, error
 		Items:      items,
 	}, nil
 }
+
+// AllInstances returns the instances of all services sorted by service,
+// cluster and tenant.
+func (c *Cache) AllInstances(ctx context.Context) (InstanceList, error) {
+	items, state, err := c.instances.ListAll(ctx)
+	if err != nil {
+		return InstanceList{}, err //nolint:wrapcheck // The cache adds the context.
+	}
+
+	return InstanceList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindInstanceList,
+		Metadata:   meta.List(state.Revision.Commit),
+		Items:      items,
+	}, nil
+}

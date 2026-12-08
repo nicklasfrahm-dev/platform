@@ -5,22 +5,34 @@ import (
 	"testing"
 
 	"github.com/cosi-project/runtime/pkg/resource"
+	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/talosnet"
 )
 
-func route(t *testing.T, resourceID, outLink, destination string) *network.RouteStatus {
+// route builds a RouteStatus the way Talos reports it. An empty destination
+// is a default route: Talos encodes those as `dst: ""`, an invalid prefix, not
+// as 0.0.0.0/0 (confirmed on cph99).
+func route(t *testing.T, outLink string, family nethelpers.Family, destination string) *network.RouteStatus {
 	t.Helper()
 
-	prefix, err := netip.ParsePrefix(destination)
-	if err != nil {
-		t.Fatalf("parse prefix %q: %v", destination, err)
+	var prefix netip.Prefix
+
+	if destination != "" {
+		var err error
+
+		prefix, err = netip.ParsePrefix(destination)
+		if err != nil {
+			t.Fatalf("parse prefix %q: %v", destination, err)
+		}
 	}
 
-	routeStatus := network.NewRouteStatus(network.NamespaceName, resourceID)
+	routeStatus := network.NewRouteStatus(network.NamespaceName, outLink+"/"+destination)
 	routeStatus.TypedSpec().OutLinkName = outLink
+	routeStatus.TypedSpec().Family = family
 	routeStatus.TypedSpec().Destination = prefix
+	routeStatus.TypedSpec().Table = nethelpers.TableMain
 
 	return routeStatus
 }
@@ -29,20 +41,20 @@ func TestDefaultRouteInterfaces(t *testing.T) {
 	t.Parallel()
 
 	items := []resource.Resource{
-		route(t, "v4-default", "end0", "0.0.0.0/0"),
-		route(t, "v6-default", "end0", "::/0"),
-		route(t, "v4-subnet", "enp1s0u3", "10.1.20.0/24"),
-		route(t, "v4-other-default", "enp1s0u3-vip", "0.0.0.0/0"),
+		route(t, "end0", nethelpers.FamilyInet4, ""),
+		route(t, "end0", nethelpers.FamilyInet6, ""),
+		route(t, "enp1s0u3", nethelpers.FamilyInet4, "10.1.20.0/24"),
+		route(t, "wg0", nethelpers.FamilyInet4, "0.0.0.0/0"),
 	}
 
 	got := talosnet.DefaultRouteInterfaces(items)
 
 	if !got["end0"] {
-		t.Error("expected end0 (carries both default routes) to be flagged")
+		t.Error("expected end0 (Talos-style default routes with an empty destination) to be flagged")
 	}
 
-	if !got["enp1s0u3-vip"] {
-		t.Error("expected enp1s0u3-vip (carries a default route) to be flagged")
+	if !got["wg0"] {
+		t.Error("expected wg0 (an explicit 0.0.0.0/0 default route) to be flagged")
 	}
 
 	if got["enp1s0u3"] {
@@ -94,25 +106,31 @@ func TestConfigUnchanged(t *testing.T) {
 func TestDefaultRouteInterfaceV4(t *testing.T) {
 	t.Parallel()
 
-	backup := route(t, "v4-backup", "wlan0", "0.0.0.0/0")
+	backup := route(t, "wlan0", nethelpers.FamilyInet4, "")
 	backup.TypedSpec().Priority = 2048
 
-	primary := route(t, "v4-primary", "end0", "0.0.0.0/0")
+	// The exact record cph99 reported for zebra's default route.
+	primary := route(t, "end0", nethelpers.FamilyInet4, "")
+	primary.TypedSpec().Gateway = netip.MustParseAddr("10.0.20.254")
 	primary.TypedSpec().Priority = 1024
 
+	otherTable := route(t, "cilium_host", nethelpers.FamilyInet4, "")
+	otherTable.TypedSpec().Table = nethelpers.RoutingTable(2004)
+
 	items := []resource.Resource{
-		route(t, "v6-default", "eth9", "::/0"),
-		route(t, "v4-subnet", "enp1s0u3", "10.1.20.0/24"),
+		route(t, "eth9", nethelpers.FamilyInet6, ""),
+		route(t, "enp1s0u3", nethelpers.FamilyInet4, "10.1.20.0/24"),
+		otherTable,
 		backup,
 		primary,
 	}
 
-	got, ok := talosnet.DefaultRouteInterfaceV4(items)
-	if !ok || got != "end0" {
-		t.Errorf("DefaultRouteInterfaceV4() = %q, %v; want end0 (lowest-metric IPv4 default)", got, ok)
+	got, found := talosnet.DefaultRouteInterfaceV4(items)
+	if !found || got != "end0" {
+		t.Errorf("DefaultRouteInterfaceV4() = %q, %v; want end0 (lowest-metric IPv4 default in main)", got, found)
 	}
 
-	if _, ok := talosnet.DefaultRouteInterfaceV4(items[:2]); ok {
-		t.Error("expected no result without an IPv4 default route")
+	if _, found := talosnet.DefaultRouteInterfaceV4(items[:3]); found {
+		t.Error("expected no result without an IPv4 default route in the main table")
 	}
 }

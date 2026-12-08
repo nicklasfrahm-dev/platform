@@ -14,6 +14,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
+	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"gopkg.in/yaml.v3"
@@ -186,7 +187,7 @@ func defaultRouteInterfaceV4(items []resource.Resource) (string, bool) {
 		}
 
 		spec := route.TypedSpec()
-		if spec.OutLinkName == "" || spec.Destination.Bits() != 0 || !spec.Destination.Addr().Is4() {
+		if !isMainIPv4Default(spec) {
 			continue
 		}
 
@@ -210,12 +211,26 @@ func defaultRouteInterfaces(items []resource.Resource) map[string]bool {
 		}
 
 		spec := route.TypedSpec()
-		if spec.OutLinkName != "" && spec.Destination.Bits() == 0 {
+		if spec.OutLinkName != "" && isDefaultRoute(spec.Destination) {
 			ifaces[spec.OutLinkName] = true
 		}
 	}
 
 	return ifaces
+}
+
+// isMainIPv4Default reports whether spec is an IPv4 default route in the main
+// table; other tables hold policy routes, e.g. Cilium's.
+func isMainIPv4Default(spec *network.RouteStatusSpec) bool {
+	return spec.OutLinkName != "" && spec.Family == nethelpers.FamilyInet4 &&
+		spec.Table == nethelpers.TableMain && isDefaultRoute(spec.Destination)
+}
+
+// isDefaultRoute reports whether dst is a default route's destination. Talos
+// reports default routes with an empty destination (`dst: ""`, an invalid
+// prefix) rather than 0.0.0.0/0; both are accepted.
+func isDefaultRoute(dst netip.Prefix) bool {
+	return !dst.IsValid() || dst.Bits() == 0
 }
 
 // defaultDHCPInterfaces returns the links Talos currently runs DHCPv4 on

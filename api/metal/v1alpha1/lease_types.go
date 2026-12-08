@@ -6,7 +6,7 @@ import (
 )
 
 // LeaseSpec records one active DHCP lease, replacing a /var/lib/dhcp/dhcpd.leases
-// entry. kubedhcp creates, updates, and deletes these itself on every
+// entry. kraut creates, updates, and deletes these itself on every
 // DISCOVER/REQUEST/RELEASE; nothing else should write to them.
 type LeaseSpec struct {
 	// VLAN is the VLAN ID this lease was handed out on, e.g. "0011".
@@ -26,7 +26,7 @@ type LeaseSpec struct {
 }
 
 // LeaseStatus records what the lease-probing controller has observed about
-// a lease, independent of kubedhcp's own DISCOVER/REQUEST/RELEASE writes to
+// a lease, independent of kraut's own DISCOVER/REQUEST/RELEASE writes to
 // Spec.
 type LeaseStatus struct {
 	// LastSeenAt is the last time this lease's IP responded to a liveness

@@ -18,7 +18,7 @@ import (
 	metalv1alpha1 "github.com/nicklasfrahm-dev/platform/api/metal/v1alpha1"
 )
 
-//nolint:gochecknoglobals // package-level logger, same pattern as pkg/leaseprobe and cmd/kubedhcp
+//nolint:gochecknoglobals // package-level logger, same pattern as pkg/leaseprobe and cmd/kraut
 var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "plugins/metal")
 
 // Plugin is this plugin's CoreDHCP registration.
@@ -31,7 +31,7 @@ var Plugin = plugins.Plugin{
 
 // kubeClient is set by SetClient before the CoreDHCP server starts.
 // CoreDHCP's plugin registry is a global, string-args-driven mechanism with
-// no room for dependency injection, so this is the seam cmd/kubedhcp uses to
+// no room for dependency injection, so this is the seam cmd/kraut uses to
 // hand the plugin a real client.
 //
 //nolint:gochecknoglobals // see above
@@ -117,7 +117,7 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 	if subnet.Spec.Router != "" {
 		if router := net.ParseIP(subnet.Spec.Router); router != nil {
 			resp.UpdateOption(dhcpv4.OptRouter(router))
-			// The router address is also the one kubedhcp holds on the served
+			// The router address is also the one kraut holds on the served
 			// interface, so it doubles as option 54, which RFC 2131 requires in
 			// OFFER and ACK (NetworkManager rejects leases without it).
 			resp.UpdateOption(dhcpv4.OptServerIdentifier(router))

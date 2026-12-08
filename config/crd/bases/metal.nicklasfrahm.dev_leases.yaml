@@ -55,7 +55,7 @@ spec:
           spec:
             description: |-
               LeaseSpec records one active DHCP lease, replacing a /var/lib/dhcp/dhcpd.leases
-              entry. kubedhcp creates, updates, and deletes these itself on every
+              entry. kraut creates, updates, and deletes these itself on every
               DISCOVER/REQUEST/RELEASE; nothing else should write to them.
             properties:
               expiresAt:
@@ -85,7 +85,7 @@ spec:
           status:
             description: |-
               LeaseStatus records what the lease-probing controller has observed about
-              a lease, independent of kubedhcp's own DISCOVER/REQUEST/RELEASE writes to
+              a lease, independent of kraut's own DISCOVER/REQUEST/RELEASE writes to
               Spec.
             properties:
               lastSeenAt:

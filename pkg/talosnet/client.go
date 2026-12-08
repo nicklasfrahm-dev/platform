@@ -1,8 +1,8 @@
-// Package talosnet lets kubedhcp manage the network configuration of the
+// Package talosnet lets kraut manage the network configuration of the
 // Talos node it runs on -- link addresses today, bridges later -- through
 // Talos's own API, so an interface a Subnet starts serving gets a usable
 // local address immediately, without a pre-provisioned static patch or a
-// kubedhcp restart.
+// kraut restart.
 package talosnet
 
 import (

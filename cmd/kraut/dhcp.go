@@ -25,7 +25,7 @@ import (
 const dhcpServerPort = 67
 
 //nolint:gochecknoglobals // package-level logger, same pattern as pkg/dhcpserver and pkg/leaseprobe
-var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "cmd/kubedhcp")
+var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "cmd/kraut")
 
 // registerMetalPlugin registers pkg/dhcpserver's CoreDHCP plugin exactly
 // once: CoreDHCP's registry panics on a second registration of the same
@@ -70,7 +70,7 @@ func (r runningServer) Stop() {
 }
 
 // Resync re-applies the interface address and masquerade rule, restoring
-// whatever something outside kubedhcp (such as a full `tman apply`, or a
+// whatever something outside kraut (such as a full `tman apply`, or a
 // reboot clearing nftables) reverted. Unchanged state costs nothing.
 func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	return ensureHost(ctx, subnet)
@@ -183,9 +183,9 @@ func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) 
 	return runningServer{coreDHCP: srv, iface: subnet.Spec.Interface, key: subnetKey(subnet)}, nil
 }
 
-// linkAddress derives the address kubedhcp's host interface should hold
+// linkAddress derives the address kraut's host interface should hold
 // while serving subnet: its declared router address, at the CIDR's prefix
-// length. Without a route to its own pool on that interface, kubedhcp can
+// length. Without a route to its own pool on that interface, kraut can
 // hand out leases but can never reach a client again to re-probe it.
 func linkAddress(subnet *metalv1alpha1.Subnet) (netip.Prefix, error) {
 	_, cidr, err := net.ParseCIDR(subnet.Spec.CIDR)

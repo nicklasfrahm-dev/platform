@@ -62,16 +62,16 @@ spec:
                 type: array
               interface:
                 description: |-
-                  Interface is the host network interface kubedhcp listens on to serve
+                  Interface is the host network interface kraut listens on to serve
                   this subnet, e.g. "eth1". Leaving it empty means this Subnet is
                   declared but not yet served: nothing binds to a live interface for it
                   until this field names one.
                 type: string
               poolEnd:
-                description: PoolEnd is the last address kubedhcp may lease out.
+                description: PoolEnd is the last address kraut may lease out.
                 type: string
               poolStart:
-                description: PoolStart is the first address kubedhcp may lease out.
+                description: PoolStart is the first address kraut may lease out.
                 type: string
               router:
                 description: Router is the default gateway advertised to clients on

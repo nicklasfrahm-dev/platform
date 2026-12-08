@@ -1,4 +1,4 @@
-// Package hostnat keeps kubedhcp's uplink rules for each subnet in an
+// Package hostnat keeps kraut's uplink rules for each subnet in an
 // nftables table it owns on the node: a masquerade rule, isolation drops, or
 // nothing at all, depending on the subnet's uplink mode.
 package hostnat
@@ -22,14 +22,14 @@ type Mode string
 const (
 	// ModeMasquerade source-NATs the subnet behind the node's address.
 	ModeMasquerade Mode = "Masquerade"
-	// ModeRouted forwards the subnet unchanged; kubedhcp installs no rules.
+	// ModeRouted forwards the subnet unchanged; kraut installs no rules.
 	ModeRouted Mode = "Routed"
 	// ModeIsolated drops traffic between the subnet and the uplink.
 	ModeIsolated Mode = "Isolated"
 )
 
 const (
-	tableName   = "kubedhcp"
+	tableName   = "kraut"
 	natChain    = "postrouting"
 	filterChain = "forward"
 
@@ -49,7 +49,7 @@ var (
 	errUnknownMode   = errors.New("unknown uplink mode")
 )
 
-// desiredRule is one rule kubedhcp wants for a subnet, and the chain it
+// desiredRule is one rule kraut wants for a subnet, and the chain it
 // belongs in. Its comment records everything that defines it, so an
 // existing rule with the same comment is already correct.
 type desiredRule struct {
@@ -98,7 +98,7 @@ func Sync(key string, cidr netip.Prefix, uplink string, mode Mode) error {
 	return nil
 }
 
-// Remove deletes every rule kubedhcp owns for key. It never creates the
+// Remove deletes every rule kraut owns for key. It never creates the
 // table, so nodes that never needed rules are left without one.
 func Remove(key string) error {
 	conn, err := nftables.New()
@@ -180,7 +180,7 @@ func syncChain(
 	return nil
 }
 
-// declare queues creation of kubedhcp's table with its NAT and filter
+// declare queues creation of kraut's table with its NAT and filter
 // chains; the calls are no-ops when they already exist.
 func declare(conn *nftables.Conn) (*nftables.Table, map[string]*nftables.Chain) {
 	table := conn.AddTable(&nftables.Table{Family: nftables.TableFamilyIPv4, Name: tableName})
@@ -288,11 +288,11 @@ func rulesFor(rules []desiredRule, chain string) []desiredRule {
 }
 
 func comment(key, role string, cidr netip.Prefix, uplink string) string {
-	return fmt.Sprintf("kubedhcp subnet=%s role=%s cidr=%s uplink=%s", key, role, cidr.Masked(), uplink)
+	return fmt.Sprintf("kraut subnet=%s role=%s cidr=%s uplink=%s", key, role, cidr.Masked(), uplink)
 }
 
 func ownedBy(ruleComment, key string) bool {
-	return strings.HasPrefix(ruleComment, "kubedhcp subnet="+key+" ")
+	return strings.HasPrefix(ruleComment, "kraut subnet="+key+" ")
 }
 
 func ifName(name string) []byte {

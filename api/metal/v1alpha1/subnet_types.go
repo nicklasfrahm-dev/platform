@@ -11,16 +11,16 @@ type SubnetSpec struct {
 	// CIDR is the subnet's network range, e.g. "10.0.11.0/24".
 	CIDR string `json:"cidr"`
 
-	// PoolStart is the first address kubedhcp may lease out.
+	// PoolStart is the first address kraut may lease out.
 	PoolStart string `json:"poolStart"`
 
-	// PoolEnd is the last address kubedhcp may lease out.
+	// PoolEnd is the last address kraut may lease out.
 	PoolEnd string `json:"poolEnd"`
 
 	// Router is the default gateway advertised to clients on this subnet.
 	Router string `json:"router"`
 
-	// Interface is the host network interface kubedhcp listens on to serve
+	// Interface is the host network interface kraut listens on to serve
 	// this subnet, e.g. "eth1". Leaving it empty means this Subnet is
 	// declared but not yet served: nothing binds to a live interface for it
 	// until this field names one.

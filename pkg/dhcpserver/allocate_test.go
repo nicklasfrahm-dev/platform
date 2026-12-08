@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	testNamespace  = "kubedhcp"
+	testNamespace  = "kraut"
 	testSubnetName = "vlan0120"
 	testPoolStart  = "10.1.20.10"
 	testPoolMiddle = "10.1.20.11"

@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	testKey    = "kubedhcp/vlan0120"
+	testKey    = "kraut/vlan0120"
 	testCIDR   = "10.1.20.0/24"
 	testUplink = "end0"
 )
@@ -56,7 +56,7 @@ func TestDesiredRulesMasquerade(t *testing.T) {
 	}
 
 	rule := rules[0]
-	want := "kubedhcp subnet=kubedhcp/vlan0120 role=masquerade cidr=10.1.20.0/24 uplink=end0"
+	want := "kraut subnet=kraut/vlan0120 role=masquerade cidr=10.1.20.0/24 uplink=end0"
 
 	if rule.Chain != "postrouting" || rule.Comment != want {
 		t.Errorf("rule = %s %q, want postrouting %q", rule.Chain, rule.Comment, want)
@@ -143,17 +143,17 @@ func TestDesiredRulesRejectsBadInput(t *testing.T) {
 func TestOwnedBy(t *testing.T) {
 	t.Parallel()
 
-	ruleComment := "kubedhcp subnet=kubedhcp/vlan0120 role=masquerade cidr=10.1.20.0/24 uplink=end0"
+	ruleComment := "kraut subnet=kraut/vlan0120 role=masquerade cidr=10.1.20.0/24 uplink=end0"
 
 	if !hostnat.OwnedBy(ruleComment, testKey) {
 		t.Error("rule should belong to its own subnet")
 	}
 
-	if hostnat.OwnedBy(ruleComment, "kubedhcp/vlan012") {
+	if hostnat.OwnedBy(ruleComment, "kraut/vlan012") {
 		t.Error("a key that is only a prefix of another subnet's must not claim its rule")
 	}
 
 	if hostnat.OwnedBy("some other comment", testKey) {
-		t.Error("rules without kubedhcp's comment must never be claimed")
+		t.Error("rules without kraut's comment must never be claimed")
 	}
 }

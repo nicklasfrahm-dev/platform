@@ -1,6 +1,6 @@
 // Package leaseprobe implements a controller that periodically probes each
 // Lease's IP address and records whether it's still reachable, independent
-// of kubedhcp's own DHCP-driven writes to Spec.
+// of kraut's own DHCP-driven writes to Spec.
 package leaseprobe
 
 import (
@@ -25,7 +25,7 @@ type Prober func(ctx context.Context, host string) bool
 
 // Controller reconciles Lease objects by probing their IP on a fixed
 // interval and recording the result in Status.LastSeenAt. A lease can be
-// unexpired from kubedhcp's point of view while the host behind it is
+// unexpired from kraut's point of view while the host behind it is
 // powered off or unplugged; that's the gap this closes.
 type Controller struct {
 	client.Client

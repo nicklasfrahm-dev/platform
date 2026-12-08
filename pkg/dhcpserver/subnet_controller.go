@@ -22,7 +22,7 @@ type Server interface {
 	Stop()
 
 	// Resync re-asserts whatever host state the listener depends on, such as
-	// its interface address, which something outside kubedhcp may have
+	// its interface address, which something outside kraut may have
 	// reverted since Start (e.g. a full machine config re-apply).
 	Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error
 }

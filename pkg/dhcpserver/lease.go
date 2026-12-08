@@ -15,7 +15,7 @@ import (
 )
 
 // defaultLeaseDuration is handed out when a Subnet doesn't say otherwise.
-// kubedhcp doesn't expose a per-subnet override yet; every lease currently
+// kraut doesn't expose a per-subnet override yet; every lease currently
 // gets this one duration.
 const defaultLeaseDuration = time.Hour
 
@@ -76,7 +76,7 @@ func leaseSpec(want grant) metalv1alpha1.LeaseSpec {
 }
 
 // deleteLease removes the Lease for mac, if any. A missing Lease is not an
-// error: the client may RELEASE a lease kubedhcp never recorded (e.g. after
+// error: the client may RELEASE a lease kraut never recorded (e.g. after
 // a server restart that lost nothing, since Leases are the durable copy).
 func deleteLease(ctx context.Context, k8sClient client.Client, namespace string, mac net.HardwareAddr) error {
 	lease := metalv1alpha1.Lease{

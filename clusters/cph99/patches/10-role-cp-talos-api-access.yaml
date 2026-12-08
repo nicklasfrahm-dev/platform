@@ -1,4 +1,4 @@
-# Let kubedhcp (namespace kubedhcp) reconfigure its node's own network
+# Let kraut (namespace kraut) reconfigure its node's own network
 # interfaces and bridges through the Talos API, instead of needing a
 # pre-provisioned static patch or a restart every time a Subnet declares a
 # new interface to serve.
@@ -7,4 +7,4 @@ kind: KubeTalosAPIAccessConfig
 allowedRoles:
   - os:admin
 allowedKubernetesNamespaces:
-  - kubedhcp
+  - kraut

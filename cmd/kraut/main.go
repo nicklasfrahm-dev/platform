@@ -1,4 +1,4 @@
-// Package main is the entry point for kubedhcp, a controller-runtime
+// Package main is the entry point for kraut, a controller-runtime
 // manager that runs the lease-probing controller and a CoreDHCP server for
 // every Subnet CR that declares an interface to serve.
 package main
@@ -38,7 +38,7 @@ func init() {
 	utilruntime.Must(metalv1alpha1.AddToScheme(scheme))
 }
 
-// flags holds every command-line flag kubedhcp accepts.
+// flags holds every command-line flag kraut accepts.
 type flags struct {
 	metricsAddr   string
 	probeAddr     string
@@ -56,7 +56,7 @@ func parseFlags() flags {
 		"The address the health probe endpoint binds to.")
 	flag.BoolVar(&opts.leaderElect, "leader-elect", false, "Enable leader election for the controller manager.")
 	flag.DurationVar(&opts.probeInterval, "probe-interval", time.Minute, "How often each Lease's IP is re-probed.")
-	flag.StringVar(&opts.dhcpNamespace, "dhcp-namespace", "kubedhcp",
+	flag.StringVar(&opts.dhcpNamespace, "dhcp-namespace", "kraut",
 		"Namespace holding the Subnet, Reservation, and Lease CRs.")
 	flag.DurationVar(&opts.linkResync, "link-resync-interval", time.Minute,
 		"How often a served interface's address is re-asserted on the node; 0 disables.")
@@ -112,7 +112,7 @@ func main() {
 		Metrics:                metricsserver.Options{BindAddress: opts.metricsAddr},
 		HealthProbeBindAddress: opts.probeAddr,
 		LeaderElection:         opts.leaderElect,
-		LeaderElectionID:       "kubedhcp.metal.nicklasfrahm.dev",
+		LeaderElectionID:       "kraut.metal.nicklasfrahm.dev",
 	})
 	if err != nil {
 		setupLog.Error(err, "Unable to start manager")

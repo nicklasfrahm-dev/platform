@@ -17,6 +17,7 @@ import (
 
 	metalv1alpha1 "github.com/nicklasfrahm-dev/platform/api/metal/v1alpha1"
 	"github.com/nicklasfrahm-dev/platform/pkg/dhcpserver"
+	"github.com/nicklasfrahm-dev/platform/pkg/hostnat"
 	"github.com/nicklasfrahm-dev/platform/pkg/talosnet"
 )
 
@@ -35,15 +36,22 @@ var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "cmd/k
 var registerMetalPlugin sync.Once
 
 // runningServer adapts a *server.Servers plus the Talos interface it was
-// bound to into dhcpserver.Server: stopping it tears down the listener and
-// removes the interface's LinkConfig.
+// bound to into dhcpserver.Server: stopping it tears down the listener,
+// removes the subnet's masquerade rule, and removes the interface's
+// LinkConfig.
 type runningServer struct {
 	coreDHCP *server.Servers
 	iface    string
+	key      string
 }
 
 func (r runningServer) Stop() {
 	r.coreDHCP.Close()
+
+	err := hostnat.Remove(r.key)
+	if err != nil {
+		log.Error("Remove masquerade rule", "subnet", r.key, "error", err)
+	}
 
 	ctx := context.Background()
 
@@ -61,16 +69,17 @@ func (r runningServer) Stop() {
 	}
 }
 
-// Resync re-applies the interface address, restoring it if something outside
-// kubedhcp (such as a full `tman apply`) replaced the machine config. An
-// unchanged config costs no ApplyConfiguration call.
+// Resync re-applies the interface address and masquerade rule, restoring
+// whatever something outside kubedhcp (such as a full `tman apply`, or a
+// reboot clearing nftables) reverted. Unchanged state costs nothing.
 func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
-	return ensureLinkAddress(ctx, subnet)
+	return ensureHost(ctx, subnet)
 }
 
-// ensureLinkAddress gives subnet's declared interface the address its clients
-// need a route back from.
-func ensureLinkAddress(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
+// ensureHost gives subnet's declared interface the address its clients need
+// a route back from, and source-NATs the subnet out of the node's
+// default-route interface when spec.masquerade asks for it.
+func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	addr, err := linkAddress(subnet)
 	if err != nil {
 		return fmt.Errorf("compute link address: %w", err)
@@ -87,16 +96,46 @@ func ensureLinkAddress(ctx context.Context, subnet *metalv1alpha1.Subnet) error 
 		return fmt.Errorf("ensure link address: %w", err)
 	}
 
+	key := subnetKey(subnet)
+
+	if !subnet.Spec.Masquerade {
+		err = hostnat.Remove(key)
+		if err != nil {
+			return fmt.Errorf("remove masquerade rule: %w", err)
+		}
+
+		return nil
+	}
+
+	cidr, err := netip.ParsePrefix(subnet.Spec.CIDR)
+	if err != nil {
+		return fmt.Errorf("parse cidr %q: %w", subnet.Spec.CIDR, err)
+	}
+
+	uplink, err := talos.DefaultRouteInterface(ctx)
+	if err != nil {
+		return fmt.Errorf("find uplink: %w", err)
+	}
+
+	err = hostnat.Ensure(key, cidr, uplink)
+	if err != nil {
+		return fmt.Errorf("ensure masquerade rule: %w", err)
+	}
+
 	return nil
 }
 
-// startSubnetServer ensures subnet's declared interface carries its address,
-// then runs a CoreDHCP server bound to that interface, serving subnet via
-// pkg/dhcpserver's plugin. It implements dhcpserver.StartFunc.
+func subnetKey(subnet *metalv1alpha1.Subnet) string {
+	return subnet.Namespace + "/" + subnet.Name
+}
+
+// startSubnetServer ensures subnet's host networking, then runs a CoreDHCP
+// server bound to its interface, serving subnet via pkg/dhcpserver's plugin.
+// It implements dhcpserver.StartFunc.
 //
 //nolint:ireturn // dhcpserver.StartFunc is defined to return this interface
 func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) {
-	err := ensureLinkAddress(context.Background(), subnet)
+	err := ensureHost(context.Background(), subnet)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +171,7 @@ func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) 
 		return nil, fmt.Errorf("start: %w", err)
 	}
 
-	return runningServer{coreDHCP: srv, iface: subnet.Spec.Interface}, nil
+	return runningServer{coreDHCP: srv, iface: subnet.Spec.Interface, key: subnetKey(subnet)}, nil
 }
 
 // linkAddress derives the address kubedhcp's host interface should hold

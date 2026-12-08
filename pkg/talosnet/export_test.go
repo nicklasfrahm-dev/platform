@@ -13,6 +13,11 @@ func DefaultRouteInterfaces(items []resource.Resource) map[string]bool {
 	return defaultRouteInterfaces(items)
 }
 
+// DefaultRouteInterfaceV4 exposes defaultRouteInterfaceV4 for testing.
+func DefaultRouteInterfaceV4(items []resource.Resource) (string, bool) {
+	return defaultRouteInterfaceV4(items)
+}
+
 // DefaultDHCPInterfaces exposes defaultDHCPInterfaces for testing.
 func DefaultDHCPInterfaces(items []resource.Resource) []string {
 	return defaultDHCPInterfaces(items)

@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o /o
 # take effect for the DHCP socket without this. File capabilities don't
 # have that problem: the kernel grants them at exec time regardless of UID.
 RUN apt-get update && apt-get install -y --no-install-recommends libcap2-bin \
-	&& setcap 'cap_net_bind_service,cap_net_raw+eip' /out/kubedhcp
+	&& setcap 'cap_net_admin,cap_net_bind_service,cap_net_raw+eip' /out/kubedhcp
 
 FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/kubedhcp /kubedhcp

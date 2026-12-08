@@ -90,3 +90,29 @@ func TestConfigUnchanged(t *testing.T) {
 		})
 	}
 }
+
+func TestDefaultRouteInterfaceV4(t *testing.T) {
+	t.Parallel()
+
+	backup := route(t, "v4-backup", "wlan0", "0.0.0.0/0")
+	backup.TypedSpec().Priority = 2048
+
+	primary := route(t, "v4-primary", "end0", "0.0.0.0/0")
+	primary.TypedSpec().Priority = 1024
+
+	items := []resource.Resource{
+		route(t, "v6-default", "eth9", "::/0"),
+		route(t, "v4-subnet", "enp1s0u3", "10.1.20.0/24"),
+		backup,
+		primary,
+	}
+
+	got, ok := talosnet.DefaultRouteInterfaceV4(items)
+	if !ok || got != "end0" {
+		t.Errorf("DefaultRouteInterfaceV4() = %q, %v; want end0 (lowest-metric IPv4 default)", got, ok)
+	}
+
+	if _, ok := talosnet.DefaultRouteInterfaceV4(items[:2]); ok {
+		t.Error("expected no result without an IPv4 default route")
+	}
+}

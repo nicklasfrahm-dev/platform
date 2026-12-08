@@ -54,6 +54,12 @@ spec:
               cidr:
                 description: CIDR is the subnet's network range, e.g. "10.0.11.0/24".
                 type: string
+              dnsServers:
+                description: DNSServers are the resolvers advertised to clients on
+                  this subnet.
+                items:
+                  type: string
+                type: array
               interface:
                 description: |-
                   Interface is the host network interface kubedhcp listens on to serve
@@ -61,6 +67,12 @@ spec:
                   declared but not yet served: nothing binds to a live interface for it
                   until this field names one.
                 type: string
+              masquerade:
+                description: |-
+                  Masquerade source-NATs this subnet's traffic behind the node's address
+                  on its default-route interface, giving clients outbound access without
+                  any route back to the subnet upstream.
+                type: boolean
               poolEnd:
                 description: PoolEnd is the last address kubedhcp may lease out.
                 type: string

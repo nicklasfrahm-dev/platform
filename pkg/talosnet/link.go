@@ -36,6 +36,10 @@ var (
 	// so a patch that never mentions the management link can still strip its
 	// address; this is what took zebra off the network during development.
 	errDefaultDHCPDropped = errors.New("refusing a patch that ends default DHCP on the default-route interface")
+
+	// errNoDefaultRoute is returned when the node has no IPv4 default route
+	// to masquerade out of.
+	errNoDefaultRoute = errors.New("node has no IPv4 default route")
 )
 
 // EnsureLinkAddress brings iface up carrying exactly addr, applied
@@ -146,6 +150,52 @@ func (c *Client) defaultRouteInterfaces(ctx context.Context) (map[string]bool, e
 	}
 
 	return defaultRouteInterfaces(list.Items), nil
+}
+
+// DefaultRouteInterface returns the interface carrying the node's IPv4
+// default route.
+func (c *Client) DefaultRouteInterface(ctx context.Context) (string, error) {
+	list, err := c.talos.COSI.List(ctx, resource.NewMetadata(
+		network.NamespaceName, network.RouteStatusType, "", resource.VersionUndefined,
+	))
+	if err != nil {
+		return "", fmt.Errorf("list routes: %w", err)
+	}
+
+	iface, ok := defaultRouteInterfaceV4(list.Items)
+	if !ok {
+		return "", errNoDefaultRoute
+	}
+
+	return iface, nil
+}
+
+// defaultRouteInterfaceV4 picks the link of the IPv4 default route with the
+// lowest metric, breaking ties by name so the choice is stable.
+func defaultRouteInterfaceV4(items []resource.Resource) (string, bool) {
+	var (
+		best     string
+		bestPrio uint32
+		found    bool
+	)
+
+	for _, item := range items {
+		route, ok := item.(*network.RouteStatus)
+		if !ok {
+			continue
+		}
+
+		spec := route.TypedSpec()
+		if spec.OutLinkName == "" || spec.Destination.Bits() != 0 || !spec.Destination.Addr().Is4() {
+			continue
+		}
+
+		if !found || spec.Priority < bestPrio || (spec.Priority == bestPrio && spec.OutLinkName < best) {
+			best, bestPrio, found = spec.OutLinkName, spec.Priority, true
+		}
+	}
+
+	return best, found
 }
 
 // defaultRouteInterfaces returns the set of link names carrying a default

@@ -26,6 +26,16 @@ type SubnetSpec struct {
 	// until this field names one.
 	// +optional
 	Interface string `json:"interface,omitempty"`
+
+	// DNSServers are the resolvers advertised to clients on this subnet.
+	// +optional
+	DNSServers []string `json:"dnsServers,omitempty"`
+
+	// Masquerade source-NATs this subnet's traffic behind the node's address
+	// on its default-route interface, giving clients outbound access without
+	// any route back to the subnet upstream.
+	// +optional
+	Masquerade bool `json:"masquerade,omitempty"`
 }
 
 // Subnet is the Schema for the subnets API.

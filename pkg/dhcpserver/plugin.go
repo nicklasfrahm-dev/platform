@@ -124,6 +124,10 @@ func (s *server) offerOrAck(req, resp *dhcpv4.DHCPv4) (*dhcpv4.DHCPv4, bool) {
 		}
 	}
 
+	if dns := parseIPs(subnet.Spec.DNSServers); len(dns) > 0 {
+		resp.UpdateOption(dhcpv4.OptDNS(dns...))
+	}
+
 	resp.UpdateOption(dhcpv4.OptIPAddressLeaseTime(defaultLeaseDuration))
 
 	err = recordLease(ctx, kubeClient, grant{
@@ -145,4 +149,17 @@ func (s *server) release(req *dhcpv4.DHCPv4) {
 	if err != nil {
 		log.Error("Delete lease", "mac", req.ClientHWAddr.String(), "error", err)
 	}
+}
+
+// parseIPs returns the valid IPv4 addresses in addrs, skipping anything else.
+func parseIPs(addrs []string) []net.IP {
+	ips := make([]net.IP, 0, len(addrs))
+
+	for _, addr := range addrs {
+		if ip := net.ParseIP(addr).To4(); ip != nil {
+			ips = append(ips, ip)
+		}
+	}
+
+	return ips
 }

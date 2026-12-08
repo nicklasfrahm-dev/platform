@@ -42,7 +42,8 @@ func testSubnet() *metalv1alpha1.Subnet {
 			CIDR:      "10.1.20.0/24",
 			PoolStart: testPoolStart,
 			PoolEnd:   testPoolEnd,
-			Router:    "10.1.20.1",
+			Router:     "10.1.20.1",
+			DNSServers: []string{"1.1.1.1", "1.0.0.1"},
 		},
 	}
 }

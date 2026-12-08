@@ -2,6 +2,7 @@ package dhcpserver_test
 
 import (
 	"net"
+	"slices"
 	"strings"
 	"testing"
 
@@ -68,6 +69,17 @@ func checkServerIdentifier(t *testing.T, kind string, reply *dhcpv4.DHCPv4) {
 	want := testSubnet().Spec.Router
 	if got := reply.ServerIdentifier(); got == nil || got.String() != want {
 		t.Errorf("%s server identifier = %v, want %s", kind, got, want)
+	}
+
+	wantDNS := testSubnet().Spec.DNSServers
+	gotDNS := make([]string, 0, len(reply.DNS()))
+
+	for _, ip := range reply.DNS() {
+		gotDNS = append(gotDNS, ip.String())
+	}
+
+	if !slices.Equal(gotDNS, wantDNS) {
+		t.Errorf("%s DNS servers = %v, want %v", kind, gotDNS, wantDNS)
 	}
 }
 

@@ -7,17 +7,14 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/cosi-project/runtime/pkg/resource"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/configpatcher"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
-	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -42,103 +39,6 @@ var (
 	// to masquerade out of.
 	errNoDefaultRoute = errors.New("node has no IPv4 default route")
 )
-
-// EnsureLinkAddress brings iface up carrying exactly addr, applied
-// immediately through the Talos API. Interfaces that Talos currently runs
-// default DHCP on, other than iface, get an explicit DHCPv4Config in the same
-// patch: the LinkConfig alone would otherwise end their DHCP. Calling it again
-// with the same arguments leaves the config byte-for-byte unchanged.
-func (c *Client) EnsureLinkAddress(ctx context.Context, iface string, addr netip.Prefix) error {
-	protected, err := c.defaultRouteInterfaces(ctx)
-	if err != nil {
-		return err
-	}
-
-	if protected[iface] {
-		return fmt.Errorf("%w: %s", errManagementInterface, iface)
-	}
-
-	defaults, err := c.defaultDHCPInterfaces(ctx)
-	if err != nil {
-		return err
-	}
-
-	keep := slices.DeleteFunc(defaults, func(name string) bool { return name == iface })
-
-	current, err := c.currentConfig(ctx)
-	if err != nil {
-		return err
-	}
-
-	existing, _, err := linkAddresses(current, iface)
-	if err != nil {
-		return err
-	}
-
-	patch, err := linkAddressPatch(iface, addr, existing, keep)
-	if err != nil {
-		return err
-	}
-
-	return c.applyPatch(ctx, current, patch, protected)
-}
-
-// RemoveLinkConfig deletes the LinkConfig document for iface, if any. Any
-// DHCPv4Config documents EnsureLinkAddress added stay in place: they only make
-// explicit what Talos did by default, and removing them would flip that
-// default again.
-func (c *Client) RemoveLinkConfig(ctx context.Context, iface string) error {
-	protected, err := c.defaultRouteInterfaces(ctx)
-	if err != nil {
-		return err
-	}
-
-	if protected[iface] {
-		return fmt.Errorf("%w: %s", errManagementInterface, iface)
-	}
-
-	current, err := c.currentConfig(ctx)
-	if err != nil {
-		return err
-	}
-
-	_, found, err := linkAddresses(current, iface)
-	if err != nil || !found {
-		return err
-	}
-
-	patch, err := linkDeletePatch(iface)
-	if err != nil {
-		return err
-	}
-
-	return c.applyPatch(ctx, current, patch, protected)
-}
-
-// linkAddresses returns the addresses of the LinkConfig document named iface
-// in cfg, and whether such a document exists.
-func linkAddresses(cfg []byte, iface string) ([]netip.Prefix, bool, error) {
-	provider, err := configloader.NewFromBytes(cfg)
-	if err != nil {
-		return nil, false, fmt.Errorf("parse current config: %w", err)
-	}
-
-	for _, doc := range provider.Documents() {
-		link, ok := doc.(config.NetworkCommonLinkConfig)
-		if !ok || doc.Kind() != linkConfigKind || link.Name() != iface {
-			continue
-		}
-
-		addrs := make([]netip.Prefix, 0, len(link.Addresses()))
-		for _, a := range link.Addresses() {
-			addrs = append(addrs, a.Address())
-		}
-
-		return addrs, true, nil
-	}
-
-	return nil, false, nil
-}
 
 // defaultRouteInterfaces returns the links currently carrying a default
 // route, read fresh from the node rather than from a hardcoded name.
@@ -266,87 +166,6 @@ func defaultDHCPInterfaces(items []resource.Resource) []string {
 	slices.Sort(ifaces)
 
 	return slices.Compact(ifaces)
-}
-
-const (
-	// configAPIVersion is the apiVersion of the named Talos config documents.
-	configAPIVersion = "v1alpha1"
-
-	linkConfigKind  = "LinkConfig"
-	dhcpv4Kind      = "DHCPv4Config"
-	deleteDirective = "delete"
-)
-
-// patchDocument is one named Talos config document in a strategic merge patch.
-type patchDocument struct {
-	APIVersion string         `yaml:"apiVersion"`
-	Kind       string         `yaml:"kind"`
-	Name       string         `yaml:"name"`
-	Up         bool           `yaml:"up,omitempty"`
-	Addresses  []patchAddress `yaml:"addresses,omitempty"`
-	Patch      string         `yaml:"$patch,omitempty"`
-}
-
-type patchAddress struct {
-	Address string `yaml:"address"`
-	Patch   string `yaml:"$patch,omitempty"`
-}
-
-// linkAddressPatch renders the LinkConfig for iface plus a DHCPv4Config for
-// each link in keepDHCP. Talos's strategic merge appends to address lists, so
-// the patch only adds addr when existing lacks it, and deletes every other
-// existing address by key. Documents are marshaled rather than formatted so a
-// name from a Subnet CR can never inject extra YAML.
-func linkAddressPatch(iface string, addr netip.Prefix, existing []netip.Prefix, keepDHCP []string) (string, error) {
-	var addresses []patchAddress
-
-	if !slices.Contains(existing, addr) {
-		addresses = append(addresses, patchAddress{Address: addr.String()})
-	}
-
-	stale := slices.DeleteFunc(slices.Clone(existing), func(p netip.Prefix) bool { return p == addr })
-	slices.SortFunc(stale, func(a, b netip.Prefix) int { return a.Addr().Compare(b.Addr()) })
-
-	for _, old := range slices.Compact(stale) {
-		addresses = append(addresses, patchAddress{Address: old.String(), Patch: deleteDirective})
-	}
-
-	docs := make([]patchDocument, 0, 1+len(keepDHCP))
-	docs = append(docs, patchDocument{
-		APIVersion: configAPIVersion,
-		Kind:       linkConfigKind,
-		Name:       iface,
-		Up:         true,
-		Addresses:  addresses,
-	})
-
-	for _, name := range keepDHCP {
-		docs = append(docs, patchDocument{APIVersion: configAPIVersion, Kind: dhcpv4Kind, Name: name})
-	}
-
-	return renderDocuments(docs)
-}
-
-// linkDeletePatch renders a patch that removes iface's LinkConfig document.
-func linkDeletePatch(iface string) (string, error) {
-	return renderDocuments([]patchDocument{
-		{APIVersion: configAPIVersion, Kind: linkConfigKind, Name: iface, Patch: deleteDirective},
-	})
-}
-
-func renderDocuments(docs []patchDocument) (string, error) {
-	rendered := make([]string, 0, len(docs))
-
-	for _, doc := range docs {
-		out, err := yaml.Marshal(doc)
-		if err != nil {
-			return "", fmt.Errorf("render patch document: %w", err)
-		}
-
-		rendered = append(rendered, string(out))
-	}
-
-	return strings.Join(rendered, "---\n"), nil
 }
 
 // applyPatch merges patchYAML into current, the node's machine config, and

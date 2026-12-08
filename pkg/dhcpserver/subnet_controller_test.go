@@ -257,3 +257,94 @@ func TestSubnetControllerStopsOnDelete(t *testing.T) {
 		t.Fatal("expected the listener to be stopped once the subnet was deleted")
 	}
 }
+
+func reconcileSubnet(t *testing.T, reconciler *dhcpserver.SubnetController, name string) {
+	t.Helper()
+
+	_, err := reconciler.Reconcile(t.Context(), ctrl.Request{Namespace: testNamespace, Name: name})
+	if err != nil {
+		t.Fatalf("reconcile %s: %v", name, err)
+	}
+}
+
+func subnetOn(name string, vlan int32) *metalv1alpha1.Subnet {
+	return &metalv1alpha1.Subnet{
+		Name: name, Namespace: testNamespace,
+		Spec: metalv1alpha1.SubnetSpec{Interface: testInterfaceA, VLAN: vlan},
+	}
+}
+
+func TestSubnetControllerRefusesDuplicateLink(t *testing.T) {
+	t.Parallel()
+
+	owner, duplicate := subnetOn("a", 0), subnetOn("b", 0)
+	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(owner, duplicate).Build()
+	starter := newFakeStarter()
+	reconciler := &dhcpserver.SubnetController{Client: k8sClient, Start: starter.start, Namespace: testNamespace}
+
+	// Reconcile the duplicate first: being first to reconcile must not win.
+	reconcileSubnet(t, reconciler, "b")
+	reconcileSubnet(t, reconciler, "a")
+
+	calls := starter.callLog()
+	if len(calls) != 1 || calls[0] != testNamespace+"/a@"+testInterfaceA {
+		t.Fatalf("starts = %v, want only the owner a", calls)
+	}
+
+	err := k8sClient.Delete(t.Context(), owner)
+	if err != nil {
+		t.Fatalf("delete owner: %v", err)
+	}
+
+	reconcileSubnet(t, reconciler, "a")
+	reconcileSubnet(t, reconciler, "b")
+
+	if calls := starter.callLog(); len(calls) != 2 || calls[1] != testNamespace+"/b@"+testInterfaceA {
+		t.Errorf("starts = %v, want b to take over once a is gone", calls)
+	}
+}
+
+func TestSubnetControllerServesDifferentVLANsOnOneInterface(t *testing.T) {
+	t.Parallel()
+
+	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).
+		WithObjects(subnetOn("a", 120), subnetOn("b", 130), subnetOn("c", 0)).Build()
+	starter := newFakeStarter()
+	reconciler := &dhcpserver.SubnetController{Client: k8sClient, Start: starter.start, Namespace: testNamespace}
+
+	for _, name := range []string{"a", "b", "c"} {
+		reconcileSubnet(t, reconciler, name)
+	}
+
+	if calls := starter.callLog(); len(calls) != 3 {
+		t.Errorf("starts = %v, want all three: two VLANs and untagged make a trunk", calls)
+	}
+}
+
+func TestSubnetControllerRestartsOnVLANChange(t *testing.T) {
+	t.Parallel()
+
+	subnet := subnetOn("a", 120)
+	k8sClient := fake.NewClientBuilder().WithScheme(newScheme(t)).WithObjects(subnet).Build()
+	starter := newFakeStarter()
+	reconciler := &dhcpserver.SubnetController{Client: k8sClient, Start: starter.start, Namespace: testNamespace}
+
+	reconcileSubnet(t, reconciler, "a")
+
+	subnet.Spec.VLAN = 130
+
+	err := k8sClient.Update(t.Context(), subnet)
+	if err != nil {
+		t.Fatalf("update subnet: %v", err)
+	}
+
+	reconcileSubnet(t, reconciler, "a")
+
+	if calls := starter.callLog(); len(calls) != 2 {
+		t.Errorf("starts = %v, want a restart after the VLAN changed", calls)
+	}
+
+	if starter.resyncCount() != 0 {
+		t.Error("the listener for the old VLAN should have been replaced, not resynced")
+	}
+}

@@ -24,6 +24,9 @@ spec:
     - jsonPath: .spec.interface
       name: Interface
       type: string
+    - jsonPath: .spec.vlan
+      name: VLAN
+      type: integer
     name: v1alpha1
     schema:
       openAPIV3Schema:
@@ -87,6 +90,16 @@ spec:
                 - Routed
                 - Isolated
                 type: string
+              vlan:
+                description: |-
+                  VLAN serves this subnet tagged with this 802.1Q VLAN ID on a VLAN
+                  interface named <interface>.<vlan>, instead of untagged on the
+                  interface itself. Several Subnets with different VLANs can share one
+                  interface, making it a trunk.
+                format: int32
+                maximum: 4094
+                minimum: 1
+                type: integer
             required:
             - cidr
             - poolEnd

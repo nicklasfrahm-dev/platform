@@ -51,12 +51,14 @@ func TestDefaultDHCPInterfaces(t *testing.T) {
 	}
 }
 
-func TestLinkAddressPatch(t *testing.T) {
+func TestServePatch(t *testing.T) {
 	t.Parallel()
 
-	patch, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, nil, []string{managementLink})
+	patch, err := talosnet.ServePatch(
+		[]byte(hostnameOnlyConfig), talosnet.Link{Parent: subnetLink}, subnetAddress, []string{managementLink},
+	)
 	if err != nil {
-		t.Fatalf("LinkAddressPatch: %v", err)
+		t.Fatalf("ServePatch: %v", err)
 	}
 
 	cfg, err := configloader.NewFromBytes([]byte(patch))
@@ -80,14 +82,14 @@ func TestLinkAddressPatch(t *testing.T) {
 	}
 }
 
-func TestLinkAddressPatchQuotesInterfaceNames(t *testing.T) {
+func TestServePatchQuotesInterfaceNames(t *testing.T) {
 	t.Parallel()
 
 	hostile := "eth0\n---\napiVersion: v1alpha1\nkind: DHCPv4Config\nname: injected"
 
-	patch, err := talosnet.LinkAddressPatch(hostile, subnetAddress, nil, nil)
+	patch, err := talosnet.ServePatch([]byte(hostnameOnlyConfig), talosnet.Link{Parent: hostile}, subnetAddress, nil)
 	if err != nil {
-		t.Fatalf("LinkAddressPatch: %v", err)
+		t.Fatalf("ServePatch: %v", err)
 	}
 
 	cfg, err := configloader.NewFromBytes([]byte(patch))
@@ -108,9 +110,9 @@ func TestLinkAddressPatchQuotesInterfaceNames(t *testing.T) {
 func mergedWithLink(t *testing.T, current string, keepDHCP []string) []byte {
 	t.Helper()
 
-	patchYAML, err := talosnet.LinkAddressPatch(subnetLink, subnetAddress, nil, keepDHCP)
+	patchYAML, err := talosnet.ServePatch([]byte(current), talosnet.Link{Parent: subnetLink}, subnetAddress, keepDHCP)
 	if err != nil {
-		t.Fatalf("LinkAddressPatch: %v", err)
+		t.Fatalf("ServePatch: %v", err)
 	}
 
 	patch, err := configpatcher.LoadPatch([]byte(patchYAML))

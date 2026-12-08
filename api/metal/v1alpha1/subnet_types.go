@@ -27,6 +27,15 @@ type SubnetSpec struct {
 	// +optional
 	Interface string `json:"interface,omitempty"`
 
+	// VLAN serves this subnet tagged with this 802.1Q VLAN ID on a VLAN
+	// interface named <interface>.<vlan>, instead of untagged on the
+	// interface itself. Several Subnets with different VLANs can share one
+	// interface, making it a trunk.
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=4094
+	// +optional
+	VLAN int32 `json:"vlan,omitempty"`
+
 	// DNSServers are the resolvers advertised to clients on this subnet.
 	// +optional
 	DNSServers []string `json:"dnsServers,omitempty"`
@@ -63,6 +72,7 @@ const (
 // +kubebuilder:printcolumn:name="CIDR",type="string",JSONPath=".spec.cidr"
 // +kubebuilder:printcolumn:name="Router",type="string",JSONPath=".spec.router"
 // +kubebuilder:printcolumn:name="Interface",type="string",JSONPath=".spec.interface"
+// +kubebuilder:printcolumn:name="VLAN",type="integer",JSONPath=".spec.vlan"
 type Subnet struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`

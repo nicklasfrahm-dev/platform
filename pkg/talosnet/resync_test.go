@@ -9,18 +9,13 @@ import (
 )
 
 // ensure mirrors EnsureLinkAddress's config handling against a local config
-// instead of a node: read the link's addresses, build the patch, merge it.
+// instead of a node: build the patch from the current config, merge it.
 func ensure(t *testing.T, current []byte, addr netip.Prefix, keepDHCP []string) []byte {
 	t.Helper()
 
-	existing, _, err := talosnet.LinkAddresses(current, subnetLink)
+	patch, err := talosnet.ServePatch(current, talosnet.Link{Parent: subnetLink}, addr, keepDHCP)
 	if err != nil {
-		t.Fatalf("LinkAddresses: %v", err)
-	}
-
-	patch, err := talosnet.LinkAddressPatch(subnetLink, addr, existing, keepDHCP)
-	if err != nil {
-		t.Fatalf("LinkAddressPatch: %v", err)
+		t.Fatalf("ServePatch: %v", err)
 	}
 
 	merged, err := talosnet.MergePatch(current, patch)
@@ -34,7 +29,7 @@ func ensure(t *testing.T, current []byte, addr netip.Prefix, keepDHCP []string) 
 func addressesOf(t *testing.T, cfg []byte) []netip.Prefix {
 	t.Helper()
 
-	addrs, found, err := talosnet.LinkAddresses(cfg, subnetLink)
+	addrs, found, err := talosnet.LinkAddresses(cfg, talosnet.Link{Parent: subnetLink})
 	if err != nil || !found {
 		t.Fatalf("LinkAddresses: found = %v, err = %v", found, err)
 	}
@@ -84,7 +79,7 @@ func TestEnsureCollapsesDuplicateAddresses(t *testing.T) {
 func TestLinkAddressesNotFound(t *testing.T) {
 	t.Parallel()
 
-	addrs, found, err := talosnet.LinkAddresses([]byte(hostnameOnlyConfig), subnetLink)
+	addrs, found, err := talosnet.LinkAddresses([]byte(hostnameOnlyConfig), talosnet.Link{Parent: subnetLink})
 	if err != nil || found || len(addrs) != 0 {
 		t.Errorf("LinkAddresses() = %v, %v, %v; want nil, false, nil", addrs, found, err)
 	}

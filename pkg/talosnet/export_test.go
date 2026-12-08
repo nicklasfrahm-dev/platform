@@ -23,15 +23,46 @@ func DefaultDHCPInterfaces(items []resource.Resource) []string {
 	return defaultDHCPInterfaces(items)
 }
 
-// LinkAddressPatch exposes linkAddressPatch for testing.
-func LinkAddressPatch(iface string, addr netip.Prefix, existing []netip.Prefix, keepDHCP []string) (string, error) {
-	return linkAddressPatch(iface, addr, existing, keepDHCP)
+// ServePatch mirrors EnsureLinkAddress against a local config: it inspects
+// cfg for link and renders the patch EnsureLinkAddress would apply.
+func ServePatch(cfg []byte, link Link, addr netip.Prefix, keep []string) (string, error) {
+	state, err := inspectLink(cfg, link)
+	if err != nil {
+		return "", err
+	}
+
+	return servePatch(link, addr, state, keep)
 }
 
-// LinkAddresses exposes linkAddresses for testing.
-func LinkAddresses(cfg []byte, iface string) ([]netip.Prefix, bool, error) {
-	return linkAddresses(cfg, iface)
+// UnservePatch mirrors RemoveLinkAddress against a local config.
+func UnservePatch(cfg []byte, link Link, addr netip.Prefix) (string, error) {
+	state, err := inspectLink(cfg, link)
+	if err != nil {
+		return "", err
+	}
+
+	return unservePatch(link, addr, state)
 }
+
+// LinkAddresses returns the addresses of link's document in cfg and whether
+// it exists.
+func LinkAddresses(cfg []byte, link Link) ([]netip.Prefix, bool, error) {
+	state, err := inspectLink(cfg, link)
+
+	return state.addrs, state.found, err
+}
+
+// KeepDHCP exposes keepDHCP for testing.
+func KeepDHCP(defaults []string, link Link, protected map[string]bool) []string {
+	return keepDHCP(defaults, link, protected)
+}
+
+// ValidateLink exposes Link.validate for testing.
+func ValidateLink(link Link) error {
+	return link.validate()
+}
+
+var ErrLinkName = errLinkName
 
 // MergePatch exposes mergePatch for testing.
 func MergePatch(current []byte, patchYAML string) ([]byte, error) {

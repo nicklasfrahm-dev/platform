@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -35,13 +36,13 @@ var log = slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("component", "cmd/k
 //nolint:gochecknoglobals // see above
 var registerMetalPlugin sync.Once
 
-// runningServer adapts a *server.Servers plus the Talos interface it was
-// bound to into dhcpserver.Server: stopping it tears down the listener,
-// removes the subnet's uplink rules, and removes the interface's
-// LinkConfig.
+// runningServer adapts a *server.Servers plus the link it was bound to into
+// dhcpserver.Server: stopping it tears down the listener, removes the
+// subnet's uplink rules, and removes its address (or VLAN interface).
 type runningServer struct {
 	coreDHCP *server.Servers
-	iface    string
+	link     talosnet.Link
+	addr     netip.Prefix
 	key      string
 }
 
@@ -57,15 +58,15 @@ func (r runningServer) Stop() {
 
 	talos, err := talosnet.NewClient(ctx)
 	if err != nil {
-		log.Error("Dial talos", "interface", r.iface, "error", err)
+		log.Error("Dial talos", "interface", r.link.Name(), "error", err)
 
 		return
 	}
 	defer talos.Close() //nolint:errcheck // best-effort on an already-logged path
 
-	err = talos.RemoveLinkConfig(ctx, r.iface)
+	err = talos.RemoveLinkAddress(ctx, r.link, r.addr)
 	if err != nil {
-		log.Error("Remove link config", "interface", r.iface, "error", err)
+		log.Error("Remove link address", "interface", r.link.Name(), "error", err)
 	}
 }
 
@@ -76,13 +77,13 @@ func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet)
 	return ensureHost(ctx, subnet)
 }
 
-// ensureHost gives subnet's declared interface the address its clients need
-// a route back from, and syncs the subnet's uplink rules (masquerade,
-// isolation, or none) with spec.uplink.
+// ensureHost gives subnet's link (its interface, or a VLAN on it) the
+// address its clients need a route back from, and syncs the subnet's uplink
+// rules (masquerade, isolation, or none) with spec.uplink.
 func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
-	addr, err := linkAddress(subnet)
+	link, addr, err := servedLink(subnet)
 	if err != nil {
-		return fmt.Errorf("compute link address: %w", err)
+		return err
 	}
 
 	talos, err := talosnet.NewClient(ctx)
@@ -91,7 +92,7 @@ func ensureHost(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	}
 	defer talos.Close() //nolint:errcheck // nothing actionable left to do with a close error here
 
-	err = talos.EnsureLinkAddress(ctx, subnet.Spec.Interface, addr)
+	err = talos.EnsureLinkAddress(ctx, link, addr)
 	if err != nil {
 		return fmt.Errorf("ensure link address: %w", err)
 	}
@@ -134,6 +135,28 @@ func uplinkMode(subnet *metalv1alpha1.Subnet) hostnat.Mode {
 	return hostnat.Mode(subnet.Spec.Uplink)
 }
 
+// errVLANRange is returned for a spec.vlan outside 0-4094; the CRD rejects
+// those already, so this only guards clients that bypass validation.
+var errVLANRange = errors.New("vlan must be between 1 and 4094")
+
+const maxVLAN = 4094
+
+// servedLink returns the link subnet is served on and the address kraut
+// holds there.
+func servedLink(subnet *metalv1alpha1.Subnet) (talosnet.Link, netip.Prefix, error) {
+	addr, err := linkAddress(subnet)
+	if err != nil {
+		return talosnet.Link{}, netip.Prefix{}, fmt.Errorf("compute link address: %w", err)
+	}
+
+	vlan := subnet.Spec.VLAN
+	if vlan < 0 || vlan > maxVLAN {
+		return talosnet.Link{}, netip.Prefix{}, fmt.Errorf("%w: %d", errVLANRange, vlan)
+	}
+
+	return talosnet.Link{Parent: subnet.Spec.Interface, VLAN: uint16(vlan)}, addr, nil
+}
+
 func subnetKey(subnet *metalv1alpha1.Subnet) string {
 	return subnet.Namespace + "/" + subnet.Name
 }
@@ -144,7 +167,12 @@ func subnetKey(subnet *metalv1alpha1.Subnet) string {
 //
 //nolint:ireturn // dhcpserver.StartFunc is defined to return this interface
 func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) {
-	err := ensureHost(context.Background(), subnet)
+	link, addr, err := servedLink(subnet)
+	if err != nil {
+		return nil, err
+	}
+
+	err = ensureHost(context.Background(), subnet)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +197,7 @@ func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) 
 
 	cfg := config.New()
 	cfg.Server4 = &config.ServerConfig{
-		Addresses: []net.UDPAddr{{IP: net.IPv4zero, Port: dhcpServerPort, Zone: subnet.Spec.Interface}},
+		Addresses: []net.UDPAddr{{IP: net.IPv4zero, Port: dhcpServerPort, Zone: link.Name()}},
 		Plugins: []config.PluginConfig{
 			{Name: dhcpserver.Plugin.Name, Args: []string{subnet.Namespace, subnet.Name}},
 		},
@@ -180,7 +208,7 @@ func startSubnetServer(subnet *metalv1alpha1.Subnet) (dhcpserver.Server, error) 
 		return nil, fmt.Errorf("start: %w", err)
 	}
 
-	return runningServer{coreDHCP: srv, iface: subnet.Spec.Interface, key: subnetKey(subnet)}, nil
+	return runningServer{coreDHCP: srv, link: link, addr: addr, key: subnetKey(subnet)}, nil
 }
 
 // linkAddress derives the address kraut's host interface should hold

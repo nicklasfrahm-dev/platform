@@ -1,13 +1,13 @@
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: kubedhcp
-  namespace: kubedhcp
+  name: kraut
+  namespace: kraut
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: kubedhcp
+  name: kraut
 rules:
   - apiGroups:
       - metal.nicklasfrahm.dev
@@ -48,12 +48,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: kubedhcp
+  name: kraut
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: kubedhcp
+  name: kraut
 subjects:
   - kind: ServiceAccount
-    name: kubedhcp
-    namespace: kubedhcp
+    name: kraut
+    namespace: kraut

@@ -1,13 +1,13 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: kubedhcp
-  namespace: kubedhcp
+  name: kraut
+  namespace: kraut
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: kubedhcp
+      app: kraut
   # A single hostNetwork pod pinned to one node: a RollingUpdate would
   # deadlock, as the new pod can't bind the host ports the old one holds.
   strategy:
@@ -15,9 +15,9 @@ spec:
   template:
     metadata:
       labels:
-        app: kubedhcp
+        app: kraut
     spec:
-      serviceAccountName: kubedhcp
+      serviceAccountName: kraut
       # DHCP is served on the node's second NIC, which only exists in the
       # host network namespace.
       hostNetwork: true
@@ -27,11 +27,11 @@ spec:
       tolerations:
         - operator: Exists
       containers:
-        - name: kubedhcp
-          image: ghcr.io/nicklasfrahm-dev/images/kubedhcp:dev
+        - name: kraut
+          image: ghcr.io/nicklasfrahm-dev/images/kraut:dev
           imagePullPolicy: Always
           args:
-            - --dhcp-namespace=kubedhcp
+            - --dhcp-namespace=kraut
           ports:
             - name: metrics
               containerPort: 8080
@@ -58,6 +58,10 @@ spec:
               drop:
                 - ALL
               add:
+                # The binary carries cap_net_admin as a file capability, and
+                # the kernel refuses to exec it unless NET_ADMIN is in the
+                # bounding set (pkg/hostnat manages the uplink nftables rules).
+                - NET_ADMIN
                 # Bind the DHCP server port 67.
                 - NET_BIND_SERVICE
                 # Raw ICMP socket for probing addresses before leasing them;
@@ -71,4 +75,4 @@ spec:
       volumes:
         - name: talos-secrets
           secret:
-            secretName: kubedhcp-talos-secrets
+            secretName: kraut-talos-secrets

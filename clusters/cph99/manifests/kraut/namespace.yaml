@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: kubedhcp
+  name: kraut
   labels:
     # hostNetwork and the NET_RAW/NET_BIND_SERVICE capabilities are disallowed
     # by the cluster's default "baseline" Pod Security Standard.

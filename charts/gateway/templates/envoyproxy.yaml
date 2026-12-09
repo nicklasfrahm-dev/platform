@@ -21,6 +21,10 @@ spec:
         # "Local" default is not needed here and only adds a hard dependency
         # between proxy pod placement and BGP peering nodes.
         externalTrafficPolicy: {{ .Values.gateway.proxy.service.externalTrafficPolicy | quote }}
+        {{- with .Values.gateway.proxy.service.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
       envoyDeployment:
         name: {{ .Release.Name | quote }}
       envoyHpa:

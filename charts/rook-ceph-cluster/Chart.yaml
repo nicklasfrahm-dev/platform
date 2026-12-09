@@ -3,12 +3,12 @@ name: rook-ceph-cluster
 description: A Helm chart to deploy a Rook Ceph Cluster
 icon: https://upload.wikimedia.org/wikipedia/commons/0/07/Ceph_Logo_Stacked_RGB.png
 type: application
-version: 0.4.0
+version: 0.4.1
 appVersion: "20.2.1"
 dependencies:
   - repository: https://charts.rook.io/release
     name: rook-ceph-cluster
-    version: 1.21.3
+    version: 1.21.4
     condition: rook-ceph-cluster.enabled
     tags:
       - storage

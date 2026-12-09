@@ -4,3 +4,105 @@ rook-ceph:
   # This is only valid of host clusters where the disk are physically attached to the nodes.
   # Reference: https://rook.io/docs/rook/latest-release/Storage-Configuration/Monitoring/ceph-dashboard/#configure-the-dashboard
   enableDiscoveryDaemon: true
+
+# Based on the Rook-compatible values of the ceph-csi-drivers chart.
+# Reference: https://github.com/rook/rook/blob/v1.21.4/deploy/charts/ceph-csi-drivers/values.yaml
+ceph-csi-drivers:
+  enabled: true
+
+  operatorConfig:
+    # Must match the namespace of the Rook operator.
+    namespace: platform
+    driverSpecDefaults:
+      clusterName: platform
+      log:
+        rotation:
+          enabled: false
+      imageSet:
+        name: rook-csi-operator-image-set-configmap
+      nodePlugin:
+        priorityClassName: system-node-critical
+        resources:
+          registrar:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          plugin:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+      controllerPlugin:
+        priorityClassName: system-cluster-critical
+        replicas: 2
+        deploymentStrategy:
+          type: Recreate
+        resources:
+          attacher:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          provisioner:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          resizer:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          snapshotter:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              memory: 128Mi
+          omapGenerator:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+          plugin:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              memory: 512Mi
+
+  # The driver names must match the provisioner names used by Rook, which are
+  # prefixed with the namespace of the Rook operator. The settings below are
+  # rendered onto each Driver and take precedence over the defaults above.
+  drivers:
+    rbd:
+      name: platform.rbd.csi.ceph.com
+      # No VolumeSnapshot CRDs are installed, so skip the csi-snapshotter sidecar.
+      snapshotPolicy: none
+      log:
+        rotation:
+          enabled: false
+      controllerPlugin:
+        hostNetwork: true
+        replicas: 2
+    cephfs:
+      name: platform.cephfs.csi.ceph.com
+      # No VolumeSnapshot CRDs are installed, so skip the csi-snapshotter sidecar.
+      snapshotPolicy: none
+      log:
+        rotation:
+          enabled: false
+      controllerPlugin:
+        hostNetwork: true
+        replicas: 2
+    nfs:
+      enabled: false
+    nvmeof:
+      enabled: false

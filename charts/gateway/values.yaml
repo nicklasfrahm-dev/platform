@@ -8,6 +8,9 @@ gateway:
       # below, so "Local" is unnecessary and only ties proxy pod placement to
       # BGP peering nodes.
       externalTrafficPolicy: "Cluster"
+      # Annotations appended to the Envoy proxy Service, e.g. to request a
+      # specific IP from Cilium LB-IPAM via "lbipam.cilium.io/ips".
+      annotations: {}
     autoscaling:
       minReplicas: 2
       maxReplicas: 4

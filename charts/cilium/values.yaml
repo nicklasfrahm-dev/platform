@@ -21,6 +21,17 @@ cilium:
   ipam:
     mode: kubernetes
 
+  # Override the upstream install-cni-binaries defaults (cpu: 1, memory: 1Gi
+  # limits) to avoid CPU throttling and keep memory limits equal to requests.
+  cni:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 64Mi
+      limits:
+        cpu: null
+        memory: 64Mi
+
   kubeProxyReplacement: true
 
   # Fix hairpin NAT to ensure that the

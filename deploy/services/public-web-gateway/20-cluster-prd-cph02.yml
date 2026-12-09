@@ -1,4 +1,11 @@
 gateway:
+  proxy:
+    service:
+      # Request the gateway IP from Cilium LB-IPAM. Do not use Gateway
+      # addresses, which Envoy Gateway maps to externalIPs that the
+      # LoadBalancerIP BGP advertisement does not announce.
+      annotations:
+        lbipam.cilium.io/ips: "172.29.0.1"
   hostnames:
     - argocd.cph02.nicklasfrahm.dev
     - kubeconfig.cph02.nicklasfrahm.dev

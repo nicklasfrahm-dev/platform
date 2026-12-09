@@ -5,6 +5,14 @@ rook-ceph:
   # Reference: https://rook.io/docs/rook/latest-release/Storage-Configuration/Monitoring/ceph-dashboard/#configure-the-dashboard
   enableDiscoveryDaemon: true
 
+  csi:
+    # Ceph CSI v3.18+ is built on Rocky Linux 10, which requires x86-64-v3.
+    # The x86 control plane nodes only support x86-64-v2, so pin the last
+    # release built on CentOS Stream 9.
+    cephcsi:
+      repository: quay.io/cephcsi/cephcsi
+      tag: v3.17.1
+
 # Based on the Rook-compatible values of the ceph-csi-drivers chart.
 # Reference: https://github.com/rook/rook/blob/v1.21.4/deploy/charts/ceph-csi-drivers/values.yaml
 ceph-csi-drivers:

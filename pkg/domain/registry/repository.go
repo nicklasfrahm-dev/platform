@@ -29,6 +29,8 @@ const (
 	pageSize = 100
 	// lookups bounds the concurrent requests to the GitHub API.
 	lookups = 8
+	// maxVersionPages bounds pagination through the versions of a package.
+	maxVersionPages = 20
 	// requestTimeout bounds every request to the GitHub API.
 	requestTimeout = 30 * time.Second
 	// apiVersion is the version of the GitHub REST API the client speaks.
@@ -190,6 +192,53 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 	return state, nil
 }
 
+// VersionState are all versions of a package at a single revision of the
+// configuration, newest first.
+type VersionState struct {
+	Revision configuration.Revision
+	Owner    string
+	Versions []Version
+}
+
+// Versions reads all versions of a package that belongs to the configuration
+// repository. It returns ErrNotFound if there is no such package.
+func (r *Repository) Versions(ctx context.Context, name string) (*VersionState, error) {
+	snapshot, err := r.source.Snapshot(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get configuration: %w", err)
+	}
+
+	owner, repository, err := gitHubRepository(snapshot.Revision.Repository)
+	if err != nil {
+		return nil, err
+	}
+
+	token, err := r.tokens.Token(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get GitHub token: %w", err)
+	}
+
+	endpoint := "/orgs/" + url.PathEscape(owner) + "/packages/" + packageType + "/" + url.PathEscape(name)
+
+	var pkg Package
+
+	err = r.get(ctx, token, endpoint, &pkg)
+	if errors.Is(err, errMissing) || (err == nil && !attached(pkg, owner+"/"+repository)) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, name)
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("failed to get package %s: %w", name, err)
+	}
+
+	versions, err := r.allVersions(ctx, token, endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list versions of %s: %w", name, err)
+	}
+
+	return &VersionState{Revision: snapshot.Revision, Owner: owner, Versions: versions}, nil
+}
+
 // attachedPackage reads a package and its newest versions. It reports whether
 // the package exists and belongs to the repository.
 func (r *Repository) attachedPackage(
@@ -229,6 +278,30 @@ func (r *Repository) attachedPackage(
 // org.opencontainers.image.source label.
 func attached(pkg Package, repository string) bool {
 	return pkg.Repository == nil || strings.EqualFold(pkg.Repository.FullName, repository)
+}
+
+// allVersions pages through the versions of the package at endpoint.
+func (r *Repository) allVersions(ctx context.Context, token, endpoint string) ([]Version, error) {
+	var all []Version
+
+	for page := 1; page <= maxVersionPages; page++ {
+		query := url.Values{"per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)}}
+
+		var versions []Version
+
+		err := r.get(ctx, token, endpoint+"/versions?"+query.Encode(), &versions)
+		if err != nil {
+			return nil, err
+		}
+
+		all = append(all, versions...)
+
+		if len(versions) < pageSize {
+			break
+		}
+	}
+
+	return all, nil
 }
 
 func (r *Repository) get(ctx context.Context, token, endpoint string, target any) error {

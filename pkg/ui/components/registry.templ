@@ -1,11 +1,83 @@
 package components
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
+
+// shortDigestLength is the number of characters shown of a digest's hash.
+const shortDigestLength = 12
+
+// ArtifactURL returns the UI page of an artifact. The slashes of its name are
+// kept, such as /app/registry/images/up.
+func ArtifactURL(name string) templ.SafeURL {
+	segments := strings.Split(name, "/")
+	for i, segment := range segments {
+		segments[i] = url.PathEscape(segment)
+	}
+
+	return templ.URL("/app/registry/" + strings.Join(segments, "/"))
+}
+
+// shortDigest shortens a digest, such as sha256:4f53cda18c2b.
+func shortDigest(digest string) string {
+	algorithm, hash, ok := strings.Cut(digest, ":")
+	if !ok {
+		return digest[:min(len(digest), shortDigestLength)]
+	}
+
+	return algorithm + ":" + hash[:min(len(hash), shortDigestLength)]
+}
+
+// tagVisibility decides which tags are hidden until the user shows them:
+// tags that are not versions, such as latest or artifacthub.io. Nothing is
+// hidden if no tag is a version, as the table would be empty otherwise.
+type tagVisibility struct {
+	enabled bool
+	// hidden is the number of hidden tags.
+	hidden int
+}
+
+func newTagVisibility(versions []registry.ArtifactVersion) tagVisibility {
+	var visibility tagVisibility
+
+	for _, version := range versions {
+		for _, tag := range version.Tags {
+			if helmrepo.Valid(tag) {
+				visibility.enabled = true
+			} else {
+				visibility.hidden++
+			}
+		}
+	}
+
+	visibility.enabled = visibility.enabled && visibility.hidden > 0
+	if !visibility.enabled {
+		visibility.hidden = 0
+	}
+
+	return visibility
+}
+
+// tag reports whether a tag is hidden.
+func (v tagVisibility) tag(tag string) bool {
+	return v.enabled && !helmrepo.Valid(tag)
+}
+
+// version reports whether all tags of a version are hidden.
+func (v tagVisibility) version(version registry.ArtifactVersion) bool {
+	for _, tag := range version.Tags {
+		if !v.tag(tag) {
+			return false
+		}
+	}
+
+	return v.enabled
+}
 
 // visibilityTone highlights artifacts that cannot be pulled anonymously.
 func visibilityTone(visibility string) atoms.Tone {
@@ -16,9 +88,9 @@ func visibilityTone(visibility string) atoms.Tone {
 	return atoms.ToneWarning
 }
 
-// artifactIcon shows whether an artifact is a Helm chart, published to
+// ArtifactIcon shows whether an artifact is a Helm chart, published to
 // charts/, or a container image, published to images/.
-func artifactIcon(name string) atoms.IconName {
+func ArtifactIcon(name string) atoms.IconName {
 	switch {
 	case strings.HasPrefix(name, "charts/"):
 		return atoms.IconHelm
@@ -41,37 +113,32 @@ templ ArtifactTable(artifacts []registry.Artifact) {
 					<tr>
 						<th>Artifact</th>
 						<th>Latest</th>
+						<th class="num">Size</th>
 						<th class="hide-sm">Visibility</th>
 						<th>Updated</th>
 						<th class="shrink hide-sm"><span class="sr-only">GitHub</span></th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
 				<tbody>
 					for _, a := range artifacts {
-						<tr>
+						<tr class="row-link">
 							<td>
-								<span class="cell-title">
+								<a class="cell-title" href={ ArtifactURL(a.Metadata.Name) }>
 									<span class="entry-icon">
-										@atoms.Icon(artifactIcon(a.Metadata.Name))
+										@atoms.Icon(ArtifactIcon(a.Metadata.Name))
 									</span>
 									<span class="cell-stack">
 										<span>{ a.Metadata.Name }</span>
 										<span class="cell-description mono" title={ a.Spec.Reference }>{ a.Spec.Reference }</span>
 									</span>
-								</span>
+								</a>
 							</td>
 							<td>
-								if a.Status.LatestVersion != "" {
-									@atoms.Chip(a.Status.LatestVersion)
-								} else if len(a.Status.Versions) == 0 {
-									@atoms.Muted("untagged")
-								} else {
-									<span class="chips">
-										for _, tag := range a.Status.Versions[0].Tags {
-											@atoms.Chip(tag)
-										}
-									</span>
-								}
+								@latestTags(a)
+							</td>
+							<td class="num nowrap">
+								@artifactSize(a.Status.LatestSize)
 							</td>
 							<td class="hide-sm">
 								@atoms.Badge(a.Status.Visibility, visibilityTone(a.Status.Visibility))
@@ -84,11 +151,144 @@ templ ArtifactTable(artifacts []registry.Artifact) {
 									@atoms.ExternalLink(templ.URL(a.Status.URL), "GitHub")
 								}
 							</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
 						</tr>
 					}
 				</tbody>
 			</table>
 			@FilterEmpty("artifacts")
 		</div>
+	}
+}
+
+// latestTags renders the latest release of an artifact or, if it has none,
+// the tags of its newest version.
+templ latestTags(a registry.Artifact) {
+	if a.Status.LatestVersion != "" {
+		@atoms.Chip(a.Status.LatestVersion)
+	} else if len(a.Status.Versions) == 0 {
+		@atoms.Muted("untagged")
+	} else {
+		<span class="chips">
+			for _, tag := range a.Status.Versions[0].Tags {
+				@atoms.Chip(tag)
+			}
+		</span>
+	}
+}
+
+// artifactSize renders a size in bytes, or that it is unknown.
+templ artifactSize(size int64) {
+	if size > 0 {
+		{ humanBytes(size) }
+	} else {
+		@atoms.Muted("unknown")
+	}
+}
+
+// ArtifactDetail lists all tagged versions of an artifact with when they were
+// pushed and their size.
+templ ArtifactDetail(a registry.Artifact, list registry.ArtifactVersionList) {
+	<div class="detail">
+		<div class="detail-main">
+			@artifactTags(list.Items, newTagVisibility(list.Items))
+		</div>
+		<aside class="detail-aside">
+			@IconPanel(atoms.IconInfo, "Details", nil) {
+				@Fields() {
+					@Field("Reference") {
+						@atoms.Code(a.Spec.Reference)
+					}
+					@Field("Latest") {
+						@latestTags(a)
+					}
+					@Field("Total size") {
+						<span title="All tagged versions, with the layers they share counted once.">
+							@artifactSize(list.TotalSize)
+						</span>
+					}
+					@Field("Visibility") {
+						@atoms.Badge(a.Status.Visibility, visibilityTone(a.Status.Visibility))
+					}
+					@Field("Repository") {
+						<span class="mono">{ a.Spec.Repository }</span>
+					}
+					@Field("Created") {
+						@atoms.Timestamp(a.Status.CreatedAt)
+					}
+					@Field("Updated") {
+						@atoms.Timestamp(a.Status.UpdatedAt)
+					}
+					if a.Status.URL != "" {
+						@Field("Package") {
+							@atoms.ExternalLink(templ.URL(a.Status.URL), "GitHub")
+						}
+					}
+				}
+			}
+		</aside>
+	</div>
+}
+
+// hiddenTagsToggle shows or hides the tags that are hidden by default.
+templ hiddenTagsToggle(visibility tagVisibility) {
+	if visibility.enabled {
+		<button class="button button-small" type="button" data-toggle-hidden-tags aria-pressed="false">
+			<span data-show-label>Show { plural(visibility.hidden, "hidden tag") }</span>
+			<span data-hide-label hidden>Hide { plural(visibility.hidden, "hidden tag") }</span>
+		</button>
+	}
+}
+
+// artifactTags lists the tagged versions of an artifact. Tags that are not
+// versions are hidden until the user shows them.
+templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility) {
+	@IconPanel(atoms.IconTag, "Tags", hiddenTagsToggle(visibility)) {
+		if len(versions) == 0 {
+			@Empty(atoms.IconTag, "No tags", "No version of this artifact has a tag.")
+		} else {
+			<div class="table-wrap" data-hidden-tags>
+				<table class="table">
+					<thead>
+						<tr>
+							<th>Tags</th>
+							<th>Pushed</th>
+							<th class="num">Size</th>
+							<th class="hide-sm">Digest</th>
+						</tr>
+					</thead>
+					<tbody>
+						for _, version := range versions {
+							<tr data-hidden-tag?={ visibility.version(version) }>
+								<td>
+									<span class="chips">
+										for _, tag := range version.Tags {
+											if visibility.tag(tag) {
+												<span data-hidden-tag>
+													@atoms.Chip(tag)
+												</span>
+											} else {
+												@atoms.Chip(tag)
+											}
+										}
+									</span>
+								</td>
+								<td class="nowrap">
+									@atoms.Timestamp(version.CreatedAt)
+								</td>
+								<td class="num nowrap">
+									@artifactSize(version.Size)
+								</td>
+								<td class="hide-sm">
+									<span class="mono muted" title={ version.Digest }>{ shortDigest(version.Digest) }</span>
+								</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
 	}
 }

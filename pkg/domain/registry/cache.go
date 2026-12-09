@@ -9,14 +9,17 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
-// Cache serves artifacts from the cache, which is filled by a Service.
+// Cache serves artifacts from the cache, which is filled by a Service. The
+// versions of an artifact are read from the Service, which caches their sizes.
 type Cache struct {
+	service   *Service
 	artifacts *cache.Collection[Artifact]
 }
 
 // NewCache creates a cache of the artifacts of service.
 func NewCache(service *Service, opts cache.Options) *Cache {
 	return &Cache{
+		service: service,
 		artifacts: cache.NewCollection(opts, cache.Artifacts,
 			func(ctx context.Context) ([]Artifact, string, error) {
 				list, err := service.List(ctx)
@@ -46,6 +49,11 @@ func (c *Cache) List(ctx context.Context) (ArtifactList, error) {
 		Metadata:   meta.List(state.Revision.Commit),
 		Items:      items,
 	}, nil
+}
+
+// Versions returns all tagged versions of an artifact with their size.
+func (c *Cache) Versions(ctx context.Context, name string) (ArtifactVersionList, error) {
+	return c.service.Versions(ctx, name)
 }
 
 // Get returns a single artifact.

@@ -72,6 +72,8 @@ type TaskService interface {
 // ArtifactService provides the artifacts of the registry.
 type ArtifactService interface {
 	List(ctx context.Context) (registry.ArtifactList, error)
+	Get(ctx context.Context, name string) (registry.Artifact, error)
+	Versions(ctx context.Context, name string) (registry.ArtifactVersionList, error)
 }
 
 // Services are the domain services the web interface renders.
@@ -179,8 +181,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 	r.registerTasks(mux)
 
-	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
-	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList))
+	r.registerRegistry(mux)
 
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
@@ -200,6 +201,18 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 		return pages.Task(req.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /app/events/tasks/{id}", r.poll(r.taskDetail))
+}
+
+// registerRegistry registers the pages and event streams of the registry. The
+// names of artifacts keep their slashes, such as /app/registry/images/up.
+func (r *Router) registerRegistry(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
+	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList))
+
+	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
+		return pages.Artifact(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/registry/{name...}", r.stream(r.artifactDetail))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -480,6 +493,22 @@ func (r *Router) artifactList(ctx context.Context, _ *http.Request) ([]fragment,
 	}
 
 	return []fragment{{event: "artifacts", component: components.ArtifactTable(artifacts.Items)}}, nil
+}
+
+func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	name := req.PathValue("name")
+
+	artifact, err := r.artifacts.Get(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	versions, err := r.artifacts.Versions(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "artifact", component: components.ArtifactDetail(artifact, versions)}}, nil
 }
 
 func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {

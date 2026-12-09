@@ -23,6 +23,8 @@ const (
 	gitURL   = "https://github.com/nicklasfrahm-dev/platform.git"
 	dexChart = "charts/dex"
 	upImage  = "images/up"
+	axon     = "axon"
+	latestUp = "0.124.0"
 )
 
 var errUnavailable = errors.New("unavailable")
@@ -58,6 +60,18 @@ func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error)
 	}, s.err
 }
 
+// staticBlobs knows the blobs of some artifacts by repository@digest.
+type staticBlobs map[string][]registry.Blob
+
+func (s staticBlobs) Blobs(_ context.Context, repository, digest string) ([]registry.Blob, error) {
+	blobs, ok := s[repository+"@"+digest]
+	if !ok {
+		return nil, errUnavailable
+	}
+
+	return blobs, nil
+}
+
 type staticTokens struct {
 	err error
 }
@@ -87,7 +101,7 @@ func pkg(name string) string {
 		  "updated_at": "2026-12-05T23:47:38Z",
 		  "repository": {"full_name": "nicklasfrahm-dev/Platform"}
 		}`
-	case "axon":
+	case axon:
 		return `{"name": "axon", "visibility": "public", "repository": {"full_name": "nicklasfrahm-dev/axon"}}`
 	default:
 		return ""
@@ -103,7 +117,11 @@ func versions(name string) string {
 		  {"name": "sha256:old", "created_at": "2026-12-01T00:00:00Z", "metadata": {"container": {"tags": ["0.123.0"]}}},
 		  {"name": "sha256:new", "created_at": "2026-12-06T00:00:00Z",
 		   "metadata": {"container": {"tags": ["0.124.0", "latest"]}}},
-		  {"name": "sha256:arm64", "created_at": "2026-12-06T00:00:00Z", "metadata": {"container": {"tags": []}}}
+		  {"name": "sha256:arm64", "created_at": "2026-12-06T00:00:00Z", "metadata": {"container": {"tags": []}}},
+		  {"name": "sha256:provenance", "created_at": "2026-12-07T00:00:00Z", "metadata": {"container": {"tags": [
+		    "sha256-6e9a4203bcfce471e7ed0c8c775e288702830be802c76293bf20a14fa09dd32b",
+		    "sha256-6e9a4203bcfce471e7ed0c8c775e288702830be802c76293bf20a14fa09dd32b.sig"
+		  ]}}}
 		]`
 	case dexChart:
 		// Artifact Hub metadata is pushed after every release of a chart.
@@ -142,6 +160,13 @@ func newGitHub(t *testing.T) *httptest.Server {
 			name = ""
 		}
 
+		// All versions fit on the first page.
+		if req.URL.Query().Get("page") > "1" {
+			_, _ = writer.Write([]byte("[]"))
+
+			return
+		}
+
 		body := pkg(name)
 		if name, ok := strings.CutSuffix(name, "/versions"); ok {
 			body = versions(name)
@@ -163,7 +188,14 @@ func newGitHub(t *testing.T) *httptest.Server {
 func newService(t *testing.T, source registry.ConfigurationSource, tokens registry.TokenSource) *registry.Service {
 	t.Helper()
 
-	return registry.NewService(registry.NewRepository(source, tokens, newGitHub(t).URL+"/"))
+	return registry.NewService(
+		registry.NewRepository(source, tokens, newGitHub(t).URL+"/"),
+		// The versions of up share a base layer.
+		staticBlobs{
+			"nicklasfrahm-dev/images/up@sha256:new": {{Digest: "sha256:base", Size: 1000}, {Digest: "sha256:l1", Size: 1048}},
+			"nicklasfrahm-dev/images/up@sha256:old": {{Digest: "sha256:base", Size: 1000}, {Digest: "sha256:l2", Size: 500}},
+		},
+	)
 }
 
 func TestServiceList(t *testing.T) {
@@ -184,16 +216,19 @@ func TestServiceList(t *testing.T) {
 		t.Fatalf("got artifacts %v, want %v", names, []string{dexChart, upImage})
 	}
 
-	// The latest release is not the newest version of the chart.
-	if got := list.Items[0].Status.LatestVersion; got != "1.2.0" {
-		t.Fatalf("got latest version %q of %s, want 1.2.0", got, dexChart)
+	// The latest release is not the newest version of the chart. Its size is
+	// unknown.
+	if got := list.Items[0].Status; got.LatestVersion != "1.2.0" || got.LatestSize != 0 {
+		t.Fatalf("got latest version %q of %d bytes of %s, want 1.2.0 of unknown size",
+			got.LatestVersion, got.LatestSize, dexChart)
 	}
 
 	artifact := list.Items[1]
 	checkArtifact(t, artifact)
 
-	// Untagged versions are left out and the newest version comes first.
-	checkVersions(t, artifact.Status.Versions, []string{"sha256:new", "sha256:old"}, []string{"0.124.0", "latest"})
+	// Untagged versions and versions with only referrer tags are left out,
+	// and the newest version comes first.
+	checkVersions(t, artifact.Status.Versions, []string{"sha256:new", "sha256:old"}, []string{latestUp, "latest"})
 }
 
 // checkArtifact fails if the artifact does not describe the up image.
@@ -204,7 +239,7 @@ func checkArtifact(t *testing.T, artifact registry.Artifact) {
 		artifact.Spec.Reference != "ghcr.io/nicklasfrahm-dev/images/up" ||
 		artifact.Spec.Repository != "nicklasfrahm-dev/platform" || artifact.Status.Visibility != "public" ||
 		!strings.HasSuffix(artifact.Status.URL, "images%2Fup") || artifact.Status.UpdatedAt.IsZero() ||
-		artifact.Status.LatestVersion != "0.124.0" {
+		artifact.Status.LatestVersion != latestUp || artifact.Status.LatestSize != 2048 {
 		t.Fatalf("unexpected artifact: %+v", artifact)
 	}
 }
@@ -248,6 +283,53 @@ func TestServiceListUnknownOwner(t *testing.T) {
 	}
 }
 
+func TestServiceVersions(t *testing.T) {
+	t.Parallel()
+
+	service := newService(t, staticSource{repository: gitURL}, staticTokens{})
+
+	list, err := service.Versions(t.Context(), upImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if list.Kind != registry.KindArtifactVersionList || list.Metadata.ResourceVersion != revision {
+		t.Fatalf("got %s at %q", list.Kind, list.Metadata.ResourceVersion)
+	}
+
+	// All tagged versions, newest first.
+	checkVersions(t, list.Items, []string{"sha256:new", "sha256:old"}, []string{latestUp, "latest"})
+
+	if list.Items[0].Size != 2048 || list.Items[1].Size != 1500 {
+		t.Fatalf("got sizes %d and %d, want 2048 and 1500", list.Items[0].Size, list.Items[1].Size)
+	}
+
+	// The shared base layer counts once.
+	if list.TotalSize != 1000+1048+500 {
+		t.Fatalf("got total size %d, want %d", list.TotalSize, 1000+1048+500)
+	}
+}
+
+func TestServiceVersionsErrors(t *testing.T) {
+	t.Parallel()
+
+	service := newService(t, staticSource{repository: gitURL}, staticTokens{})
+
+	// Unknown sizes are omitted.
+	dex, err := service.Versions(t.Context(), dexChart)
+	if err != nil || dex.Items[0].Size != 0 || dex.TotalSize != 0 {
+		t.Fatalf("got versions %+v and error %v, want no sizes", dex, err)
+	}
+
+	// Packages of other repositories and missing packages are not found.
+	for _, name := range []string{axon, "nope"} {
+		_, err := service.Versions(t.Context(), name)
+		if !errors.Is(err, registry.ErrNotFound) {
+			t.Fatalf("got error %v for %s, want not found", err, name)
+		}
+	}
+}
+
 func TestServiceGet(t *testing.T) {
 	t.Parallel()
 
@@ -258,7 +340,7 @@ func TestServiceGet(t *testing.T) {
 		wantErr error
 	}{
 		{name: dexChart},
-		{name: "axon", wantErr: registry.ErrNotFound},
+		{name: axon, wantErr: registry.ErrNotFound},
 		{name: "nope", wantErr: registry.ErrNotFound},
 	}
 
@@ -309,16 +391,19 @@ func TestServiceErrors(t *testing.T) {
 	}
 }
 
-func TestRouter(t *testing.T) {
-	t.Parallel()
+// routerTest is a request to the API of the registry and its expected response.
+type routerTest struct {
+	name   string
+	reader registry.Reader
+	path   string
+	status int
+	want   string
+}
 
-	tests := []struct {
-		name   string
-		reader registry.Reader
-		path   string
-		status int
-		want   string
-	}{
+func routerTests(t *testing.T) []routerTest {
+	t.Helper()
+
+	return []routerTest{
 		{
 			name:   "list",
 			reader: newService(t, staticSource{repository: gitURL}, staticTokens{}),
@@ -332,6 +417,13 @@ func TestRouter(t *testing.T) {
 			path:   "/api/v1/artifacts/charts%2Fdex",
 			status: http.StatusOK,
 			want:   `"name":"charts/dex"`,
+		},
+		{
+			name:   "versions",
+			reader: newService(t, staticSource{repository: gitURL}, staticTokens{}),
+			path:   "/api/v1/artifacts/images%2Fup/versions",
+			status: http.StatusOK,
+			want:   `"size":2048`,
 		},
 		{
 			name:   "not found",
@@ -348,6 +440,12 @@ func TestRouter(t *testing.T) {
 			want:   "GitHub App",
 		},
 	}
+}
+
+func TestRouter(t *testing.T) {
+	t.Parallel()
+
+	tests := routerTests(t)
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

@@ -40,6 +40,26 @@ paths:
                 $ref: "#/components/schemas/Artifact"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}/versions:
+    get:
+      operationId: listArtifactVersions
+      summary: List the tagged versions of an artifact.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as charts%2Fdex.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: All tagged versions of the artifact with their size, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactVersionList"
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   responses:
     Problem:
@@ -121,6 +141,12 @@ components:
             Highest tag of the versions that is a stable semantic version, such
             as 1.2.0. Empty if no tag is.
           example: 1.2.0
+        latestSize:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes of the latest version. Omitted if there is
+            no latest version or the registry does not serve it anonymously.
         versions:
           type: array
           description: |
@@ -128,10 +154,41 @@ components:
             the images of the platforms of a multi-platform image, are left out.
           items:
             $ref: "#/components/schemas/ArtifactVersion"
+    ArtifactVersionList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ArtifactVersionList
+        metadata:
+          $ref: "../../meta/openapi.yaml#/components/schemas/ListMeta"
+        totalSize:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes of all versions, which counts the layers
+            that versions share once, as the registry stores them once.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArtifactVersion"
     ArtifactVersion:
       type: object
       required: [digest, tags, createdAt]
       properties:
+        size:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes: the config and layers of the artifact or,
+            for a multi-platform image, of all its platforms. Only set in the
+            versions of an artifact, and omitted if the registry does not
+            serve the artifact anonymously.
         digest:
           type: string
           example: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
@@ -142,6 +199,7 @@ components:
         createdAt:
           type: string
           format: date-time
+          description: When the version was pushed.
     Problem:
       type: object
       required: [title, status]

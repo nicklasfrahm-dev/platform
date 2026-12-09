@@ -64,6 +64,10 @@ type ArtifactSpec struct {
 type ArtifactStatus struct {
 	CreatedAt time.Time `json:"createdAt"`
 
+	// LatestSize Compressed size in bytes of the latest version. Omitted if there is
+	// no latest version or the registry does not serve it anonymously.
+	LatestSize int64 `json:"latestSize,omitempty"`
+
 	// LatestVersion Highest tag of the versions that is a stable semantic version, such
 	// as 1.2.0. Empty if no tag is.
 	//
@@ -85,11 +89,35 @@ type ArtifactStatus struct {
 
 // ArtifactVersion defines model for ArtifactVersion.
 type ArtifactVersion struct {
+	// CreatedAt When the version was pushed.
 	CreatedAt time.Time `json:"createdAt"`
 
 	// Digest Example: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
-	Digest string   `json:"digest"`
-	Tags   []string `json:"tags"`
+	Digest string `json:"digest"`
+
+	// Size Compressed size in bytes: the config and layers of the artifact or,
+	// for a multi-platform image, of all its platforms. Only set in the
+	// versions of an artifact, and omitted if the registry does not
+	// serve the artifact anonymously.
+	Size int64    `json:"size,omitempty"`
+	Tags []string `json:"tags"`
+}
+
+// ArtifactVersionList defines model for ArtifactVersionList.
+type ArtifactVersionList struct {
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string            `json:"apiVersion"`
+	Items      []ArtifactVersion `json:"items"`
+
+	// Kind Example: ArtifactVersionList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata externalRef0.ListMeta `json:"metadata"`
+
+	// TotalSize Compressed size in bytes of all versions, which counts the layers
+	// that versions share once, as the registry stores them once.
+	TotalSize int64 `json:"totalSize,omitempty"`
 }
 
 // Problem defines model for Problem.
@@ -108,6 +136,9 @@ type ServerInterface interface {
 	// GetArtifact Get an artifact.
 	// (GET /api/v1/artifacts/{name})
 	GetArtifact(w http.ResponseWriter, r *http.Request, name string)
+	// ListArtifactVersions List the tagged versions of an artifact.
+	// (GET /api/v1/artifacts/{name}/versions)
+	ListArtifactVersions(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -150,6 +181,32 @@ func (siw *ServerInterfaceWrapper) GetArtifact(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetArtifact(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListArtifactVersions operation middleware
+func (siw *ServerInterfaceWrapper) ListArtifactVersions(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListArtifactVersions(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -281,6 +338,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/artifacts", wrapper.ListArtifacts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/artifacts/{name}", wrapper.GetArtifact)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/artifacts/{name}/versions", wrapper.ListArtifactVersions)
 
 	return m
 }
@@ -364,6 +422,45 @@ func (response GetArtifactdefaultApplicationProblemPlusJSONResponse) VisitGetArt
 	return err
 }
 
+type ListArtifactVersionsRequestObject struct {
+	Name string `json:"name"`
+}
+
+type ListArtifactVersionsResponseObject interface {
+	VisitListArtifactVersionsResponse(w http.ResponseWriter) error
+}
+
+type ListArtifactVersions200JSONResponse ArtifactVersionList
+
+func (response ListArtifactVersions200JSONResponse) VisitListArtifactVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListArtifactVersionsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListArtifactVersionsdefaultApplicationProblemPlusJSONResponse) VisitListArtifactVersionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListArtifacts List all artifacts.
@@ -372,6 +469,9 @@ type StrictServerInterface interface {
 	// GetArtifact Get an artifact.
 	// (GET /api/v1/artifacts/{name})
 	GetArtifact(ctx context.Context, request GetArtifactRequestObject) (GetArtifactResponseObject, error)
+	// ListArtifactVersions List the tagged versions of an artifact.
+	// (GET /api/v1/artifacts/{name}/versions)
+	ListArtifactVersions(ctx context.Context, request ListArtifactVersionsRequestObject) (ListArtifactVersionsResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -459,6 +559,32 @@ func (sh *strictHandler) GetArtifact(w http.ResponseWriter, r *http.Request, nam
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetArtifactResponseObject); ok {
 		if err := validResponse.VisitGetArtifactResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListArtifactVersions operation middleware
+func (sh *strictHandler) ListArtifactVersions(w http.ResponseWriter, r *http.Request, name string) {
+	var request ListArtifactVersionsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListArtifactVersions(ctx, request.(ListArtifactVersionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListArtifactVersions")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListArtifactVersionsResponseObject); ok {
+		if err := validResponse.VisitListArtifactVersionsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -78,9 +78,20 @@ The domains are:
   `ghcr.io/<owner>/...` reference in its files. Packages that GitHub links to
   another repository and packages the repository no longer mentions are not
   shown. Untagged versions, such as the
-  images of the platforms of a multi-platform image, are left out, and the
-  latest version is the highest stable semantic version among the tags.
-  Without the GitHub App, the registry is unavailable.
+  images of the platforms of a multi-platform image, and referrer tags such
+  as `sha256-<hash>` of attestations are left out, and the latest version is
+  the highest stable semantic version among the tags, whose size is shown in
+  the list. The page of an artifact lists all its tagged versions with when
+  they were pushed and their compressed size, read anonymously from the
+  manifests in the registry: the config and layers or, for a multi-platform
+  image, those of all its platforms without attestations. Its total size
+  counts the layers that versions share once, as the registry stores them
+  once. The versions are read when the page is
+  opened, while the layers of a version never change and are cached in
+  memory. Tags that
+  are not semantic versions, such as `latest` or `artifacthub.io`, are hidden
+  until they are shown with a button. Without the GitHub App, the registry is
+  unavailable.
 
 ### Cache
 

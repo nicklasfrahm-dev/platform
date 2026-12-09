@@ -17,6 +17,7 @@ var _ StrictServerInterface = (*Router)(nil)
 type Reader interface {
 	List(ctx context.Context) (ArtifactList, error)
 	Get(ctx context.Context, name string) (Artifact, error)
+	Versions(ctx context.Context, name string) (ArtifactVersionList, error)
 }
 
 // Router exposes the registry domain via HTTP.
@@ -70,6 +71,27 @@ func (r *Router) GetArtifact(ctx context.Context, req GetArtifactRequestObject) 
 	}
 
 	return GetArtifact200JSONResponse(artifact), nil
+}
+
+// ListArtifactVersions implements StrictServerInterface.
+func (r *Router) ListArtifactVersions(
+	ctx context.Context,
+	req ListArtifactVersionsRequestObject,
+) (ListArtifactVersionsResponseObject, error) {
+	versions, err := r.service.Versions(ctx, req.Name)
+	if err != nil {
+		status, ok := errorStatus(err)
+		if !ok {
+			return nil, fmt.Errorf("failed to list versions of artifact: %w", err)
+		}
+
+		return ListArtifactVersionsdefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	return ListArtifactVersions200JSONResponse(versions), nil
 }
 
 // errorStatus maps domain errors to HTTP status codes. Unknown errors are

@@ -146,6 +146,7 @@ func newCaches(
 	if app != nil {
 		artifacts = registry.NewCache(registry.NewService(
 			registry.NewRepository(configService, app, cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)),
+			registry.NewSizes(registry.DefaultRegistryURL),
 		), opts)
 	}
 

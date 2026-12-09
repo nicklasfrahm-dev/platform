@@ -181,6 +181,12 @@ func Newer(candidate, current string) bool {
 	return semver.Compare(candidate, current) > 0
 }
 
+// Valid reports whether version is valid semantic versioning, including
+// pre-releases, such as 1.2.0 or v1.2.0-rc.1, unlike tags such as latest.
+func Valid(version string) bool {
+	return semver.IsValid(canonical(version))
+}
+
 // canonical converts a chart version into the form expected by semver.
 // OCI tags replace the "+" of build metadata with "_".
 func canonical(version string) string {

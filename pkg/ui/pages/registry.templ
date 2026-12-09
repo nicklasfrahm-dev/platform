@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"strings"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
@@ -17,5 +19,15 @@ templ Registry() {
 				@atoms.Skeleton(4)
 			</div>
 		}
+	}
+}
+
+// Artifact shows all tagged versions of an artifact.
+templ Artifact(name string) {
+	@layouts.Base(name, streamURL(append([]string{"registry"}, strings.Split(name, "/")...)...), "registry") {
+		@components.PageHeader(components.Trail("registry", name), components.ArtifactIcon(name), name, "")
+		<div sse-swap="artifact">
+			@atoms.Skeleton(6)
+		</div>
 	}
 }

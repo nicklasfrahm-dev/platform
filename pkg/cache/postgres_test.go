@@ -46,7 +46,7 @@ func openTestStore(t *testing.T) *cache.Postgres {
 		t.Fatal(err)
 	}
 
-	_, err = conn.Exec(ctx, "TRUNCATE cache_state, services, instances, charts, clusters, machines")
+	_, err = conn.Exec(ctx, "TRUNCATE cache_state, services, instances, charts, clusters, machines, artifacts")
 	if err != nil {
 		t.Fatal(err)
 	}

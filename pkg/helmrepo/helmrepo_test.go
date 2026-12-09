@@ -75,6 +75,29 @@ func TestNewer(t *testing.T) {
 	}
 }
 
+func TestValid(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		version string
+		want    bool
+	}{
+		{version: v120, want: true},
+		{version: "v1.2.0", want: true},
+		{version: "1.2.0-rc.1", want: true},
+		// OCI tags replace the "+" of build metadata with "_".
+		{version: "1.2.0_build.1", want: true},
+		{version: "latest", want: false},
+		{version: "artifacthub.io", want: false},
+	}
+
+	for _, testCase := range tests {
+		if got := helmrepo.Valid(testCase.version); got != testCase.want {
+			t.Errorf("Valid(%q) = %t, want %t", testCase.version, got, testCase.want)
+		}
+	}
+}
+
 func TestIndexDriver(t *testing.T) {
 	t.Parallel()
 

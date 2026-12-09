@@ -1245,6 +1245,11 @@ a.page-crumb:hover {
   color: var(--accent);
 }
 
+/* Tags that are not versions, such as latest, are hidden until shown. */
+[data-hidden-tags]:not([data-show-hidden]) [data-hidden-tag] {
+  display: none;
+}
+
 .filter-empty {
   padding: 28px 18px;
   color: var(--muted);

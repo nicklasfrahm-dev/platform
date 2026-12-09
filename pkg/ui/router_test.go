@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
@@ -49,6 +50,16 @@ const (
 	dexStream = "/app/events/services/dex"
 	// instancesStream is the event stream of the instances tab of cph02.
 	instancesStream = "/app/events/clusters/cph02?tab=instances"
+	// registryStream is the event stream of the registry page.
+	registryStream = "/app/events/registry"
+	// evArtifact is the event of the detail page of an artifact.
+	evArtifact = "artifact"
+	// dexChartArtifact is the published dex chart.
+	dexChartArtifact = "charts/dex"
+	// upImageArtifact is the published image of up.
+	upImageArtifact = "images/up"
+	// dexReference is the reference of the published dex chart.
+	dexReference = "ghcr.io/nicklasfrahm-dev/charts/dex"
 )
 
 var errNotFound = errors.New(notFound)
@@ -248,6 +259,53 @@ func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error)
 	}, nil
 }
 
+type fakeArtifacts struct{}
+
+func (fakeArtifacts) List(context.Context) (registry.ArtifactList, error) {
+	return registry.ArtifactList{Items: []registry.Artifact{{
+		Metadata: meta.ObjectMeta{Name: dexChartArtifact},
+		Spec:     registry.ArtifactSpec{Reference: dexReference},
+		Status: registry.ArtifactStatus{
+			Visibility: "public",
+			URL:        "https://github.com/orgs/nicklasfrahm-dev/packages/container/package/charts%2Fdex",
+			Versions:   []registry.ArtifactVersion{{Digest: "sha256:dex", Tags: []string{dexVersion}}},
+		},
+	}, {
+		Metadata: meta.ObjectMeta{Name: upImageArtifact},
+		Spec:     registry.ArtifactSpec{Reference: "ghcr.io/nicklasfrahm-dev/images/up"},
+		Status:   registry.ArtifactStatus{Visibility: "public", LatestVersion: "0.132.0", LatestSize: 14 << 20},
+	}}}, nil
+}
+
+func (f fakeArtifacts) Get(ctx context.Context, name string) (registry.Artifact, error) {
+	list, _ := f.List(ctx)
+	for _, artifact := range list.Items {
+		if artifact.Metadata.Name == name {
+			return artifact, nil
+		}
+	}
+
+	return registry.Artifact{}, errNotFound
+}
+
+func (fakeArtifacts) Versions(_ context.Context, name string) (registry.ArtifactVersionList, error) {
+	switch name {
+	case dexChartArtifact:
+		return registry.ArtifactVersionList{TotalSize: 3 << 10, Items: []registry.ArtifactVersion{
+			{Digest: "sha256:aaaa", Tags: []string{"artifacthub.io"}},
+			{Digest: "sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5", Tags: []string{dexVersion, "latest"}, Size: 1536},
+			{Digest: "sha256:0123456789abcdef", Tags: []string{"1.1.0"}},
+		}}, nil
+	case upImageArtifact:
+		// No tag is a version, so none is hidden.
+		return registry.ArtifactVersionList{Items: []registry.ArtifactVersion{
+			{Digest: "sha256:bbbb", Tags: []string{"latest"}},
+		}}, nil
+	default:
+		return registry.ArtifactVersionList{}, errNotFound
+	}
+}
+
 func newTestServer(t *testing.T) (*httptest.Server, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
@@ -287,6 +345,7 @@ func newTestRouterWithTasks(
 		Clusters:      fakeClusters{},
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
+		Artifacts:     fakeArtifacts{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -317,6 +376,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/machines/alpaca", stream: "/app/events/machines/alpaca"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
+		{path: "/app/registry", stream: registryStream},
+		{path: "/app/registry/charts/dex", stream: registryStream + "/charts/dex"},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
@@ -468,6 +529,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
+		{path: registryStream, events: []string{"artifacts"}, want: dexReference},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
@@ -496,6 +558,108 @@ func TestStreams(t *testing.T) {
 				t.Fatalf("events do not contain %q:\n%s", testCase.want, data)
 			}
 		})
+	}
+}
+
+func TestRegistryIcons(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	// Charts and container images are told apart by their icons.
+	_, data := openStream(t, server.URL+registryStream).next(t, 1)
+	for _, want := range []string{"lucide-helm", "lucide-container"} {
+		if !strings.Contains(data, want) {
+			t.Fatalf("artifacts do not contain %q:\n%s", want, data)
+		}
+	}
+}
+
+func TestArtifactDetail(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		path   string
+		event  string
+		want   []string
+		absent []string
+	}{
+		{
+			// Rows link to the detail pages of artifacts.
+			path:  registryStream,
+			event: "artifacts",
+			want:  []string{`href="/app/registry/charts/dex"`, "14.0 MiB"},
+		},
+		{
+			// All tags with their size and a short digest. Unknown sizes are
+			// shown as such.
+			path:  registryStream + "/charts/dex",
+			event: evArtifact,
+			want:  []string{"1.1.0", "1.5 KiB", "unknown", "sha256:4f53cda18c2b<", dexReference, "3.0 KiB"},
+		},
+		{
+			// Tags that are not versions are hidden until they are shown:
+			// a version with only such tags and the tags next to versions.
+			path:  registryStream + "/charts/dex",
+			event: evArtifact,
+			want: []string{
+				"Show 2 hidden tags",
+				`<tr data-hidden-tag>`,
+				`<span data-hidden-tag><span class="chip">latest`,
+			},
+		},
+		{
+			path:   registryStream + "/images/up",
+			event:  evArtifact,
+			want:   []string{`<span class="chip">latest`},
+			absent: []string{"data-hidden-tag>", "hidden tag"},
+		},
+		{path: registryStream + "/charts/nope", event: evError, want: []string{notFound}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.path, func(t *testing.T) {
+			t.Parallel()
+
+			names, data := openStream(t, server.URL+test.path).next(t, 1)
+			if names[0] != test.event {
+				t.Fatalf("got events %v, want %s", names, test.event)
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(data, want) {
+					t.Fatalf("events do not contain %q:\n%s", want, data)
+				}
+			}
+
+			for _, absent := range test.absent {
+				if strings.Contains(data, absent) {
+					t.Fatalf("events contain %q:\n%s", absent, data)
+				}
+			}
+		})
+	}
+}
+
+func TestRegistryUnconfigured(t *testing.T) {
+	t.Parallel()
+
+	router := ui.NewRouter(ui.Services{
+		Configuration: fakeConfiguration{events: pubsub.NewBroker[configuration.Revision]()},
+		Artifacts:     registry.Unconfigured{},
+	}, slog.New(slog.DiscardHandler), time.Hour)
+
+	mux := http.NewServeMux()
+	router.Register(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	names, data := openStream(t, server.URL+registryStream).next(t, 2)
+	if names[0] != evError || !strings.Contains(data, "GitHub App") {
+		t.Fatalf("got events %v, want an error explaining the GitHub App:\n%s", names, data)
 	}
 }
 

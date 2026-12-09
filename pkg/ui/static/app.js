@@ -222,6 +222,31 @@
 
   window.addEventListener("popstate", syncTabs);
 
+  // Tags that are not versions are hidden until they are shown. The choice is
+  // kept while the server swaps in new content.
+  var showHiddenTags = false;
+
+  function syncHiddenTags() {
+    document.querySelectorAll("[data-hidden-tags]").forEach(function (element) {
+      element.toggleAttribute("data-show-hidden", showHiddenTags);
+    });
+
+    document.querySelectorAll("[data-toggle-hidden-tags]").forEach(function (button) {
+      button.setAttribute("aria-pressed", String(showHiddenTags));
+      button.querySelector("[data-show-label]").hidden = showHiddenTags;
+      button.querySelector("[data-hide-label]").hidden = !showHiddenTags;
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    if (!event.target.closest("[data-toggle-hidden-tags]")) {
+      return;
+    }
+
+    showHiddenTags = !showHiddenTags;
+    syncHiddenTags();
+  });
+
   // Pages with a streamed title, such as tasks, also use it for the document.
   function syncDocumentTitle() {
     var title = document.querySelector("[data-document-title]");
@@ -237,6 +262,7 @@
     applyFilters();
     updateTimestamps();
     syncTabs();
+    syncHiddenTags();
   });
 
   setInterval(updateTimestamps, 15000);

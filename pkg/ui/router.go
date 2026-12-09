@@ -18,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
@@ -68,6 +69,13 @@ type TaskService interface {
 	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
 }
 
+// ArtifactService provides the artifacts of the registry.
+type ArtifactService interface {
+	List(ctx context.Context) (registry.ArtifactList, error)
+	Get(ctx context.Context, name string) (registry.Artifact, error)
+	Versions(ctx context.Context, name string) (registry.ArtifactVersionList, error)
+}
+
 // Services are the domain services the web interface renders.
 type Services struct {
 	Configuration ConfigurationService
@@ -76,6 +84,7 @@ type Services struct {
 	Clusters      ClusterService
 	Machines      MachineService
 	Tasks         TaskService
+	Artifacts     ArtifactService
 }
 
 // Router serves the web interface.
@@ -86,6 +95,7 @@ type Router struct {
 	clusters  ClusterService
 	machines  MachineService
 	tasks     TaskService
+	artifacts ArtifactService
 	logger    *slog.Logger
 	heartbeat time.Duration
 	closed    chan struct{}
@@ -101,6 +111,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		clusters:  services.Clusters,
 		machines:  services.Machines,
 		tasks:     services.Tasks,
+		artifacts: services.Artifacts,
 		logger:    logger,
 		heartbeat: heartbeat,
 		closed:    make(chan struct{}),
@@ -170,6 +181,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 	r.registerTasks(mux)
 
+	r.registerRegistry(mux)
+
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
 		return pages.Configuration(req.PathValue("path"))
@@ -188,6 +201,18 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 		return pages.Task(req.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /app/events/tasks/{id}", r.poll(r.taskDetail))
+}
+
+// registerRegistry registers the pages and event streams of the registry. The
+// names of artifacts keep their slashes, such as /app/registry/images/up.
+func (r *Router) registerRegistry(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
+	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList))
+
+	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
+		return pages.Artifact(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/registry/{name...}", r.stream(r.artifactDetail))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -459,6 +484,31 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
+}
+
+func (r *Router) artifactList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	artifacts, err := r.artifacts.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "artifacts", component: components.ArtifactTable(artifacts.Items)}}, nil
+}
+
+func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragment, error) {
+	name := req.PathValue("name")
+
+	artifact, err := r.artifacts.Get(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	versions, err := r.artifacts.Versions(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "artifact", component: components.ArtifactDetail(artifact, versions)}}, nil
 }
 
 func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {

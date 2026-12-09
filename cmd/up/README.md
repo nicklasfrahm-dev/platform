@@ -69,11 +69,34 @@ The domains are:
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled.
+- **registry**: OCI artifacts in the GitHub Container Registry that belong
+  to the configuration repository, such as the images of services and the
+  published charts, read from the packages API of GitHub as the GitHub App.
+  GitHub does not let apps list the packages of an organization, only read
+  them by name, so the names are derived from the repository: `charts/<chart>`
+  for every chart, `images/<service>` for every service in `cmd/` and every
+  `ghcr.io/<owner>/...` reference in its files. Packages that GitHub links to
+  another repository and packages the repository no longer mentions are not
+  shown. Untagged versions, such as the
+  images of the platforms of a multi-platform image, and referrer tags such
+  as `sha256-<hash>` of attestations are left out, and the latest version is
+  the highest stable semantic version among the tags, whose size is shown in
+  the list. The page of an artifact lists all its tagged versions with when
+  they were pushed and their compressed size, read anonymously from the
+  manifests in the registry: the config and layers or, for a multi-platform
+  image, those of all its platforms without attestations. Its total size
+  counts the layers that versions share once, as the registry stores them
+  once. The versions are read when the page is
+  opened, while the layers of a version never change and are cached in
+  memory. Tags that
+  are not semantic versions, such as `latest` or `artifacthub.io`, are hidden
+  until they are shown with a button. Without the GitHub App, the registry is
+  unavailable.
 
 ### Cache
 
-The API and the web interface serve services, instances, charts, clusters
-and machines from a PostgreSQL database (`pkg/cache`) that all replicas
+The API and the web interface serve services, instances, charts, clusters,
+machines and artifacts from a PostgreSQL database (`pkg/cache`) that all replicas
 share, so that only one of them has to build them and a restarted replica
 starts warm. Every kind has its own table, holding its resources as JSON, and
 `cache_state` records the commit and time each table was last filled from.

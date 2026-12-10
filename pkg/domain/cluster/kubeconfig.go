@@ -71,8 +71,9 @@ func Kubeconfig(resource Cluster) (*clientcmdapi.Config, error) {
 			APIVersion: kubeloginAPIVersion,
 			Command:    "kubectl",
 			Args:       args,
-			// kubelogin signs in with the browser, not on the terminal.
-			InteractiveMode: clientcmdapi.NeverExecInteractiveMode,
+			// kubelogin signs in with the browser, but falls back to reading
+			// the authorization code from the terminal if there is none.
+			InteractiveMode: clientcmdapi.IfAvailableExecInteractiveMode,
 		},
 	}
 	config.Contexts[contextName] = &clientcmdapi.Context{Cluster: name, AuthInfo: contextName}

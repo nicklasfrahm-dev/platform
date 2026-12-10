@@ -30,7 +30,7 @@ type ConfigurationSource interface {
 	Snapshot(ctx context.Context) (*configuration.Snapshot, error)
 }
 
-// Meta is a parsed meta.yaml file, as also read by cmd/tman.
+// Meta is a parsed meta.yaml file, as also read by `up talos` (pkg/talos).
 type Meta struct {
 	// Dir is the name of the cluster's directory.
 	Dir               string     `yaml:"-"`

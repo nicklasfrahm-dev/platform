@@ -2,6 +2,7 @@ package selfupdate_test
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -116,4 +117,43 @@ func transfer(t *testing.T, total int64, chunks []chunk) string {
 	progress.Finish()
 
 	return out.String()
+}
+
+func TestProgressBarRenderer(t *testing.T) {
+	t.Parallel()
+
+	var (
+		out  bytes.Buffer
+		seen []selfupdate.Progress
+	)
+
+	fake := &clock{now: time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)}
+	progress := selfupdate.NewProgressBarWithClock(&out, 2*mebibyte, fake.Now,
+		selfupdate.WithRenderer(func(progress selfupdate.Progress) string {
+			seen = append(seen, progress)
+
+			return "eta " + progress.ETA()
+		}))
+
+	for range 2 {
+		fake.now = fake.now.Add(time.Second)
+
+		_, err := progress.Write(make([]byte, mebibyte))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := []selfupdate.Progress{
+		{Written: mebibyte, Total: 2 * mebibyte, Percent: 50, Speed: mebibyte},
+		{Written: 2 * mebibyte, Total: 2 * mebibyte, Percent: 100, Speed: mebibyte},
+	}
+
+	if !slices.Equal(seen, want) {
+		t.Fatalf("rendered %+v, want %+v", seen, want)
+	}
+
+	if got, wantOut := out.String(), "\reta 1s\x1b[K\reta 0s\x1b[K"; got != wantOut {
+		t.Fatalf("got %q, want %q", got, wantOut)
+	}
 }

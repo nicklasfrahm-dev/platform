@@ -49,6 +49,9 @@ var errUnexpectedStatus = errors.New("unexpected status")
 type Release struct {
 	// Tag is the git tag of the release, such as v0.179.0.
 	Tag string
+	// URL is the web page of the release with its notes. It is empty if
+	// GitHub does not report it.
+	URL string
 	// Asset is the binary for the requested OS and architecture.
 	Asset Asset
 }
@@ -66,6 +69,7 @@ type Asset struct {
 
 type release struct {
 	TagName    string  `json:"tag_name"` //nolint:tagliatelle // The GitHub API defines the name.
+	HTMLURL    string  `json:"html_url"` //nolint:tagliatelle // The GitHub API defines the name.
 	Draft      bool    `json:"draft"`
 	Prerelease bool    `json:"prerelease"`
 	Assets     []Asset `json:"assets"`
@@ -146,7 +150,7 @@ func latest(releases []release, name string) (Release, error) {
 
 		for _, asset := range candidate.Assets {
 			if asset.Name == name {
-				found = Release{Tag: candidate.TagName, Asset: asset}
+				found = Release{Tag: candidate.TagName, URL: candidate.HTMLURL, Asset: asset}
 
 				break
 			}

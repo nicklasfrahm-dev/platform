@@ -23,8 +23,18 @@ linters:
     testpackage:
       allow-packages:
         - main
+    wrapcheck:
+      # The internal packages of up describe their errors and give them hints
+      # for the commands, which return them as they are.
+      ignore-package-globs:
+        - github.com/nicklasfrahm-dev/platform/cmd/up/internal/*
   exclusions:
     rules:
+      # The subcommands of up test their internals, like the main package they
+      # were split from.
+      - path: cmd/up/
+        linters:
+          - testpackage
       - path: cmd/vllm-bench/openai\.go
         linters:
           - tagliatelle

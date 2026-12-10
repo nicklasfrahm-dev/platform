@@ -2,131 +2,45 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"io"
-	"log/slog"
-	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
-	"syscall"
+	"sync/atomic"
 	"testing"
-	"time"
+
+	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/clienttest"
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
-// The test signals the whole process, so it must not run in parallel.
-//
-//nolint:paralleltest
-func TestSignalContext(t *testing.T) {
-	var logs bytes.Buffer
-
-	ctx, stop := signalContext(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer stop()
-
-	err := syscall.Kill(syscall.Getpid(), syscall.SIGTERM)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	select {
-	case <-ctx.Done():
-	case <-time.After(5 * time.Second):
-		t.Fatal("context was not cancelled by the signal")
-	}
-
-	if got := logs.String(); !strings.Contains(got, "signal=terminated") {
-		t.Fatalf("got logs %q, want the signal to be logged", got)
-	}
-}
-
-func TestServeDrainsRequests(t *testing.T) {
+func TestBanner(t *testing.T) {
 	t.Parallel()
 
-	var listenConfig net.ListenConfig
-
-	listener, err := listenConfig.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	out, err := run(t, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	addr := listener.Addr().String()
+	if !strings.HasPrefix(out, "██╗   ██╗██████╗") || !strings.Contains(out, "╚═╝      "+version.String()) {
+		t.Fatalf("got %q, want the logo with the version", out)
+	}
 
-	err = listener.Close()
+	if strings.Contains(out, "\x1b[") {
+		t.Fatalf("got %q, want no colors without a terminal", out)
+	}
+
+	sub, err := run(t, "", "config", "--help")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	cancelled := make(chan bool, 1)
-	shuttingDown := make(chan struct{})
-
-	server := newServer(addr, http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
-		close(started)
-		<-release
-
-		cancelled <- req.Context().Err() != nil
-
-		_, _ = io.WriteString(writer, "done")
-	}), func() { close(shuttingDown) })
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-
-	served := make(chan error, 1)
-
-	go func() { served <- serve(ctx, slog.New(slog.DiscardHandler), server) }()
-
-	responses := make(chan string, 1)
-
-	go func() { responses <- request(t, "http://"+addr) }()
-
-	<-started
-	cancel()
-	<-shuttingDown
-	close(release)
-
-	if <-cancelled {
-		t.Fatal("request context was cancelled on shutdown, want it to be drained")
+	if strings.Contains(sub, "██") {
+		t.Fatalf("got %q, want no logo in the help of subcommands", sub)
 	}
 
-	if got := <-responses; got != "done" {
-		t.Fatalf("got response %q, want %q", got, "done")
-	}
-
-	err = <-served
-	if err != nil {
-		t.Fatalf("got error %v, want a clean shutdown", err)
-	}
-}
-
-// request retries until the server accepts connections and returns the body.
-func request(t *testing.T, url string) string {
-	t.Helper()
-
-	deadline := time.Now().Add(5 * time.Second)
-
-	for {
-		resp, err := http.Get(url) //nolint:gosec,noctx // The URL is local and the test bounds the time.
-		if err != nil {
-			if time.Now().After(deadline) {
-				t.Errorf("failed to request %s: %v", url, err)
-
-				return ""
-			}
-
-			time.Sleep(10 * time.Millisecond)
-
-			continue
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-
-		if err != nil {
-			t.Errorf("failed to read response: %v", err)
-		}
-
-		return string(body)
+	if colored := banner(true); !strings.Contains(colored, "\x1b[38;5;218m") {
+		t.Fatalf("got %q, want colors", colored)
 	}
 }
 
@@ -175,4 +89,65 @@ func TestRootCommand(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRootCommandChecksVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		args       []string
+		wantChecks int64
+	}{
+		{name: "client", args: nil, wantChecks: 1},
+		// Help flags skip the hooks of a command.
+		{name: "help", args: []string{"--help"}, wantChecks: 0},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var checks atomic.Int64
+
+			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				checks.Add(1)
+				writer.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(server.Close)
+
+			root := newRootCommand(selfupdate.NewClient(server.URL, "owner/repo", "test", server.Client()))
+			root.SetOut(io.Discard)
+			root.SetErr(io.Discard)
+			root.SetArgs(test.args)
+
+			err := root.Execute()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := checks.Load(); got != test.wantChecks {
+				t.Fatalf("checked %d times, want %d", got, test.wantChecks)
+			}
+		})
+	}
+}
+
+// run executes up with args and stdin and returns its output.
+func run(t *testing.T, stdin string, args ...string) (string, error) {
+	t.Helper()
+
+	return clienttest.Run(t, newRootCommand(unavailableUpdater(t)), stdin, args...)
+}
+
+// unavailableUpdater returns a client whose releases cannot be listed.
+func unavailableUpdater(t *testing.T) *selfupdate.Client {
+	t.Helper()
+
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	return selfupdate.NewClient(server.URL, "owner/repo", "test", server.Client())
 }

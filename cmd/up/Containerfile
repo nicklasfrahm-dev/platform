@@ -10,8 +10,13 @@ COPY go.mod go.sum ./
 RUN go mod download
 
 COPY . .
+
+# The git tag of the release, which is shown in the UI.
+ARG VERSION
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-  go build -trimpath -ldflags="-s -w" -o /out/up ./cmd/up
+  go build -trimpath \
+  -ldflags="-s -w -X github.com/nicklasfrahm-dev/platform/pkg/version.tag=${VERSION}" \
+  -o /out/up ./cmd/up
 
 FROM gcr.io/distroless/static-debian13:nonroot
 

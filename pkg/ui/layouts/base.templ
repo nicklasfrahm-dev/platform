@@ -4,6 +4,7 @@ package layouts
 import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
 // Base is the frame of every page: a sidebar with the navigation and the
@@ -31,7 +32,10 @@ templ Base(title string, stream string, active string) {
 				<aside class="sidebar">
 					<a class="brand" href="/app/">
 						@atoms.Wordmark()
-						<span class="brand-tagline">control plane</span>
+						<span class="brand-meta">
+							<span class="brand-version" title={ version.String() }>{ version.String() }</span>
+							<span class="brand-tagline">control plane</span>
+						</span>
 					</a>
 					@components.Nav(active)
 					<div class="sidebar-footer">

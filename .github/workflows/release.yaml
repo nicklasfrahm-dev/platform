@@ -200,7 +200,7 @@ jobs:
           tags: ${{ steps.tags.outputs.value }}
           build-args: |
             SERVICE=${{ matrix.service }}
-            VERSION=${{ needs.release.outputs.version }}
+            VERSION=${{ needs.release.outputs.tag }}
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
 

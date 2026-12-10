@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/spf13/cobra"
 )
 
@@ -57,8 +58,9 @@ func newRootCmd() *cobra.Command {
 	var cfg config
 
 	root := &cobra.Command{
-		Use:   "vllm-bench",
-		Short: "Token throughput benchmark for vLLM deployments running in Kubernetes",
+		Use:     "vllm-bench",
+		Short:   "Token throughput benchmark for vLLM deployments running in Kubernetes",
+		Version: version.String(),
 	}
 
 	root.PersistentFlags().StringVar(&cfg.namespace, "namespace", "llm", "Kubernetes namespace")

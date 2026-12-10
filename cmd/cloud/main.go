@@ -6,19 +6,17 @@ import (
 
 	"github.com/nicklasfrahm-dev/appkit/logging"
 	"github.com/nicklasfrahm-dev/platform/cmd/cloud/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
-
-// version holds the version of the application. It is injected at build time.
-var version string
 
 func RootCommand(logger *zap.Logger) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "cloud [command]",
 		Short:   "cloud manages services in my infrastructure.",
 		Long:    `cloud is a command line tool to manage services in my infrastructure.`,
-		Version: version,
+		Version: version.String(),
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},

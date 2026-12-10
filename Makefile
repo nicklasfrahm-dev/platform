@@ -30,17 +30,12 @@ opentofu-apply: ## Apply the infrastructure changes.
 ### Monorepo ###
 ################
 
-MODULE     := github.com/nicklasfrahm/platform
+MODULE     := github.com/nicklasfrahm-dev/platform
 BIN_DIR    := bin
 
 GIT_TAG    := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
-GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
-BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 
-LDFLAGS := \
-  -X $(MODULE)/pkg/probe.Version=$(GIT_TAG) \
-  -X $(MODULE)/pkg/probe.Commit=$(GIT_COMMIT) \
-  -X $(MODULE)/pkg/probe.BuildTime=$(BUILD_TIME)
+LDFLAGS := -X $(MODULE)/pkg/version.tag=$(GIT_TAG)
 
 SERVICES := $(notdir $(wildcard cmd/*))
 WATCHABLE := $(patsubst cmd/%/.air.toml,%,$(wildcard cmd/*/.air.toml))

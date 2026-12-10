@@ -9,8 +9,6 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-var version = "dev"
-
 func main() {
 	logger, err := setupLogger()
 	if err != nil {

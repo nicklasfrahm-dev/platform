@@ -57,12 +57,14 @@ env:
     UP_CLIENT_OIDC_REDIRECT_URL: "http://localhost:18080/callback"
     # Secrets of services are stored in the Infisical project "platform"
     # (slug platform-y-l0-f in deploy/services/external-secrets/00-base.yml).
-    # up signs in as a machine identity that may change them, whose
-    # UP_INFISICAL_CLIENT_ID and UP_INFISICAL_CLIENT_SECRET are stored in
-    # Infisical (prd, /platform/up) and synced into up-secrets by the chart.
+    # up signs in without a password as a machine identity that may change
+    # them, whose JWT Auth verifies the projected token below with the keys at
+    # https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks. Until its ID is set
+    # as UP_INFISICAL_IDENTITY_ID, secret management stays disabled.
     UP_SECRET_PROVIDER: "infisical"
     UP_INFISICAL_URL: "https://eu.infisical.com"
     UP_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
+    UP_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
   fromSecrets:
     # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
     # the pull requests of tasks. The Secret up-github-app is created manually
@@ -75,3 +77,9 @@ env:
       up-github-app: UP_GITHUB_APP_PRIVATE_KEY
     UP_GITHUB_WEBHOOK_SECRET:
       up-github-app: UP_GITHUB_WEBHOOK_SECRET
+
+# The token of system:serviceaccount:platform:up that up signs in to
+# Infisical with.
+serviceAccountTokens:
+  infisical:
+    audience: "infisical"

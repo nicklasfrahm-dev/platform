@@ -1,6 +1,7 @@
 // Package infisical implements a secret provider backed by the Infisical API.
-// It authenticates as a machine identity with Universal Auth and stores the
-// secrets of a scope in the folder of the environment of one project.
+// It authenticates as a machine identity, preferably with a Kubernetes service
+// account token and JWT Auth, and stores the secrets of a scope in the folder
+// of the environment of one project.
 package infisical
 
 import (
@@ -42,9 +43,13 @@ const (
 )
 
 var (
-	errMissingConfig = errors.New(
-		"UP_INFISICAL_PROJECT_ID, UP_INFISICAL_CLIENT_ID and UP_INFISICAL_CLIENT_SECRET must be set",
-	)
+	errMissingProject     = errors.New("UP_INFISICAL_PROJECT_ID must be set")
+	errMissingCredentials = errors.New("UP_INFISICAL_IDENTITY_ID or UP_INFISICAL_CLIENT_ID and " +
+		"UP_INFISICAL_CLIENT_SECRET must be set")
+	errMissingTokenSource = errors.New("UP_INFISICAL_IDENTITY_ID requires UP_INFISICAL_TOKEN_FILE or " +
+		"UP_INFISICAL_KUBE_CONTEXT")
+	errAmbiguousTokenSource = errors.New("only one of UP_INFISICAL_TOKEN_FILE and UP_INFISICAL_KUBE_CONTEXT " +
+		"may be set")
 	errApproval = errors.New("the change requires an approval in Infisical")
 )
 
@@ -54,28 +59,25 @@ type Config struct {
 	URL string
 	// ProjectID is the ID of the project that holds the secrets.
 	ProjectID string
-	// ClientID and ClientSecret are the Universal Auth credentials of the
-	// machine identity.
-	ClientID     string
-	ClientSecret string
+	// Auth signs in to Infisical as the machine identity of up.
+	Auth Authenticator
 }
 
 // ConfigFromEnv reads the configuration from UP_INFISICAL_* variables via
-// getenv.
+// getenv. With UP_INFISICAL_IDENTITY_ID, up signs in with JWT Auth and a
+// service account token, which is read from UP_INFISICAL_TOKEN_FILE, such as
+// a projected token in a pod, or requested with the context
+// UP_INFISICAL_KUBE_CONTEXT of a kubeconfig for local development. Otherwise,
+// up signs in with Universal Auth and UP_INFISICAL_CLIENT_ID and
+// UP_INFISICAL_CLIENT_SECRET.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		URL:          strings.TrimSuffix(getenv("UP_INFISICAL_URL"), "/"),
-		ProjectID:    getenv("UP_INFISICAL_PROJECT_ID"),
-		ClientID:     getenv("UP_INFISICAL_CLIENT_ID"),
-		ClientSecret: getenv("UP_INFISICAL_CLIENT_SECRET"),
+		URL:       strings.TrimSuffix(getenv("UP_INFISICAL_URL"), "/"),
+		ProjectID: getenv("UP_INFISICAL_PROJECT_ID"),
 	}
 
 	if cfg.URL == "" {
 		cfg.URL = DefaultURL
-	}
-
-	if cfg.ProjectID == "" || cfg.ClientID == "" || cfg.ClientSecret == "" {
-		return Config{}, errMissingConfig
 	}
 
 	_, err := url.ParseRequestURI(cfg.URL)
@@ -83,7 +85,63 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid UP_INFISICAL_URL: %w", err)
 	}
 
+	if cfg.ProjectID == "" {
+		return Config{}, errMissingProject
+	}
+
+	cfg.Auth, err = authFromEnv(getenv)
+	if err != nil {
+		return Config{}, err
+	}
+
 	return cfg, nil
+}
+
+// authFromEnv returns how up signs in to Infisical.
+//
+//nolint:ireturn // Authenticators are pluggable.
+func authFromEnv(getenv func(string) string) (Authenticator, error) {
+	identityID := getenv("UP_INFISICAL_IDENTITY_ID")
+	if identityID == "" {
+		auth := UniversalAuth{
+			ClientID:     getenv("UP_INFISICAL_CLIENT_ID"),
+			ClientSecret: getenv("UP_INFISICAL_CLIENT_SECRET"),
+		}
+
+		if auth.ClientID == "" || auth.ClientSecret == "" {
+			return nil, errMissingCredentials
+		}
+
+		return auth, nil
+	}
+
+	tokenFile, kubeContext := getenv("UP_INFISICAL_TOKEN_FILE"), getenv("UP_INFISICAL_KUBE_CONTEXT")
+
+	switch {
+	case tokenFile != "" && kubeContext != "":
+		return nil, errAmbiguousTokenSource
+	case tokenFile != "":
+		return JWTAuth{IdentityID: identityID, Tokens: FileTokenSource{Path: tokenFile}}, nil
+	case kubeContext != "":
+		tokens, err := NewKubeTokenSource(getenv("UP_INFISICAL_KUBECONFIG"), kubeContext,
+			envOr(getenv, "UP_INFISICAL_SERVICE_ACCOUNT", DefaultServiceAccount),
+			envOr(getenv, "UP_INFISICAL_AUDIENCE", DefaultAudience))
+		if err != nil {
+			return nil, err
+		}
+
+		return JWTAuth{IdentityID: identityID, Tokens: tokens}, nil
+	default:
+		return nil, errMissingTokenSource
+	}
+}
+
+func envOr(getenv func(string) string, key, fallback string) string {
+	if value := getenv(key); value != "" {
+		return value
+	}
+
+	return fallback
 }
 
 // Factory creates the provider from the environment. It is registered as
@@ -417,10 +475,12 @@ func (p *Provider) accessToken(ctx context.Context) (string, error) {
 		ExpiresIn   int    `json:"expiresIn"`
 	}
 
-	err := p.send(ctx, http.MethodPost, "/api/v1/auth/universal-auth/login", "", map[string]string{
-		"clientId":     p.cfg.ClientID,
-		"clientSecret": p.cfg.ClientSecret,
-	}, &resp)
+	endpoint, body, err := p.cfg.Auth.Login(ctx)
+	if err != nil {
+		return "", fmt.Errorf("%w: failed to sign in to infisical: %w", secret.ErrProvider, err)
+	}
+
+	err = p.send(ctx, http.MethodPost, endpoint, "", body, &resp)
 	if err != nil {
 		return "", fmt.Errorf("failed to sign in to infisical: %w", err)
 	}

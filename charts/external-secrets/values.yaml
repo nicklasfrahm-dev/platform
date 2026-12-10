@@ -45,10 +45,12 @@ infisical:
   projectSlug: ""
   # Defaults to platform.environment.
   environmentSlug: ""
-  # The Secret in the namespace of the release with the Universal Auth
-  # credentials of a machine identity that may read the secrets of the
-  # environment. It is created manually, as it bootstraps all other secrets.
-  credentials:
-    secretName: "infisical-universal-auth"
-    clientIdKey: "clientId"
-    clientSecretKey: "clientSecret"
+  # ID of the machine identity that the operator signs in as. Its JWT Auth
+  # verifies the token of the ServiceAccount serviceAccountName with the keys
+  # of the issuer of the cluster, so that there is no password to manage.
+  # Required if enabled.
+  identityId: ""
+  # The ServiceAccount of the operator. External Secrets cannot request
+  # projected tokens for Infisical yet, so Kubernetes issues a token of it into
+  # the Secret infisical-service-account-token.
+  serviceAccountName: "external-secrets"

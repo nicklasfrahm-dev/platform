@@ -7,11 +7,21 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	authenticationv1 "k8s.io/api/authentication/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
@@ -25,6 +35,8 @@ const (
 	folder       = "/platform/up"
 	key          = "DATABASE_URL"
 	updatedAt    = "2026-12-01T10:00:00Z"
+	identityID   = "identity-id"
+	saToken      = "service-account-token"
 )
 
 // fakeInfisical implements the parts of the Infisical API the provider uses.
@@ -55,7 +67,7 @@ func (f *fakeInfisical) ServeHTTP(writer http.ResponseWriter, req *http.Request)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	if req.Method == http.MethodPost && req.URL.Path == "/api/v1/auth/universal-auth/login" {
+	if req.Method == http.MethodPost && strings.HasPrefix(req.URL.Path, "/api/v1/auth/") {
 		f.login(writer, req)
 
 		return
@@ -116,15 +128,23 @@ func requestParams(req *http.Request) map[string]string {
 	return params
 }
 
+// login accepts the client of Universal Auth and the service account token
+// of the identity of JWT Auth.
 func (f *fakeInfisical) login(writer http.ResponseWriter, req *http.Request) {
 	var body struct {
 		ClientID     string `json:"clientId"`
 		ClientSecret string `json:"clientSecret"`
+		IdentityID   string `json:"identityId"`
+		JWT          string `json:"jwt"`
 	}
 
 	_ = json.NewDecoder(req.Body).Decode(&body)
 
-	if body.ClientID != clientID || body.ClientSecret != clientSecret {
+	universal := req.URL.Path == "/api/v1/auth/universal-auth/login" &&
+		body.ClientID == clientID && body.ClientSecret == clientSecret
+	jwt := req.URL.Path == "/api/v1/auth/jwt-auth/login" && body.IdentityID == identityID && body.JWT == saToken
+
+	if !universal && !jwt {
 		fail(writer, http.StatusUnauthorized, "Invalid credentials")
 
 		return
@@ -248,10 +268,9 @@ func newProvider(t *testing.T) (*infisical.Provider, *fakeInfisical) {
 	t.Cleanup(server.Close)
 
 	return infisical.New(infisical.Config{
-		URL:          server.URL,
-		ProjectID:    projectID,
-		ClientID:     clientID,
-		ClientSecret: clientSecret,
+		URL:       server.URL,
+		ProjectID: projectID,
+		Auth:      infisical.UniversalAuth{ClientID: clientID, ClientSecret: clientSecret},
 	}, server.Client()), fake
 }
 
@@ -411,7 +430,7 @@ func TestRejectedCredentials(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	provider := infisical.New(infisical.Config{
-		URL: server.URL, ProjectID: projectID, ClientID: clientID, ClientSecret: "wrong",
+		URL: server.URL, ProjectID: projectID, Auth: infisical.UniversalAuth{ClientID: clientID, ClientSecret: "wrong"},
 	}, server.Client())
 
 	_, err := provider.List(context.Background(), testScope())
@@ -420,34 +439,63 @@ func TestRejectedCredentials(t *testing.T) {
 	}
 }
 
-func TestConfigFromEnv(t *testing.T) {
-	t.Parallel()
+// configCase is a case of TestConfigFromEnv.
+type configCase struct {
+	name     string
+	env      map[string]string
+	wantURL  string
+	wantAuth any
+	wantErr  bool
+}
 
-	complete := map[string]string{
+// configCases returns the cases of TestConfigFromEnv.
+func configCases(t *testing.T) []configCase {
+	t.Helper()
+
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	universal := map[string]string{
 		"UP_INFISICAL_PROJECT_ID":    projectID,
 		"UP_INFISICAL_CLIENT_ID":     clientID,
 		"UP_INFISICAL_CLIENT_SECRET": clientSecret,
 	}
+	jwt := map[string]string{
+		"UP_INFISICAL_PROJECT_ID":  projectID,
+		"UP_INFISICAL_IDENTITY_ID": identityID,
+		"UP_INFISICAL_TOKEN_FILE":  tokenFile,
+	}
 
-	with := func(key, value string) map[string]string {
-		env := maps.Clone(complete)
+	with := func(env map[string]string, key, value string) map[string]string {
+		env = maps.Clone(env)
 		env[key] = value
 
 		return env
 	}
 
-	tests := []struct {
-		name    string
-		env     map[string]string
-		wantURL string
-		wantErr bool
-	}{
-		{name: "defaults to Infisical Cloud", env: complete, wantURL: infisical.DefaultURL},
-		{name: "custom URL", env: with("UP_INFISICAL_URL", "https://eu.infisical.com/"), wantURL: "https://eu.infisical.com"},
-		{name: "missing project", env: with("UP_INFISICAL_PROJECT_ID", ""), wantErr: true},
-		{name: "missing client secret", env: with("UP_INFISICAL_CLIENT_SECRET", ""), wantErr: true},
-		{name: "invalid URL", env: with("UP_INFISICAL_URL", "not a url"), wantErr: true},
+	return []configCase{
+		{name: "universal auth", env: universal, wantURL: infisical.DefaultURL, wantAuth: infisical.UniversalAuth{}},
+		{name: "jwt auth with projected token", env: jwt, wantURL: infisical.DefaultURL, wantAuth: infisical.JWTAuth{}},
+		{
+			name: "custom URL", env: with(universal, "UP_INFISICAL_URL", "https://eu.infisical.com/"),
+			wantURL: "https://eu.infisical.com", wantAuth: infisical.UniversalAuth{},
+		},
+		{name: "missing project", env: with(universal, "UP_INFISICAL_PROJECT_ID", ""), wantErr: true},
+		{name: "missing client secret", env: with(universal, "UP_INFISICAL_CLIENT_SECRET", ""), wantErr: true},
+		{name: "missing token source", env: with(jwt, "UP_INFISICAL_TOKEN_FILE", ""), wantErr: true},
+		{name: "ambiguous token source", env: with(jwt, "UP_INFISICAL_KUBE_CONTEXT", "dev"), wantErr: true},
+		{
+			name: "invalid service account",
+			env: with(with(with(jwt, "UP_INFISICAL_TOKEN_FILE", ""), "UP_INFISICAL_KUBE_CONTEXT", "dev"),
+				"UP_INFISICAL_SERVICE_ACCOUNT", "up"),
+			wantErr: true,
+		},
+		{name: "invalid URL", env: with(universal, "UP_INFISICAL_URL", "not a url"), wantErr: true},
 	}
+}
+
+func TestConfigFromEnv(t *testing.T) {
+	t.Parallel()
+
+	tests := configCases(t)
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -458,9 +506,90 @@ func TestConfigFromEnv(t *testing.T) {
 				t.Fatalf("got error %v, want an error %t", err, test.wantErr)
 			}
 
-			if !test.wantErr && cfg.URL != test.wantURL {
-				t.Fatalf("got URL %q, want %q", cfg.URL, test.wantURL)
+			if test.wantErr {
+				return
+			}
+
+			if cfg.URL != test.wantURL || reflect.TypeOf(cfg.Auth) != reflect.TypeOf(test.wantAuth) {
+				t.Fatalf("got URL %q and %T, want %q and %T", cfg.URL, cfg.Auth, test.wantURL, test.wantAuth)
 			}
 		})
+	}
+}
+
+func TestJWTAuthWithProjectedToken(t *testing.T) {
+	t.Parallel()
+
+	fake := newFakeInfisical()
+	server := httptest.NewServer(fake)
+	t.Cleanup(server.Close)
+
+	// The kubelet writes the token with a trailing newline.
+	tokenFile := filepath.Join(t.TempDir(), "token")
+
+	err := os.WriteFile(tokenFile, []byte(saToken+"\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	provider := infisical.New(infisical.Config{
+		URL:       server.URL,
+		ProjectID: projectID,
+		Auth:      infisical.JWTAuth{IdentityID: identityID, Tokens: infisical.FileTokenSource{Path: tokenFile}},
+	}, server.Client())
+
+	_, err = provider.List(context.Background(), testScope())
+	if err != nil {
+		t.Fatalf("failed to list with a projected token: %v", err)
+	}
+}
+
+func TestJWTAuthWithoutToken(t *testing.T) {
+	t.Parallel()
+
+	provider := infisical.New(infisical.Config{
+		URL:       "http://127.0.0.1:0",
+		ProjectID: projectID,
+		Auth: infisical.JWTAuth{
+			IdentityID: identityID,
+			Tokens:     infisical.FileTokenSource{Path: filepath.Join(t.TempDir(), "missing")},
+		},
+	}, http.DefaultClient)
+
+	_, err := provider.List(context.Background(), testScope())
+	if !errors.Is(err, secret.ErrProvider) {
+		t.Fatalf("got %v, want %v", err, secret.ErrProvider)
+	}
+}
+
+func TestKubeTokenSource(t *testing.T) {
+	t.Parallel()
+
+	client := fake.NewClientset(&corev1.ServiceAccount{
+		Name: "up", Namespace: "platform",
+	})
+
+	var requested *authenticationv1.TokenRequest
+
+	client.PrependReactor("create", "serviceaccounts", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		create, ok := action.(k8stesting.CreateAction)
+		if !ok || action.GetSubresource() != "token" {
+			return false, nil, nil
+		}
+
+		requested, _ = create.GetObject().(*authenticationv1.TokenRequest)
+
+		return true, &authenticationv1.TokenRequest{Status: authenticationv1.TokenRequestStatus{Token: saToken}}, nil
+	})
+
+	source := &infisical.KubeTokenSource{Client: client, Namespace: "platform", Name: "up", Audience: "infisical"}
+
+	token, err := source.Token(context.Background())
+	if err != nil {
+		t.Fatalf("failed to request token: %v", err)
+	}
+
+	if token != saToken || requested == nil || !slices.Equal(requested.Spec.Audiences, []string{"infisical"}) {
+		t.Fatalf("got token %q for %+v, want %q for the audience infisical", token, requested, saToken)
 	}
 }

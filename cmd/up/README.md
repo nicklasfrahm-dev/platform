@@ -405,6 +405,14 @@ Every read of a value and every change is logged with the user, and changes
 are published as `secret.set.v1` and `secret.deleted.v1` events, which never
 carry the value.
 
+up signs in to Infisical without a password: the JWT Auth of its machine
+identity verifies a projected token of the ServiceAccount
+`system:serviceaccount:platform:up` with the audience `infisical`, using the
+public keys of the issuer of the cluster at
+`https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks` with the issuer
+`https://cph02.nicklasfrahm.dev:6443`. Universal Auth with a client ID and
+secret is supported, too.
+
 The `service` chart syncs the folder with an `ExternalSecret` of the External
 Secrets Operator (`charts/external-secrets`) into the Secret
 `<service>-secrets`, which the container receives with `envFrom`. Pods pick up
@@ -504,8 +512,14 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_SECRET_PROVIDER`             |                                                    | Secret provider, `infisical`. Omit to disable.      |
 | `UP_INFISICAL_URL`               | `https://app.infisical.com`                        | Infisical, such as `https://eu.infisical.com`.      |
 | `UP_INFISICAL_PROJECT_ID`        |                                                    | ID of the Infisical project of the secrets.         |
-| `UP_INFISICAL_CLIENT_ID`         |                                                    | Universal Auth client ID of the machine identity.   |
-| `UP_INFISICAL_CLIENT_SECRET`     |                                                    | Universal Auth client secret of the identity.       |
+| `UP_INFISICAL_IDENTITY_ID`       |                                                    | Machine identity for JWT Auth with a token.         |
+| `UP_INFISICAL_TOKEN_FILE`        |                                                    | Projected service account token for JWT Auth.       |
+| `UP_INFISICAL_KUBE_CONTEXT`      |                                                    | Kube context to request the token with, locally.    |
+| `UP_INFISICAL_KUBECONFIG`        | `$KUBECONFIG` or `~/.kube/config`                  | Kubeconfig of `UP_INFISICAL_KUBE_CONTEXT`.          |
+| `UP_INFISICAL_SERVICE_ACCOUNT`   | `platform/up`                                      | Service account to request the token of.            |
+| `UP_INFISICAL_AUDIENCE`          | `infisical`                                        | Audience of the requested token.                    |
+| `UP_INFISICAL_CLIENT_ID`         |                                                    | Universal Auth client ID, without an identity ID.   |
+| `UP_INFISICAL_CLIENT_SECRET`     |                                                    | Universal Auth client secret.                       |
 
 ## Deployment
 
@@ -560,6 +574,19 @@ stack.
 Locally, up signs you in against Dex like in production: Dex accepts
 `http://localhost:8080/`, the address of air's proxy, as a redirect URL of
 the client `up`.
+
+To manage secrets locally, run up on the host, where it signs in to
+Infisical with a token of the service account of up that it requests with a
+context of your kubeconfig, such as one added with `up cluster auth`. Its
+credential plugin does not run in the container of the stack. Your user needs
+to be allowed to create tokens of the service account:
+
+```bash
+UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' \
+  UP_SECRET_PROVIDER=infisical UP_INFISICAL_URL=https://eu.infisical.com \
+  UP_INFISICAL_PROJECT_ID=<project ID> UP_INFISICAL_IDENTITY_ID=<identity ID> \
+  UP_INFISICAL_KUBE_CONTEXT=oidc@cph02 make watch/up
+```
 
 Code generators and air run via `go generate ./...` and `go tool` and are
 pinned as `tool` dependencies in `go.mod`.

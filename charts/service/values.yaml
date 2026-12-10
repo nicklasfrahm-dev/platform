@@ -100,6 +100,24 @@ env:
   #     secretName: keyName
   fromSecrets: {}
 
+# The ServiceAccount of the pods, named after the release, so that every
+# service has an identity of its own, such as
+# system:serviceaccount:<tenant>:<release name>. Without it, the pods use the
+# default ServiceAccount of the namespace.
+serviceAccount:
+  create: true
+
+# Projected tokens of the ServiceAccount, which identify the service to other
+# systems without a password, such as Infisical, which verifies them with the
+# public keys of the issuer of the cluster. Every token is mounted at
+# /var/run/secrets/tokens/<name> and renewed by the kubelet before it expires.
+# The format is:
+#   <name>:
+#     audience: infisical
+#     # At least 600, defaults to 3600.
+#     expirationSeconds: 3600
+serviceAccountTokens: {}
+
 # Secrets of the service, managed with
 #   up secret set KEY --env <environment> --svc <release name>
 # The External Secrets Operator syncs the secrets in the folder

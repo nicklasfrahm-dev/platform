@@ -9,13 +9,18 @@ The secrets of services are managed with `up secret`, which stores them in Infis
 This chart deploys:
 
 - **external-secrets**: The operator with its CRDs, webhook and certificate controller.
-- **ClusterSecretStore `infisical`**: Reads the environment `platform.environment` of the Infisical project `infisical.projectSlug`. It is disabled by default and requires `infisical.projectSlug` once enabled.
+- **ClusterSecretStore `infisical`**: Reads the environment `platform.environment` of the Infisical project `infisical.projectSlug`. It is disabled by default and requires `infisical.projectSlug` and `infisical.identityId` once enabled.
 
-## Bootstrapping
+## Authentication
 
-The store authenticates as a read-only machine identity with Universal Auth, whose credentials bootstrap all other secrets and are therefore created by hand in the namespace of the release:
+The store signs in without a password as a read-only machine identity with JWT Auth. External Secrets cannot request projected tokens for Infisical yet, so Kubernetes issues a token of the ServiceAccount `external-secrets` into the Secret `infisical-service-account-token`. The token does not expire and is revoked by deleting the Secret.
 
-```bash
-kubectl -n platform create secret generic infisical-universal-auth \
-  --from-literal=clientId=<client ID> --from-literal=clientSecret=<client secret>
-```
+Configure JWT Auth of the machine identity with:
+
+| Field              | Value                                                  |
+| ------------------ | ------------------------------------------------------ |
+| Configuration type | JWKS                                                   |
+| JWKS URL           | `https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks`   |
+| Issuer             | `kubernetes/serviceaccount`, the issuer of such tokens |
+| Subject            | `system:serviceaccount:platform:external-secrets`      |
+| Audiences          | Empty, as such tokens have none                        |

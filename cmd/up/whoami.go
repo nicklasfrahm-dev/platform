@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -59,14 +58,25 @@ func (s *session) showIdentity(ctx context.Context, name string) error {
 		groups = "none"
 	}
 
-	table := tabwriter.NewWriter(s.out, 0, 0, 1, ' ', 0)
-	_, _ = fmt.Fprintf(table, "Server:\t%s (%s)\n", entry.Name, entry.URL)
-	_, _ = fmt.Fprintf(table, "User:\t%s\n", displayName(user))
-	_, _ = fmt.Fprintf(table, "Subject:\t%s\n", user.Metadata.Name)
-	_, _ = fmt.Fprintf(table, "Groups:\t%s\n", groups)
-	_, _ = fmt.Fprintf(table, "Expires:\t%s\n", expiresIn(user.Status.Expiry, time.Now()))
+	style := newStyler(s.out)
+	fields := []struct{ label, value string }{
+		{"Server:", style.bold(entry.Name) + " (" + style.link(entry.URL) + ")"},
+		{"User:", style.bold(displayName(user))},
+		{"Subject:", user.Metadata.Name},
+		{"Groups:", groups},
+		{"Expires:", expiresIn(user.Status.Expiry, time.Now())},
+	}
 
-	return table.Flush() //nolint:wrapcheck // Writing to the output only fails with it.
+	// The labels are padded before they are styled, as escape sequences would
+	// break the alignment.
+	for _, field := range fields {
+		_, err = fmt.Fprintf(s.out, "%s %s\n", style.muted(fmt.Sprintf("%-8s", field.label)), field.value)
+		if err != nil {
+			return err //nolint:wrapcheck // Writing to the output only fails with it.
+		}
+	}
+
+	return nil
 }
 
 // expiresIn formats when expiry is, relative to now.

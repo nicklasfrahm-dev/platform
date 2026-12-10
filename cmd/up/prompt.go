@@ -80,6 +80,7 @@ func (p *tuiPrompter) confirm(ctx context.Context, question, affirmative string)
 // run shows a form of the fields.
 func (p *tuiPrompter) run(ctx context.Context, fields ...huh.Field) error {
 	err := huh.NewForm(huh.NewGroup(fields...)).
+		WithTheme(huh.ThemeFunc(formTheme)).
 		WithInput(p.in).
 		WithOutput(p.out).
 		RunWithContext(ctx)

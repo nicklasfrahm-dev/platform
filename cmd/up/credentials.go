@@ -130,12 +130,17 @@ func (s *session) bearerToken(ctx context.Context, entry server) (string, error)
 	return s.oidcToken(ctx, entry)
 }
 
+// loginHint suggests to sign in to entry again.
+func loginHint(entry server) string {
+	return "Run `up login " + entry.Name + "` to sign in."
+}
+
 // oidcToken returns the stored ID token of entry and refreshes it if it
 // expires soon.
 func (s *session) oidcToken(ctx context.Context, entry server) (string, error) {
 	cfg := entry.Config.Authentication.OIDC
 	path := credentialsPath(s.configPath, entry.Name)
-	notSignedIn := fmt.Errorf("%w to %q, run `up login %s`", errNotSignedIn, entry.Name, entry.Name)
+	notSignedIn := newCLIError(fmt.Errorf("%w to %q", errNotSignedIn, entry.Name)).WithHint(loginHint(entry))
 
 	creds, err := loadCredentials(path)
 	if err != nil {
@@ -259,7 +264,8 @@ func (s *session) whoami(ctx context.Context, entry server, token string) (ident
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return identity.Identity{}, fmt.Errorf("%w: %s, run `up login %s`", errRejected, resp.Status, entry.Name)
+		return identity.Identity{}, newCLIError(fmt.Errorf("%w: %s", errRejected, resp.Status)).
+			WithHint(loginHint(entry))
 	default:
 		return identity.Identity{}, fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, resp.Status)
 	}

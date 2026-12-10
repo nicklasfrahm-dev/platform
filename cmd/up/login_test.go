@@ -383,7 +383,11 @@ func TestBearerTokenOIDC(t *testing.T) {
 	tests := []bearerTokenCase{
 		{name: "valid token", creds: valid(time.Now().Add(time.Hour), ""), wantToken: testIDToken},
 		{name: "expired token is refreshed", creds: valid(time.Now().Add(-time.Hour), testRefreshToken), wantIssued: true},
-		{name: "expired token without refresh token", creds: valid(time.Now(), ""), wantErr: "run `up login prd`"},
+		{
+			name:    "expired token without refresh token",
+			creds:   valid(time.Now(), ""),
+			wantErr: "Hint: Run `up login prd` to sign in.",
+		},
 		{
 			name:    "token of another issuer",
 			creds:   &credentials{Issuer: "https://other.example.com", ClientID: "up", IDToken: testIDToken},

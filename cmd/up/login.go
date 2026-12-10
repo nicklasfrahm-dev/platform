@@ -85,16 +85,17 @@ func newSession(cmd *cobra.Command, configPath string) *session {
 		stdin:      cmd.InOrStdin(),
 		out:        cmd.OutOrStdout(),
 		errOut:     cmd.ErrOrStderr(),
-		openURL:    openBrowser(cmd.ErrOrStderr()),
+		openURL:    openBrowser(),
 		httpClient: http.DefaultClient,
 	}
 }
 
-// openBrowser opens URLs in the browser and shows its output on errOut.
-func openBrowser(errOut io.Writer) func(string) error {
+// openBrowser opens URLs in the browser. Its output is discarded, as browsers
+// tend to log noise, and the URL is shown to open it by hand anyway.
+func openBrowser() func(string) error {
 	return func(target string) error {
-		browser.Stdout = errOut
-		browser.Stderr = errOut
+		browser.Stdout = io.Discard
+		browser.Stderr = io.Discard
 
 		return browser.OpenURL(target)
 	}
@@ -142,8 +143,9 @@ func (s *session) loginWithOIDC(ctx context.Context, entry server) error {
 	if err == nil {
 		user, whoamiErr := s.whoami(ctx, entry, token)
 		if whoamiErr == nil {
-			_, err = fmt.Fprintf(s.out, "Already signed in to %q as %s, run `up logout` first to sign in again.\n",
-				entry.Name, displayName(user))
+			style := newStyler(s.out)
+			_, err = fmt.Fprintf(s.out, "Already signed in to %s as %s, run %s first to sign in again.\n",
+				style.name(entry.Name), style.bold(displayName(user)), style.command("up logout"))
 
 			return err //nolint:wrapcheck // Writing to the output only fails with it.
 		}
@@ -164,7 +166,9 @@ func (s *session) loginWithOIDC(ctx context.Context, entry server) error {
 		return err
 	}
 
-	_, err = fmt.Fprintf(s.out, "Signed in to %q as %s.\n", entry.Name, displayName(user))
+	style := newStyler(s.out)
+	_, err = fmt.Fprintln(s.out, style.success(
+		fmt.Sprintf("Signed in to %s as %s.", style.name(entry.Name), style.bold(displayName(user)))))
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
 }
@@ -184,7 +188,9 @@ func (s *session) loginExec(ctx context.Context, entry server) error {
 		return err
 	}
 
-	_, err = fmt.Fprintf(s.out, "Signed in to %q as %s with %s.\n", entry.Name, displayName(user), cmd)
+	style := newStyler(s.out)
+	_, err = fmt.Fprintln(s.out, style.success(fmt.Sprintf("Signed in to %s as %s with %s.",
+		style.name(entry.Name), style.bold(displayName(user)), style.bold(cmd))))
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
 }
@@ -204,7 +210,7 @@ func (s *session) logout(name string) error {
 
 	err = os.Remove(credentialsPath(s.configPath, entry.Name))
 	if errors.Is(err, os.ErrNotExist) {
-		_, err = fmt.Fprintf(s.out, "Not signed in to %q.\n", entry.Name)
+		_, err = fmt.Fprintf(s.out, "Not signed in to %s.\n", newStyler(s.out).name(entry.Name))
 
 		return err //nolint:wrapcheck // Writing to the output only fails with it.
 	}
@@ -213,7 +219,8 @@ func (s *session) logout(name string) error {
 		return fmt.Errorf("failed to delete credentials: %w", err)
 	}
 
-	_, err = fmt.Fprintf(s.out, "Signed out of %q.\n", entry.Name)
+	style := newStyler(s.out)
+	_, err = fmt.Fprintln(s.out, style.success("Signed out of "+style.name(entry.Name)+"."))
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
 }
@@ -258,8 +265,9 @@ func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, er
 	}
 
 	authURL := client.config.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
-	_, _ = fmt.Fprintf(s.errOut, "Opening the browser to sign in to %q. If it does not open, visit:\n\n  %s\n\n",
-		entry.Name, authURL)
+	style := newStyler(s.errOut)
+	_, _ = fmt.Fprintf(s.errOut, "Opening the browser to sign in to %s. If it does not open, visit:\n\n  %s\n\n",
+		style.name(entry.Name), style.link(authURL))
 	_ = s.openURL(authURL)
 
 	code, err := waitForCode(ctx, results)

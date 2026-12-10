@@ -27,7 +27,7 @@ const clientConfigDirMode = 0o700
 
 var (
 	errUnknownServer = errors.New("unknown server")
-	errNoServer      = errors.New("no server is used, add one with `up config add`")
+	errNoServer      = errors.New("no server is used")
 	errServerName    = errors.New(
 		"server names may only contain letters, digits, dots, dashes, underscores, colons and brackets",
 	)
@@ -148,15 +148,21 @@ func (c *clientConfig) upsert(added server) bool {
 func (c *clientConfig) server(name string) (server, error) {
 	name = cmp.Or(name, c.Current)
 	if name == "" {
-		return server{}, errNoServer
+		return server{}, newCLIError(errNoServer).WithHint("Add a server with `up config add`.")
 	}
 
 	i := c.lookup(name)
 	if i < 0 {
-		return server{}, fmt.Errorf("%w %q, add it with `up config add`", errUnknownServer, name)
+		return server{}, unknownServer(name)
 	}
 
 	return c.Servers[i], nil
+}
+
+// unknownServer returns the error for a server called name that is not
+// configured.
+func unknownServer(name string) error {
+	return newCLIError(fmt.Errorf("%w %q", errUnknownServer, name)).WithHint("Add it with `up config add`.")
 }
 
 // validateServerName checks that name can name a server and its credentials.
@@ -177,7 +183,7 @@ func addConfigFlag(flags *pflag.FlagSet) *string {
 // use makes the server called name the current one.
 func (c *clientConfig) use(name string) error {
 	if c.lookup(name) < 0 {
-		return fmt.Errorf("%w %q, add it with `up config add`", errUnknownServer, name)
+		return unknownServer(name)
 	}
 
 	c.Current = name

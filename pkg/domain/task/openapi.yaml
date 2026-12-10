@@ -131,8 +131,10 @@ components:
         Open tasks have not started yet. Running tasks are opening their pull
         request or wait for it to be merged. Completed tasks have been merged.
         Failed tasks could not open their pull request or it was closed
-        without merging.
-      enum: [Open, Running, Completed, Failed]
+        without merging. Canceled tasks were superseded by a change of the
+        base branch, which already contains what they would change, and their
+        pull request was closed.
+      enum: [Open, Running, Completed, Failed, Canceled]
     TaskStatus:
       type: object
       required: [phase, createdAt, updatedAt]
@@ -141,7 +143,7 @@ components:
           $ref: "#/components/schemas/TaskPhase"
         message:
           type: string
-          description: Why the task failed.
+          description: Why the task failed or was canceled.
         pullRequest:
           $ref: "#/components/schemas/PullRequest"
           x-go-type-skip-optional-pointer: false

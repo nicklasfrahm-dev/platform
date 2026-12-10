@@ -14,6 +14,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 )
 
 // doneTask is a completed upgrade of the dex chart.
@@ -30,6 +31,7 @@ type fakeTasks struct {
 	mu      sync.Mutex
 	enabled bool
 	tasks   []task.Task
+	changes *pubsub.Broker[struct{}]
 }
 
 func newFakeTasks() *fakeTasks {
@@ -372,5 +374,41 @@ func TestInstanceVersionLinksChart(t *testing.T) {
 				t.Errorf("newer version does not link the chart:\n%s", data)
 			}
 		})
+	}
+}
+
+func (f *fakeTasks) Subscribe() (<-chan struct{}, func()) {
+	return f.broker().Subscribe()
+}
+
+// broker returns the broker announcing changes, creating it on first use so
+// that the zero value of fakeTasks works.
+func (f *fakeTasks) broker() *pubsub.Broker[struct{}] {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if f.changes == nil {
+		f.changes = pubsub.NewBroker[struct{}]()
+	}
+
+	return f.changes
+}
+
+func TestTaskStreamRendersChanges(t *testing.T) {
+	t.Parallel()
+
+	tasks := newFakeTasks()
+	server, _ := newTestServerWithTasks(t, tasks)
+	stream := openStream(t, server.URL+"/app/events/tasks")
+
+	stream.next(t, 3)
+
+	// The heartbeat of the test router is an hour, so only the change can
+	// render the tasks again.
+	tasks.broker().Publish(struct{}{})
+
+	names, _ := stream.next(t, 3)
+	if names[0] != "tasks" {
+		t.Fatalf("got events %v after tasks changed, want tasks first", names)
 	}
 }

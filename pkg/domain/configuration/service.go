@@ -49,6 +49,9 @@ type Service struct {
 	maxAge time.Duration
 	now    func() time.Time
 	events *pubsub.Broker[Revision]
+	// syncDelay is the delay between the attempts of Sync, multiplied by
+	// the attempt.
+	syncDelay time.Duration
 
 	current atomic.Pointer[Snapshot]
 
@@ -72,6 +75,8 @@ func NewService(repo Repository, logger *slog.Logger, maxAge time.Duration) *Ser
 		maxAge: maxAge,
 		now:    time.Now,
 		events: pubsub.NewBroker[Revision](),
+
+		syncDelay: defaultSyncDelay,
 	}
 }
 

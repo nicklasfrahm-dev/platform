@@ -84,6 +84,41 @@ func (c *Collection[T]) Warm(ctx context.Context) error {
 	})
 }
 
+// Refresh rebuilds the table, regardless of its age, unless it was refreshed
+// after since by any replica. It is called when the resources changed outside
+// of the repository, such as when a package was published, at the time of
+// the change. A refresh in flight on this replica is not joined, as it may
+// have started before the change. It reports whether it refreshed the table.
+func (c *Collection[T]) Refresh(ctx context.Context, since time.Time) (bool, error) {
+	fresh, err := c.RefreshedSince(ctx, since)
+	if err != nil || fresh {
+		return false, err
+	}
+
+	c.group.Forget(refreshKey)
+
+	_, err = c.refresh(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+// RefreshedSince reports whether the table was refreshed after since.
+func (c *Collection[T]) RefreshedSince(ctx context.Context, since time.Time) (bool, error) {
+	state, err := c.opts.Store.State(ctx, c.table)
+	if errors.Is(err, ErrNotCached) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, fmt.Errorf("failed to read state of %s: %w", c.table.Name, err)
+	}
+
+	return state.RefreshedAt.After(since), nil
+}
+
 // List returns all resources of a scope, or of the whole table if it is
 // unscoped, together with the state they were read at.
 func (c *Collection[T]) List(ctx context.Context, scope string) ([]T, State, error) {
@@ -253,6 +288,10 @@ func (c *Collection[T]) start(ctx context.Context) <-chan singleflight.Result {
 // replace builds all resources and atomically replaces the table with them.
 func (c *Collection[T]) replace(ctx context.Context) (State, error) {
 	for range loadAttempts {
+		// The resources are as fresh as the start of the load, which
+		// Refresh compares with the time of changes outside the repository.
+		startedAt := c.now()
+
 		resources, commit, err := c.load(ctx)
 		if err != nil {
 			return State{}, fmt.Errorf("failed to load %s: %w", c.table.Name, err)
@@ -275,7 +314,7 @@ func (c *Collection[T]) replace(ctx context.Context) (State, error) {
 		}
 
 		state, err := c.opts.Store.Replace(ctx, c.table,
-			State{Revision: revision, RefreshedAt: c.now(), Version: c.table.Version}, rows)
+			State{Revision: revision, RefreshedAt: startedAt, Version: c.table.Version}, rows)
 		if err != nil {
 			return State{}, fmt.Errorf("failed to replace %s: %w", c.table.Name, err)
 		}

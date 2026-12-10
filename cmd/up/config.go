@@ -53,6 +53,10 @@ type config struct {
 	GitMaxAge time.Duration
 	// GitHubApp holds the optional GitHub App credentials.
 	GitHubApp *gitHubAppConfig
+	// GitHubWebhookSecret verifies the webhooks of the GitHub App. Without
+	// it, webhooks are not received and new commits are only noticed by
+	// polling.
+	GitHubWebhookSecret []byte
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
 	// DatabaseURL is the PostgreSQL database that caches the resources. It is
@@ -88,6 +92,10 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		GitMaxAge:    defaultMaxAge,
 		EndOfLifeURL: envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
 		DatabaseURL:  getenv("UP_DATABASE_URL"),
+	}
+
+	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {
+		cfg.GitHubWebhookSecret = []byte(secret)
 	}
 
 	if cfg.DatabaseURL == "" {

@@ -4,6 +4,7 @@ go 1.27.0
 
 require (
 	github.com/a-h/templ v0.3.1118
+	github.com/cloudevents/sdk-go/v2 v2.16.2
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/go-git/go-git/v5 v5.19.4
 	github.com/go-jose/go-jose/v4 v4.1.9

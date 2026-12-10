@@ -19,6 +19,9 @@ import (
 const (
 	// Label marks the pull requests opened by tasks.
 	Label = "up-task"
+	// LabelCanceled marks the pull requests of canceled tasks, which were
+	// closed because the base branch superseded them.
+	LabelCanceled = "up-task-canceled"
 	// BranchPrefix is the prefix of the branches of tasks.
 	BranchPrefix = "up/tasks/"
 
@@ -30,6 +33,13 @@ const (
 	regularFile = "100644"
 	// errorBodyLimit bounds how much of an error response is read.
 	errorBodyLimit = 4096
+	// stateClosed is the state of closed issues and pull requests.
+	stateClosed = "closed"
+	// keyLabels, keyState and keyBody are fields and parameters of the
+	// GitHub API.
+	keyLabels = "labels"
+	keyState  = "state"
+	keyBody   = "body"
 )
 
 var (
@@ -38,6 +48,11 @@ var (
 	ErrInvalidRepository = errors.New("invalid GitHub repository URL")
 	// ErrGitHub is returned if the GitHub API rejects a request.
 	ErrGitHub = errors.New("GitHub API request failed")
+	// ErrDiverged is returned if the branch of a task holds commits that the
+	// task did not make, which a rebase would discard.
+	ErrDiverged = errors.New("branch has diverged")
+	// ErrNoPullRequest is returned if a task has no pull request to change.
+	ErrNoPullRequest = errors.New("task has no pull request")
 
 	// markerPattern finds the marker of a task in a pull request description.
 	markerPattern = regexp.MustCompile(`<!-- up:task (\{[^\n]*?\}) -->`)
@@ -112,6 +127,17 @@ type pullRequest struct {
 	CreatedAt time.Time  `json:"created_at"` //nolint:tagliatelle // Defined by the GitHub API.
 	UpdatedAt time.Time  `json:"updated_at"` //nolint:tagliatelle // Defined by the GitHub API.
 	MergedAt  *time.Time `json:"merged_at"`  //nolint:tagliatelle // Defined by the GitHub API.
+	Labels    []label    `json:"labels"`
+}
+
+// label is a label of an issue or pull request.
+type label struct {
+	Name string `json:"name"`
+}
+
+// hasLabel reports whether the pull request is labelled with name.
+func (p pullRequest) hasLabel(name string) bool {
+	return slices.ContainsFunc(p.Labels, func(l label) bool { return l.Name == name })
 }
 
 // issue is a GitHub issue, which may be a pull request.
@@ -126,8 +152,8 @@ type issue struct {
 // List implements Store. It lists the most recent pull requests with Label.
 func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 	query := url.Values{
-		"labels":    {Label},
-		"state":     {"all"},
+		keyLabels:   {Label},
+		keyState:    {"all"},
 		"sort":      {"created"},
 		"direction": {"desc"},
 		"per_page":  {strconv.Itoa(listLimit)},
@@ -160,8 +186,8 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 // Get implements Store. It looks up the pull request of the task's branch.
 func (g *GitHub) Get(ctx context.Context, name string) (Task, error) {
 	query := url.Values{
-		"head":  {g.owner + ":" + BranchPrefix + name},
-		"state": {"all"},
+		"head":   {g.owner + ":" + BranchPrefix + name},
+		keyState: {"all"},
 	}
 
 	var pulls []pullRequest
@@ -210,7 +236,7 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 		"title": change.Title,
 		"head":  branch,
 		"base":  g.base,
-		"body":  body,
+		keyBody: body,
 	}, &created)
 	if err != nil {
 		g.deleteBranch(ctx, branch)
@@ -219,8 +245,8 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 		return PullRequest{}, err
 	}
 
-	err = g.do(ctx, http.MethodPost, g.repoPath("issues", strconv.Itoa(created.Number), "labels"), map[string][]string{
-		"labels": {Label},
+	err = g.do(ctx, http.MethodPost, g.repoPath("issues", strconv.Itoa(created.Number), keyLabels), map[string][]string{
+		keyLabels: {Label},
 	}, nil)
 	if err != nil {
 		return PullRequest{}, fmt.Errorf("failed to label pull request %s: %w", created.HTMLURL, err)
@@ -233,6 +259,103 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 		Branch: branch,
 		State:  PullRequestStateOpen,
 	}, nil
+}
+
+// Rebase implements Store. It replaces the commit of the task's branch with
+// the change, which is planned on top of the new head of the base branch,
+// and updates the title and description of the pull request. Branches that
+// already contain the change's base are left alone, as are branches holding
+// more than the task's own commit, such as fixes pushed by hand.
+func (g *GitHub) Rebase(ctx context.Context, task Task, change Change) (bool, error) {
+	pull := task.Status.PullRequest
+	if pull == nil {
+		return false, fmt.Errorf("%w: %s", ErrNoPullRequest, task.Metadata.Name)
+	}
+
+	var comparison struct {
+		AheadBy  int `json:"ahead_by"`  //nolint:tagliatelle // Defined by the GitHub API.
+		BehindBy int `json:"behind_by"` //nolint:tagliatelle // Defined by the GitHub API.
+	}
+
+	// The branch and the commit only consist of characters that need no
+	// escaping, and escaping the slashes of the branch breaks the route.
+	err := g.do(ctx, http.MethodGet, g.repoPath("compare", change.Base+"..."+pull.Branch), nil, &comparison)
+	if err != nil {
+		return false, fmt.Errorf("failed to compare %s with %s: %w", pull.Branch, change.Base, err)
+	}
+
+	if comparison.AheadBy != 1 {
+		return false, fmt.Errorf("%w: %s is %d commits ahead of %s instead of 1",
+			ErrDiverged, pull.Branch, comparison.AheadBy, change.Base)
+	}
+
+	if comparison.BehindBy == 0 {
+		return false, nil
+	}
+
+	commit, err := g.commit(ctx, change)
+	if err != nil {
+		return false, err
+	}
+
+	err = g.do(ctx, http.MethodPatch, g.repoPath("git/refs/heads/"+pull.Branch), map[string]any{
+		"sha":   commit,
+		"force": true,
+	}, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to update branch %s: %w", pull.Branch, err)
+	}
+
+	body, err := description(task, change)
+	if err != nil {
+		return false, err
+	}
+
+	err = g.do(ctx, http.MethodPatch, g.repoPath("pulls", strconv.Itoa(pull.Number)), map[string]string{
+		"title": change.Title,
+		keyBody: body,
+	}, nil)
+	if err != nil {
+		return false, fmt.Errorf("failed to update pull request %s: %w", pull.Url, err)
+	}
+
+	return true, nil
+}
+
+// Cancel implements Store. It labels the task's pull request with
+// LabelCanceled before it closes it, so that the webhook of the closing
+// already sees the label, explains why in a comment and deletes the branch,
+// which GitHub can restore.
+func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
+	pull := task.Status.PullRequest
+	if pull == nil {
+		return fmt.Errorf("%w: %s", ErrNoPullRequest, task.Metadata.Name)
+	}
+
+	number := strconv.Itoa(pull.Number)
+
+	err := g.do(ctx, http.MethodPost, g.repoPath("issues", number, keyLabels), map[string][]string{
+		keyLabels: {LabelCanceled},
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to label pull request %s: %w", pull.Url, err)
+	}
+
+	err = g.do(ctx, http.MethodPost, g.repoPath("issues", number, "comments"), map[string]string{
+		keyBody: reason,
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to comment on pull request %s: %w", pull.Url, err)
+	}
+
+	err = g.do(ctx, http.MethodPatch, g.repoPath("pulls", number), map[string]string{keyState: stateClosed}, nil)
+	if err != nil {
+		return fmt.Errorf("failed to close pull request %s: %w", pull.Url, err)
+	}
+
+	g.deleteBranch(ctx, pull.Branch)
+
+	return nil
 }
 
 // commit creates a commit with the change on top of its base and returns
@@ -337,7 +460,10 @@ func toTask(pull pullRequest) (Task, bool) {
 	switch {
 	case pull.MergedAt != nil:
 		status.Phase, status.PullRequest.State = TaskPhaseCompleted, PullRequestStateMerged
-	case pull.State == "closed":
+	case pull.State == stateClosed && pull.hasLabel(LabelCanceled):
+		status.Phase, status.PullRequest.State = TaskPhaseCanceled, PullRequestStateClosed
+		status.Message = canceledMessage
+	case pull.State == stateClosed:
 		status.Phase, status.PullRequest.State = TaskPhaseFailed, PullRequestStateClosed
 		status.Message = "The pull request was closed without merging."
 	}

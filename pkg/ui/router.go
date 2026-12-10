@@ -67,6 +67,8 @@ type TaskService interface {
 	List(ctx context.Context) (task.TaskList, error)
 	Get(ctx context.Context, id string) (task.Task, error)
 	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
+	// Subscribe notifies the subscriber whenever tasks may have changed.
+	Subscribe() (<-chan struct{}, func())
 }
 
 // ArtifactService provides the artifacts of the registry.
@@ -74,6 +76,9 @@ type ArtifactService interface {
 	List(ctx context.Context) (registry.ArtifactList, error)
 	Get(ctx context.Context, name string) (registry.Artifact, error)
 	Versions(ctx context.Context, name string) (registry.ArtifactVersionList, error)
+	// Subscribe notifies the subscriber whenever published versions were
+	// cached.
+	Subscribe() (<-chan struct{}, func())
 }
 
 // Services are the domain services the web interface renders.
@@ -207,12 +212,12 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 // names of artifacts keep their slashes, such as /app/registry/images/up.
 func (r *Router) registerRegistry(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
-	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList))
+	mux.HandleFunc("GET /app/events/registry", r.watch(r.artifactList, r.artifactChanges))
 
 	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
 		return pages.Artifact(req.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /app/events/registry/{name...}", r.stream(r.artifactDetail))
+	mux.HandleFunc("GET /app/events/registry/{name...}", r.watch(r.artifactDetail, r.artifactChanges))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -484,6 +489,11 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
+}
+
+// artifactChanges subscribes to published versions of artifacts.
+func (r *Router) artifactChanges() (<-chan struct{}, func()) {
+	return r.artifacts.Subscribe()
 }
 
 func (r *Router) artifactList(ctx context.Context, _ *http.Request) ([]fragment, error) {

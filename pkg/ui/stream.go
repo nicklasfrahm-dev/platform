@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/sse"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
@@ -28,61 +29,101 @@ type renderFunc func(ctx context.Context, req *http.Request) ([]fragment, error)
 // Heartbeats keep the connection alive and drive the revalidation of the
 // configuration, which in turn publishes new revisions.
 func (r *Router) stream(render renderFunc) http.HandlerFunc {
-	return r.events(render, false)
+	return r.events(render, false, nil)
 }
 
 // poll serves the event stream of a page that also shows data changing
 // outside of the configuration, such as pull requests. It sends all fragments
-// on every heartbeat, too.
+// whenever tasks change and on every heartbeat, too.
 func (r *Router) poll(render renderFunc) http.HandlerFunc {
-	return r.events(render, true)
+	// The subscription is deferred to the stream, as tasks may be missing.
+	return r.events(render, true, func() (<-chan struct{}, func()) { return r.tasks.Subscribe() })
 }
 
-func (r *Router) events(render renderFunc, poll bool) http.HandlerFunc {
-	return func(response http.ResponseWriter, req *http.Request) {
-		ctx := req.Context()
+// watch serves the event stream of a page that also shows data changing
+// outside of the configuration, which subscribe announces, such as published
+// artifacts. It sends all fragments whenever the data changes, too.
+func (r *Router) watch(render renderFunc, subscribe subscribeFunc) http.HandlerFunc {
+	return r.events(render, false, subscribe)
+}
 
+// subscribeFunc subscribes to changes of data outside of the configuration.
+type subscribeFunc func() (<-chan struct{}, func())
+
+func (r *Router) events(render renderFunc, poll bool, subscribe subscribeFunc) http.HandlerFunc {
+	return func(response http.ResponseWriter, req *http.Request) {
 		// Subscribe before the first render to not miss a revision.
 		revisions, unsubscribe := r.config.Subscribe()
 		defer unsubscribe()
 
+		changes, unsubscribeChanges := subscribeChanges(subscribe)
+		defer unsubscribeChanges()
+
 		writer, err := sse.NewWriter(response)
 		if err != nil {
-			r.logger.ErrorContext(ctx, "Failed to open event stream", slog.Any("error", err))
+			r.logger.ErrorContext(req.Context(), "Failed to open event stream", slog.Any("error", err))
 
 			return
 		}
 
-		heartbeat := time.NewTicker(r.heartbeat)
-		defer heartbeat.Stop()
+		r.serve(writer, req, render, poll, revisions, changes)
+	}
+}
 
-		for dirty := true; ; {
-			if dirty {
-				err := r.push(ctx, writer, req, render)
-				if err != nil {
-					// The client disconnected.
-					return
-				}
+// subscribeChanges subscribes to the changes of data outside of the
+// configuration. Without subscribe, it returns a nil channel, which never
+// fires.
+func subscribeChanges(subscribe subscribeFunc) (<-chan struct{}, func()) {
+	if subscribe == nil {
+		return nil, func() {}
+	}
+
+	return subscribe()
+}
+
+// serve sends the fragments of a page whenever they may have changed, until
+// the client disconnects or the router closes.
+func (r *Router) serve(
+	writer *sse.Writer,
+	req *http.Request,
+	render renderFunc,
+	poll bool,
+	revisions <-chan configuration.Revision,
+	changes <-chan struct{},
+) {
+	ctx := req.Context()
+
+	heartbeat := time.NewTicker(r.heartbeat)
+	defer heartbeat.Stop()
+
+	for dirty := true; ; {
+		if dirty {
+			err := r.push(ctx, writer, req, render)
+			if err != nil {
+				// The client disconnected.
+				return
 			}
+		}
 
-			select {
-			case <-ctx.Done():
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.closed:
+			return
+		case <-revisions:
+			dirty = true
+		case <-changes:
+			dirty = true
+		case <-heartbeat.C:
+			dirty = poll
+
+			// The result is irrelevant: a new revision arrives via the
+			// subscription once it has been loaded.
+			_, _ = r.config.Snapshot(ctx)
+
+			err := writer.Comment("heartbeat")
+			if err != nil {
 				return
-			case <-r.closed:
-				return
-			case <-revisions:
-				dirty = true
-			case <-heartbeat.C:
-				dirty = poll
-
-				// The result is irrelevant: a new revision arrives via the
-				// subscription once it has been loaded.
-				_, _ = r.config.Snapshot(ctx)
-
-				err := writer.Comment("heartbeat")
-				if err != nil {
-					return
-				}
 			}
 		}
 	}

@@ -78,6 +78,19 @@ func TestLoadConfigOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadConfigWebhookSecret(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(lookup(map[string]string{"UP_GITHUB_WEBHOOK_SECRET": "secret"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(cfg.GitHubWebhookSecret) != "secret" {
+		t.Fatalf("got secret %q, want %q", cfg.GitHubWebhookSecret, "secret")
+	}
+}
+
 func TestLoadConfigOIDC(t *testing.T) {
 	t.Parallel()
 

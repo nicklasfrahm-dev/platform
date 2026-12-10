@@ -191,7 +191,7 @@ func base(version string) string {
 func (c *Client) Install(ctx context.Context, asset Asset, path string, progress io.Writer) error {
 	dir := filepath.Dir(path)
 
-	err := os.MkdirAll(dir, directoryMode)
+	err := os.MkdirAll(dir, directoryMode) //nolint:gosec // Directories of binaries are readable by everyone.
 	if err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
 	}
@@ -217,7 +217,7 @@ func (c *Client) Install(ctx context.Context, asset Asset, path string, progress
 		return fmt.Errorf("failed to write %s: %w", asset.Name, closeErr)
 	}
 
-	err = os.Chmod(file.Name(), executableMode)
+	err = os.Chmod(file.Name(), executableMode) //nolint:gosec // Binaries must be executable.
 	if err != nil {
 		return fmt.Errorf("failed to make %s executable: %w", asset.Name, err)
 	}

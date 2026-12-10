@@ -175,10 +175,17 @@ func (e *Exec) validate() error {
 // Handler serves config as JSON.
 func Handler(config ClientConfiguration) http.Handler {
 	return http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		body, err := json.Marshal(config)
+		if err != nil {
+			http.Error(writer, "failed to encode client configuration", http.StatusInternalServerError)
+
+			return
+		}
+
 		writer.Header().Set("Content-Type", "application/json")
 		writer.Header().Set("Cache-Control", "no-store")
 
-		_ = json.NewEncoder(writer).Encode(config)
+		_, _ = writer.Write(body)
 	})
 }
 

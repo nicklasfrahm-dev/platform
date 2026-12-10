@@ -215,7 +215,9 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 	if err != nil {
 		g.deleteBranch(ctx, branch)
 
-		return PullRequest{}, fmt.Errorf("failed to open pull request: %w", err)
+		// Opening the pull request is what Open does, which its callers
+		// already name, and the error names the request that failed.
+		return PullRequest{}, err
 	}
 
 	err = g.do(ctx, http.MethodPost, g.repoPath("issues", strconv.Itoa(created.Number), "labels"), map[string][]string{

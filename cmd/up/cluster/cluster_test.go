@@ -132,10 +132,12 @@ func writeOtherKubeconfig(t *testing.T, path string) {
 	}
 }
 
-// clusterAuthCase is a run of `up cluster auth` against newClusterServer.
-type clusterAuthCase struct {
+// clusterKubeconfigCase is a run of `up cluster kubeconfig` against
+// newClusterServer.
+type clusterKubeconfigCase struct {
 	name         string
 	cluster      string
+	alias        bool
 	signedOut    bool
 	wantContexts []string
 	wantCurrent  string
@@ -143,16 +145,26 @@ type clusterAuthCase struct {
 	wantErr      string
 }
 
-func TestClusterAuth(t *testing.T) {
+func TestClusterKubeconfig(t *testing.T) {
 	t.Parallel()
 
-	tests := []clusterAuthCase{
+	switched := []string{`Added cluster "cph02" to `, `Switched to context "oidc@cph02".`}
+
+	tests := []clusterKubeconfigCase{
 		{
 			name:         "cluster",
 			cluster:      testCluster,
 			wantContexts: []string{otherContext, testContext},
 			wantCurrent:  testContext,
-			wantOut:      []string{`Added cluster "cph02" to `, `Switched to context "oidc@cph02".`},
+			wantOut:      switched,
+		},
+		{
+			name:         "auth alias",
+			cluster:      testCluster,
+			alias:        true,
+			wantContexts: []string{otherContext, testContext},
+			wantCurrent:  testContext,
+			wantOut:      switched,
 		},
 		{
 			name:         "all",
@@ -179,7 +191,7 @@ func TestClusterAuth(t *testing.T) {
 	}
 }
 
-func (test clusterAuthCase) run(t *testing.T) {
+func (test clusterKubeconfigCase) run(t *testing.T) {
 	t.Helper()
 
 	sess, _ := clienttest.NewTestSession(t, clienttest.OIDCServer(newClusterServer(t).URL, clienttest.IssuerURL))
@@ -199,7 +211,12 @@ func (test clusterAuthCase) run(t *testing.T) {
 	kubeconfig := filepath.Join(t.TempDir(), "config")
 	writeOtherKubeconfig(t, kubeconfig)
 
-	out, err := run(t, "", "auth", test.cluster, "--config", sess.ConfigPath, "--kubeconfig", kubeconfig)
+	command := "kubeconfig"
+	if test.alias {
+		command = "auth"
+	}
+
+	out, err := run(t, "", command, test.cluster, "--config", sess.ConfigPath, "--kubeconfig", kubeconfig)
 	clienttest.AssertError(t, err, test.wantErr)
 	clienttest.AssertOutput(t, out, test.wantOut)
 

@@ -47,19 +47,19 @@ server's [client configuration](#client-configuration) and stores it in
 `$XDG_CONFIG_HOME/up/config.yaml`, such as `~/.config/up/config.yaml`, or in
 the file given with `--config`.
 
-| Command                     | Description                                             |
-| --------------------------- | ------------------------------------------------------- |
-| `up version`                | Print the version of the client.                        |
-| `up upgrade`                | Upgrade to the latest stable release.                   |
-| `up config add`             | Add a server and pull its configuration.                |
-| `up config use <name>`      | Switch to another server.                               |
-| `up config list`            | List the servers and mark the one in use.               |
-| `up login [name]`           | Sign in to a server, the one in use by default.         |
-| `up logout [name]`          | Delete the stored credentials of a server.              |
-| `up whoami [name]`          | Show who a server authenticates you as.                 |
-| `up talos gen <name>`       | Generate the Talos configs of a cluster.                |
-| `up talos apply <name>`     | Apply the Talos configs of a cluster to its nodes.      |
-| `up cluster auth <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
+| Command                           | Description                                             |
+| --------------------------------- | ------------------------------------------------------- |
+| `up version`                      | Print the version of the client.                        |
+| `up upgrade`                      | Upgrade to the latest stable release.                   |
+| `up config add`                   | Add a server and pull its configuration.                |
+| `up config use <name>`            | Switch to another server.                               |
+| `up config list`                  | List the servers and mark the one in use.               |
+| `up login [name]`                 | Sign in to a server, the one in use by default.         |
+| `up logout [name]`                | Delete the stored credentials of a server.              |
+| `up whoami [name]`                | Show who a server authenticates you as.                 |
+| `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
+| `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
+| `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
 
 `up config add` prompts for the URL of the server in a terminal UI, unless
 `--server` is given, and names the server after the host and port of its
@@ -94,11 +94,12 @@ name, email address, subject, groups and when the token expires.
 - **Exec:** The command runs without a shell and prints the token, which is
   not stored, as the command runs for every request.
 
-`up cluster auth <cluster>` adds the kubeconfig of a cluster to the kubeconfig
-of `kubectl`, which is `$KUBECONFIG` or `~/.kube/config` unless `--kubeconfig`
-is given, and switches to its context `oidc@<cluster>`. `up cluster auth all`
-adds the kubeconfigs of all clusters with OIDC authentication without switching
-the context. Entries of the same name are replaced, others are kept. The
+`up cluster kubeconfig <cluster>` adds the kubeconfig of a cluster to the
+kubeconfig of `kubectl`, which is `$KUBECONFIG` or `~/.kube/config` unless
+`--kubeconfig` is given, and switches to its context `oidc@<cluster>`.
+`up cluster kubeconfig all` adds the kubeconfigs of all clusters with OIDC
+authentication without switching the context. Entries of the same name are
+replaced, others are kept. `up cluster auth` still works as an alias. The
 kubeconfigs sign in with OIDC using
 [kubelogin](https://github.com/int128/kubelogin) and contain no secrets. They
 are built from the `certificateAuthority` and `oidc` of the cluster's

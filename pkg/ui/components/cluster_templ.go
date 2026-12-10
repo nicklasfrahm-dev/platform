@@ -440,7 +440,7 @@ func Kubeconfig(c cluster.Cluster) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = atoms.Code("up cluster auth "+c.Metadata.Name).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = atoms.Code("up cluster kubeconfig "+c.Metadata.Name).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

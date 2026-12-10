@@ -148,6 +148,10 @@ func assertExec(t *testing.T, user *clientcmdapi.AuthInfo, args []string) {
 	if user.Exec.Command != "kubectl" || !slices.Equal(user.Exec.Args, args) {
 		t.Fatalf("got exec %q %q, want kubectl %q", user.Exec.Command, user.Exec.Args, args)
 	}
+
+	if user.Exec.InteractiveMode != clientcmdapi.IfAvailableExecInteractiveMode {
+		t.Fatalf("got interactive mode %q, want %q", user.Exec.InteractiveMode, clientcmdapi.IfAvailableExecInteractiveMode)
+	}
 }
 
 // newKubeconfigMux serves the cluster API for testCluster, which has OIDC

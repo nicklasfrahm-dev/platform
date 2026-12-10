@@ -18,7 +18,7 @@ import (
 	domain "github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 )
 
-// allClusters is the cluster argument of `up cluster auth` that adds the
+// allClusters is the cluster argument of `up cluster kubeconfig` that adds the
 // kubeconfigs of all clusters with OIDC authentication.
 const allClusters = "all"
 
@@ -33,31 +33,32 @@ func RootCommand() *cobra.Command {
 
 	path := client.AddConfigFlag(cmd.PersistentFlags())
 
-	cmd.AddCommand(newClusterAuthCommand(path))
+	cmd.AddCommand(newClusterKubeconfigCommand(path))
 
 	return cmd
 }
 
-// newClusterAuthCommand returns the command that adds the kubeconfigs of clusters to
-// the kubeconfig of the user.
-func newClusterAuthCommand(path *string) *cobra.Command {
+// newClusterKubeconfigCommand returns the command that adds the kubeconfigs
+// of clusters to the kubeconfig of the user.
+func newClusterKubeconfigCommand(path *string) *cobra.Command {
 	var kubeconfig string
 
 	cmd := &cobra.Command{
-		Use:   "auth CLUSTER",
-		Short: "Add the kubeconfig of a cluster to your kubeconfig",
+		Use:     "kubeconfig CLUSTER",
+		Aliases: []string{"auth"},
+		Short:   "Add the kubeconfig of a cluster to your kubeconfig",
 		Long: "Add the kubeconfig of the cluster called CLUSTER to your kubeconfig and switch to its " +
 			"context. It signs in with OIDC using kubelogin, which kubectl runs as `kubectl oidc-login`. " +
 			"With \"" + allClusters + "\", the kubeconfigs of all clusters with OIDC authentication are " +
 			"added without switching the context. Like kubectl, the kubeconfig is $KUBECONFIG or " +
 			"~/.kube/config, unless --kubeconfig is set. Entries of the same name are replaced.",
-		Example: "  up cluster auth cph02\n  up cluster auth " + allClusters,
+		Example: "  up cluster kubeconfig cph02\n  up cluster kubeconfig " + allClusters,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pathOptions := clientcmd.NewDefaultPathOptions()
 			pathOptions.LoadingRules.ExplicitPath = kubeconfig
 
-			return newSession(cmd, *path).auth(cmd.Context(), args[0], pathOptions)
+			return newSession(cmd, *path).addKubeconfig(cmd.Context(), args[0], pathOptions)
 		},
 	}
 
@@ -67,10 +68,10 @@ func newClusterAuthCommand(path *string) *cobra.Command {
 	return cmd
 }
 
-// auth adds the kubeconfig of the cluster called name, or of all clusters
-// with OIDC authentication, from the server in use to the kubeconfig of
-// pathOptions.
-func (s *session) auth(ctx context.Context, name string, pathOptions *clientcmd.PathOptions) error {
+// addKubeconfig adds the kubeconfig of the cluster called name, or of all
+// clusters with OIDC authentication, from the server in use to the kubeconfig
+// of pathOptions.
+func (s *session) addKubeconfig(ctx context.Context, name string, pathOptions *clientcmd.PathOptions) error {
 	err := s.signIn(ctx)
 	if err != nil {
 		return err

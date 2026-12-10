@@ -27,12 +27,14 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
 
 func main() {
-	err := newRootCommand().Execute()
+	err := newRootCommand(newUpdater()).Execute()
 	if err != nil {
 		slog.Error("Failed to run", slog.Any("error", err))
 		os.Exit(1)
@@ -41,7 +43,9 @@ func main() {
 
 // newRootCommand returns the command line of up. Without a subcommand, up
 // runs as a client of the control plane, while `up serve` runs the server.
-func newRootCommand() *cobra.Command {
+// After every command, up recommends an upgrade if updater finds a newer
+// release.
+func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "up",
 		Short: "Client of up, the control plane of the platform",
@@ -52,9 +56,12 @@ func newRootCommand() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
 		},
+		PersistentPostRun: func(cmd *cobra.Command, _ []string) {
+			checkVersion(cmd, updater, version.String())
+		},
 	}
 
-	root.AddCommand(newServeCommand())
+	root.AddCommand(newServeCommand(), newUpgradeCommand(updater))
 
 	return root
 }
@@ -67,6 +74,9 @@ func newServeCommand() *cobra.Command {
 		Long: "Serve the API and the web interface of the control plane. " +
 			"The server is configured with UP_* environment variables.",
 		Args: cobra.NoArgs,
+		// The server is upgraded by rolling out a new image, so there is
+		// nobody to recommend `up upgrade` to.
+		PersistentPostRun: func(*cobra.Command, []string) {},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return runServer()
 		},

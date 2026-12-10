@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"os"
 
@@ -28,30 +29,44 @@ func main() {
 	// The client logs for humans, `up serve` replaces the logger with its own.
 	slog.SetDefault(slog.New(cli.NewTintHandler(os.Stderr, slog.LevelInfo)))
 
-	err := newRootCommand(upgrade.NewUpdater()).Execute()
+	os.Exit(execute(newRootCommand(), upgrade.NewUpdater(), os.Args[1:]))
+}
+
+// execute runs the command of args with root. Meanwhile, it checks in the
+// background whether updater finds a newer release, which it recommends after
+// the command, even if the command failed or only printed its help. It
+// returns the exit code of up.
+func execute(root *cobra.Command, updater *selfupdate.Client, args []string) int {
+	check := upgrade.StartVersionCheck(context.Background(), root, args, updater, version.String())
+
+	root.SetArgs(args)
+
+	err := root.Execute()
 	if err != nil {
-		cli.PrintError(os.Stderr, err)
-		os.Exit(1)
+		cli.PrintError(root.ErrOrStderr(), err)
 	}
+
+	check.Report(root.ErrOrStderr())
+
+	if err != nil {
+		return 1
+	}
+
+	return 0
 }
 
 // newRootCommand returns the command line of up. Without a subcommand, up
 // runs as a client of the control plane, while `up serve` runs the server.
-// After every command, up recommends an upgrade if updater finds a newer
-// release.
-func newRootCommand(updater *selfupdate.Client) *cobra.Command {
+func newRootCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "up",
 		Short: "Client of up, the control plane of the platform",
 		Args:  cobra.NoArgs,
-		// Errors are printed by main for humans, together with their hints.
+		// Errors are printed by execute for humans, together with their hints.
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return cmd.Help()
-		},
-		PersistentPostRun: func(cmd *cobra.Command, _ []string) {
-			upgrade.CheckVersion(cmd, updater, version.String())
 		},
 	}
 

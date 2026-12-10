@@ -1,5 +1,5 @@
 // Package upgrade provides `up upgrade`, which installs the latest stable
-// release of up, and the check for a newer release after every command.
+// release of up, and the check for a newer release during every command.
 package upgrade
 
 import (
@@ -25,7 +25,7 @@ import (
 // binaryName is the name of the binary and the prefix of its release assets.
 const binaryName = "up"
 
-// versionCheckTimeout bounds the check for a newer release after every
+// versionCheckTimeout bounds the check for a newer release during every
 // command, so that it never noticeably delays the command.
 const versionCheckTimeout = time.Second
 
@@ -71,7 +71,7 @@ func newCommand(updater *selfupdate.Client) *cobra.Command {
 		Args:  cobra.NoArgs,
 		// Checking for a newer release after an upgrade would compare the
 		// release with the version of the replaced binary.
-		PersistentPostRun: func(*cobra.Command, []string) {},
+		Annotations: map[string]string{SkipVersionCheck: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -168,24 +168,83 @@ func homePath(path string) string {
 	return filepath.Join("~", rel)
 }
 
-// CheckVersion recommends `up upgrade` if a stable release newer than the
-// current version is available. It runs after every command and does nothing
-// if the latest release cannot be found within versionCheckTimeout.
-func CheckVersion(cmd *cobra.Command, updater *selfupdate.Client, current string) {
-	ctx, cancel := context.WithTimeout(cmd.Context(), versionCheckTimeout)
-	defer cancel()
+// SkipVersionCheck is the annotation of commands that do not check for a
+// newer release, which also applies to their subcommands.
+const SkipVersionCheck = "up/skip-version-check"
 
-	release, err := updater.Latest(ctx, assetName())
+// VersionCheck is a check for a stable release newer than the current
+// version, which runs in the background while a command runs.
+type VersionCheck struct {
+	current string
+	done    chan struct{}
+	release selfupdate.Release
+	err     error
+}
+
+// StartVersionCheck starts to check for a stable release newer than current in
+// the background while root runs the command of args. The check gives up after
+// versionCheckTimeout, so that it never noticeably delays the command. It
+// returns nil if the command skips the check with SkipVersionCheck.
+func StartVersionCheck(
+	ctx context.Context, root *cobra.Command, args []string, updater *selfupdate.Client, current string,
+) *VersionCheck {
+	if skipsVersionCheck(root, args) {
+		return nil
+	}
+
+	check := &VersionCheck{current: current, done: make(chan struct{})}
+
+	ctx, cancel := context.WithTimeout(ctx, versionCheckTimeout)
+
+	go func() {
+		defer close(check.done)
+		defer cancel()
+
+		check.release, check.err = updater.Latest(ctx, assetName())
+	}()
+
+	return check
+}
+
+// skipsVersionCheck reports whether the command of args, or one of its
+// parents, skips the check for a newer release.
+func skipsVersionCheck(root *cobra.Command, args []string) bool {
+	// Shells request completions on every press of tab, which the check would
+	// only slow down.
+	if len(args) > 0 && (args[0] == cobra.ShellCompRequestCmd || args[0] == cobra.ShellCompNoDescRequestCmd) {
+		return true
+	}
+
+	cmd, _, err := root.Find(args)
 	if err != nil {
+		return false
+	}
+
+	for ; cmd != nil; cmd = cmd.Parent() {
+		if _, ok := cmd.Annotations[SkipVersionCheck]; ok {
+			return true
+		}
+	}
+
+	return false
+}
+
+// Report waits for the check to finish and recommends `up upgrade` on out if
+// a newer release is available. It does nothing if check is nil or the latest
+// release could not be found.
+func (check *VersionCheck) Report(out io.Writer) {
+	if check == nil {
 		return
 	}
 
-	if !selfupdate.Newer(current, release.Tag) {
+	<-check.done
+
+	if check.err != nil || !selfupdate.Newer(check.current, check.release.Tag) {
 		return
 	}
 
-	style := cli.NewStyler(cmd.ErrOrStderr())
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
+	style := cli.NewStyler(out)
+	_, _ = fmt.Fprintf(out,
 		"\nA new release of up is available: %s → %s\nRun %s to install it.\n",
-		style.Muted(current), style.Bold(release.Tag), style.Command("up upgrade"))
+		style.Muted(check.current), style.Bold(check.release.Tag), style.Command("up upgrade"))
 }

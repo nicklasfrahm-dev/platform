@@ -133,13 +133,9 @@ func TestCheckVersion(t *testing.T) {
 
 			var out bytes.Buffer
 
-			cmd := &cobra.Command{}
-			cmd.SetContext(t.Context())
-			cmd.SetErr(&out)
-
 			start := time.Now()
 
-			CheckVersion(cmd, test.updater(t), test.current)
+			StartVersionCheck(t.Context(), &cobra.Command{}, nil, test.updater(t), test.current).Report(&out)
 
 			if elapsed := time.Since(start); elapsed > 2*versionCheckTimeout {
 				t.Fatalf("check took %v, want at most %v", elapsed, versionCheckTimeout)

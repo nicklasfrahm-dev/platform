@@ -19,9 +19,11 @@ latest stable release with:
 up upgrade
 ```
 
-After every command, up checks for a newer stable release for at most a second
-and recommends `up upgrade` if there is one. The check is skipped silently if
-the release cannot be found in time, and not run by `up serve`.
+While every command runs, up checks for a newer stable release in the
+background for at most a second and recommends `up upgrade` after the command
+if there is one, even if the command failed or only printed its help. The check
+is skipped silently if the release cannot be found in time, and not run by
+`up serve`, `up upgrade` or shell completions.
 
 Releases are cut for the whole repository, but only the ones that changed up
 carry its binaries, `up-<os>-<arch>` for `linux` and `darwin` on `amd64` and

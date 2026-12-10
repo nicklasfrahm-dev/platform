@@ -25,7 +25,7 @@ let
   pkgsVersion = "v1.14.0-66-ga1a4897";
   # Where `publishInstaller` pushes to. Override at runtime with
   # ODROID_C4_INSTALLER_IMAGE if you don't want this one.
-  installerImage = "ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4";
+  installerImage = "ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4";
 
   # Signed Amlogic BL2/BL30/BL31 blobs and the x86-64-only signing tool.
   amlogicBootFip = fetchFromGitHub {
@@ -308,8 +308,8 @@ in
   };
 
   # Publishes the installer images (what machine.install.image / talosctl
-  # upgrade --image need) to installerImage above, tagged by Talos version.
-  # Two variants, because the overlay mode is baked into the installer and read
+  # upgrade --image need) to installerImage above, tagged by Talos version
+  # without its leading `v`. Two variants, because the overlay mode is baked into the installer and read
   # back on upgrade: the default tag for the USB-system-disk layout, and a `-sd`
   # tag for the single-microSD layout (whose installer relocates the GPT and
   # writes the FIP). Both also write u-boot to eMMC boot0/boot1 when present.
@@ -318,7 +318,7 @@ in
     runtimeInputs = [ ];
     text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
-      image="''${ODROID_C4_INSTALLER_IMAGE:-${installerImage}}:$talos_version"
+      image="''${ODROID_C4_INSTALLER_IMAGE:-${installerImage}}:''${talos_version#v}"
       registry_port="''${REGISTRY_PORT:-5050}"
       registry_container="odroid-c4-publish-registry-$$"
       workdir=""

@@ -88,7 +88,8 @@ jobs:
     if: needs.release.outputs.released == 'true' && needs.discover.outputs.matrix != '{"service":[]}'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      # Binaries are uploaded to the release.
+      contents: write
       packages: write
       deployments: write
     strategy:
@@ -203,6 +204,28 @@ jobs:
             VERSION=${{ needs.release.outputs.tag }}
             COMMIT=${{ github.sha }}
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
+
+      # The CLI of up is installed and upgraded from the binaries of the
+      # latest release that changed up, see cmd/up/install.sh.
+      - name: Upload binaries
+        if: steps.changed.outputs.changed == 'true' && matrix.service == 'up'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MODULE: github.com/nicklasfrahm-dev/platform
+          SERVICE: ${{ matrix.service }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+
+          for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${platform%/*}"
+            arch="${platform#*/}"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
+              -ldflags="-s -w -X ${MODULE}/pkg/version.tag=${TAG}" \
+              -o "dist/${SERVICE}-${os}-${arch}" "./cmd/${SERVICE}"
+          done
+
+          gh release upload "$TAG" dist/* --clobber
 
       - name: Check if any instance is deployed
         if: steps.changed.outputs.changed == 'true'

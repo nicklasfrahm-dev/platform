@@ -12,9 +12,15 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
+
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {
@@ -33,9 +39,9 @@ type Secret struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     SecretSpec              `json:"spec"`
-	Status   SecretStatus            `json:"status"`
+	Metadata ObjectMeta   `json:"metadata"`
+	Spec     SecretSpec   `json:"spec"`
+	Status   SecretStatus `json:"status"`
 }
 
 // SecretList defines model for SecretList.
@@ -48,7 +54,7 @@ type SecretList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // SecretSpec defines model for SecretSpec.
@@ -84,15 +90,6 @@ type SecretValue struct {
 	Value string `json:"value"`
 }
 
-// EnvironmentName defines model for EnvironmentName.
-type EnvironmentName = string
-
-// SecretKey defines model for SecretKey.
-type SecretKey = string
-
-// ServiceName defines model for ServiceName.
-type ServiceName = string
-
 // SetSecretJSONRequestBody defines body for SetSecret for application/json ContentType.
 type SetSecretJSONRequestBody = SecretValue
 
@@ -100,16 +97,16 @@ type SetSecretJSONRequestBody = SecretValue
 type ServerInterface interface {
 	// ListSecrets List the secrets of a service in an environment, without their values.
 	// (GET /api/v1/services/{service}/environments/{environment}/secrets)
-	ListSecrets(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName)
+	ListSecrets(w http.ResponseWriter, r *http.Request, service string, environment string)
 	// DeleteSecret Delete a secret.
 	// (DELETE /api/v1/services/{service}/environments/{environment}/secrets/{key})
-	DeleteSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey)
+	DeleteSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string)
 	// GetSecret Get a secret with its value.
 	// (GET /api/v1/services/{service}/environments/{environment}/secrets/{key})
-	GetSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey)
+	GetSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string)
 	// SetSecret Create or update a secret.
 	// (PUT /api/v1/services/{service}/environments/{environment}/secrets/{key})
-	SetSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey)
+	SetSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -128,7 +125,7 @@ func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Re
 	_ = err
 
 	// ------------- Path parameter "service" -------------
-	var service ServiceName
+	var service string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -137,7 +134,7 @@ func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Re
 	}
 
 	// ------------- Path parameter "environment" -------------
-	var environment EnvironmentName
+	var environment string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "environment", r.PathValue("environment"), &environment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -163,7 +160,7 @@ func (siw *ServerInterfaceWrapper) DeleteSecret(w http.ResponseWriter, r *http.R
 	_ = err
 
 	// ------------- Path parameter "service" -------------
-	var service ServiceName
+	var service string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -172,7 +169,7 @@ func (siw *ServerInterfaceWrapper) DeleteSecret(w http.ResponseWriter, r *http.R
 	}
 
 	// ------------- Path parameter "environment" -------------
-	var environment EnvironmentName
+	var environment string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "environment", r.PathValue("environment"), &environment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -181,7 +178,7 @@ func (siw *ServerInterfaceWrapper) DeleteSecret(w http.ResponseWriter, r *http.R
 	}
 
 	// ------------- Path parameter "key" -------------
-	var key SecretKey
+	var key string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "key", r.PathValue("key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -207,7 +204,7 @@ func (siw *ServerInterfaceWrapper) GetSecret(w http.ResponseWriter, r *http.Requ
 	_ = err
 
 	// ------------- Path parameter "service" -------------
-	var service ServiceName
+	var service string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -216,7 +213,7 @@ func (siw *ServerInterfaceWrapper) GetSecret(w http.ResponseWriter, r *http.Requ
 	}
 
 	// ------------- Path parameter "environment" -------------
-	var environment EnvironmentName
+	var environment string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "environment", r.PathValue("environment"), &environment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -225,7 +222,7 @@ func (siw *ServerInterfaceWrapper) GetSecret(w http.ResponseWriter, r *http.Requ
 	}
 
 	// ------------- Path parameter "key" -------------
-	var key SecretKey
+	var key string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "key", r.PathValue("key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -251,7 +248,7 @@ func (siw *ServerInterfaceWrapper) SetSecret(w http.ResponseWriter, r *http.Requ
 	_ = err
 
 	// ------------- Path parameter "service" -------------
-	var service ServiceName
+	var service string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "service", r.PathValue("service"), &service, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -260,7 +257,7 @@ func (siw *ServerInterfaceWrapper) SetSecret(w http.ResponseWriter, r *http.Requ
 	}
 
 	// ------------- Path parameter "environment" -------------
-	var environment EnvironmentName
+	var environment string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "environment", r.PathValue("environment"), &environment, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -269,7 +266,7 @@ func (siw *ServerInterfaceWrapper) SetSecret(w http.ResponseWriter, r *http.Requ
 	}
 
 	// ------------- Path parameter "key" -------------
-	var key SecretKey
+	var key string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "key", r.PathValue("key"), &key, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -419,8 +416,8 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type ProblemApplicationProblemPlusJSONResponse Problem
 
 type ListSecretsRequestObject struct {
-	Service     ServiceName     `json:"service"`
-	Environment EnvironmentName `json:"environment"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
 }
 
 type ListSecretsResponseObject interface {
@@ -459,9 +456,9 @@ func (response ListSecretsdefaultApplicationProblemPlusJSONResponse) VisitListSe
 }
 
 type DeleteSecretRequestObject struct {
-	Service     ServiceName     `json:"service"`
-	Environment EnvironmentName `json:"environment"`
-	Key         SecretKey       `json:"key"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Key         string `json:"key"`
 }
 
 type DeleteSecretResponseObject interface {
@@ -494,9 +491,9 @@ func (response DeleteSecretdefaultApplicationProblemPlusJSONResponse) VisitDelet
 }
 
 type GetSecretRequestObject struct {
-	Service     ServiceName     `json:"service"`
-	Environment EnvironmentName `json:"environment"`
-	Key         SecretKey       `json:"key"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Key         string `json:"key"`
 }
 
 type GetSecretResponseObject interface {
@@ -535,9 +532,9 @@ func (response GetSecretdefaultApplicationProblemPlusJSONResponse) VisitGetSecre
 }
 
 type SetSecretRequestObject struct {
-	Service     ServiceName     `json:"service"`
-	Environment EnvironmentName `json:"environment"`
-	Key         SecretKey       `json:"key"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Key         string `json:"key"`
 	Body        *SetSecretJSONRequestBody
 }
 
@@ -635,7 +632,7 @@ type strictHandler struct {
 }
 
 // ListSecrets operation middleware
-func (sh *strictHandler) ListSecrets(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName) {
+func (sh *strictHandler) ListSecrets(w http.ResponseWriter, r *http.Request, service string, environment string) {
 	var request ListSecretsRequestObject
 
 	request.Service = service
@@ -662,7 +659,7 @@ func (sh *strictHandler) ListSecrets(w http.ResponseWriter, r *http.Request, ser
 }
 
 // DeleteSecret operation middleware
-func (sh *strictHandler) DeleteSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey) {
+func (sh *strictHandler) DeleteSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string) {
 	var request DeleteSecretRequestObject
 
 	request.Service = service
@@ -690,7 +687,7 @@ func (sh *strictHandler) DeleteSecret(w http.ResponseWriter, r *http.Request, se
 }
 
 // GetSecret operation middleware
-func (sh *strictHandler) GetSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey) {
+func (sh *strictHandler) GetSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string) {
 	var request GetSecretRequestObject
 
 	request.Service = service
@@ -718,7 +715,7 @@ func (sh *strictHandler) GetSecret(w http.ResponseWriter, r *http.Request, servi
 }
 
 // SetSecret operation middleware
-func (sh *strictHandler) SetSecret(w http.ResponseWriter, r *http.Request, service ServiceName, environment EnvironmentName, key SecretKey) {
+func (sh *strictHandler) SetSecret(w http.ResponseWriter, r *http.Request, service string, environment string, key string) {
 	var request SetSecretRequestObject
 
 	request.Service = service

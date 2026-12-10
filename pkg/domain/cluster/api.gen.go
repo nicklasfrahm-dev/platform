@@ -12,7 +12,7 @@ import (
 	"io"
 	"net/http"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -95,7 +95,7 @@ type Cluster struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The content of the cluster's meta.yaml.
 	Spec   ClusterSpec   `json:"spec"`
@@ -112,7 +112,7 @@ type ClusterList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // ClusterSpec The content of the cluster's meta.yaml.
@@ -202,6 +202,9 @@ type Lifecycle struct {
 // version pinned or no lifecycle data available.
 type LifecyclePhase string
 
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
 // Node defines model for Node.
 type Node struct {
 	// Host Address the node is reached at.
@@ -230,6 +233,9 @@ type OIDC struct {
 	ExtraScopes []string `json:"extraScopes,omitempty"`
 	IssuerURL   string   `json:"issuerURL"`
 }
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {

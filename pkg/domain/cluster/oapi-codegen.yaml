@@ -6,5 +6,5 @@ generate:
   strict-server: true
 output-options:
   prefer-skip-optional-pointer: true
-import-mapping:
-  ../../meta/openapi.yaml: github.com/nicklasfrahm-dev/platform/pkg/meta
+  # The package serves the operations tagged with its name.
+  include-tags: [cluster]

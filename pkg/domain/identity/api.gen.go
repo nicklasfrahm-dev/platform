@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -25,7 +25,7 @@ type Identity struct {
 	Kind string `json:"kind"`
 
 	// Metadata The name is the subject of the identity.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Status The claims of the identity, as verified by the server.
 	Status IdentityStatus `json:"status"`
@@ -47,6 +47,9 @@ type IdentityStatus struct {
 	// Picture URL of the avatar.
 	Picture string `json:"picture,omitempty"`
 }
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {

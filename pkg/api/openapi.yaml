@@ -1,0 +1,1606 @@
+openapi: 3.0.3
+info:
+  title: Up API
+  version: v1
+  description: |
+    The API of up, which serves the platform repository and its deployments.
+    Resources follow the shape of Kubernetes resources: apiVersion, kind,
+    metadata, spec and status. Lists hold their resources in items.
+
+    Requests are authenticated with an OIDC ID token, which API clients send
+    as a bearer token and browsers as the session cookie of the web
+    interface.
+security:
+  - bearer: []
+# Every operation has exactly one tag, which selects the Go package that its
+# server is generated into, see the oapi-codegen.yaml of each package.
+tags:
+  - name: configuration
+    x-displayName: Configuration
+    description: Read access to the platform GitOps repository.
+  - name: service
+    x-displayName: Services
+    description: |
+      Services deployed by the platform. A service is defined by its layered
+      value files in deploy/services/<name> and is instantiated by release files
+      at deploy/clusters/<cluster>/<tenant>/<name>.yml.
+  - name: secret
+    x-displayName: Secrets
+    description: |
+      Secrets of services, which up proxies to a secret provider such as
+      Infisical. The secrets of a service in an environment are stored in the
+      folder /<tenant>/<service> of that environment, where the tenant is
+      resolved from the release files of the service. The secrets are synced
+      into the Secret <service>-secrets of every instance by the External
+      Secrets Operator.
+
+      Keys are environment variable names in upper case: letters, digits and
+      underscores, starting with a letter. Values are only returned for a
+      single secret, never in lists.
+  - name: chart
+    x-displayName: Charts
+    description: Helm charts maintained in the charts/ directory of the platform repository.
+  - name: cluster
+    x-displayName: Clusters
+    description: |
+      Kubernetes clusters defined by clusters/<name>/meta.yaml, together with the
+      lifecycle of their Kubernetes version as reported by endoflife.date.
+  - name: machine
+    x-displayName: Machines
+    description: |
+      Machines defined by deploy/machines/<name>.yaml, together with the cluster
+      nodes that run on them according to clusters/<name>/meta.yaml.
+  - name: registry
+    x-displayName: Registry
+    description: |
+      OCI artifacts in the GitHub Container Registry that belong to the
+      configuration repository, such as the images of services and the
+      published Helm charts. Their names are derived from the repository.
+  - name: task
+    x-displayName: Tasks
+    description: |
+      Tasks change the platform repository by opening pull requests. Every task
+      is backed by the pull request it opened, which is the only state that is
+      persisted.
+  - name: identity
+    x-displayName: Identity
+    description: |
+      The identity that the server authenticated a request as, like a
+      SelfSubjectReview of Kubernetes.
+paths:
+  /api/v1/configuration/revision:
+    get:
+      tags:
+        - configuration
+      operationId: getRevision
+      summary: Get the revision of the current configuration snapshot.
+      responses:
+        "200":
+          description: The current revision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Revision"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/configuration/entries:
+    get:
+      tags:
+        - configuration
+      operationId: listEntries
+      summary: List the files and folders of a directory.
+      parameters:
+        - name: path
+          in: query
+          description: Directory relative to the repository root. Defaults to the root.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The entries of the directory.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EntryList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/configuration/files:
+    get:
+      tags:
+        - configuration
+      operationId: getFile
+      summary: Get the content of a file.
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: File relative to the repository root.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The raw content of the file.
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services:
+    get:
+      tags:
+        - service
+      operationId: listServices
+      summary: List all services.
+      responses:
+        "200":
+          description: The services, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ServiceList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the service.
+        schema:
+          type: string
+    get:
+      tags:
+        - service
+      operationId: getService
+      summary: Get a service.
+      responses:
+        "200":
+          description: The service.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Service"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{name}/instances:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the service.
+        schema:
+          type: string
+    get:
+      tags:
+        - service
+      operationId: listInstances
+      summary: List the instances of a service across all clusters.
+      responses:
+        "200":
+          description: The instances, sorted by cluster and tenant.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InstanceList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/charts:
+    get:
+      tags:
+        - chart
+      operationId: listCharts
+      summary: List all charts.
+      responses:
+        "200":
+          description: The charts, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChartList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/charts/{name}:
+    get:
+      tags:
+        - chart
+      operationId: getChart
+      summary: Get a chart.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the chart directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The chart.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Chart"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/clusters:
+    get:
+      tags:
+        - cluster
+      operationId: listClusters
+      summary: List all clusters.
+      responses:
+        "200":
+          description: The clusters, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/clusters/{name}:
+    get:
+      tags:
+        - cluster
+      operationId: getCluster
+      summary: Get a cluster.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cluster directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The cluster.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Cluster"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/clusters/{name}/kubeconfig:
+    get:
+      tags:
+        - cluster
+      operationId: getClusterKubeconfig
+      summary: Download the kubeconfig of a cluster.
+      description: |
+        A kubeconfig that signs in to the cluster with OIDC using kubelogin. It
+        contains no secrets. Clusters without OIDC authentication have none.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cluster directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The kubeconfig, as an attachment named after the cluster.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/yaml:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/machines:
+    get:
+      tags:
+        - machine
+      operationId: listMachines
+      summary: List all machines.
+      responses:
+        "200":
+          description: The machines, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MachineList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/machines/{name}:
+    get:
+      tags:
+        - machine
+      operationId: getMachine
+      summary: Get a machine.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the machine.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The machine.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Machine"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/artifacts:
+    get:
+      tags:
+        - registry
+      operationId: listArtifacts
+      summary: List all artifacts.
+      responses:
+        "200":
+          description: The artifacts, sorted by name.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}:
+    get:
+      tags:
+        - registry
+      operationId: getArtifact
+      summary: Get an artifact.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as charts%2Fdex.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The artifact.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Artifact"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}/versions:
+    get:
+      tags:
+        - registry
+      operationId: listArtifactVersions
+      summary: List the tagged versions of an artifact.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as charts%2Fdex.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: All tagged versions of the artifact with their size, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactVersionList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/tasks:
+    get:
+      tags:
+        - task
+      operationId: listTasks
+      summary: List all tasks.
+      responses:
+        "200":
+          description: The tasks, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags:
+        - task
+      operationId: createTask
+      summary: Create a task and open its pull request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateTaskRequest"
+      responses:
+        "201":
+          description: The task, whose pull request has been opened.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/tasks/{id}:
+    get:
+      tags:
+        - task
+      operationId: getTask
+      summary: Get a task.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the task, a UUID v7.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/whoami:
+    get:
+      tags:
+        - identity
+      operationId: getIdentity
+      summary: Get the identity of the request.
+      responses:
+        "200":
+          description: The identity the request was authenticated as.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Identity"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{service}/environments/{environment}/secrets:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        description: Name of the service.
+        schema:
+          type: string
+      - name: environment
+        in: path
+        required: true
+        description: Environment of the instances of the service, such as prd.
+        schema:
+          type: string
+    get:
+      tags:
+        - secret
+      operationId: listSecrets
+      summary: List the secrets of a service in an environment, without their values.
+      responses:
+        "200":
+          description: The secrets, sorted by key.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SecretList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/services/{service}/environments/{environment}/secrets/{key}:
+    parameters:
+      - name: service
+        in: path
+        required: true
+        description: Name of the service.
+        schema:
+          type: string
+      - name: environment
+        in: path
+        required: true
+        description: Environment of the instances of the service, such as prd.
+        schema:
+          type: string
+      - name: key
+        in: path
+        required: true
+        description: Key of the secret, such as DATABASE_URL.
+        schema:
+          type: string
+    get:
+      tags:
+        - secret
+      operationId: getSecret
+      summary: Get a secret with its value.
+      responses:
+        "200":
+          description: The secret with its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags:
+        - secret
+      operationId: setSecret
+      summary: Create or update a secret.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretValue"
+      responses:
+        "200":
+          description: The stored secret, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags:
+        - secret
+      operationId: deleteSecret
+      summary: Delete a secret.
+      responses:
+        "204":
+          description: The secret was deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: An OIDC ID token issued for up.
+  responses:
+    Problem:
+      description: An RFC 9457 problem details object.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  schemas:
+    ObjectMeta:
+      x-go-type: meta.ObjectMeta
+      x-go-type-import:
+        path: github.com/nicklasfrahm-dev/platform/pkg/meta
+      type: object
+      description: Metadata of a resource.
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Name of the resource, unique within its kind.
+        resourceVersion:
+          type: string
+          description: Commit of the configuration the resource was read from.
+        labels:
+          type: object
+          description: Identifying attributes of the resource.
+          additionalProperties:
+            type: string
+    ListMeta:
+      x-go-type: meta.ListMeta
+      x-go-type-import:
+        path: github.com/nicklasfrahm-dev/platform/pkg/meta
+      type: object
+      description: Metadata of a list of resources.
+      properties:
+        resourceVersion:
+          type: string
+          description: Commit of the configuration the resources were read from.
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+    Revision:
+      x-go-name: RevisionResource
+      type: object
+      description: |
+        The revision of the configuration that is served. Its name is the
+        branch and its resource version the commit.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Revision
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/RevisionSpec"
+        status:
+          $ref: "#/components/schemas/RevisionStatus"
+    RevisionSpec:
+      type: object
+      description: The repository and branch that are served.
+      required: [repository, branch]
+      properties:
+        repository:
+          type: string
+          description: URL of the Git repository.
+        branch:
+          type: string
+    RevisionStatus:
+      type: object
+      description: The commit that was last fetched.
+      required: [commit, committedAt, fetchedAt]
+      properties:
+        commit:
+          type: string
+          description: Hash of the commit the snapshot was taken from.
+        committedAt:
+          type: string
+          format: date-time
+        fetchedAt:
+          type: string
+          format: date-time
+          description: Time the snapshot was last validated against the remote.
+    EntryList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: EntryList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Entry"
+    Entry:
+      type: object
+      description: A file or folder of the repository. Its name is unique within its directory.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Entry
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/EntrySpec"
+        status:
+          $ref: "#/components/schemas/EntryStatus"
+    EntrySpec:
+      type: object
+      required: [path, type]
+      properties:
+        path:
+          type: string
+          description: Path relative to the repository root.
+        type:
+          $ref: "#/components/schemas/EntryType"
+    EntryStatus:
+      type: object
+      required: [size]
+      properties:
+        size:
+          type: integer
+          format: int64
+          description: Size in bytes. Zero for directories.
+    EntryType:
+      type: string
+      enum: [file, directory]
+    ServiceList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ServiceList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Service"
+    Service:
+      x-go-name: Resource
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Service
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ServiceSpec"
+        status:
+          $ref: "#/components/schemas/ServiceStatus"
+    ServiceSpec:
+      type: object
+      required: [valueFiles]
+      properties:
+        valueFiles:
+          type: array
+          description: Value files of the service, relative to the repository root.
+          items:
+            type: string
+    ServiceStatus:
+      type: object
+      required: [instances, clusters]
+      properties:
+        instances:
+          type: integer
+          description: Number of instances across all clusters.
+        clusters:
+          type: array
+          description: Clusters the service is deployed to.
+          items:
+            type: string
+    InstanceList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: InstanceList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Instance"
+    Instance:
+      type: object
+      description: |
+        A release of a service to a tenant of a cluster. Its name is
+        <cluster>.<tenant>, such as prd-cph02.platform.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Instance
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/InstanceSpec"
+        status:
+          $ref: "#/components/schemas/InstanceStatus"
+    InstanceSpec:
+      type: object
+      description: The release as declared by its release file.
+      required: [service, cluster, tenant, chart, releaseFile]
+      properties:
+        service:
+          type: string
+        cluster:
+          type: string
+          description: Cluster name in the form <environment>-<location>.
+        tenant:
+          type: string
+          description: Tenant, which is also the namespace of the instance.
+        chart:
+          $ref: "#/components/schemas/ChartReference"
+        releaseFile:
+          type: string
+          description: Release file of the instance, relative to the repository root.
+    InstanceStatus:
+      type: object
+      description: The release as resolved from the repository.
+      required: [environment, location, valueFiles, updateAvailable]
+      properties:
+        environment:
+          type: string
+        location:
+          type: string
+        valueFiles:
+          type: array
+          description: Existing value files applied to the instance, in order of precedence.
+          items:
+            type: string
+        latestVersion:
+          type: string
+          description: Version of the chart in charts/, if the chart is maintained there.
+        updateAvailable:
+          type: boolean
+          description: Whether the chart in charts/ is newer than the deployed tag.
+    ChartReference:
+      type: object
+      required: [name, tag]
+      properties:
+        name:
+          type: string
+        tag:
+          type: string
+    ChartList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ChartList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Chart"
+    Chart:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Chart
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ChartSpec"
+        status:
+          $ref: "#/components/schemas/ChartStatus"
+    ChartSpec:
+      type: object
+      description: The content of the chart's Chart.yaml.
+      required: [name, version, dependencies]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        appVersion:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+        icon:
+          type: string
+        dependencies:
+          type: array
+          items:
+            $ref: "#/components/schemas/Dependency"
+    Dependency:
+      type: object
+      required: [name, version, repository]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        repository:
+          type: string
+        condition:
+          type: string
+    ChartStatus:
+      type: object
+      required: [path, dependencies, updates]
+      properties:
+        path:
+          type: string
+          description: Directory of the chart, relative to the repository root.
+        dependencies:
+          type: array
+          description: Upstream versions of the dependencies, in the order of the spec.
+          items:
+            $ref: "#/components/schemas/DependencyStatus"
+        updates:
+          type: integer
+          description: Number of dependencies with an update available.
+    DependencyStatus:
+      type: object
+      required: [name, version, updateAvailable]
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+          description: Version required by the chart.
+        latestVersion:
+          type: string
+          description: Latest stable version published upstream, if known.
+        updateAvailable:
+          type: boolean
+        error:
+          type: string
+          description: Why the upstream version could not be determined.
+    ClusterList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ClusterList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Cluster"
+    Cluster:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Cluster
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ClusterSpec"
+        status:
+          $ref: "#/components/schemas/ClusterStatus"
+    ClusterSpec:
+      type: object
+      description: The content of the cluster's meta.yaml.
+      required: [endpoint, pools]
+      properties:
+        endpoint:
+          type: string
+          description: Endpoint of the Kubernetes API.
+        domain:
+          type: string
+          description: Domain that qualifies the hostnames of the nodes.
+        kubernetesVersion:
+          type: string
+          description: Pinned Kubernetes version. Empty if Talos' default is used.
+        talosVersion:
+          type: string
+        certificateAuthority:
+          type: string
+          description: PEM-encoded certificate authority of the Kubernetes API.
+        oidc:
+          x-go-name: OIDC
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/OIDC"
+        pools:
+          type: array
+          items:
+            $ref: "#/components/schemas/NodePool"
+    OIDC:
+      type: object
+      description: OIDC authentication of the Kubernetes API, which kubeconfigs sign in with.
+      required: [issuerURL, clientID]
+      properties:
+        issuerURL:
+          type: string
+          x-go-name: IssuerURL
+        clientID:
+          type: string
+          x-go-name: ClientID
+        extraScopes:
+          type: array
+          description: Scopes requested besides openid, such as the ones of the claims mapped to users and groups.
+          items:
+            type: string
+    NodePool:
+      type: object
+      required: [name, role, nodes]
+      properties:
+        name:
+          type: string
+        role:
+          $ref: "#/components/schemas/NodeRole"
+        nodes:
+          type: array
+          items:
+            $ref: "#/components/schemas/Node"
+    NodeRole:
+      type: string
+      enum: [controlplane, worker]
+    Node:
+      type: object
+      required: [name, host, hostname]
+      properties:
+        name:
+          type: string
+        host:
+          type: string
+          description: Address the node is reached at.
+        hostname:
+          type: string
+          description: Fully qualified hostname of the node.
+    ClusterStatus:
+      type: object
+      required: [nodes, kubernetes, talos]
+      properties:
+        nodes:
+          type: integer
+          description: Number of nodes across all pools.
+        kubernetes:
+          $ref: "#/components/schemas/Lifecycle"
+        talos:
+          $ref: "#/components/schemas/TalosStatus"
+        deployment:
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/Deployment"
+    Lifecycle:
+      type: object
+      description: Lifecycle of the cluster's Kubernetes version according to endoflife.date.
+      required: [phase]
+      properties:
+        phase:
+          $ref: "#/components/schemas/LifecyclePhase"
+        cycle:
+          type: string
+          description: Release cycle of the version, such as 1.37.
+        supportEndsAt:
+          type: string
+          format: date
+          x-go-type-skip-optional-pointer: false
+          description: End of active support. Only critical fixes are made afterwards.
+        endOfLifeAt:
+          type: string
+          format: date
+          x-go-type-skip-optional-pointer: false
+          description: End of all support.
+        latestPatch:
+          type: string
+          description: Latest patch release of the cycle.
+        patchAvailable:
+          type: boolean
+          description: Whether a newer patch release of the cycle exists.
+        message:
+          type: string
+          description: Why the phase is unknown, if it is.
+    LifecyclePhase:
+      type: string
+      description: |
+        supported: in active support. maintenance: only critical fixes until
+        the end of life. unsupported: past the end of life. unknown: no
+        version pinned or no lifecycle data available.
+      enum: [supported, maintenance, unsupported, unknown]
+    TalosStatus:
+      type: object
+      description: Whether the cluster runs the latest Talos release, according to the tags of siderolabs/talos.
+      required: [state]
+      properties:
+        state:
+          $ref: "#/components/schemas/TalosState"
+        latestVersion:
+          type: string
+          description: Latest stable Talos release.
+        latestPatch:
+          type: string
+          description: Latest patch release of the cluster's minor version.
+        message:
+          type: string
+          description: Why the state is unknown, if it is.
+    TalosState:
+      type: string
+      description: |
+        upToDate: the latest stable release. updateAvailable: a later release
+        exists. unknown: no version pinned or no release data available.
+      enum: [upToDate, updateAvailable, unknown]
+      x-enum-varnames: [TalosUpToDate, TalosUpdateAvailable, TalosUnknown]
+    Deployment:
+      type: object
+      description: |
+        The directory in deploy/clusters whose location matches the cluster,
+        such as prd-cph02 for cph02, and the instances deployed to it.
+      required: [name, environment, instances]
+      properties:
+        name:
+          type: string
+        environment:
+          type: string
+        instances:
+          type: array
+          items:
+            $ref: "#/components/schemas/DeploymentInstance"
+    DeploymentInstance:
+      x-go-name: Instance
+      type: object
+      description: A service deployed to a tenant of the cluster by a release file.
+      required: [service, tenant, chart, releaseFile, updateAvailable]
+      properties:
+        service:
+          type: string
+        tenant:
+          type: string
+        chart:
+          $ref: "#/components/schemas/ChartReference"
+        releaseFile:
+          type: string
+          description: Release file, relative to the repository root.
+        latestVersion:
+          type: string
+          description: Version of the chart in charts/, if the chart is maintained there.
+        updateAvailable:
+          type: boolean
+          description: Whether the chart in charts/ is newer than the deployed tag.
+    MachineList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: MachineList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Machine"
+    Machine:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Machine
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/MachineSpec"
+        status:
+          $ref: "#/components/schemas/MachineStatus"
+    MachineSpec:
+      type: object
+      description: The spec of the machine's file in deploy/machines.
+      required: [interfaces]
+      properties:
+        hardware:
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/Hardware"
+        interfaces:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkInterface"
+    Hardware:
+      type: object
+      properties:
+        vendor:
+          type: string
+          example: FriendlyElec
+        model:
+          type: string
+          example: NanoPiR5S
+    NetworkInterface:
+      type: object
+      required: [mac]
+      properties:
+        name:
+          type: string
+          description: Name of the interface in the operating system, such as end0.
+        mac:
+          type: string
+          x-go-name: MAC
+          description: MAC address of the interface.
+    MachineStatus:
+      type: object
+      required: [file, nodes]
+      properties:
+        file:
+          type: string
+          description: File that defines the machine, relative to the repository root.
+        nodes:
+          type: array
+          description: The cluster nodes that run on the machine. Empty if the machine is unassigned.
+          items:
+            $ref: "#/components/schemas/NodeReference"
+    NodeReference:
+      type: object
+      description: A node of a cluster in clusters/<cluster>/meta.yaml.
+      required: [cluster, pool, role, host, hostname]
+      properties:
+        cluster:
+          type: string
+        pool:
+          type: string
+        role:
+          type: string
+          example: controlplane
+        host:
+          type: string
+          description: Address the node is reached at.
+        hostname:
+          type: string
+          description: Fully qualified hostname of the node.
+    ArtifactList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ArtifactList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Artifact"
+    Artifact:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Artifact
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ArtifactSpec"
+        status:
+          $ref: "#/components/schemas/ArtifactStatus"
+    ArtifactSpec:
+      type: object
+      description: The package in the GitHub Container Registry.
+      required: [reference, repository]
+      properties:
+        reference:
+          type: string
+          description: Reference of the artifact without a tag.
+          example: ghcr.io/nicklasfrahm-dev/charts/dex
+        repository:
+          type: string
+          description: |
+            GitHub repository the package belongs to. Packages that GitHub links
+            to another repository do not belong to it.
+          example: nicklasfrahm-dev/platform
+    ArtifactStatus:
+      type: object
+      required: [visibility, url, createdAt, updatedAt, versions]
+      properties:
+        visibility:
+          type: string
+          example: public
+        url:
+          type: string
+          x-go-name: URL
+          description: Page of the package on GitHub.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        latestVersion:
+          type: string
+          description: |
+            Highest tag of the versions that is a stable semantic version, such
+            as 1.2.0. Empty if no tag is.
+          example: 1.2.0
+        latestSize:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes of the latest version. Omitted if there is
+            no latest version or the registry does not serve it anonymously.
+        versions:
+          type: array
+          description: |
+            The latest tagged versions, newest first. Untagged versions, such as
+            the images of the platforms of a multi-platform image, are left out.
+          items:
+            $ref: "#/components/schemas/ArtifactVersion"
+    ArtifactVersionList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ArtifactVersionList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        totalSize:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes of all versions, which counts the layers
+            that versions share once, as the registry stores them once.
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ArtifactVersion"
+    ArtifactVersion:
+      type: object
+      required: [digest, tags, createdAt]
+      properties:
+        size:
+          type: integer
+          format: int64
+          description: |
+            Compressed size in bytes: the config and layers of the artifact or,
+            for a multi-platform image, of all its platforms. Only set in the
+            versions of an artifact, and omitted if the registry does not
+            serve the artifact anonymously.
+        digest:
+          type: string
+          example: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+        tags:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+          description: When the version was pushed.
+    CreateTaskRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec:
+          $ref: "#/components/schemas/TaskSpec"
+    TaskList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: TaskList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Task"
+    Task:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Task
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/TaskSpec"
+        status:
+          $ref: "#/components/schemas/TaskStatus"
+    TaskType:
+      type: string
+      description: |
+        What the task does. ChartUpgrade upgrades all dependencies of a chart
+        to their latest upstream version and bumps the chart's version.
+        ChartRelease deploys the version of a chart in charts/ to all of its
+        outdated instances, whose target is the name of the chart.
+      enum: [ChartUpgrade, ChartRelease]
+    TaskSpec:
+      type: object
+      required: [type, target]
+      properties:
+        type:
+          $ref: "#/components/schemas/TaskType"
+        target:
+          type: string
+          description: Name of the object the task changes, such as the chart directory.
+          example: cert-manager
+    TaskPhase:
+      type: string
+      description: |
+        Open tasks have not started yet. Running tasks are opening their pull
+        request or wait for it to be merged. Completed tasks have been merged.
+        Failed tasks could not open their pull request or it was closed
+        without merging. Canceled tasks were superseded by a change of the
+        base branch, which already contains what they would change, and their
+        pull request was closed.
+      enum: [Open, Running, Completed, Failed, Canceled]
+    TaskStatus:
+      type: object
+      required: [phase, createdAt, updatedAt]
+      properties:
+        phase:
+          $ref: "#/components/schemas/TaskPhase"
+        message:
+          type: string
+          description: Why the task failed or was canceled.
+        pullRequest:
+          $ref: "#/components/schemas/PullRequest"
+          x-go-type-skip-optional-pointer: false
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    PullRequestState:
+      type: string
+      enum: [open, merged, closed]
+    PullRequest:
+      type: object
+      required: [number, url, branch, state]
+      properties:
+        number:
+          type: integer
+        url:
+          type: string
+          description: Web page of the pull request.
+        title:
+          type: string
+        branch:
+          type: string
+          description: Branch the changes were pushed to.
+        state:
+          $ref: "#/components/schemas/PullRequestState"
+    Identity:
+      type: object
+      required: [apiVersion, kind, metadata, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Identity
+        metadata:
+          description: The name is the subject of the identity.
+          allOf:
+            - $ref: "#/components/schemas/ObjectMeta"
+        status:
+          $ref: "#/components/schemas/IdentityStatus"
+    IdentityStatus:
+      type: object
+      description: The claims of the identity, as verified by the server.
+      required: [name, groups, expiry]
+      properties:
+        name:
+          type: string
+          description: Display name, falling back to the username or email.
+        email:
+          type: string
+        groups:
+          type: array
+          description: Groups the identity is a member of, if they restrict access.
+          items:
+            type: string
+        picture:
+          type: string
+          description: URL of the avatar.
+        expiry:
+          type: string
+          format: date-time
+          description: End of the session, when the token expires.
+    SecretList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: SecretList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Secret"
+    Secret:
+      type: object
+      description: A secret of a service in an environment. Its name is its key.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Secret
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/SecretSpec"
+        status:
+          $ref: "#/components/schemas/SecretStatus"
+    SecretSpec:
+      type: object
+      required: [service, environment]
+      properties:
+        service:
+          type: string
+        environment:
+          type: string
+        value:
+          type: string
+          description: Value of the secret, only set when a single secret is read.
+    SecretStatus:
+      type: object
+      required: [tenant, path, provider]
+      properties:
+        tenant:
+          type: string
+          description: Tenant of the instances of the service in the environment.
+        path:
+          type: string
+          description: Folder of the secret in the secret provider, /<tenant>/<service>.
+        provider:
+          type: string
+          description: Secret provider that stores the secret, such as infisical.
+        version:
+          type: integer
+          description: Version of the secret in the secret provider, if it tracks versions.
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the secret was last changed, if the secret provider reports it.
+    SecretValue:
+      type: object
+      required: [value]
+      properties:
+        value:
+          type: string
+          description: The new value of the secret.

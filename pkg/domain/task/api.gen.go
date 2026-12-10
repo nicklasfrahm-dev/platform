@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -87,6 +87,12 @@ type CreateTaskRequest struct {
 	Spec TaskSpec `json:"spec"`
 }
 
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
+
 // Problem defines model for Problem.
 type Problem struct {
 	Detail string `json:"detail,omitempty"`
@@ -119,9 +125,9 @@ type Task struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     TaskSpec                `json:"spec"`
-	Status   TaskStatus              `json:"status"`
+	Metadata ObjectMeta `json:"metadata"`
+	Spec     TaskSpec   `json:"spec"`
+	Status   TaskStatus `json:"status"`
 }
 
 // TaskList defines model for TaskList.
@@ -134,7 +140,7 @@ type TaskList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull

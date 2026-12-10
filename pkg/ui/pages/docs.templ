@@ -1,0 +1,173 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// DocsOverview introduces the API and lists its operations by tag. The base
+// URL is the URL the reference is served from.
+templ DocsOverview(ref *apidocs.Reference, baseURL string) {
+	@layouts.Docs("Overview", ref, "") {
+		@components.PageHeader(nil, atoms.IconBook, ref.Title, "")
+		<div class="docs-intro">
+			@components.Prose(ref.Description)
+		</div>
+		@components.Panel("Getting started", nil) {
+			<div class="panel-body">
+				@components.Fields() {
+					@components.Field("Base URL") {
+						@atoms.Code(baseURL)
+					}
+					@components.Field("Version") {
+						@atoms.Chip(ref.Version)
+					}
+					if ref.Secured {
+						@components.Field("Authentication") {
+							Bearer token in the <code class="code">Authorization</code> header. The request samples read it from
+							<code class="code">${ apidocs.TokenVariable }</code>.
+						}
+					}
+					@components.Field("Specification") {
+						<a class="link" href="/docs/openapi.yaml" download>OpenAPI 3.0</a>
+					}
+				}
+			</div>
+		}
+		for _, group := range ref.Groups {
+			@components.Panel(group.Name, nil) {
+				<div class="panel-body docs-group">
+					@components.Prose(group.Description)
+					@components.OperationList(group.Operations)
+				</div>
+			}
+		}
+		@components.IconPanel(atoms.IconBraces, "Schemas", nil) {
+			<div class="panel-body">
+				<div class="chips">
+					for _, schema := range ref.Schemas {
+						<a class="chip chip-link" href={ components.SchemaURL(schema.Name) }>{ schema.Name }</a>
+					}
+				</div>
+			</div>
+		}
+	}
+}
+
+// DocsOperation documents an operation of a group, with request samples sent
+// to the base URL.
+templ DocsOperation(ref *apidocs.Reference, group apidocs.Group, operation apidocs.Operation, baseURL string) {
+	@layouts.Docs(components.OperationTitle(operation), ref, operation.ID) {
+		<div class="docs-page">
+			<article class="docs-main">
+				@components.PageHeader(docsTrail(group.Name), atoms.IconBook, components.OperationTitle(operation), "")
+				@components.Endpoint(operation)
+				if operation.Description != "" {
+					<div class="docs-intro">
+						@components.Prose(operation.Description)
+					</div>
+				}
+				if operation.Secured {
+					@docsSection("Authorization") {
+						<p class="docs-prose">
+							Send a bearer token in the <code class="code">Authorization</code> header.
+						</p>
+					}
+				}
+				for _, location := range parameterLocations {
+					if params := parametersIn(operation.Parameters, location.in); len(params) > 0 {
+						@docsSection(location.title) {
+							@components.Parameters(params)
+						}
+					}
+				}
+				if operation.Body != nil {
+					@docsSection("Request body") {
+						<p class="docs-content-type">
+							@atoms.Chip(operation.Body.ContentType)
+							if operation.Body.Required {
+								<span class="schema-required">required</span>
+							}
+						</p>
+						if operation.Body.Description != "" {
+							@components.Prose(operation.Body.Description)
+						}
+						@components.SchemaTree(operation.Body.Schema)
+					}
+				}
+				if len(operation.Responses) > 0 {
+					<section class="docs-section" data-docs-tabset>
+						<h2 class="section-title">Responses</h2>
+						@components.DocsTabs("", responseStatuses(operation.Responses), responseStatuses(operation.Responses))
+						for i, response := range operation.Responses {
+							@components.DocsTabPanel(response.Status, i == 0) {
+								if response.Description != "" {
+									@components.Prose(response.Description)
+								}
+								if response.ContentType != "" {
+									<p class="docs-content-type">
+										@atoms.Chip(response.ContentType)
+									</p>
+								}
+								if response.Schema != nil {
+									@components.SchemaTree(*response.Schema)
+								}
+							}
+						}
+					</section>
+				}
+			</article>
+			<aside class="docs-aside">
+				@components.RequestSamples(operation.Samples(baseURL))
+				@components.ResponseExamples(operation.Responses)
+			</aside>
+		</div>
+	}
+}
+
+// DocsSchema documents a component schema.
+templ DocsSchema(ref *apidocs.Reference, schema apidocs.Schema) {
+	@layouts.Docs(schema.Name, ref, components.SchemaPrefix+schema.Name) {
+		<div class="docs-page">
+			<article class="docs-main">
+				@components.PageHeader(docsTrail("Schemas"), atoms.IconBraces, schema.Name, "")
+				if len(schema.Schema.Fields) > 0 {
+					if schema.Schema.Description != "" {
+						<div class="docs-intro">
+							@components.Prose(schema.Schema.Description)
+						</div>
+					}
+					@docsSection("Fields") {
+						@components.SchemaTree(schema.Schema)
+					}
+				} else {
+					@docsSection("Type") {
+						@components.SchemaTree(schema.Schema)
+					}
+				}
+			</article>
+			<aside class="docs-aside">
+				@components.ExampleCard("Example", schema.Example)
+			</aside>
+		</div>
+	}
+}
+
+// DocsNotFound is shown for operations and schemas that do not exist.
+templ DocsNotFound(ref *apidocs.Reference) {
+	@layouts.Docs("Not found", ref, "") {
+		@components.PageHeader(docsTrail("Not found"), atoms.IconBook, "Not found", "")
+		@components.Panel("", nil) {
+			@components.Empty(atoms.IconSearch, "There is no such page", "The API reference has no operation or schema with this name.")
+		}
+	}
+}
+
+templ docsSection(title string) {
+	<section class="docs-section">
+		<h2 class="section-title">{ title }</h2>
+		{ children... }
+	</section>
+}

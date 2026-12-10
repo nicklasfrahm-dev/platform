@@ -1,0 +1,58 @@
+package layouts
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+)
+
+// Docs is the frame of the API reference: a sidebar with its operations and
+// schemas next to the page content. Unlike Base, it has no event stream, as
+// the reference only changes with the server. Active is the ID of the
+// operation shown, or the name of the schema prefixed with
+// components.SchemaPrefix.
+templ Docs(title string, ref *apidocs.Reference, active string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="color-scheme" content="light dark"/>
+			<meta name="theme-color" content="#e91e63"/>
+			<title>{ title } · up API</title>
+			@fontPreloads()
+			<link rel="stylesheet" href="/app/static/app.css"/>
+			<link rel="icon" type="image/png" href="/app/static/favicon.png"/>
+			<script src="/app/static/docs.js" defer></script>
+		</head>
+		<body>
+			<div class="shell">
+				<aside class="sidebar docs-sidebar">
+					<a class="brand" href={ components.DocsURL }>
+						@atoms.Wordmark()
+						<span class="brand-meta">
+							<span class="brand-version" title={ ref.Version }>{ ref.Version }</span>
+							<span class="brand-tagline">API reference</span>
+						</span>
+					</a>
+					@components.DocsNav(ref, active)
+					<div class="sidebar-footer docs-sidebar-footer">
+						<a class="nav-item" href="/docs/openapi.yaml" download>
+							@atoms.Icon(atoms.IconDownload)
+							<span>OpenAPI specification</span>
+						</a>
+						<a class="nav-item" href="/app/">
+							@atoms.Icon(atoms.IconGrid)
+							<span>Back to the app</span>
+						</a>
+					</div>
+				</aside>
+				<main class="main">
+					<div class="content docs-content">
+						{ children... }
+					</div>
+				</main>
+			</div>
+		</body>
+	</html>
+}

@@ -2,7 +2,7 @@
 // which follow the shape of Kubernetes resources.
 package meta
 
-//go:generate go tool oapi-codegen -config oapi-codegen.yaml openapi.yaml
+//go:generate go tool oapi-codegen -config oapi-codegen.yaml ../api/openapi.yaml
 
 // APIVersion is the API group and version of all resources.
 const APIVersion = "up.nicklasfrahm.dev/v1"

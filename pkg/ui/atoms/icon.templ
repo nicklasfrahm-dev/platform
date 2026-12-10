@@ -41,6 +41,8 @@ const (
 	IconEye        IconName = "eye"
 	IconCopy       IconName = "copy"
 	IconCheck      IconName = "check"
+	IconBook       IconName = "book-open"
+	IconBraces     IconName = "braces"
 )
 
 // Icon renders a 24×24 Lucide icon that inherits the current text color.
@@ -204,6 +206,12 @@ templ Icon(name IconName) {
 				<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
 			case IconCheck:
 				<path d="M20 6 9 17l-5-5"></path>
+			case IconBook:
+				<path d="M12 7v14"></path>
+				<path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path>
+			case IconBraces:
+				<path d="M8 3H7a2 2 0 0 0-2 2v5a2 2 0 0 1-2 2 2 2 0 0 1 2 2v5c0 1.1.9 2 2 2h1"></path>
+				<path d="M16 21h1a2 2 0 0 0 2-2v-5c0-1.1.9-2 2-2a2 2 0 0 1-2-2V5a2 2 0 0 0-2-2h-1"></path>
 		}
 	</svg>
 }

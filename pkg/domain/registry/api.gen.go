@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -25,7 +25,7 @@ type Artifact struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The package in the GitHub Container Registry.
 	Spec   ArtifactSpec   `json:"spec"`
@@ -42,7 +42,7 @@ type ArtifactList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // ArtifactSpec The package in the GitHub Container Registry.
@@ -113,12 +113,18 @@ type ArtifactVersionList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 
 	// TotalSize Compressed size in bytes of all versions, which counts the layers
 	// that versions share once, as the registry stores them once.
 	TotalSize int64 `json:"totalSize,omitempty"`
 }
+
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {

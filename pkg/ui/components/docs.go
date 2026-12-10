@@ -1,0 +1,127 @@
+package components
+
+import (
+	"fmt"
+	"html"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+)
+
+const (
+	// DocsURL is the overview of the API reference.
+	DocsURL templ.SafeURL = "/docs/"
+	// SchemaPrefix marks schemas as active in the navigation of the API
+	// reference, as operations are active by their ID.
+	SchemaPrefix = "schema:"
+	// LanguageSync is the sync key of the tabs that select the language of
+	// request samples.
+	LanguageSync = "language"
+)
+
+// OperationURL returns the API reference of an operation.
+func OperationURL(id string) templ.SafeURL {
+	return templ.URL("/docs/operations/" + url.PathEscape(id))
+}
+
+// SchemaURL returns the API reference of a component schema.
+func SchemaURL(name string) templ.SafeURL {
+	return templ.URL("/docs/schemas/" + url.PathEscape(name))
+}
+
+// OperationTitle names an operation by its summary without the trailing
+// period, or by its ID.
+func OperationTitle(operation apidocs.Operation) string {
+	if operation.Summary == "" {
+		return operation.ID
+	}
+
+	return strings.TrimSuffix(operation.Summary, ".")
+}
+
+// paragraphs splits text at blank lines and joins the lines of every
+// paragraph, as YAML block scalars keep the line breaks of the source.
+func paragraphs(text string) []string {
+	var result []string
+
+	for paragraph := range strings.SplitSeq(strings.TrimSpace(text), "\n\n") {
+		joined := strings.Join(strings.Fields(paragraph), " ")
+		if joined != "" {
+			result = append(result, joined)
+		}
+	}
+
+	return result
+}
+
+func boolString(b bool) string {
+	return strconv.FormatBool(b)
+}
+
+func sampleIDs(samples []apidocs.Sample) []string {
+	ids := make([]string, 0, len(samples))
+	for _, sample := range samples {
+		ids = append(ids, sample.Language.ID)
+	}
+
+	return ids
+}
+
+func sampleLabels(samples []apidocs.Sample) []string {
+	labels := make([]string, 0, len(samples))
+	for _, sample := range samples {
+		labels = append(labels, sample.Language.Label)
+	}
+
+	return labels
+}
+
+func responsesWithExamples(responses []apidocs.Response) []apidocs.Response {
+	result := make([]apidocs.Response, 0, len(responses))
+
+	for _, response := range responses {
+		if response.Example != "" {
+			result = append(result, response)
+		}
+	}
+
+	return result
+}
+
+func responseIDs(responses []apidocs.Response) []string {
+	ids := make([]string, 0, len(responses))
+	for _, response := range responses {
+		ids = append(ids, response.Status)
+	}
+
+	return ids
+}
+
+// JSON renders highlighted JSON. It is rendered in Go, as templ would not
+// keep the whitespace between the tokens.
+//
+//nolint:ireturn // Components are defined by templ.
+func JSON(src string) templ.Component {
+	var code strings.Builder
+
+	code.WriteString(`<pre class="docs-code"><code>`)
+
+	for _, token := range apidocs.HighlightJSON(src) {
+		text := html.EscapeString(token.Text)
+
+		if token.Kind == apidocs.TokenPlain {
+			code.WriteString(text)
+
+			continue
+		}
+
+		fmt.Fprintf(&code, `<span class="tok-%s">%s</span>`, token.Kind, text)
+	}
+
+	code.WriteString(`</code></pre>`)
+
+	return templ.Raw(code.String())
+}

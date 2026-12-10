@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -24,6 +24,9 @@ type Hardware struct {
 	Vendor string `json:"vendor,omitempty"`
 }
 
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
 // Machine defines model for Machine.
 type Machine struct {
 	// APIVersion Example: up.nicklasfrahm.dev/v1
@@ -33,7 +36,7 @@ type Machine struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The spec of the machine's file in deploy/machines.
 	Spec   MachineSpec   `json:"spec"`
@@ -50,7 +53,7 @@ type MachineList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // MachineSpec The spec of the machine's file in deploy/machines.
@@ -91,6 +94,9 @@ type NodeReference struct {
 	// Role Example: controlplane
 	Role string `json:"role"`
 }
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {

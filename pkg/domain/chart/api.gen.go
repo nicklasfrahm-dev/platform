@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -24,7 +24,7 @@ type Chart struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The content of the chart's Chart.yaml.
 	Spec   ChartSpec   `json:"spec"`
@@ -41,7 +41,7 @@ type ChartList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // ChartSpec The content of the chart's Chart.yaml.
@@ -88,6 +88,12 @@ type DependencyStatus struct {
 	// Version Version required by the chart.
 	Version string `json:"version"`
 }
+
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {

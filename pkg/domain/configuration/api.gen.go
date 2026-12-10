@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -45,9 +45,9 @@ type Entry struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     EntrySpec               `json:"spec"`
-	Status   EntryStatus             `json:"status"`
+	Metadata ObjectMeta  `json:"metadata"`
+	Spec     EntrySpec   `json:"spec"`
+	Status   EntryStatus `json:"status"`
 }
 
 // EntryList defines model for EntryList.
@@ -60,7 +60,7 @@ type EntryList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // EntrySpec defines model for EntrySpec.
@@ -78,6 +78,12 @@ type EntryStatus struct {
 
 // EntryType defines model for EntryType.
 type EntryType string
+
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
 
 // Problem defines model for Problem.
 type Problem struct {
@@ -97,7 +103,7 @@ type RevisionResource struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The repository and branch that are served.
 	Spec RevisionSpec `json:"spec"`

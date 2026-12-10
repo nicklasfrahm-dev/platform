@@ -247,6 +247,69 @@
     syncHiddenTags();
   });
 
+  // Inline code with a data-copy attribute is copied to the clipboard when
+  // clicked and briefly shows a checkmark. The clipboard API is only
+  // available in secure contexts and may be denied, such as in embedded
+  // browsers, so fall back to copying a selected text area.
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        return copySelection(text);
+      });
+    }
+
+    return copySelection(text);
+  }
+
+  function copySelection(text) {
+    return new Promise(function (resolve, reject) {
+      var area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+
+      var copied = false;
+      try {
+        copied = document.execCommand("copy");
+      } catch (error) {
+        copied = false;
+      }
+
+      document.body.removeChild(area);
+      if (copied) {
+        resolve();
+      } else {
+        reject(new Error("copy failed"));
+      }
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-copy]");
+    if (!button) {
+      return;
+    }
+
+    copyText(button.dataset.copy).then(function () {
+      var status = button.querySelector("[data-copy-status]");
+      if (status) {
+        status.textContent = "Copied";
+      }
+
+      clearTimeout(button.copyTimeout);
+      button.classList.add("copied");
+      button.copyTimeout = setTimeout(function () {
+        button.classList.remove("copied");
+        if (status) {
+          status.textContent = "";
+        }
+      }, 1500);
+    }).catch(function () {});
+  });
+
   // Pages with a streamed title, such as tasks, also use it for the document.
   function syncDocumentTitle() {
     var title = document.querySelector("[data-document-title]");

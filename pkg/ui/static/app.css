@@ -1450,6 +1450,58 @@ a.page-crumb:hover {
   overflow-wrap: anywhere;
 }
 
+/* Inline code that is copied when clicked. The copy icon briefly turns into
+   a checkmark once the text is on the clipboard. */
+.code-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  line-height: inherit;
+  text-align: left;
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), color 120ms var(--ease);
+}
+
+.code-copy:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.code-copy-text {
+  min-width: 0;
+}
+
+.code-copy-icon {
+  display: inline-grid;
+  color: var(--muted);
+}
+
+.code-copy-icon .icon {
+  grid-area: 1 / 1;
+  width: 13px;
+  height: 13px;
+  transition: opacity 120ms var(--ease), transform 120ms var(--ease);
+}
+
+.code-copy-icon .lucide-check,
+.code-copy.copied .lucide-copy {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.code-copy.copied .lucide-check {
+  opacity: 1;
+  transform: none;
+  color: var(--success-fg);
+}
+
 /* Secrets are masked until revealed one at a time. Revealed values keep
    their line breaks, such as those of private keys. */
 .secret-mask {

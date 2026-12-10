@@ -4,3 +4,16 @@ package atoms
 templ Code(text string) {
 	<code class="code">{ text }</code>
 }
+
+// CopyCode renders inline code that is copied to the clipboard when clicked,
+// such as a command to run.
+templ CopyCode(text string) {
+	<button class="code code-copy" type="button" data-copy={ text } title="Copy to clipboard">
+		<span class="code-copy-text">{ text }</span>
+		<span class="code-copy-icon" aria-hidden="true">
+			@Icon(IconCopy)
+			@Icon(IconCheck)
+		</span>
+		<span class="sr-only" data-copy-status aria-live="polite"></span>
+	</button>
+}

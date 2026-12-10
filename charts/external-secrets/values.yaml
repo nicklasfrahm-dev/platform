@@ -1,0 +1,56 @@
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  cluster: "dev-lab01"
+  environment: "dev"
+  location: "lab01"
+  tenant: "platform"
+  domain: "nicklasfrahm.dev"
+
+external-secrets:
+  enabled: true
+  installCRDs: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi
+  webhook:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 64Mi
+  certController:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        memory: 128Mi
+
+# The ClusterSecretStore "infisical", from which the ExternalSecrets of the
+# service chart sync the secrets that up stores. Every environment of the
+# platform is an environment of the Infisical project with the same slug,
+# such as prd.
+infisical:
+  enabled: false
+  # Base URL of Infisical. Defaults to Infisical Cloud in the EU, use
+  # https://app.infisical.com for Infisical Cloud in the US.
+  hostAPI: "https://eu.infisical.com"
+  # Slug of the Infisical project, which External Secrets requires instead of
+  # its ID. Required if enabled.
+  projectSlug: ""
+  # Defaults to platform.environment.
+  environmentSlug: ""
+  # ID of the machine identity that the operator signs in as. Its JWT Auth
+  # verifies the token of the ServiceAccount serviceAccountName with the keys
+  # of the issuer of the cluster, so that there is no password to manage.
+  # Required if enabled.
+  identityId: ""
+  # The ServiceAccount of the operator. External Secrets cannot request
+  # projected tokens for Infisical yet, so Kubernetes issues a token of it into
+  # the Secret infisical-service-account-token.
+  serviceAccountName: "external-secrets"

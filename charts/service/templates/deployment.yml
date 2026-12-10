@@ -31,6 +31,23 @@ spec:
     spec:
       {{- $lbDelay := int .Values.lifecycle.loadBalancerPropagationDelay }}
       terminationGracePeriodSeconds: {{ add $lbDelay (int .Values.lifecycle.terminationGracePeriod) }}
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ .Release.Name | quote }}
+      {{- end }}
+      {{- if .Values.serviceAccountTokens }}
+      volumes:
+        # Tokens of the service account for other audiences than Kubernetes,
+        # which the kubelet renews before they expire.
+        - name: service-account-tokens
+          projected:
+            sources:
+              {{- range $name, $token := .Values.serviceAccountTokens }}
+              - serviceAccountToken:
+                  path: {{ $name | quote }}
+                  audience: {{ required (printf "serviceAccountTokens.%s.audience is required" $name) $token.audience | quote }}
+                  expirationSeconds: {{ $token.expirationSeconds | default 3600 }}
+              {{- end }}
+      {{- end }}
       containers:
         - name: {{ .Release.Name | quote }}
           image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
@@ -63,11 +80,18 @@ spec:
                   key: {{ $keyName | quote }}
                   {{- end }}
             {{- end }}
-          {{- if or .Values.env.fromLiterals }}
+          {{- if or .Values.env.fromLiterals .Values.secrets.enabled }}
           envFrom:
             {{- if .Values.env.fromLiterals }}
             - secretRef:
                 name: {{ printf "%s-env" .Release.Name | quote }}
+            {{- end }}
+            {{- if .Values.secrets.enabled }}
+            # Listed last, so that secrets take precedence over literals. It is
+            # optional, as the Secret only exists while there are secrets.
+            - secretRef:
+                name: {{ printf "%s-secrets" .Release.Name | quote }}
+                optional: true
             {{- end }}
           {{- end }}
           {{- if .Values.probes.startup.enabled }}
@@ -101,6 +125,12 @@ spec:
             preStop:
               sleep:
                 seconds: {{ $lbDelay }}
+          {{- end }}
+          {{- if .Values.serviceAccountTokens }}
+          volumeMounts:
+            - name: service-account-tokens
+              mountPath: /var/run/secrets/tokens
+              readOnly: true
           {{- end }}
           resources:
             requests:

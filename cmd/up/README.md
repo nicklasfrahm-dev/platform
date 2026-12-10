@@ -57,6 +57,7 @@ the file given with `--config`.
 | `up login [name]`                 | Sign in to a server, the one in use by default.         |
 | `up logout [name]`                | Delete the stored credentials of a server.              |
 | `up whoami [name]`                | Show who a server authenticates you as.                 |
+| `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
@@ -376,6 +377,47 @@ with the secret `UP_GITHUB_WEBHOOK_SECRET`, stored in Infisical (prd,
 Without a webhook, published artifacts show up when the cache expires after
 5 minutes.
 
+### Secrets
+
+up proxies the secrets of services to a pluggable secret provider, selected
+with `UP_SECRET_MANAGER_PROVIDER`. Providers implement the `secret.Provider`
+interface in `pkg/domain/secret` and are registered by name; the first one is
+Infisical (`pkg/domain/secret/infisical`). The secrets of a service in an environment
+are stored in the folder `/<tenant>/<service>` of that environment of the
+provider, where the tenant is resolved from the release files of the service.
+A service deployed to several tenants of an environment is rejected, as is an
+environment the service is not deployed to.
+
+```bash
+up secret set DATABASE_URL --env prd --svc up            # Prompts for the value.
+up secret set PRIVATE_KEY --env prd --svc up < key.pem   # Reads it from stdin.
+up secret list --env prd --svc up
+up secret get DATABASE_URL --env prd --svc up
+up secret unset DATABASE_URL --env prd --svc up
+```
+
+The commands live in [`secret`](./secret). Keys are environment variable
+names in upper case, such as `DATABASE_URL`.
+Values are never taken from the command line, so that they stay out of the
+history of the shell. The service page shows the secrets of every environment
+in its **Secrets** tab with masked values, which are revealed one at a time.
+Every read of a value and every change is logged with the user, and changes
+are published as `secret.set.v1` and `secret.deleted.v1` events, which never
+carry the value.
+
+up signs in to Infisical without a password: the JWT Auth of its machine
+identity verifies a projected token of the ServiceAccount
+`system:serviceaccount:platform:up` with the audience `infisical`, using the
+public keys of the issuer of the cluster at
+`https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks` with the issuer
+`https://cph02.nicklasfrahm.dev:6443`. Universal Auth with a client ID and
+secret is supported, too.
+
+The `service` chart syncs the folder with an `ExternalSecret` of the External
+Secrets Operator (`charts/external-secrets`) into the Secret
+`<service>-secrets`, which the container receives with `envFrom`. Pods pick up
+changes when they restart.
+
 ### API resources
 
 All API resources follow the shape of Kubernetes resources:
@@ -444,29 +486,40 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 
 ## Configuration
 
-| Variable                         | Default                                            | Description                                         |
-| -------------------------------- | -------------------------------------------------- | --------------------------------------------------- |
-| `UP_ADDR`                        | `:8080`                                            | Address to listen on.                               |
-| `UP_LOG_LEVEL`                   | `info`                                             | One of `debug`, `info`, `warn` or `error`.          |
-| `UP_GIT_URL`                     | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                  |
-| `UP_GIT_BRANCH`                  | `main`                                             | Branch to serve.                                    |
-| `UP_GIT_MAX_AGE`                 | `1m`                                               | Age after which the snapshot is revalidated.        |
-| `UP_GITHUB_APP_ID`               |                                                    | GitHub App ID. Omit for anonymous access.           |
-| `UP_GITHUB_APP_INSTALLATION_ID`  |                                                    | Installation ID of the GitHub App.                  |
-| `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
-| `UP_GITHUB_APP_PRIVATE_KEY`      |                                                    | PEM-encoded private key, instead of the file.       |
-| `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
-| `UP_GITHUB_WEBHOOK_SECRET`       |                                                    | Secret of the GitHub App's webhooks. Omit to poll.  |
-| `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
-| `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |
-| `UP_OIDC_ISSUER_URL`             | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                              |
-| `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
-| `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
-| `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
-| `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
-| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
-| `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
-| `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
+| Variable                                      | Default                                            | Description                                               |
+| --------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `UP_ADDR`                                     | `:8080`                                            | Address to listen on.                                     |
+| `UP_LOG_LEVEL`                                | `info`                                             | One of `debug`, `info`, `warn` or `error`.                |
+| `UP_GIT_URL`                                  | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                        |
+| `UP_GIT_BRANCH`                               | `main`                                             | Branch to serve.                                          |
+| `UP_GIT_MAX_AGE`                              | `1m`                                               | Age after which the snapshot is revalidated.              |
+| `UP_GITHUB_APP_ID`                            |                                                    | GitHub App ID. Omit for anonymous access.                 |
+| `UP_GITHUB_APP_INSTALLATION_ID`               |                                                    | Installation ID of the GitHub App.                        |
+| `UP_GITHUB_APP_PRIVATE_KEY_FILE`              |                                                    | Path to the PEM-encoded private key of the app.           |
+| `UP_GITHUB_APP_PRIVATE_KEY`                   |                                                    | PEM-encoded private key, instead of the file.             |
+| `UP_GITHUB_API_URL`                           | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.                 |
+| `UP_GITHUB_WEBHOOK_SECRET`                    |                                                    | Secret of the GitHub App's webhooks. Omit to poll.        |
+| `UP_ENDOFLIFE_URL`                            | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.             |
+| `UP_DATABASE_URL`                             |                                                    | PostgreSQL database of the cache. Required.               |
+| `UP_OIDC_ISSUER_URL`                          | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                                    |
+| `UP_OIDC_CLIENT_ID`                           | `up`                                               | Client registered with the issuer.                        |
+| `UP_OIDC_REDIRECT_URL`                        | `http://localhost:8080/`                           | URL Dex redirects to after signing in.                    |
+| `UP_OIDC_ALLOWED_GROUPS`                      |                                                    | Comma-separated groups that may sign in, or anyone.       |
+| `UP_CLIENT_AUTH_TYPE`                         | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.          |
+| `UP_CLIENT_OIDC_REDIRECT_URL`                 | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.             |
+| `UP_CLIENT_EXEC_CMD`                          |                                                    | Command that prints a token, for `Exec`.                  |
+| `UP_CLIENT_EXEC_ARGS`                         |                                                    | Comma-separated arguments of the command.                 |
+| `UP_SECRET_MANAGER_PROVIDER`                  |                                                    | Secret provider, `infisical`. Omit to disable.            |
+| `UP_SECRET_MANAGER_INFISICAL_URL`             | `https://eu.infisical.com`                         | Infisical, such as `https://app.infisical.com` in the US. |
+| `UP_SECRET_MANAGER_INFISICAL_PROJECT_ID`      |                                                    | ID of the Infisical project of the secrets.               |
+| `UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID`     |                                                    | Machine identity for JWT Auth with a token.               |
+| `UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE`      |                                                    | Projected service account token for JWT Auth.             |
+| `UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT`    |                                                    | Kube context to request the token with, locally.          |
+| `UP_SECRET_MANAGER_INFISICAL_KUBECONFIG`      | `$KUBECONFIG` or `~/.kube/config`                  | Kubeconfig of `UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT`. |
+| `UP_SECRET_MANAGER_INFISICAL_SERVICE_ACCOUNT` | `platform/up`                                      | Service account to request the token of.                  |
+| `UP_SECRET_MANAGER_INFISICAL_AUDIENCE`        | `infisical`                                        | Audience of the requested token.                          |
+| `UP_SECRET_MANAGER_INFISICAL_CLIENT_ID`       |                                                    | Universal Auth client ID, without an identity ID.         |
+| `UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET`   |                                                    | Universal Auth client secret.                             |
 
 ## Deployment
 
@@ -521,6 +574,21 @@ stack.
 Locally, up signs you in against Dex like in production: Dex accepts
 `http://localhost:8080/`, the address of air's proxy, as a redirect URL of
 the client `up`.
+
+To manage secrets locally, run up on the host, where it signs in to
+Infisical with a token of the service account of up that it requests with a
+context of your kubeconfig, such as one added with `up cluster kubeconfig`.
+Its credential plugin does not run in the container of the stack. Your user
+needs to be allowed to create tokens of the service account:
+
+```bash
+UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' \
+  UP_SECRET_MANAGER_PROVIDER=infisical \
+  UP_SECRET_MANAGER_INFISICAL_PROJECT_ID=<project ID> \
+  UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID=<identity ID> \
+  UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT=oidc@cph02 \
+  make watch/up
+```
 
 Code generators and air run via `go generate ./...` and `go tool` and are
 pinned as `tool` dependencies in `go.mod`.

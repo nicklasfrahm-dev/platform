@@ -19,6 +19,12 @@ This chart is a general purpose chart to deploy a service to Kubernetes. It can 
 - **Go memory limit 🧠**  
   The chart sets `GOMEMLIMIT` to 90% of the memory limit, but keeps at least 16 MiB outside of it, so that the garbage collector of Go programs reclaims memory before the container is OOM killed. Programs not written in Go ignore it. You can customize this via the `runtime.go.memoryLimit` value or set `GOMEMLIMIT` yourself via `env`.
 
+- **Secrets via up 🔑**  
+  Secrets set with `up secret set KEY --env <environment> --svc <release name>` are synced by the External Secrets Operator from the folder `/<tenant>/<release name>` of the `infisical` ClusterSecretStore into the Secret `<release name>-secrets`, which the container receives as environment variables. They take precedence over `env.fromLiterals`. Pods pick up changed secrets when they restart. You can customize or disable this via the `secrets` value.
+
+- **Workload identity 🪪**  
+  Every service runs as a ServiceAccount of its own, named after the release. Projected tokens of it for other audiences are mounted at `/var/run/secrets/tokens/<name>` via the `serviceAccountTokens` value, so that the service can sign in to systems that verify them with the public keys of the cluster's issuer, such as Infisical, without a password.
+
 - **Liveness, Readiness and Startup probes 🩺**  
   The chart expects your application to expose `/ready`, `/live` and `/startup` endpoints for health checks. You can customize the probe settings or disable them entirely via the `probes` value.
 

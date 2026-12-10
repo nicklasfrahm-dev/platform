@@ -1,0 +1,31 @@
+# cph99 is not managed by ArgoCD yet, so the release is installed by hand. The
+# namespace must allow privileged pods (hostNetwork, NET_ADMIN/NET_RAW), and
+# clusters/cph99/patches/10-role-cp-talos-api-access.yaml must allow it:
+#
+#   kubectl --context admin@cph99 create namespace kraut
+#   kubectl --context admin@cph99 label namespace kraut pod-security.kubernetes.io/enforce=privileged
+#   helm --kube-context admin@cph99 upgrade --install kraut charts/kraut --namespace kraut \
+#     -f deploy/services/kraut/00-base.yml -f deploy/services/kraut/20-cluster-dev-cph99.yml
+
+image:
+  tag: dev
+  pullPolicy: Always
+
+# zebra's second NIC, enp1s0u3, is the interface kraut serves.
+nodeSelector:
+  kubernetes.io/hostname: zebra
+
+tolerations:
+  - operator: Exists
+
+subnets:
+  vlan0120:
+    cidr: 10.1.20.0/24
+    poolStart: 10.1.20.10
+    poolEnd: 10.1.20.200
+    router: 10.1.20.1
+    interface: enp1s0u3
+    dnsServers:
+      - 1.1.1.1
+      - 1.0.0.1
+    uplink: Masquerade

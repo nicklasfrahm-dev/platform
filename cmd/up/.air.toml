@@ -9,7 +9,7 @@ tmp_dir = "bin/air"
 [build]
   # Regenerate the OpenAPI servers and templ components before every build.
   cmd = "go generate ./pkg/... && go build -o ./bin/air/up ./cmd/up"
-  full_bin = "UP_ADDR=127.0.0.1:8081 ./bin/air/up"
+  full_bin = "UP_ADDR=127.0.0.1:8081 ./bin/air/up serve"
   include_dir = ["cmd/up", "pkg"]
   include_ext = ["go", "templ", "css", "js", "yaml"]
   # Generated files are written by the build itself and must not trigger it.

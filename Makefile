@@ -85,10 +85,10 @@ $(addprefix build/,$(SERVICES)): build/%: generate
 .PHONY: build
 build: $(addprefix build/,$(SERVICES)) ## Build all service binaries
 
-##> run/<name> ## Build and run a service
+##> run/<name> ## Build and run a service, passing ARGS
 .PHONY: $(addprefix run/,$(SERVICES))
 $(addprefix run/,$(SERVICES)): run/%: build/%
-	$(BIN_DIR)/$*
+	$(BIN_DIR)/$* $(ARGS)
 
 ##@ Quality
 

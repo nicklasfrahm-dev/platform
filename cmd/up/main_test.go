@@ -129,3 +129,50 @@ func request(t *testing.T, url string) string {
 		return string(body)
 	}
 }
+
+func TestRootCommand(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		args    []string
+		wantOut string
+		wantErr string
+	}{
+		{name: "client mode by default", args: nil, wantOut: "Serve the API and the web interface"},
+		{name: "help of serve", args: []string{"serve", "--help"}, wantOut: "UP_* environment variables"},
+		{name: "unknown command", args: []string{"bogus"}, wantErr: `unknown command "bogus"`},
+		{name: "arguments to serve", args: []string{"serve", "bogus"}, wantErr: `unknown command "bogus"`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+
+			root := newRootCommand()
+			root.SetOut(&out)
+			root.SetErr(&out)
+			root.SetArgs(test.args)
+
+			err := root.Execute()
+
+			if test.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), test.wantErr) {
+					t.Fatalf("got error %v, want %q", err, test.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(out.String(), test.wantOut) {
+				t.Fatalf("got output %q, want it to contain %q", out.String(), test.wantOut)
+			}
+		})
+	}
+}

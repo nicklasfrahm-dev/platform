@@ -12,6 +12,8 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/spf13/cobra"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
@@ -30,14 +32,49 @@ import (
 )
 
 func main() {
-	err := run()
+	err := newRootCommand().Execute()
 	if err != nil {
 		slog.Error("Failed to run", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run() error {
+// newRootCommand returns the command line of up. Without a subcommand, up
+// runs as a client of the control plane, while `up serve` runs the server.
+func newRootCommand() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "up",
+		Short: "Client of up, the control plane of the platform",
+		Args:  cobra.NoArgs,
+		// Errors are logged by main, like the ones of the server.
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+
+	root.AddCommand(newServeCommand())
+
+	return root
+}
+
+// newServeCommand returns the command that runs the control plane.
+func newServeCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Serve the API and the web interface",
+		Long: "Serve the API and the web interface of the control plane. " +
+			"The server is configured with UP_* environment variables.",
+		Args: cobra.NoArgs,
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runServer()
+		},
+	}
+}
+
+// runServer runs the control plane until it receives SIGINT or SIGTERM.
+func runServer() error {
 	cfg, err := loadConfig(os.Getenv)
 	if err != nil {
 		return err

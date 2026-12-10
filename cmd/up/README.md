@@ -3,6 +3,12 @@
 `up` is the monolithic control plane of the platform. It serves a JSON API at
 `/api/v1/` and a web interface at `/app/`.
 
+## Usage
+
+`up` runs in client mode by default. `up serve` runs the control plane, which
+is configured with the [environment variables](#configuration) below. The
+container image runs `up serve` unless other arguments are given.
+
 ## Architecture
 
 Each domain lives in `pkg/domain/<domain>` and follows the same layout:
@@ -324,8 +330,8 @@ docker compose --profile dev up -d postgres
 UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' make watch/up
 ```
 
-To build and run up once without watching, use `make run/up` with the same
-`UP_DATABASE_URL`.
+To build and run up once without watching, use `make run/up ARGS=serve` with
+the same `UP_DATABASE_URL`.
 
 The tests of the cache against PostgreSQL run if `UP_TEST_DATABASE_URL`
 points at a database whose tables they may clear, such as the one of the

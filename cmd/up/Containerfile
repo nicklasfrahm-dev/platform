@@ -25,3 +25,5 @@ COPY --from=build /out/up /up
 EXPOSE 8080
 USER nonroot:nonroot
 ENTRYPOINT ["/up"]
+# The image runs the server, while the binary defaults to the client.
+CMD ["serve"]

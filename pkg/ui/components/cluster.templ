@@ -198,7 +198,7 @@ templ Kubeconfig(c cluster.Cluster) {
 				Requires { " " }
 				@atoms.ExternalLink(templ.URL("https://github.com/int128/kubelogin"), "kubelogin")
 				to sign in. Add it to your kubeconfig with { " " }
-				@atoms.Code("up cluster auth " + c.Metadata.Name)
+				@atoms.Code("up cluster kubeconfig " + c.Metadata.Name)
 			</p>
 		}
 	}

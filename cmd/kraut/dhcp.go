@@ -71,7 +71,7 @@ func (r runningServer) Stop() {
 }
 
 // Resync re-applies the interface address and masquerade rule, restoring
-// whatever something outside kraut (such as a full `tman apply`, or a
+// whatever something outside kraut (such as a full `up talos apply`, or a
 // reboot clearing nftables) reverted. Unchanged state costs nothing.
 func (r runningServer) Resync(ctx context.Context, subnet *metalv1alpha1.Subnet) error {
 	return ensureHost(ctx, subnet)

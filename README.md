@@ -14,9 +14,9 @@ The configuration and tooling for all of my infrastructure. It has three parts:
 | [`deploy/`](./deploy)          | GitOps state: which chart versions run on which cluster, and their values    |
 | [`patches/`](./patches)        | Nix-built patches for third-party repositories                               |
 | [`actions/`](./actions)        | Reusable GitHub Actions, such as [`deploy`](./actions/deploy)                |
-| [`clusters/`](./clusters)      | Talos cluster definitions, managed with [`tman`](./cmd/tman)                 |
+| [`clusters/`](./clusters)      | Talos cluster definitions, managed with [`up talos`](./cmd/up#talos)         |
 | [`modules/`](./modules)        | OpenTofu modules, such as [`cloudrun-service`](./modules/cloudrun-service)   |
-| [`cmd/`](./cmd)                | Go CLIs: `cloud`, `tman`, `nodeprofiler`, `vllm-bench`                       |
+| [`cmd/`](./cmd)                | Go CLIs: `up`, `cloud`, `nodeprofiler`, `vllm-bench`                         |
 | [`docs/`](./docs)              | Further documentation                                                        |
 | [`config.yaml`](./config.yaml) | Global settings, such as the DNS zone and the Kubernetes OIDC issuer         |
 

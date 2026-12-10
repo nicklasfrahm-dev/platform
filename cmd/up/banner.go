@@ -2,13 +2,11 @@ package main
 
 import (
 	"fmt"
-	"io"
-	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
+	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
@@ -60,39 +58,6 @@ func banner(color bool) string {
 	return out.String()
 }
 
-// useColor reports whether writer is a terminal that accepts colors. Colors
-// are turned off by NO_COLOR, see https://no-color.org.
-func useColor(writer io.Writer) bool {
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		return false
-	}
-
-	return isTerminal(writer)
-}
-
-// isTerminal reports whether stream is a terminal.
-func isTerminal(stream any) bool {
-	file, ok := stream.(*os.File)
-
-	return ok && term.IsTerminal(int(file.Fd()))
-}
-
-// terminalWidth returns the width of the terminal stream in columns, or 0 if
-// it is not a terminal or reports no size.
-func terminalWidth(stream any) int {
-	file, ok := stream.(*os.File)
-	if !ok {
-		return 0
-	}
-
-	width, _, err := term.GetSize(int(file.Fd()))
-	if err != nil {
-		return 0
-	}
-
-	return width
-}
-
 // withBanner shows the banner above the help of root, but not above the help
 // of its subcommands.
 func withBanner(root *cobra.Command) {
@@ -101,7 +66,7 @@ func withBanner(root *cobra.Command) {
 	root.SetHelpFunc(func(cmd *cobra.Command, args []string) {
 		if cmd == root {
 			out := cmd.OutOrStdout()
-			_, _ = fmt.Fprintln(out, banner(useColor(out)))
+			_, _ = fmt.Fprintln(out, banner(cli.UseColor(out)))
 		}
 
 		help(cmd, args)

@@ -25,15 +25,69 @@ const redrawInterval = 250 * time.Millisecond
 // remaining time does.
 const clearLine = "\x1b[K"
 
-// ProgressBar is a writer that draws the progress of a transfer of a known
-// size on a single line, with the average speed and the estimated remaining
-// time, such as:
+// Progress is the state of a transfer that a progress bar draws.
+type Progress struct {
+	// Written is the number of transferred bytes.
+	Written int64
+	// Total is the size of the transfer in bytes.
+	Total int64
+	// Percent is the transferred percentage.
+	Percent int
+	// Speed is the average speed in bytes per second, or 0 while it is
+	// unknown.
+	Speed float64
+}
+
+// ETA returns the estimated remaining time of the transfer, or -- if it
+// cannot be estimated yet.
+func (p Progress) ETA() string {
+	if p.Speed <= 0 {
+		return "--"
+	}
+
+	left := float64(max(p.Total-p.Written, 0)) / p.Speed
+
+	return (time.Duration(left * float64(time.Second))).Round(time.Second).String()
+}
+
+// Renderer renders the line of a progress bar, without a line break.
+type Renderer func(Progress) string
+
+// PlainRenderer renders a progress bar in plain text, such as:
 //
 //	[===============>              ]  52%  3.6/6.9 MiB  1.8 MiB/s  ETA 2s
+func PlainRenderer(progress Progress) string {
+	filled := progress.Percent * barWidth / percent
+
+	bar := strings.Repeat("=", filled)
+	if filled < barWidth {
+		bar += ">" + strings.Repeat(" ", barWidth-filled-1)
+	}
+
+	return fmt.Sprintf("[%s] %3d%%  %.1f/%.1f MiB  %.1f MiB/s  ETA %s",
+		bar, progress.Percent, float64(progress.Written)/mebibyte, float64(progress.Total)/mebibyte,
+		progress.Speed/mebibyte, progress.ETA())
+}
+
+// Option configures a progress bar.
+type Option func(*ProgressBar)
+
+// WithRenderer renders the progress bar with render instead of
+// PlainRenderer.
+func WithRenderer(render Renderer) Option {
+	return func(p *ProgressBar) {
+		p.render = render
+	}
+}
+
+// ProgressBar is a writer that draws the progress of a transfer of a known
+// size on a single line, with the average speed and the estimated remaining
+// time. It is rendered by PlainRenderer, unless another Renderer is given.
 type ProgressBar struct {
 	out     io.Writer
 	total   int64
 	written int64
+	render  Renderer
 	now     func() time.Time
 	start   time.Time
 	// drawn is the last drawn percentage and drawnAt the time it was drawn,
@@ -44,14 +98,19 @@ type ProgressBar struct {
 
 // NewProgressBar creates a progress bar for a transfer of total bytes that
 // draws to out. The transfer is timed from now on.
-func NewProgressBar(out io.Writer, total int64) *ProgressBar {
-	return newProgressBar(out, total, time.Now)
+func NewProgressBar(out io.Writer, total int64, opts ...Option) *ProgressBar {
+	return newProgressBar(out, total, time.Now, opts...)
 }
 
-func newProgressBar(out io.Writer, total int64, now func() time.Time) *ProgressBar {
+func newProgressBar(out io.Writer, total int64, now func() time.Time, opts ...Option) *ProgressBar {
 	start := now()
 
-	return &ProgressBar{out: out, total: total, now: now, start: start, drawn: -1, drawnAt: start}
+	bar := &ProgressBar{out: out, total: total, render: PlainRenderer, now: now, start: start, drawn: -1, drawnAt: start}
+	for _, opt := range opts {
+		opt(bar)
+	}
+
+	return bar
 }
 
 // Write counts the transferred bytes and redraws the bar. It never fails, so
@@ -83,18 +142,9 @@ func (p *ProgressBar) percentage() int {
 }
 
 func (p *ProgressBar) draw(now time.Time) {
-	filled := p.drawn * barWidth / percent
+	progress := Progress{Written: p.written, Total: p.total, Percent: p.drawn, Speed: p.speed(now)}
 
-	bar := strings.Repeat("=", filled)
-	if filled < barWidth {
-		bar += ">" + strings.Repeat(" ", barWidth-filled-1)
-	}
-
-	speed := p.speed(now)
-
-	_, _ = fmt.Fprintf(p.out, "\r[%s] %3d%%  %.1f/%.1f MiB  %.1f MiB/s  ETA %s%s",
-		bar, p.drawn, float64(p.written)/mebibyte, float64(p.total)/mebibyte,
-		speed/mebibyte, p.remaining(speed), clearLine)
+	_, _ = fmt.Fprint(p.out, "\r"+p.render(progress)+clearLine)
 }
 
 // speed returns the average speed of the transfer in bytes per second.
@@ -105,16 +155,4 @@ func (p *ProgressBar) speed(now time.Time) float64 {
 	}
 
 	return float64(p.written) / elapsed
-}
-
-// remaining returns the estimated remaining time of the transfer at speed,
-// or -- if it cannot be estimated yet.
-func (p *ProgressBar) remaining(speed float64) string {
-	if speed <= 0 {
-		return "--"
-	}
-
-	left := float64(max(p.total-p.written, 0)) / speed
-
-	return (time.Duration(left * float64(time.Second))).Round(time.Second).String()
 }

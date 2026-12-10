@@ -1,0 +1,476 @@
+// Package serve provides `up serve`, which runs the control plane: the API,
+// the web interface, the event bus and the webhooks.
+package serve
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/spf13/cobra"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/cache"
+	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+	"github.com/nicklasfrahm-dev/platform/pkg/releases"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
+	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
+)
+
+// RootCommand returns the command that runs the control plane.
+func RootCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Serve the API and the web interface",
+		Long: "Serve the API and the web interface of the control plane. " +
+			"The server is configured with UP_* environment variables.",
+		Args: cobra.NoArgs,
+		// The server is upgraded by rolling out a new image, so there is
+		// nobody to recommend `up upgrade` to.
+		PersistentPostRun: func(*cobra.Command, []string) {},
+		RunE: func(_ *cobra.Command, _ []string) error {
+			return runServer()
+		},
+	}
+}
+
+// runServer runs the control plane until it receives SIGINT or SIGTERM.
+func runServer() error {
+	cfg, err := loadConfig(os.Getenv)
+	if err != nil {
+		return err
+	}
+
+	logger := newLogger(os.Stdout, cfg.LogLevel)
+	slog.SetDefault(logger)
+
+	ctx, stop := signalContext(logger)
+	defer stop()
+
+	configService, app, err := newConfigService(cfg, logger)
+	if err != nil {
+		return err
+	}
+
+	store, err := openStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	domains := newCaches(cfg, configService, app, cache.Options{
+		Store:    store,
+		Revision: revisionOf(configService),
+		TTL:      cache.DefaultTTL,
+		Logger:   logger,
+	})
+
+	bus, err := openBus(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer bus.Close()
+
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger, bus)
+	if err != nil {
+		return err
+	}
+
+	// The bus starts before pre-warming to announce the first commit, too.
+	stopBus, err := startBus(ctx, logger, bus, configService, domains.warmers(), taskService, domains.cachedArtifacts())
+	if err != nil {
+		return err
+	}
+	// Stop the event bus before closing it, also if serving fails.
+	defer stopBus()
+
+	go prewarm(ctx, logger, configService, domains.warmers()...)
+
+	mux, uiRouter, err := newMux(cfg, logger, configService, domains, taskService, bus)
+	if err != nil {
+		return err
+	}
+
+	handler, err := authenticate(ctx, cfg, logger, mux)
+	if err != nil {
+		return err
+	}
+
+	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close, bus.Shutdown))
+}
+
+// newMux registers the API, the event stream, the webhooks, the web
+// interface, the configuration of the clients and the probes. The web interface is returned, too, as its event
+// streams must be closed on shutdown.
+func newMux(
+	cfg *config,
+	logger *slog.Logger,
+	configService *configuration.Service,
+	domains caches,
+	taskService *task.Service,
+	bus *eventbus.Postgres,
+) (*http.ServeMux, *ui.Router, error) {
+	mux := http.NewServeMux()
+	registerAPI(mux, configService, domains, taskService)
+
+	err := registerEvents(mux, cfg, bus, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	uiRouter := ui.NewRouter(ui.Services{
+		Configuration: configService,
+		Services:      domains.services,
+		Charts:        domains.charts,
+		Clusters:      domains.clusters,
+		Machines:      domains.machines,
+		Artifacts:     domains.artifacts,
+		Tasks:         taskService,
+	}, logger, ui.DefaultHeartbeat)
+	uiRouter.Register(mux)
+	discovery.Register(mux, clientConfiguration(cfg))
+	registerProbes(mux, configService)
+
+	return mux, uiRouter, nil
+}
+
+// clientConfiguration returns the configuration that clients pull with
+// `up config add`.
+func clientConfiguration(cfg *config) discovery.ClientConfiguration {
+	return discovery.New(version.String(), discovery.ClientConfigurationSpec{
+		Authentication: cfg.ClientAuthentication,
+	})
+}
+
+// caches are the domain services, served from the cache.
+type caches struct {
+	services *service.Cache
+	charts   *chart.Cache
+	clusters *cluster.Cache
+	machines *machine.Cache
+	// chartService plans chart upgrades, which need the current Chart.yaml
+	// and upstream versions instead of the cached charts.
+	chartService *chart.Service
+	// serviceService plans chart releases, which need the current release
+	// files instead of the cached instances.
+	serviceService *service.Service
+	// artifacts are served from a cache if a GitHub App is configured, as
+	// the GitHub API does not serve packages anonymously.
+	artifacts registry.Watcher
+}
+
+// registerAPI registers the API routes of every domain on mux.
+func registerAPI(mux *http.ServeMux, configService *configuration.Service, domains caches, taskService *task.Service) {
+	configuration.NewRouter(configService).Register(mux)
+	service.NewRouter(domains.services).Register(mux)
+	chart.NewRouter(domains.charts).Register(mux)
+	cluster.NewRouter(domains.clusters).Register(mux)
+	machine.NewRouter(domains.machines).Register(mux)
+	registry.NewRouter(domains.artifacts).Register(mux)
+	task.NewRouter(taskService).Register(mux)
+	identity.NewRouter().Register(mux)
+}
+
+// cachedArtifacts returns the cache of the artifacts, or nil without a
+// GitHub App.
+func (c caches) cachedArtifacts() *registry.Cache {
+	artifacts, _ := c.artifacts.(*registry.Cache)
+
+	return artifacts
+}
+
+// warmers returns the caches to fill on startup.
+func (c caches) warmers() []warmer {
+	warmers := []warmer{c.services, c.charts, c.clusters, c.machines}
+
+	if artifacts := c.cachedArtifacts(); artifacts != nil {
+		warmers = append(warmers, artifacts)
+	}
+
+	return warmers
+}
+
+// newCaches creates the domain services, which build their resources from
+// the configuration or, given a GitHub App, from the GitHub API, and the
+// caches in front of them.
+func newCaches(
+	cfg *config,
+	configService *configuration.Service,
+	app *configuration.GitHubApp,
+	opts cache.Options,
+) caches {
+	var artifacts registry.Watcher = registry.Unconfigured{}
+	if app != nil {
+		artifacts = registry.NewCache(registry.NewService(
+			registry.NewRepository(configService, app, cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)),
+			registry.NewSizes(registry.DefaultRegistryURL),
+		), opts)
+	}
+
+	chartService := chart.NewService(
+		chart.NewRepository(configService),
+		helmrepo.NewDefaultRegistry(helmrepo.DefaultTTL),
+		helmrepo.Newer,
+	)
+
+	serviceService := service.NewService(service.NewRepository(configService))
+
+	return caches{
+		services:       service.NewCache(serviceService, opts),
+		charts:         chart.NewCache(chartService, opts),
+		chartService:   chartService,
+		serviceService: serviceService,
+		clusters: cluster.NewCache(cluster.NewService(
+			cluster.NewRepository(configService),
+			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+			releases.NewTags(releases.DefaultTTL),
+		), opts),
+		machines:  machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+		artifacts: artifacts,
+	}
+}
+
+// signalContext returns a context that is cancelled by the first SIGINT or
+// SIGTERM, which is logged. The default behaviour is restored afterwards, so
+// that a second signal terminates the process immediately instead of waiting
+// for the drain.
+func signalContext(logger *slog.Logger) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+
+	go func() {
+		select {
+		case sig := <-signals:
+			logger.InfoContext(ctx, "Received signal", slog.String("signal", sig.String()))
+		case <-ctx.Done():
+		}
+
+		signal.Stop(signals)
+		cancel()
+	}()
+
+	return ctx, cancel
+}
+
+// newServer creates a server that calls onShutdown when it starts shutting
+// down. Request contexts deliberately do not derive from the signal context,
+// so that in-flight requests are drained instead of cancelled. Long-lived
+// requests like event streams must instead be ended by onShutdown.
+func newServer(addr string, handler http.Handler, onShutdown ...func()) *http.Server {
+	server := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
+
+	for _, f := range onShutdown {
+		server.RegisterOnShutdown(f)
+	}
+
+	return server
+}
+
+// openStore connects to the database that caches the resources and migrates
+// it. up does not start without it.
+func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+
+	store, err := cache.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open cache: %w", err)
+	}
+
+	return store, nil
+}
+
+// revisionOf returns the revision of the configuration served by
+// configService, which the cache compares the cached resources with.
+func revisionOf(configService *configuration.Service) cache.RevisionFunc {
+	return func(ctx context.Context) (cache.Revision, error) {
+		revision, err := configService.Revision(ctx)
+		if err != nil {
+			return cache.Revision{}, fmt.Errorf("failed to get revision: %w", err)
+		}
+
+		return cache.Revision{Commit: revision.Commit, CommittedAt: revision.CommittedAt}, nil
+	}
+}
+
+// warmer is a cache that can be filled ahead of the first request.
+type warmer interface {
+	Warm(ctx context.Context) error
+}
+
+// prewarm loads the configuration and then fills the caches of the resources
+// derived from it without blocking startup, so that the first requests are
+// fast. Readiness is reported once the configuration has been loaded.
+func prewarm(ctx context.Context, logger *slog.Logger, configService *configuration.Service, caches ...warmer) {
+	err := configService.Warm(ctx)
+	if err != nil {
+		logger.ErrorContext(ctx, "Failed to pre-warm configuration", slog.Any("error", err))
+
+		return
+	}
+
+	for _, cache := range caches {
+		err := cache.Warm(ctx)
+		if err != nil {
+			logger.WarnContext(ctx, "Failed to pre-warm cache", slog.Any("error", err))
+		}
+	}
+}
+
+// newConfigService creates the configuration service. It reads the repository
+// as the GitHub App, which is also returned, or anonymously without one.
+func newConfigService(cfg *config, logger *slog.Logger) (*configuration.Service, *configuration.GitHubApp, error) {
+	app, err := newGitHubApp(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	var auth configuration.Authenticator = configuration.Anonymous{}
+	if app != nil {
+		auth = app
+	}
+
+	return configuration.NewService(
+		configuration.NewGitRepository(cfg.GitURL, cfg.GitBranch, auth),
+		logger,
+		cfg.GitMaxAge,
+	), app, nil
+}
+
+// newGitHubApp returns nil if no GitHub App is configured.
+func newGitHubApp(cfg *config) (*configuration.GitHubApp, error) {
+	if cfg.GitHubApp == nil {
+		return nil, nil //nolint:nilnil // A missing GitHub App is valid.
+	}
+
+	app, err := configuration.NewGitHubApp(
+		cfg.GitHubApp.AppID,
+		cfg.GitHubApp.InstallationID,
+		cfg.GitHubApp.PrivateKey,
+		cfg.GitHubApp.APIURL,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure GitHub App: %w", err)
+	}
+
+	return app, nil
+}
+
+// newTaskService creates the task service. Tasks open pull requests as the
+// GitHub App, so without one they can only be listed, which shows none.
+func newTaskService(
+	cfg *config,
+	app *configuration.GitHubApp,
+	chartService *chart.Service,
+	serviceService *service.Service,
+	logger *slog.Logger,
+	publisher eventbus.Publisher,
+) (*task.Service, error) {
+	drivers := task.Drivers{
+		task.ChartUpgrade: task.NewChartUpgradeDriver(chartService),
+		task.ChartRelease: task.NewChartReleaseDriver(serviceService),
+	}
+
+	if app == nil {
+		return task.NewService(nil, drivers, logger, task.WithPublisher(publisher)), nil
+	}
+
+	apiURL := cfg.GitHubApp.APIURL
+	if apiURL == "" {
+		apiURL = configuration.DefaultGitHubAPIURL
+	}
+
+	store, err := task.NewGitHub(apiURL, cfg.GitURL, cfg.GitBranch, app)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure tasks: %w", err)
+	}
+
+	return task.NewService(store, drivers, logger, task.WithPublisher(publisher)), nil
+}
+
+// authenticate requires users to sign in to everything but the probes, the
+// landing page, the static assets, the configuration of the clients and
+// the webhooks, which are authenticated by their signature. There is no way to turn it off, not even for local
+// development.
+func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
+	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure authentication: %w", err)
+	}
+
+	authenticator.Register(mux)
+
+	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/",
+		"GET "+discovery.Path, "POST "+webhook.GitHubPath), nil
+}
+
+func registerProbes(mux *http.ServeMux, configService *configuration.Service) {
+	mux.HandleFunc("GET /healthz", func(writer http.ResponseWriter, _ *http.Request) {
+		writer.WriteHeader(http.StatusOK)
+	})
+
+	mux.HandleFunc("GET /readyz", func(writer http.ResponseWriter, _ *http.Request) {
+		if !configService.Ready() {
+			writer.WriteHeader(http.StatusServiceUnavailable)
+
+			return
+		}
+
+		writer.WriteHeader(http.StatusOK)
+	})
+}
+
+// serve runs the server until ctx is cancelled and then shuts it down.
+func serve(ctx context.Context, logger *slog.Logger, server *http.Server) error {
+	errs := make(chan error, 1)
+
+	go func() {
+		logger.InfoContext(ctx, "Starting server", slog.String("addr", server.Addr))
+
+		errs <- server.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errs:
+		return fmt.Errorf("failed to serve: %w", err)
+	case <-ctx.Done():
+	}
+
+	logger.InfoContext(ctx, "Shutting down server")
+
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+
+	err := server.Shutdown(shutdownCtx)
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return fmt.Errorf("failed to shut down server: %w", err)
+	}
+
+	return nil
+}

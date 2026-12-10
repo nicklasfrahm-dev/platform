@@ -62,7 +62,8 @@ func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 		},
 	}
 
-	root.AddCommand(newServeCommand(), newConfigCommand(), newVersionCommand(), newUpgradeCommand(updater))
+	root.AddCommand(newServeCommand(), newConfigCommand(), newLoginCommand(), newLogoutCommand(),
+		newVersionCommand(), newUpgradeCommand(updater))
 	withBanner(root)
 
 	return root

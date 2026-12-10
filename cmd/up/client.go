@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -23,7 +22,6 @@ const discoveryTimeout = 10 * time.Second
 
 var (
 	errNoServerURL = errors.New("no server URL given, pass --server to run without a terminal")
-	errNoName      = errors.New("server name must not be empty")
 	errDeclined    = errors.New("configuration was declined, nothing was changed")
 )
 
@@ -49,7 +47,7 @@ func newConfigCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 	}
 
-	path := cmd.PersistentFlags().String("config", defaultClientConfigPath(), "path of the client configuration")
+	path := addConfigFlag(cmd.PersistentFlags())
 
 	cmd.AddCommand(newConfigAddCommand(path), newConfigUseCommand(path), newConfigListCommand(path))
 
@@ -105,8 +103,10 @@ func runConfigAdd(ctx context.Context, stdin io.Reader, out io.Writer, path stri
 	}
 
 	added := server{Name: cmp.Or(opts.name, serverURL.Hostname()), URL: serverURL.String(), Config: remote.Spec}
-	if strings.TrimSpace(added.Name) == "" {
-		return errNoName
+
+	err = validateServerName(added.Name)
+	if err != nil {
+		return err
 	}
 
 	cfg, err := loadClientConfig(path)

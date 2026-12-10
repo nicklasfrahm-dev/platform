@@ -100,7 +100,7 @@ func TestConfigAdd(t *testing.T) {
 
 	oidc := discovery.Authentication{
 		Type: discovery.AuthenticationOIDC,
-		OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up"},
+		OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up", RedirectURL: "http://127.0.0.1:18080/callback"},
 	}
 	exec := discovery.Authentication{
 		Type: discovery.AuthenticationExec,
@@ -127,6 +127,12 @@ func TestConfigAdd(t *testing.T) {
 		{name: "declined", auth: oidc, stdin: "n\n", args: serverArgs, wantErr: wantDeclined},
 		{name: "review without terminal", auth: oidc, args: serverArgs, wantErr: wantDeclined},
 		{name: "no server without terminal", auth: oidc, wantErr: "pass --server"},
+		{
+			name:    "name that is a path",
+			auth:    oidc,
+			args:    []string{"--server", testServerPlaceholder, "--name", "../evil", "--auto-accept"},
+			wantErr: "server names may only contain",
+		},
 		{
 			name:    "command is shown escaped",
 			auth:    exec,

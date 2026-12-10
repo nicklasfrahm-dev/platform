@@ -10,8 +10,14 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
 )
 
-// testIssuer is the OpenID Connect issuer served to the clients.
-const testIssuer = "https://auth.example.com"
+const (
+	// testIssuer is the OpenID Connect issuer served to the clients.
+	testIssuer = "https://auth.example.com"
+	// testRedirect is the loopback redirect of the clients.
+	testRedirect = "http://127.0.0.1:18080/callback"
+	// wantLoopback is the error of redirects off the loopback interface.
+	wantLoopback = "loopback"
+)
 
 func TestParseServerURL(t *testing.T) {
 	t.Parallel()
@@ -59,7 +65,12 @@ func TestFetch(t *testing.T) {
 	valid := discovery.New("v1.2.3", discovery.ClientConfigurationSpec{
 		Authentication: discovery.Authentication{
 			Type: discovery.AuthenticationOIDC,
-			OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up", Scopes: []string{"openid"}},
+			OIDC: &discovery.OIDC{
+				Issuer:      testIssuer,
+				ClientID:    "up",
+				Scopes:      []string{"openid"},
+				RedirectURL: testRedirect,
+			},
 		},
 	})
 	wrongKind := valid
@@ -144,7 +155,7 @@ func assertError(t *testing.T, err error, want string) {
 func TestAuthenticationValidate(t *testing.T) {
 	t.Parallel()
 
-	oidc := &discovery.OIDC{Issuer: testIssuer, ClientID: "up"}
+	oidc := &discovery.OIDC{Issuer: testIssuer, ClientID: "up", RedirectURL: testRedirect}
 	exec := &discovery.Exec{Cmd: "gcloud", Args: []string{"auth", "print-identity-token"}}
 
 	tests := []struct {
@@ -173,6 +184,12 @@ func TestAuthenticationValidate(t *testing.T) {
 			},
 			wantErr: "oidc.clientID",
 		},
+		{name: "localhost redirect", auth: oidcWithRedirect("http://localhost:18080/")},
+		{name: "IPv6 loopback redirect with any port", auth: oidcWithRedirect("http://[::1]:0/callback")},
+		{name: "redirect on all interfaces", auth: oidcWithRedirect("http://0.0.0.0:18080/"), wantErr: wantLoopback},
+		{name: "remote redirect", auth: oidcWithRedirect("http://example.com:18080/"), wantErr: wantLoopback},
+		{name: "https redirect", auth: oidcWithRedirect("https://127.0.0.1:18080/"), wantErr: wantLoopback},
+		{name: "redirect without port", auth: oidcWithRedirect("http://127.0.0.1/"), wantErr: wantLoopback},
 		{
 			name: "Exec without command",
 			auth: discovery.Authentication{
@@ -189,5 +206,13 @@ func TestAuthenticationValidate(t *testing.T) {
 
 			assertError(t, test.auth.Validate(), test.wantErr)
 		})
+	}
+}
+
+// oidcWithRedirect returns an OIDC authentication with the redirect URL.
+func oidcWithRedirect(redirect string) discovery.Authentication {
+	return discovery.Authentication{
+		Type: discovery.AuthenticationOIDC,
+		OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up", RedirectURL: redirect},
 	}
 }

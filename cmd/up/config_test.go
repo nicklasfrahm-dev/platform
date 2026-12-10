@@ -65,9 +65,10 @@ func TestLoadConfigDefaults(t *testing.T) {
 		ClientAuthentication: discovery.Authentication{
 			Type: discovery.AuthenticationOIDC,
 			OIDC: &discovery.OIDC{
-				Issuer:   defaultIssuer,
-				ClientID: defaultClientID,
-				Scopes:   []string{"openid", "profile", "email", "federated:id"},
+				Issuer:      defaultIssuer,
+				ClientID:    defaultClientID,
+				Scopes:      []string{"openid", "profile", "email", "federated:id"},
+				RedirectURL: defaultClientRedirect,
 			},
 		},
 	}
@@ -181,6 +182,9 @@ func TestLoadConfigErrors(t *testing.T) {
 		}},
 		{name: "missing database url", env: map[string]string{envDatabaseURL: ""}},
 		{name: "unknown client auth type", env: map[string]string{envClientAuthType: "Basic"}},
+		{name: "client redirect on all interfaces", env: map[string]string{
+			"UP_CLIENT_OIDC_REDIRECT_URL": "http://0.0.0.0:18080/",
+		}},
 		{name: "client auth command missing", env: map[string]string{
 			envClientAuthType: string(discovery.AuthenticationExec),
 		}},
@@ -209,14 +213,16 @@ func TestLoadClientAuthentication(t *testing.T) {
 		{
 			name: "OIDC of the server with groups",
 			env: map[string]string{
-				envClientAuthType:        string(discovery.AuthenticationOIDC),
-				"UP_OIDC_CLIENT_ID":      "cli",
-				"UP_OIDC_ALLOWED_GROUPS": "org:team",
+				envClientAuthType:             string(discovery.AuthenticationOIDC),
+				"UP_OIDC_CLIENT_ID":           "cli",
+				"UP_OIDC_ALLOWED_GROUPS":      "org:team",
+				"UP_CLIENT_OIDC_REDIRECT_URL": "http://localhost:0/",
 			},
 			want: discovery.Authentication{Type: discovery.AuthenticationOIDC, OIDC: &discovery.OIDC{
-				Issuer:   defaultIssuer,
-				ClientID: "cli",
-				Scopes:   []string{"openid", "profile", "email", "federated:id", "groups"},
+				Issuer:      defaultIssuer,
+				ClientID:    "cli",
+				Scopes:      []string{"openid", "profile", "email", "federated:id", "groups"},
+				RedirectURL: "http://localhost:0/",
 			}},
 		},
 		{

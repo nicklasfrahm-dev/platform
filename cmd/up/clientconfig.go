@@ -2,12 +2,16 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+
+	"github.com/spf13/pflag"
 
 	"gopkg.in/yaml.v3"
 
@@ -21,7 +25,14 @@ const clientConfigFile = "up/config.yaml"
 // clientConfigDirMode only lets the user read the configuration directory.
 const clientConfigDirMode = 0o700
 
-var errUnknownServer = errors.New("unknown server")
+var (
+	errUnknownServer = errors.New("unknown server")
+	errNoServer      = errors.New("no server is used, add one with `up config add`")
+	errServerName    = errors.New("server names may only contain letters, digits, dots, dashes and underscores")
+)
+
+// serverName matches the names of servers, which also name their credentials.
+var serverName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 // clientConfig is the configuration of the client. It lists the servers that
 // were added with `up config add` and the one that is used.
@@ -85,35 +96,7 @@ func (c *clientConfig) save(path string) error {
 		return fmt.Errorf("failed to encode client configuration: %w", err)
 	}
 
-	dir := filepath.Dir(path)
-
-	err = os.MkdirAll(dir, clientConfigDirMode)
-	if err != nil {
-		return fmt.Errorf("failed to create configuration directory: %w", err)
-	}
-
-	tmp, err := os.CreateTemp(dir, ".config-*.yaml")
-	if err != nil {
-		return fmt.Errorf("failed to create client configuration: %w", err)
-	}
-
-	defer func() { _ = os.Remove(tmp.Name()) }()
-
-	_, err = tmp.Write(data)
-	if closeErr := tmp.Close(); err == nil {
-		err = closeErr
-	}
-
-	if err != nil {
-		return fmt.Errorf("failed to write client configuration: %w", err)
-	}
-
-	err = os.Rename(tmp.Name(), path)
-	if err != nil {
-		return fmt.Errorf("failed to save client configuration: %w", err)
-	}
-
-	return nil
+	return writePrivateFile(path, data)
 }
 
 // marshalYAML encodes value as YAML indented by two spaces, like Kubernetes
@@ -154,6 +137,37 @@ func (c *clientConfig) upsert(added server) bool {
 	c.Servers = append(c.Servers, added)
 
 	return false
+}
+
+// server returns the server called name, or the current one if name is
+// empty.
+func (c *clientConfig) server(name string) (server, error) {
+	name = cmp.Or(name, c.Current)
+	if name == "" {
+		return server{}, errNoServer
+	}
+
+	i := c.lookup(name)
+	if i < 0 {
+		return server{}, fmt.Errorf("%w %q, add it with `up config add`", errUnknownServer, name)
+	}
+
+	return c.Servers[i], nil
+}
+
+// validateServerName checks that name can name a server and its credentials.
+func validateServerName(name string) error {
+	if !serverName.MatchString(name) {
+		return fmt.Errorf("%w: %q", errServerName, name)
+	}
+
+	return nil
+}
+
+// addConfigFlag adds the --config flag, which selects the client
+// configuration.
+func addConfigFlag(flags *pflag.FlagSet) *string {
+	return flags.String("config", defaultClientConfigPath(), "path of the client configuration")
 }
 
 // use makes the server called name the current one.

@@ -54,6 +54,8 @@ the file given with `--config`.
 | `up config add`        | Add a server and pull its configuration.                          |
 | `up config use <name>` | Switch to another server.                                         |
 | `up config list`       | List the servers and mark the one in use.                         |
+| `up login [name]`      | Sign in to a server, the one in use by default.                   |
+| `up logout [name]`     | Delete the stored credentials of a server.                        |
 
 `up config add` prompts for the URL of the server in a terminal UI, unless
 `--server` is given, and names the server after its host, unless `--name` is
@@ -67,6 +69,22 @@ up config add --server https://up.nicklasfrahm.dev --name prd --auto-accept
 
 The first server that is added is used right away. Adding a server with the
 name of an existing one replaces it, which also pulls its configuration again.
+Server names may only contain letters, digits, dots, dashes and underscores.
+
+`up login` signs in as the server's configuration says and checks that the
+server accepts the token with `GET /api/v1/configuration/revision`:
+
+- **OIDC:** The browser opens to sign in with the issuer, using the
+  authorization code flow with PKCE as a public client. The issuer redirects
+  back to `oidc.redirectURL`, where the client listens on the loopback
+  interface (RFC 8252); the URL is also printed in case no browser opens. The
+  ID token and a refresh token (`offline_access`) are stored in
+  `credentials/<name>.json` next to the client configuration, readable only by
+  the user, and the ID token is refreshed shortly before it expires. If the
+  stored credentials are still accepted, no browser opens; `up logout` deletes
+  them to sign in again.
+- **Exec:** The command runs without a shell and prints the token, which is
+  not stored, as the command runs for every request.
 
 ### Client configuration
 
@@ -86,6 +104,7 @@ spec:
       issuer: https://auth.nicklasfrahm.dev
       clientID: up
       scopes: [openid, profile, email, "federated:id"]
+      redirectURL: http://127.0.0.1:18080/callback
 status:
   version: v0.180.0
 ```
@@ -95,6 +114,11 @@ status:
 - **`OIDC`** (default): Sign in with OpenID Connect as the public client
   `oidc.clientID` of `oidc.issuer`, requesting `oidc.scopes`. The server
   advertises its own `UP_OIDC_*` settings, so that it accepts the ID tokens.
+  `oidc.redirectURL` (`UP_CLIENT_OIDC_REDIRECT_URL`) must be an `http` URL
+  with a port on the loopback interface, so that a server cannot make its
+  clients listen elsewhere, and must be registered with the issuer, as Dex only
+  accepts listed redirects. Port `0` picks a free port for issuers that accept
+  any loopback port.
 - **`Exec`**: Run `exec.cmd` with `exec.args`, which prints the bearer token,
   configured with `UP_CLIENT_EXEC_CMD` and `UP_CLIENT_EXEC_ARGS`.
 
@@ -377,6 +401,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
 | `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
+| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://127.0.0.1:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
 | `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
 | `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
 

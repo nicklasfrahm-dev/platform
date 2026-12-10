@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -22,11 +23,14 @@ const (
 	defaultIssuer   = "https://auth.nicklasfrahm.dev"
 	defaultClientID = "up"
 	defaultRedirect = "http://localhost:8080/"
-	shutdownTimeout = 15 * time.Second
-	readTimeout     = 10 * time.Second
-	writeTimeout    = 30 * time.Second
-	idleTimeout     = 2 * time.Minute
-	databaseTimeout = 30 * time.Second
+	// defaultClientRedirect is the loopback redirect of the CLI, registered
+	// with Dex next to defaultRedirect.
+	defaultClientRedirect = "http://127.0.0.1:18080/callback"
+	shutdownTimeout       = 15 * time.Second
+	readTimeout           = 10 * time.Second
+	writeTimeout          = 30 * time.Second
+	idleTimeout           = 2 * time.Minute
+	databaseTimeout       = 30 * time.Second
 )
 
 var (
@@ -148,9 +152,10 @@ func loadClientAuthentication(getenv func(string) string, oidc auth.Config) (dis
 		clientAuth = discovery.Authentication{
 			Type: discovery.AuthenticationOIDC,
 			OIDC: &discovery.OIDC{
-				Issuer:   oidc.IssuerURL,
-				ClientID: oidc.ClientID,
-				Scopes:   oidc.Scopes(),
+				Issuer:      oidc.IssuerURL,
+				ClientID:    oidc.ClientID,
+				Scopes:      oidc.Scopes(),
+				RedirectURL: cmp.Or(getenv("UP_CLIENT_OIDC_REDIRECT_URL"), defaultClientRedirect),
 			},
 		}
 	case discovery.AuthenticationExec:

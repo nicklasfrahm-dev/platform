@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -45,7 +46,8 @@ var (
 	errResource = errors.New("unexpected resource")
 	errType     = errors.New("unknown authentication type")
 	errMode     = errors.New("authentication must configure exactly the block of its type")
-	errOIDC     = errors.New("oidc.issuer and oidc.clientID are required")
+	errOIDC     = errors.New("oidc.issuer, oidc.clientID and oidc.redirectURL are required")
+	errRedirect = errors.New("oidc.redirectURL must be an http URL with a port on the loopback interface")
 	errExec     = errors.New("exec.cmd is required")
 )
 
@@ -99,6 +101,9 @@ type OIDC struct {
 	// Scopes are the scopes to request, which carry the claims the server
 	// needs.
 	Scopes []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	// RedirectURL is the loopback URL that the issuer redirects the client
+	// to after signing in (RFC 8252). It must be registered with the issuer.
+	RedirectURL string `json:"redirectURL" yaml:"redirectURL"` //nolint:tagliatelle // Matches clientID.
 }
 
 // Exec runs a command that prints the bearer token to standard output.
@@ -157,11 +162,40 @@ func (a Authentication) Validate() error {
 }
 
 func (o *OIDC) validate() error {
-	if o.Issuer == "" || o.ClientID == "" {
+	if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" {
 		return errOIDC
 	}
 
-	return nil
+	_, err := ParseLoopbackURL(o.RedirectURL)
+
+	return err
+}
+
+// ParseLoopbackURL parses the redirect URL of a client, which must be an
+// http URL with a port on the loopback interface, so that a server cannot
+// make its clients listen on other interfaces. Port 0 picks a free port.
+func ParseLoopbackURL(raw string) (*url.URL, error) {
+	redirect, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid oidc.redirectURL: %w", err)
+	}
+
+	if redirect.Scheme != "http" || redirect.Port() == "" || !isLoopback(redirect.Hostname()) {
+		return nil, fmt.Errorf("%w: %s", errRedirect, raw)
+	}
+
+	return redirect, nil
+}
+
+// isLoopback reports whether host only resolves to the loopback interface.
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+
+	ip := net.ParseIP(host)
+
+	return ip != nil && ip.IsLoopback()
 }
 
 func (e *Exec) validate() error {

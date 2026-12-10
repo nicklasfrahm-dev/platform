@@ -73,6 +73,10 @@ type config struct {
 	// ClientAuthentication is how clients authenticate, which they pull from
 	// the server. It defaults to the OIDC settings of the server.
 	ClientAuthentication discovery.Authentication
+	// SecretProvider is the name of the secret provider that up proxies the
+	// secrets of services to, such as infisical, which reads its own
+	// UP_<PROVIDER>_* variables. Without it, secret management is disabled.
+	SecretProvider string
 }
 
 type gitHubAppConfig struct {
@@ -94,12 +98,13 @@ func loadConfig(getenv func(string) string) (*config, error) {
 	}
 
 	cfg := &config{
-		Addr:         envOr("UP_ADDR", defaultAddr),
-		GitURL:       envOr("UP_GIT_URL", defaultGitURL),
-		GitBranch:    envOr("UP_GIT_BRANCH", defaultBranch),
-		GitMaxAge:    defaultMaxAge,
-		EndOfLifeURL: envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
-		DatabaseURL:  getenv("UP_DATABASE_URL"),
+		Addr:           envOr("UP_ADDR", defaultAddr),
+		GitURL:         envOr("UP_GIT_URL", defaultGitURL),
+		GitBranch:      envOr("UP_GIT_BRANCH", defaultBranch),
+		GitMaxAge:      defaultMaxAge,
+		EndOfLifeURL:   envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
+		DatabaseURL:    getenv("UP_DATABASE_URL"),
+		SecretProvider: getenv("UP_SECRET_PROVIDER"),
 	}
 
 	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {

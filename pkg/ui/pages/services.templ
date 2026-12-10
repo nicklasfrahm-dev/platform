@@ -1,6 +1,8 @@
 package pages
 
 import (
+	"net/url"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
@@ -20,17 +22,15 @@ templ Services() {
 	}
 }
 
-// Service shows a service and its instances.
-templ Service(name string) {
-	@layouts.Base(name, streamURL("services", name), "services") {
+// Service shows a service with its instances and secrets in tabs. The tab
+// query parameter selects the tab, which the stream renders as active.
+templ Service(name string, tab string) {
+	@layouts.Base(name, streamURL("services", name)+"?"+url.Values{components.TabParam: {tab}}.Encode(), "services") {
 		@components.PageHeader(components.Trail("services", name), atoms.IconBox, name, "")
 		<div class="detail">
-			<section class="detail-main section">
-				<h2 class="section-title">Instances</h2>
-				<div sse-swap="instances">
-					@atoms.Skeleton(4)
-				</div>
-			</section>
+			<div class="detail-main" sse-swap="service-detail">
+				@atoms.Skeleton(4)
+			</div>
 			<aside class="detail-aside" sse-swap="service">
 				@atoms.Skeleton(5)
 			</aside>

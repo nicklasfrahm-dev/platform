@@ -24,6 +24,8 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
@@ -89,13 +91,14 @@ func runServer() error {
 	}
 	defer bus.Close()
 
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger, bus)
+	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
 	if err != nil {
 		return err
 	}
 
 	// The bus starts before pre-warming to announce the first commit, too.
-	stopBus, err := startBus(ctx, logger, bus, configService, domains.warmers(), taskService, domains.cachedArtifacts())
+	stopBus, err := startBus(ctx, logger, bus, configService, domains.warmers(), taskService, secretService,
+		domains.cachedArtifacts())
 	if err != nil {
 		return err
 	}
@@ -104,7 +107,7 @@ func runServer() error {
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
-	mux, uiRouter, err := newMux(cfg, logger, configService, domains, taskService, bus)
+	mux, uiRouter, err := newMux(cfg, logger, configService, domains, taskService, secretService, bus)
 	if err != nil {
 		return err
 	}
@@ -126,10 +129,11 @@ func newMux(
 	configService *configuration.Service,
 	domains caches,
 	taskService *task.Service,
+	secretService *secret.Service,
 	bus *eventbus.Postgres,
 ) (*http.ServeMux, *ui.Router, error) {
 	mux := http.NewServeMux()
-	registerAPI(mux, configService, domains, taskService)
+	registerAPI(mux, configService, domains, taskService, secretService)
 
 	err := registerEvents(mux, cfg, bus, logger)
 	if err != nil {
@@ -144,6 +148,7 @@ func newMux(
 		Machines:      domains.machines,
 		Artifacts:     domains.artifacts,
 		Tasks:         taskService,
+		Secrets:       secretService,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	discovery.Register(mux, clientConfiguration(cfg))
@@ -178,7 +183,13 @@ type caches struct {
 }
 
 // registerAPI registers the API routes of every domain on mux.
-func registerAPI(mux *http.ServeMux, configService *configuration.Service, domains caches, taskService *task.Service) {
+func registerAPI(
+	mux *http.ServeMux,
+	configService *configuration.Service,
+	domains caches,
+	taskService *task.Service,
+	secretService *secret.Service,
+) {
 	configuration.NewRouter(configService).Register(mux)
 	service.NewRouter(domains.services).Register(mux)
 	chart.NewRouter(domains.charts).Register(mux)
@@ -186,6 +197,7 @@ func registerAPI(mux *http.ServeMux, configService *configuration.Service, domai
 	machine.NewRouter(domains.machines).Register(mux)
 	registry.NewRouter(domains.artifacts).Register(mux)
 	task.NewRouter(taskService).Register(mux)
+	secret.NewRouter(secretService).Register(mux)
 	identity.NewRouter().Register(mux)
 }
 
@@ -412,6 +424,53 @@ func newTaskService(
 	}
 
 	return task.NewService(store, drivers, logger, task.WithPublisher(publisher)), nil
+}
+
+// newWorkflowServices creates the services that change the platform on
+// behalf of users: the tasks, which open pull requests, and the secrets,
+// which are stored by the secret provider. Both publish their changes.
+func newWorkflowServices(
+	cfg *config,
+	app *configuration.GitHubApp,
+	domains caches,
+	logger *slog.Logger,
+	publisher eventbus.Publisher,
+) (*task.Service, *secret.Service, error) {
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger, publisher)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return taskService, newSecretService(cfg, domains.services, logger, publisher), nil
+}
+
+// secretProviders registers the drivers of the secret providers that
+// UP_SECRET_PROVIDER selects from.
+//
+//nolint:gochecknoglobals // A fixed registry of drivers.
+var secretProviders = secret.Registry{
+	infisical.Name: infisical.Factory,
+}
+
+// newSecretService creates the secret service. The secret provider reads
+// its own configuration from the environment. Without a provider, secrets
+// can neither be listed nor changed. A provider that cannot be configured
+// disables secrets, too, as the control plane must stay available without
+// them, such as before the credentials of the provider were synced.
+func newSecretService(
+	cfg *config,
+	instances secret.InstanceLister,
+	logger *slog.Logger,
+	publisher eventbus.Publisher,
+) *secret.Service {
+	provider, err := secretProviders.New(cfg.SecretProvider, os.Getenv)
+	if err != nil {
+		logger.Error("Failed to configure secret provider, secrets are disabled", slog.Any("error", err))
+
+		provider = secret.Unconfigured{}
+	}
+
+	return secret.NewService(provider, instances, logger, secret.WithPublisher(publisher))
 }
 
 // authenticate requires users to sign in to everything but the probes, the

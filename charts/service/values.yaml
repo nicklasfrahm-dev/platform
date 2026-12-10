@@ -100,6 +100,26 @@ env:
   #     secretName: keyName
   fromSecrets: {}
 
+# Secrets of the service, managed with
+#   up secret set KEY --env <environment> --svc <release name>
+# The External Secrets Operator syncs the secrets in the folder
+# /<tenant>/<release name> of the secret store into the Secret
+# <release name>-secrets, which the container receives as environment
+# variables. They take precedence over env.fromLiterals, while env.fromSecrets
+# takes precedence over them. The Secret only exists while the folder holds
+# secrets, so services without secrets start without it. Pods pick up
+# changed secrets when they restart.
+secrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: infisical
+  # Folder of the secrets in the secret store. Defaults to
+  # /<tenant>/<release name>, where up stores them.
+  path: ""
+  # How often the Secret is synced from the secret store.
+  refreshInterval: 1m
+
 resources:
   cpu: 50m
   memory: 100Mi

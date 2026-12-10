@@ -55,6 +55,14 @@ env:
     UP_CLIENT_AUTH_TYPE: "OIDC"
     # The loopback redirect of the CLI, registered with Dex.
     UP_CLIENT_OIDC_REDIRECT_URL: "http://localhost:18080/callback"
+    # Secrets of services are stored in the Infisical project "platform"
+    # (slug platform-y-l0-f in deploy/services/external-secrets/00-base.yml).
+    # up signs in as a machine identity that may change them, whose
+    # UP_INFISICAL_CLIENT_ID and UP_INFISICAL_CLIENT_SECRET are stored in
+    # Infisical (prd, /platform/up) and synced into up-secrets by the chart.
+    UP_SECRET_PROVIDER: "infisical"
+    UP_INFISICAL_URL: "https://eu.infisical.com"
+    UP_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
   fromSecrets:
     # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
     # the pull requests of tasks. The Secret up-github-app is created manually

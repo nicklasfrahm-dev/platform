@@ -19,6 +19,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
@@ -81,6 +82,16 @@ type ArtifactService interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
+// SecretService provides the secrets of services.
+type SecretService interface {
+	// Enabled reports whether a secret provider is configured.
+	Enabled() bool
+	List(ctx context.Context, name, environment string) (secret.SecretList, error)
+	Get(ctx context.Context, name, environment, key string) (secret.Secret, error)
+	// Subscribe notifies the subscriber whenever secrets may have changed.
+	Subscribe() (<-chan struct{}, func())
+}
+
 // Services are the domain services the web interface renders.
 type Services struct {
 	Configuration ConfigurationService
@@ -90,6 +101,7 @@ type Services struct {
 	Machines      MachineService
 	Tasks         TaskService
 	Artifacts     ArtifactService
+	Secrets       SecretService
 }
 
 // Router serves the web interface.
@@ -101,6 +113,7 @@ type Router struct {
 	machines  MachineService
 	tasks     TaskService
 	artifacts ArtifactService
+	secrets   SecretService
 	logger    *slog.Logger
 	heartbeat time.Duration
 	closed    chan struct{}
@@ -117,6 +130,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		machines:  services.Machines,
 		tasks:     services.Tasks,
 		artifacts: services.Artifacts,
+		secrets:   services.Secrets,
 		logger:    logger,
 		heartbeat: heartbeat,
 		closed:    make(chan struct{}),
@@ -154,10 +168,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
 	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList))
 
-	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
-		return pages.Service(req.PathValue("name"))
-	}))
-	mux.HandleFunc("GET /app/events/services/{name}", r.stream(r.serviceDetail))
+	r.registerService(mux)
 
 	mux.HandleFunc("GET /app/clusters", page(func(*http.Request) templ.Component { return pages.Clusters() }))
 	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList))
@@ -193,6 +204,18 @@ func (r *Router) Register(mux *http.ServeMux) {
 		return pages.Configuration(req.PathValue("path"))
 	}))
 	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
+}
+
+// registerService registers the page of a service. Its secrets change
+// outside of the configuration, so its stream also renders them again
+// whenever they changed. Their values are revealed one at a time.
+func (r *Router) registerService(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Service(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
+	}))
+	mux.HandleFunc("GET /app/events/services/{name}", r.watch(r.serviceDetail, r.secretChanges))
+	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/reveal",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealSecret)))
 }
 
 // registerTasks registers the task pages. Tasks change when their pull
@@ -286,11 +309,79 @@ func (r *Router) serviceDetail(ctx context.Context, req *http.Request) ([]fragme
 	}
 
 	links := r.clusterLinks(ctx)
+	secrets := r.serviceSecrets(ctx, name, instances.Items)
+	tab := req.URL.Query().Get(components.TabParam)
 
 	return []fragment{
 		{event: "service", component: components.ServiceSummary(svc, links)},
-		{event: "instances", component: components.InstanceGrid(instances.Items, links)},
+		{
+			event:     "service-detail",
+			component: components.ServiceDetail(name, instances.Items, secrets, tab, links),
+		},
 	}, nil
+}
+
+// serviceSecrets lists the secrets of a service in every environment that
+// it is deployed to. Pages still render if the secrets of an environment
+// cannot be listed, which they show instead.
+func (r *Router) serviceSecrets(
+	ctx context.Context,
+	name string,
+	instances []service.Instance,
+) components.ServiceSecrets {
+	secrets := components.ServiceSecrets{Enabled: r.secrets.Enabled()}
+	if !secrets.Enabled {
+		return secrets
+	}
+
+	environments := make([]string, 0, len(instances))
+	for _, instance := range instances {
+		environments = append(environments, instance.Status.Environment)
+	}
+
+	slices.Sort(environments)
+
+	for _, environment := range slices.Compact(environments) {
+		list, err := r.secrets.List(ctx, name, environment)
+		if err != nil {
+			r.logger.WarnContext(ctx, "Failed to list secrets",
+				slog.String("service", name),
+				slog.String("environment", environment),
+				slog.Any("error", err),
+			)
+		}
+
+		secrets.Environments = append(secrets.Environments, components.EnvironmentSecrets{
+			Environment: environment,
+			Secrets:     list.Items,
+			Err:         err,
+		})
+	}
+
+	return secrets
+}
+
+// secretChanges subscribes to changes of secrets.
+func (r *Router) secretChanges() (<-chan struct{}, func()) {
+	return r.secrets.Subscribe()
+}
+
+// revealSecret renders the value of a secret in place of its mask. Errors are
+// swapped in, too, as htmx only swaps successful responses.
+func (r *Router) revealSecret(writer http.ResponseWriter, req *http.Request) {
+	// The value must not be kept by the browser or any proxy.
+	writer.Header().Set("Cache-Control", "no-store")
+
+	revealed, err := r.secrets.Get(req.Context(),
+		req.PathValue("name"), req.PathValue("environment"), req.PathValue("key"))
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to reveal secret", slog.Any("error", err))
+		templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)
+
+		return
+	}
+
+	templ.Handler(components.RevealedSecret(revealed.Spec.Value)).ServeHTTP(writer, req)
 }
 
 // clusterLinks links deployed clusters to their cluster pages. Pages still

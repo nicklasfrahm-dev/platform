@@ -1,0 +1,54 @@
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  cluster: "dev-lab01"
+  environment: "dev"
+  location: "lab01"
+  tenant: "platform"
+  domain: "nicklasfrahm.dev"
+
+external-secrets:
+  enabled: true
+  installCRDs: true
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi
+  webhook:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 64Mi
+      limits:
+        memory: 64Mi
+  certController:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        memory: 128Mi
+
+# The ClusterSecretStore "infisical", from which the ExternalSecrets of the
+# service chart sync the secrets that up stores. Every environment of the
+# platform is an environment of the Infisical project with the same slug,
+# such as prd.
+infisical:
+  enabled: false
+  # Base URL of Infisical, such as https://eu.infisical.com for Infisical
+  # Cloud in the EU.
+  hostAPI: "https://app.infisical.com"
+  # Slug of the Infisical project, which External Secrets requires instead of
+  # its ID. Required if enabled.
+  projectSlug: ""
+  # Defaults to platform.environment.
+  environmentSlug: ""
+  # The Secret in the namespace of the release with the Universal Auth
+  # credentials of a machine identity that may read the secrets of the
+  # environment. It is created manually, as it bootstraps all other secrets.
+  credentials:
+    secretName: "infisical-universal-auth"
+    clientIdKey: "clientId"
+    clientSecretKey: "clientSecret"

@@ -14,6 +14,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/login"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/logout"
+	"github.com/nicklasfrahm-dev/platform/cmd/up/secret"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/serve"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/talos"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/upgrade"
@@ -55,7 +56,8 @@ func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 	}
 
 	root.AddCommand(serve.RootCommand(), config.RootCommand(), login.RootCommand(), logout.RootCommand(),
-		whoami.RootCommand(), cluster.RootCommand(), talos.RootCommand(), versioncmd.RootCommand(), upgrade.RootCommand())
+		whoami.RootCommand(), secret.RootCommand(), cluster.RootCommand(), talos.RootCommand(),
+		versioncmd.RootCommand(), upgrade.RootCommand())
 	withBanner(root)
 
 	return root

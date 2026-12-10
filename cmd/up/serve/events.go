@@ -11,6 +11,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
@@ -40,11 +41,13 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //   - One replica rebases the pull requests of running tasks onto the new
 //     commit, or cancels the tasks it supersedes.
 //   - Every replica reloads the tasks when one changed.
+//   - Every replica renders the secrets again when one changed.
 func subscribe(
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
 	warmers []warmer,
 	taskService *task.Service,
+	secretService *secret.Service,
 	artifacts *registry.Cache,
 ) error {
 	revisions := []string{configuration.EventRevisionUpdated}
@@ -70,6 +73,16 @@ func subscribe(
 			Delivery: eventbus.Broadcast,
 			Handler: func(context.Context, event.Event) error {
 				taskService.Invalidate()
+
+				return nil
+			},
+		},
+		{
+			Name:     "invalidate-secrets",
+			Types:    secret.EventTypes,
+			Delivery: eventbus.Broadcast,
+			Handler: func(context.Context, event.Event) error {
+				secretService.Invalidate()
 
 				return nil
 			},
@@ -222,9 +235,10 @@ func startBus(
 	configService *configuration.Service,
 	warmers []warmer,
 	taskService *task.Service,
+	secretService *secret.Service,
 	artifacts *registry.Cache,
 ) (func(), error) {
-	err := subscribe(bus, configService, warmers, taskService, artifacts)
+	err := subscribe(bus, configService, warmers, taskService, secretService, artifacts)
 	if err != nil {
 		return nil, err
 	}

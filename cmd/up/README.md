@@ -57,6 +57,7 @@ the file given with `--config`.
 | `up login [name]`                 | Sign in to a server, the one in use by default.         |
 | `up logout [name]`                | Delete the stored credentials of a server.              |
 | `up whoami [name]`                | Show who a server authenticates you as.                 |
+| `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
@@ -273,7 +274,7 @@ subcommands share:
 | Package                                         | Purpose                                                                      |
 | ----------------------------------------------- | ---------------------------------------------------------------------------- |
 | [`internal/cli`](./internal/cli)                | Styles of the output, spinners, errors with hints and terminal detection.    |
-| [`internal/client`](./internal/client)          | Client configuration, stored credentials and the session with a server.      |
+| [`internal/client`](./internal/client)          | Client configuration, stored credentials and calls to the API of a server.   |
 | [`internal/clienttest`](./internal/clienttest)  | Fake issuer and server for the tests of the client commands.                 |
 
 ### Cache
@@ -376,6 +377,39 @@ with the secret `UP_GITHUB_WEBHOOK_SECRET`, stored in Infisical (prd,
 Without a webhook, published artifacts show up when the cache expires after
 5 minutes.
 
+### Secrets
+
+up proxies the secrets of services to a pluggable secret provider, selected
+with `UP_SECRET_PROVIDER`. Providers implement the `secret.Provider` interface
+in `pkg/domain/secret` and are registered by name; the first one is Infisical
+(`pkg/domain/secret/infisical`). The secrets of a service in an environment
+are stored in the folder `/<tenant>/<service>` of that environment of the
+provider, where the tenant is resolved from the release files of the service.
+A service deployed to several tenants of an environment is rejected, as is an
+environment the service is not deployed to.
+
+```bash
+up secret set DATABASE_URL --env prd --svc up            # Prompts for the value.
+up secret set PRIVATE_KEY --env prd --svc up < key.pem   # Reads it from stdin.
+up secret list --env prd --svc up
+up secret get DATABASE_URL --env prd --svc up
+up secret unset DATABASE_URL --env prd --svc up
+```
+
+The commands live in [`secret`](./secret). Keys are environment variable
+names in upper case, such as `DATABASE_URL`.
+Values are never taken from the command line, so that they stay out of the
+history of the shell. The service page shows the secrets of every environment
+in its **Secrets** tab with masked values, which are revealed one at a time.
+Every read of a value and every change is logged with the user, and changes
+are published as `secret.set.v1` and `secret.deleted.v1` events, which never
+carry the value.
+
+The `service` chart syncs the folder with an `ExternalSecret` of the External
+Secrets Operator (`charts/external-secrets`) into the Secret
+`<service>-secrets`, which the container receives with `envFrom`. Pods pick up
+changes when they restart.
+
 ### API resources
 
 All API resources follow the shape of Kubernetes resources:
@@ -467,6 +501,11 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
 | `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
 | `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
+| `UP_SECRET_PROVIDER`             |                                                    | Secret provider, `infisical`. Omit to disable.      |
+| `UP_INFISICAL_URL`               | `https://app.infisical.com`                        | Infisical, such as `https://eu.infisical.com`.      |
+| `UP_INFISICAL_PROJECT_ID`        |                                                    | ID of the Infisical project of the secrets.         |
+| `UP_INFISICAL_CLIENT_ID`         |                                                    | Universal Auth client ID of the machine identity.   |
+| `UP_INFISICAL_CLIENT_SECRET`     |                                                    | Universal Auth client secret of the identity.       |
 
 ## Deployment
 

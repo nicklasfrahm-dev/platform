@@ -1,0 +1,187 @@
+package ui_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+)
+
+const (
+	dexSecretKey   = "CLIENT_SECRET"
+	dexSecretValue = "s3cr3t-value"
+	revealPath     = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/reveal"
+	dexEnvironment = "prd"
+	dexTenant      = "platform"
+)
+
+// fakeSecrets serves one secret of dex in prd.
+type fakeSecrets struct {
+	disabled bool
+}
+
+func (f fakeSecrets) Enabled() bool { return !f.disabled }
+
+func (fakeSecrets) List(_ context.Context, name, environment string) (secret.SecretList, error) {
+	if name != dex || environment != dexEnvironment {
+		return secret.SecretList{}, secret.ErrNotDeployed
+	}
+
+	return secret.SecretList{Items: []secret.Secret{{
+		Metadata: meta.Object(dexSecretKey, ""),
+		Spec:     secret.SecretSpec{Service: dex, Environment: environment},
+		Status:   secret.SecretStatus{Tenant: dexTenant, Path: "/" + dexTenant + "/" + dex, Version: 3},
+	}}}, nil
+}
+
+func (fakeSecrets) Get(_ context.Context, name, environment, key string) (secret.Secret, error) {
+	if name != dex || environment != dexEnvironment || key != dexSecretKey {
+		return secret.Secret{}, secret.ErrNotFound
+	}
+
+	return secret.Secret{
+		Metadata: meta.Object(key, ""),
+		Spec:     secret.SecretSpec{Service: dex, Environment: environment, Value: dexSecretValue},
+	}, nil
+}
+
+func (fakeSecrets) Subscribe() (<-chan struct{}, func()) {
+	return nil, func() {}
+}
+
+func newSecretsServer(t *testing.T, secrets ui.SecretService) *httptest.Server {
+	t.Helper()
+
+	router := ui.NewRouter(ui.Services{
+		Configuration: fakeConfiguration{events: pubsub.NewBroker[configuration.Revision]()},
+		Services:      fakeServices{},
+		Clusters:      fakeClusters{},
+		Secrets:       secrets,
+	}, slog.New(slog.DiscardHandler), time.Hour)
+
+	mux := http.NewServeMux()
+	router.Register(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	return server
+}
+
+func TestSecretsTab(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		secrets fakeSecrets
+		path    string
+		want    []string
+	}{
+		{
+			name:    "masked secrets",
+			secrets: fakeSecrets{},
+			path:    dexStream + "?tab=secrets",
+			want:    []string{dexSecretKey, revealPath, `data-tab-panel="instances" hidden`},
+		},
+		{
+			name:    "instances by default",
+			secrets: fakeSecrets{},
+			path:    dexStream,
+			want:    []string{dexSecretKey, `data-tab-panel="secrets" hidden`},
+		},
+		{
+			name:    "not configured",
+			secrets: fakeSecrets{disabled: true},
+			path:    dexStream + "?tab=secrets",
+			want:    []string{"Secret management is not configured"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := newSecretsServer(t, test.secrets)
+
+			names, data := openStream(t, server.URL+test.path).next(t, 2)
+			if names[1] != evServiceDetail {
+				t.Fatalf("got events %v, want %s", names, evServiceDetail)
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(data, want) {
+					t.Errorf("stream does not contain %q:\n%s", want, data)
+				}
+			}
+
+			if strings.Contains(data, dexSecretValue) {
+				t.Fatal("stream reveals the value of a secret")
+			}
+		})
+	}
+}
+
+func TestRevealSecret(t *testing.T) {
+	t.Parallel()
+
+	server := newSecretsServer(t, fakeSecrets{})
+
+	tests := []struct {
+		name   string
+		path   string
+		header http.Header
+		status int
+		want   string
+	}{
+		{name: "reveals", path: revealPath, status: http.StatusOK, want: dexSecretValue},
+		{name: "missing secret", path: strings.Replace(revealPath, dexSecretKey, "MISSING", 1),
+			status: http.StatusOK, want: secret.ErrNotFound.Error()},
+		{name: "cross-site request", path: revealPath,
+			header: http.Header{"Sec-Fetch-Site": {"cross-site"}}, status: http.StatusForbidden},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			maps.Copy(req.Header, test.header)
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() { _ = resp.Body.Close() }()
+
+			body, _ := io.ReadAll(resp.Body)
+
+			if resp.StatusCode != test.status {
+				t.Fatalf("got %d, want %d: %s", resp.StatusCode, test.status, body)
+			}
+
+			if !strings.Contains(string(body), test.want) {
+				t.Fatalf("response does not contain %q:\n%s", test.want, body)
+			}
+
+			if test.status == http.StatusOK && resp.Header.Get("Cache-Control") != "no-store" {
+				t.Fatalf("got Cache-Control %q, want no-store", resp.Header.Get("Cache-Control"))
+			}
+		})
+	}
+}

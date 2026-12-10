@@ -1450,6 +1450,19 @@ a.page-crumb:hover {
   overflow-wrap: anywhere;
 }
 
+/* Secrets are masked until revealed one at a time. Revealed values keep
+   their line breaks, such as those of private keys. */
+.secret-mask {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.secret-revealed {
+  color: var(--text);
+  white-space: pre-wrap;
+}
+
 /* Files shown in full, such as kubeconfigs. Long lines scroll instead of
    wrapping, so that they are copied as they are. */
 .code-block {

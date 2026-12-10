@@ -63,11 +63,18 @@ spec:
                   key: {{ $keyName | quote }}
                   {{- end }}
             {{- end }}
-          {{- if or .Values.env.fromLiterals }}
+          {{- if or .Values.env.fromLiterals .Values.secrets.enabled }}
           envFrom:
             {{- if .Values.env.fromLiterals }}
             - secretRef:
                 name: {{ printf "%s-env" .Release.Name | quote }}
+            {{- end }}
+            {{- if .Values.secrets.enabled }}
+            # Listed last, so that secrets take precedence over literals. It is
+            # optional, as the Secret only exists while there are secrets.
+            - secretRef:
+                name: {{ printf "%s-secrets" .Release.Name | quote }}
+                optional: true
             {{- end }}
           {{- end }}
           {{- if .Values.probes.startup.enabled }}

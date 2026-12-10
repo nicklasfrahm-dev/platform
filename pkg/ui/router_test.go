@@ -35,14 +35,16 @@ const (
 	dexLatest   = "1.3.0"
 	appVersion  = "0.24.1"
 	evError     = "error"
-	evRevision  = "revision"
-	evArtifacts = "artifacts"
-	notFound    = "not found"
-	location    = "cph02"
-	dexRelease  = "deploy/clusters/prd-cph02/platform/dex.yml"
-	evCluster   = "cluster"
-	alpaca      = "alpaca"
-	poolCP      = "controlplane"
+	// evServiceDetail holds the tabs of the service page.
+	evServiceDetail = "service-detail"
+	evRevision      = "revision"
+	evArtifacts     = "artifacts"
+	notFound        = "not found"
+	location        = "cph02"
+	dexRelease      = "deploy/clusters/prd-cph02/platform/dex.yml"
+	evCluster       = "cluster"
+	alpaca          = "alpaca"
+	poolCP          = "controlplane"
 	// instancesHidden marks the instances tab as inactive.
 	instancesHidden = `data-tab-panel="instances" hidden`
 	// nodesHidden marks the nodes tab as inactive.
@@ -369,6 +371,7 @@ func newTestRouterWith(
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
 		Artifacts:     artifacts,
+		Secrets:       fakeSecrets{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -391,7 +394,8 @@ func TestPages(t *testing.T) {
 	}{
 		{path: "/app/", stream: "/app/events/overview"},
 		{path: "/app/services", stream: "/app/events/services"},
-		{path: "/app/services/dex", stream: dexStream},
+		{path: "/app/services/dex", stream: dexStream + "?tab="},
+		{path: "/app/services/dex?tab=secrets", stream: dexStream + "?tab=secrets"},
 		{path: "/app/clusters", stream: "/app/events/clusters"},
 		{path: "/app/clusters/cph02", stream: "/app/events/clusters/cph02?tab="},
 		{path: "/app/clusters/cph02?tab=instances", stream: instancesStream},
@@ -532,7 +536,7 @@ func TestStreams(t *testing.T) {
 	}{
 		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
 		{path: "/app/events/services", events: []string{"services"}, want: `href="/app/clusters/cph02">prd-cph02`},
-		{path: dexStream, events: []string{"service", "instances"}, want: dexVersion},
+		{path: dexStream, events: []string{"service", evServiceDetail}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/clusters", events: []string{"clusters"}, want: "Maintenance"},
 		{path: "/app/events/clusters/cph02", events: []string{evCluster}, want: instancesHidden},

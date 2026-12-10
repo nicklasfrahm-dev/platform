@@ -8,7 +8,6 @@ gateway:
         lbipam.cilium.io/ips: "172.29.0.1"
   hostnames:
     - argocd.cph02.nicklasfrahm.dev
-    - kubeconfig.cph02.nicklasfrahm.dev
     - ceph.cph02.nicklasfrahm.dev
     - s3.cph02.nicklasfrahm.dev
     - auth.nicklasfrahm.dev

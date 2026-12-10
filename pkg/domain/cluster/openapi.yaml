@@ -39,6 +39,33 @@ paths:
                 $ref: "#/components/schemas/Cluster"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/clusters/{name}/kubeconfig:
+    get:
+      operationId: getClusterKubeconfig
+      summary: Download the kubeconfig of a cluster.
+      description: |
+        A kubeconfig that signs in to the cluster with OIDC using kubelogin. It
+        contains no secrets. Clusters without OIDC authentication have none.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cluster directory.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The kubeconfig, as an attachment named after the cluster.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/yaml:
+              schema:
+                type: string
+        default:
+          $ref: "#/components/responses/Problem"
 components:
   responses:
     Problem:
@@ -98,10 +125,34 @@ components:
           description: Pinned Kubernetes version. Empty if Talos' default is used.
         talosVersion:
           type: string
+        certificateAuthority:
+          type: string
+          description: PEM-encoded certificate authority of the Kubernetes API.
+        oidc:
+          x-go-name: OIDC
+          x-go-type-skip-optional-pointer: false
+          allOf:
+            - $ref: "#/components/schemas/OIDC"
         pools:
           type: array
           items:
             $ref: "#/components/schemas/NodePool"
+    OIDC:
+      type: object
+      description: OIDC authentication of the Kubernetes API, which kubeconfigs sign in with.
+      required: [issuerURL, clientID]
+      properties:
+        issuerURL:
+          type: string
+          x-go-name: IssuerURL
+        clientID:
+          type: string
+          x-go-name: ClientID
+        extraScopes:
+          type: array
+          description: Scopes requested besides openid, such as the ones of the claims mapped to users and groups.
+          items:
+            type: string
     NodePool:
       type: object
       required: [name, role, nodes]

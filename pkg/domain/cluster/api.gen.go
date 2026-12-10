@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 
 	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
@@ -116,6 +117,9 @@ type ClusterList struct {
 
 // ClusterSpec The content of the cluster's meta.yaml.
 type ClusterSpec struct {
+	// CertificateAuthority PEM-encoded certificate authority of the Kubernetes API.
+	CertificateAuthority string `json:"certificateAuthority,omitempty"`
+
 	// Domain Domain that qualifies the hostnames of the nodes.
 	Domain string `json:"domain,omitempty"`
 
@@ -124,6 +128,7 @@ type ClusterSpec struct {
 
 	// KubernetesVersion Pinned Kubernetes version. Empty if Talos' default is used.
 	KubernetesVersion string     `json:"kubernetesVersion,omitempty"`
+	OIDC              *OIDC      `json:"oidc,omitempty"`
 	Pools             []NodePool `json:"pools"`
 	TalosVersion      string     `json:"talosVersion,omitempty"`
 }
@@ -217,6 +222,15 @@ type NodePool struct {
 // NodeRole defines model for NodeRole.
 type NodeRole string
 
+// OIDC OIDC authentication of the Kubernetes API, which kubeconfigs sign in with.
+type OIDC struct {
+	ClientID string `json:"clientID"`
+
+	// ExtraScopes Scopes requested besides openid, such as the ones of the claims mapped to users and groups.
+	ExtraScopes []string `json:"extraScopes,omitempty"`
+	IssuerURL   string   `json:"issuerURL"`
+}
+
 // Problem defines model for Problem.
 type Problem struct {
 	Detail string `json:"detail,omitempty"`
@@ -253,6 +267,9 @@ type ServerInterface interface {
 	// GetCluster Get a cluster.
 	// (GET /api/v1/clusters/{name})
 	GetCluster(w http.ResponseWriter, r *http.Request, name string)
+	// GetClusterKubeconfig Download the kubeconfig of a cluster.
+	// (GET /api/v1/clusters/{name}/kubeconfig)
+	GetClusterKubeconfig(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -295,6 +312,32 @@ func (siw *ServerInterfaceWrapper) GetCluster(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetCluster(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetClusterKubeconfig operation middleware
+func (siw *ServerInterfaceWrapper) GetClusterKubeconfig(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetClusterKubeconfig(w, r, name)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -426,6 +469,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/clusters", wrapper.ListClusters)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/clusters/{name}", wrapper.GetCluster)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/clusters/{name}/kubeconfig", wrapper.GetClusterKubeconfig)
 
 	return m
 }
@@ -509,6 +553,63 @@ func (response GetClusterdefaultApplicationProblemPlusJSONResponse) VisitGetClus
 	return err
 }
 
+type GetClusterKubeconfigRequestObject struct {
+	Name string `json:"name"`
+}
+
+type GetClusterKubeconfigResponseObject interface {
+	VisitGetClusterKubeconfigResponse(w http.ResponseWriter) error
+}
+
+type GetClusterKubeconfig200ResponseHeaders struct {
+	ContentDisposition string
+}
+
+type GetClusterKubeconfig200ApplicationyamlResponse struct {
+	Body          io.Reader
+	Headers       GetClusterKubeconfig200ResponseHeaders
+	ContentLength int64
+}
+
+func (response GetClusterKubeconfig200ApplicationyamlResponse) VisitGetClusterKubeconfigResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/yaml")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	{
+		v, err := runtime.StyleParamWithOptions("simple", false, "Content-Disposition", response.Headers.ContentDisposition, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return fmt.Errorf("error styling response header Content-Disposition: %w", err)
+		}
+		w.Header().Set("Content-Disposition", v)
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type GetClusterKubeconfigdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetClusterKubeconfigdefaultApplicationProblemPlusJSONResponse) VisitGetClusterKubeconfigResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListClusters List all clusters.
@@ -517,6 +618,9 @@ type StrictServerInterface interface {
 	// GetCluster Get a cluster.
 	// (GET /api/v1/clusters/{name})
 	GetCluster(ctx context.Context, request GetClusterRequestObject) (GetClusterResponseObject, error)
+	// GetClusterKubeconfig Download the kubeconfig of a cluster.
+	// (GET /api/v1/clusters/{name}/kubeconfig)
+	GetClusterKubeconfig(ctx context.Context, request GetClusterKubeconfigRequestObject) (GetClusterKubeconfigResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -604,6 +708,32 @@ func (sh *strictHandler) GetCluster(w http.ResponseWriter, r *http.Request, name
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetClusterResponseObject); ok {
 		if err := validResponse.VisitGetClusterResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetClusterKubeconfig operation middleware
+func (sh *strictHandler) GetClusterKubeconfig(w http.ResponseWriter, r *http.Request, name string) {
+	var request GetClusterKubeconfigRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetClusterKubeconfig(ctx, request.(GetClusterKubeconfigRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetClusterKubeconfig")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetClusterKubeconfigResponseObject); ok {
+		if err := validResponse.VisitGetClusterKubeconfigResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

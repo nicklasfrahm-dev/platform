@@ -12,6 +12,8 @@ type Tab struct {
 	Label string
 	Icon  atoms.IconName
 	Count int
+	// NoCount hides the count of tabs that do not list anything.
+	NoCount bool
 }
 
 // TabParam is the query parameter that selects a tab.
@@ -45,7 +47,9 @@ templ Tabs(tabs []Tab, active string) {
 					@atoms.Icon(tab.Icon)
 				}
 				{ tab.Label }
-				<span class="tab-count">{ strconv.Itoa(tab.Count) }</span>
+				if !tab.NoCount {
+					<span class="tab-count">{ strconv.Itoa(tab.Count) }</span>
+				}
 			</a>
 		}
 	</nav>

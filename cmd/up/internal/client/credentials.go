@@ -44,6 +44,9 @@ var (
 	errNoToken     = errors.New("command printed no token")
 	errRejected    = errors.New("server rejected the token")
 	errStatus      = errors.New("unexpected status")
+
+	// ErrNotFound is returned by Get if the server has nothing at the path.
+	ErrNotFound = errors.New("not found on server")
 )
 
 // Session is what the client commands that talk to a server need besides
@@ -184,42 +187,74 @@ func (s *Session) ExecToken(ctx context.Context, cfg *discovery.Exec) (string, e
 // Whoami returns the identity that the server authenticates token as, which
 // also checks that the server accepts it.
 func (s *Session) Whoami(ctx context.Context, entry Server, token string) (identity.Identity, error) {
-	client, err := s.bearerClient(entry, token)
+	data, err := s.Get(ctx, entry, token, "/api/v1/whoami", "application/json")
 	if err != nil {
 		return identity.Identity{}, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+"/api/v1/whoami", nil)
-	if err != nil {
-		return identity.Identity{}, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return identity.Identity{}, fmt.Errorf("failed to reach server %q: %w", entry.Name, err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return identity.Identity{}, cli.NewError(fmt.Errorf("%w: %s", errRejected, resp.Status)).
-			WithHint(loginHint(entry))
-	default:
-		return identity.Identity{}, fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, resp.Status)
-	}
-
 	var user identity.Identity
 
-	err = json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&user)
+	err = json.Unmarshal(data, &user)
 	if err != nil {
 		return identity.Identity{}, fmt.Errorf("failed to decode identity: %w", err)
 	}
 
 	return user, nil
+}
+
+// Get requests path from the API of entry with token and returns the body of
+// a successful response. The detail of a problem that the server reports is
+// part of the error.
+func (s *Session) Get(ctx context.Context, entry Server, token, path, accept string) ([]byte, error) {
+	client, err := s.bearerClient(entry, token)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+path, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("Accept", accept+", application/problem+json")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to reach server %q: %w", entry.Name, err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response of server %q: %w", entry.Name, err)
+	}
+
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return body, nil
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, cli.NewError(fmt.Errorf("%w: %s", errRejected, resp.Status)).WithHint(loginHint(entry))
+	case http.StatusNotFound:
+		return nil, fmt.Errorf("%w %q: %s", ErrNotFound, entry.Name, problemDetail(resp.Status, body))
+	default:
+		return nil, fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, problemDetail(resp.Status, body))
+	}
+}
+
+// problemDetail returns the detail of the RFC 9457 problem in body, or status
+// if body is no problem.
+func problemDetail(status string, body []byte) string {
+	var problem struct {
+		Detail string `json:"detail"`
+	}
+
+	err := json.Unmarshal(body, &problem)
+	if err != nil || problem.Detail == "" {
+		return status
+	}
+
+	return problem.Detail
 }
 
 // oidcToken returns the stored ID token of entry and refreshes it if it

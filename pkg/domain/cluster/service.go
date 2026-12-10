@@ -274,16 +274,27 @@ func newCluster(definition Meta, revision string, lifecycle Lifecycle) Cluster {
 		pools = append(pools, NodePool{Name: pool.Name, Role: NodeRole(pool.Role), Nodes: nodes})
 	}
 
+	var oidc *OIDC
+	if definition.OIDC != nil {
+		oidc = &OIDC{
+			IssuerURL:   definition.OIDC.IssuerURL,
+			ClientID:    definition.OIDC.ClientID,
+			ExtraScopes: definition.OIDC.ExtraScopes,
+		}
+	}
+
 	return Cluster{
 		APIVersion: meta.APIVersion,
 		Kind:       KindCluster,
 		Metadata:   meta.Object(definition.Dir, revision),
 		Spec: ClusterSpec{
-			Endpoint:          definition.Endpoint,
-			Domain:            definition.Domain,
-			KubernetesVersion: definition.KubernetesVersion,
-			TalosVersion:      definition.TalosVersion,
-			Pools:             pools,
+			Endpoint:             definition.Endpoint,
+			Domain:               definition.Domain,
+			KubernetesVersion:    definition.KubernetesVersion,
+			TalosVersion:         definition.TalosVersion,
+			CertificateAuthority: definition.CertificateAuthority,
+			OIDC:                 oidc,
+			Pools:                pools,
 		},
 		Status: ClusterStatus{Nodes: total, Kubernetes: lifecycle},
 	}

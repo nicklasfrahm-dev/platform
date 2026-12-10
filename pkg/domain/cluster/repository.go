@@ -39,7 +39,20 @@ type Meta struct {
 	Domain            string     `yaml:"domain"`
 	KubernetesVersion string     `yaml:"kubernetesVersion"`
 	TalosVersion      string     `yaml:"talosVersion"`
-	Pools             []MetaPool `yaml:"pools"`
+	// CertificateAuthority is the PEM-encoded certificate authority of the
+	// Kubernetes API, which is public.
+	CertificateAuthority string `yaml:"certificateAuthority"`
+	// OIDC is the OIDC authentication of the Kubernetes API, if it has any.
+	OIDC  *MetaOIDC  `yaml:"oidc"`
+	Pools []MetaPool `yaml:"pools"`
+}
+
+// MetaOIDC is the OIDC authentication of the Kubernetes API in a meta.yaml
+// file. It must match the authentication configured by the patches.
+type MetaOIDC struct {
+	IssuerURL   string   `yaml:"issuerURL"` //nolint:tagliatelle // Matches the API.
+	ClientID    string   `yaml:"clientID"`  //nolint:tagliatelle // Matches the API.
+	ExtraScopes []string `yaml:"extraScopes"`
 }
 
 // MetaPool is a node pool in a meta.yaml file.

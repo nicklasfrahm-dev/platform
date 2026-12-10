@@ -1,6 +1,7 @@
 package components
 
 import (
+	"errors"
 	"net/url"
 	"strconv"
 
@@ -12,6 +13,11 @@ import (
 // ClusterURL returns the UI page of a cluster.
 func ClusterURL(name string) templ.SafeURL {
 	return templ.URL("/app/clusters/" + url.PathEscape(name))
+}
+
+// KubeconfigURL returns the download of the kubeconfig of a cluster.
+func KubeconfigURL(name string) templ.SafeURL {
+	return templ.URL("/api/v1/clusters/" + url.PathEscape(name) + "/kubeconfig")
 }
 
 // lifecycleTone colors lifecycle phases: green while supported, orange
@@ -173,6 +179,38 @@ templ Instances(c cluster.Cluster) {
 	}
 }
 
+// Kubeconfig shows the kubeconfig of a cluster, which signs in with OIDC,
+// and offers to download it.
+templ Kubeconfig(c cluster.Cluster) {
+	{{ data, err := cluster.KubeconfigYAML(c) }}
+	if err != nil {
+		@IconPanel(atoms.IconKey, "Kubeconfig", nil) {
+			if errors.Is(err, cluster.ErrNoKubeconfig) {
+				@Empty(atoms.IconKey, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.")
+			} else {
+				@Empty(atoms.IconAlert, "No kubeconfig", err.Error())
+			}
+		}
+	} else {
+		@IconPanel(atoms.IconKey, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
+			<pre class="code-block"><code>{ string(data) }</code></pre>
+			<p class="panel-footnote">
+				Requires { " " }
+				@atoms.ExternalLink(templ.URL("https://github.com/int128/kubelogin"), "kubelogin")
+				to sign in. Add it to your kubeconfig with { " " }
+				@atoms.Code("up cluster auth " + c.Metadata.Name)
+			</p>
+		}
+	}
+}
+
+templ kubeconfigDownload(name string) {
+	<a class="button button-small" href={ KubeconfigURL(name) } download={ cluster.KubeconfigFile(name) }>
+		@atoms.Icon(atoms.IconDownload)
+		Download
+	</a>
+}
+
 // ClusterTabs are the tabs of the cluster page. Nodes is the default.
 func ClusterTabs(c cluster.Cluster) []Tab {
 	instances := 0
@@ -183,6 +221,7 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
 		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
+		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconKey, NoCount: true},
 	}
 }
 
@@ -261,6 +300,9 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 				@IconPanel(atoms.IconScanBox, "Instances", nil) {
 					@Instances(c)
 				}
+			}
+			@TabPanel("kubeconfig", active) {
+				@Kubeconfig(c)
 			}
 			@TabPanel("nodes", active) {
 				for _, pool := range c.Spec.Pools {

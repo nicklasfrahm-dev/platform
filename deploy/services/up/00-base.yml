@@ -56,7 +56,5 @@ env:
       up-github-app: UP_GITHUB_APP_INSTALLATION_ID
     UP_GITHUB_APP_PRIVATE_KEY:
       up-github-app: UP_GITHUB_APP_PRIVATE_KEY
-    # Verifies the webhooks of the GitHub App, which announce new commits,
-    # closed pull requests of tasks and published packages.
     UP_GITHUB_WEBHOOK_SECRET:
       up-github-app: UP_GITHUB_WEBHOOK_SECRET

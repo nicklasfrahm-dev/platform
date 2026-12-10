@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/spf13/cobra"
 )
 
@@ -18,6 +19,7 @@ func main() {
 	root := &cobra.Command{
 		Use:          "tman",
 		Short:        "Talos cluster manager",
+		Version:      version.String(),
 		SilenceUsage: true,
 	}
 

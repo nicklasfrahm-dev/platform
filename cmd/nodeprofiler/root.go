@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
 )
@@ -27,7 +28,7 @@ func RootCommand(logger *zap.Logger) *cobra.Command {
 
 			return nil
 		},
-		Version:      version,
+		Version:      version.String(),
 		SilenceUsage: true,
 	}
 

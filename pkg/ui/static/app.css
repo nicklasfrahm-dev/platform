@@ -293,10 +293,28 @@ a {
   color: var(--accent-text);
 }
 
-/* The tagline sits on the baseline of the wordmark, above the descender of
-   the p, which is two pixels deep. */
-.brand-tagline {
+/* The version and the tagline are stacked next to the wordmark. The tagline
+   sits on the baseline of the wordmark, above the descender of the p, which
+   is two pixels deep. */
+.brand-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
   margin-bottom: 6px;
+}
+
+.brand-version {
+  overflow: hidden;
+  color: var(--accent-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.brand-tagline {
   color: var(--muted);
   font-size: 12px;
   line-height: 1;

@@ -22,9 +22,11 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
 
 func main() {
@@ -65,15 +67,59 @@ func run() error {
 		Logger:   logger,
 	})
 
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger)
+	bus, err := openBus(ctx, cfg, logger)
+	if err != nil {
+		return err
+	}
+	defer bus.Close()
+
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger, bus)
 	if err != nil {
 		return err
 	}
 
+	// The bus starts before pre-warming to announce the first commit, too.
+	stopBus, err := startBus(ctx, logger, bus, configService, domains.warmers(), taskService, domains.cachedArtifacts())
+	if err != nil {
+		return err
+	}
+	// Stop the event bus before closing it, also if serving fails.
+	defer stopBus()
+
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
+	mux, uiRouter, err := newMux(cfg, logger, configService, domains, taskService, bus)
+	if err != nil {
+		return err
+	}
+
+	handler, err := authenticate(ctx, cfg, logger, mux)
+	if err != nil {
+		return err
+	}
+
+	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close, bus.Shutdown))
+}
+
+// newMux registers the API, the event stream, the webhooks, the web
+// interface and the probes. The web interface is returned, too, as its event
+// streams must be closed on shutdown.
+func newMux(
+	cfg *config,
+	logger *slog.Logger,
+	configService *configuration.Service,
+	domains caches,
+	taskService *task.Service,
+	bus *eventbus.Postgres,
+) (*http.ServeMux, *ui.Router, error) {
 	mux := http.NewServeMux()
 	registerAPI(mux, configService, domains, taskService)
+
+	err := registerEvents(mux, cfg, bus, logger)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	uiRouter := ui.NewRouter(ui.Services{
 		Configuration: configService,
 		Services:      domains.services,
@@ -86,12 +132,7 @@ func run() error {
 	uiRouter.Register(mux)
 	registerProbes(mux, configService)
 
-	handler, err := authenticate(ctx, cfg, logger, mux)
-	if err != nil {
-		return err
-	}
-
-	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close))
+	return mux, uiRouter, nil
 }
 
 // caches are the domain services, served from the cache.
@@ -108,7 +149,7 @@ type caches struct {
 	serviceService *service.Service
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
-	artifacts registry.Reader
+	artifacts registry.Watcher
 }
 
 // registerAPI registers the API routes of every domain on mux.
@@ -122,11 +163,19 @@ func registerAPI(mux *http.ServeMux, configService *configuration.Service, domai
 	task.NewRouter(taskService).Register(mux)
 }
 
+// cachedArtifacts returns the cache of the artifacts, or nil without a
+// GitHub App.
+func (c caches) cachedArtifacts() *registry.Cache {
+	artifacts, _ := c.artifacts.(*registry.Cache)
+
+	return artifacts
+}
+
 // warmers returns the caches to fill on startup.
 func (c caches) warmers() []warmer {
 	warmers := []warmer{c.services, c.charts, c.clusters, c.machines}
 
-	if artifacts, ok := c.artifacts.(*registry.Cache); ok {
+	if artifacts := c.cachedArtifacts(); artifacts != nil {
 		warmers = append(warmers, artifacts)
 	}
 
@@ -142,7 +191,7 @@ func newCaches(
 	app *configuration.GitHubApp,
 	opts cache.Options,
 ) caches {
-	var artifacts registry.Reader = registry.Unconfigured{}
+	var artifacts registry.Watcher = registry.Unconfigured{}
 	if app != nil {
 		artifacts = registry.NewCache(registry.NewService(
 			registry.NewRepository(configService, app, cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)),
@@ -315,6 +364,7 @@ func newTaskService(
 	chartService *chart.Service,
 	serviceService *service.Service,
 	logger *slog.Logger,
+	publisher eventbus.Publisher,
 ) (*task.Service, error) {
 	drivers := task.Drivers{
 		task.ChartUpgrade: task.NewChartUpgradeDriver(chartService),
@@ -322,7 +372,7 @@ func newTaskService(
 	}
 
 	if app == nil {
-		return task.NewService(nil, drivers, logger), nil
+		return task.NewService(nil, drivers, logger, task.WithPublisher(publisher)), nil
 	}
 
 	apiURL := cfg.GitHubApp.APIURL
@@ -335,12 +385,13 @@ func newTaskService(
 		return nil, fmt.Errorf("failed to configure tasks: %w", err)
 	}
 
-	return task.NewService(store, drivers, logger), nil
+	return task.NewService(store, drivers, logger, task.WithPublisher(publisher)), nil
 }
 
 // authenticate requires users to sign in to everything but the probes, the
-// landing page and the static assets. There is no way to turn it off, not even
-// for local development.
+// landing page, the static assets and the webhooks, which are authenticated
+// by their signature. There is no way to turn it off, not even for local
+// development.
 func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
 	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
 	if err != nil {
@@ -349,7 +400,7 @@ func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *ht
 
 	authenticator.Register(mux)
 
-	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/"), nil
+	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/", "POST "+webhook.GitHubPath), nil
 }
 
 func registerProbes(mux *http.ServeMux, configService *configuration.Service) {

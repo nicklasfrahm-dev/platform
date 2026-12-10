@@ -20,6 +20,14 @@ type Reader interface {
 	Versions(ctx context.Context, name string) (ArtifactVersionList, error)
 }
 
+// Watcher is a Reader that announces when published versions were cached.
+type Watcher interface {
+	Reader
+	// Subscribe notifies the subscriber whenever published versions were
+	// cached. The returned function cancels the subscription.
+	Subscribe() (<-chan struct{}, func())
+}
+
 // Router exposes the registry domain via HTTP.
 type Router struct {
 	service Reader

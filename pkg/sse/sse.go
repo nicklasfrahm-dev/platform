@@ -43,7 +43,19 @@ func NewWriter(response http.ResponseWriter) (*Writer, error) {
 // Event writes a named event. Multi-line data is split into multiple data
 // fields, which the client joins with newlines again.
 func (s *Writer) Event(name string, data []byte) error {
+	return s.EventWithID("", name, data)
+}
+
+// EventWithID writes a named event with an ID, which the client sends back
+// in the Last-Event-ID header when it reconnects. An empty ID is omitted.
+func (s *Writer) EventWithID(id, name string, data []byte) error {
 	var buf bytes.Buffer
+
+	if id != "" {
+		buf.WriteString("id: ")
+		buf.WriteString(id)
+		buf.WriteByte('\n')
+	}
 
 	buf.WriteString("event: ")
 	buf.WriteString(name)

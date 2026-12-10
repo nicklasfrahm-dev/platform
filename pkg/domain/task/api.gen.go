@@ -39,6 +39,7 @@ func (e PullRequestState) Valid() bool {
 
 // Defines values for TaskPhase.
 const (
+	TaskPhaseCanceled  TaskPhase = "Canceled"
 	TaskPhaseCompleted TaskPhase = "Completed"
 	TaskPhaseFailed    TaskPhase = "Failed"
 	TaskPhaseOpen      TaskPhase = "Open"
@@ -48,6 +49,8 @@ const (
 // Valid indicates whether the value is a known member of the TaskPhase enum.
 func (e TaskPhase) Valid() bool {
 	switch e {
+	case TaskPhaseCanceled:
+		return true
 	case TaskPhaseCompleted:
 		return true
 	case TaskPhaseFailed:
@@ -137,7 +140,9 @@ type TaskList struct {
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull
 // request or wait for it to be merged. Completed tasks have been merged.
 // Failed tasks could not open their pull request or it was closed
-// without merging.
+// without merging. Canceled tasks were superseded by a change of the
+// base branch, which already contains what they would change, and their
+// pull request was closed.
 type TaskPhase string
 
 // TaskSpec defines model for TaskSpec.
@@ -158,13 +163,15 @@ type TaskSpec struct {
 type TaskStatus struct {
 	CreatedAt time.Time `json:"createdAt"`
 
-	// Message Why the task failed.
+	// Message Why the task failed or was canceled.
 	Message string `json:"message,omitempty"`
 
 	// Phase Open tasks have not started yet. Running tasks are opening their pull
 	// request or wait for it to be merged. Completed tasks have been merged.
 	// Failed tasks could not open their pull request or it was closed
-	// without merging.
+	// without merging. Canceled tasks were superseded by a change of the
+	// base branch, which already contains what they would change, and their
+	// pull request was closed.
 	Phase       TaskPhase    `json:"phase"`
 	PullRequest *PullRequest `json:"pullRequest,omitempty"`
 	UpdatedAt   time.Time    `json:"updatedAt"`

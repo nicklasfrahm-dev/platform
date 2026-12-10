@@ -1,0 +1,542 @@
+asyncapi: 3.0.0
+info:
+  title: Up Events
+  version: v1
+  description: |
+    The events of up, the control plane of the platform. Every event is a
+    [CloudEvent 1.0](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/spec.md)
+    in the structured JSON format. Its `data` is the API resource the event is
+    about, in the shape the REST API serves it.
+
+    Events are identified by `source` and `id`. IDs are derived from the fact
+    an event describes, such as the commit of a revision or the transition of
+    a task, so that multiple producers, such as a webhook and a poll, publish
+    the same fact with the same event, which is delivered only once.
+
+    Events are kept for 7 days.
+defaultContentType: application/cloudevents+json
+servers:
+  up:
+    host: up.nicklasfrahm.dev
+    pathname: /api/v1
+    protocol: https
+    description: The API of up.
+  postgres:
+    host: up-postgres-cluster-rw:5432
+    protocol: postgres
+    description: |
+      The database shared by all replicas of up. Events are stored in the
+      table `events` and announced with `NOTIFY up_events`, whose payload is
+      the sequence of the stored event, in the same transaction.
+channels:
+  events:
+    address: /events
+    title: Event stream
+    description: |
+      All events as server-sent events. Every server-sent event is named after
+      the type of the CloudEvent, carries the CloudEvent as its data and the
+      sequence of the event as its ID. A comment is sent as a heartbeat every
+      15 seconds.
+
+      The stream ends when the client falls behind or the replica shuts down.
+      Clients resume with the `Last-Event-ID` header, which browsers send
+      automatically, or the `after` query parameter, which replays all stored
+      events after that sequence.
+    servers:
+      - $ref: "#/servers/up"
+    messages:
+      revisionUpdated:
+        $ref: "#/components/messages/RevisionUpdated"
+      taskCreated:
+        $ref: "#/components/messages/TaskCreated"
+      taskUpdated:
+        $ref: "#/components/messages/TaskUpdated"
+      taskCompleted:
+        $ref: "#/components/messages/TaskCompleted"
+      taskFailed:
+        $ref: "#/components/messages/TaskFailed"
+      taskCanceled:
+        $ref: "#/components/messages/TaskCanceled"
+      artifactPublished:
+        $ref: "#/components/messages/ArtifactPublished"
+  replicas:
+    address: up_events
+    title: Replicas
+    description: |
+      The internal channel between the replicas of up. Subscriptions are
+      delivered either to every replica (broadcast) or to exactly one replica
+      per event (exclusive), which claims the event in the table
+      `event_claims`. Exclusive events that fail are retried with a growing
+      backoff, up to 5 attempts, and events whose replica stopped are taken
+      over after a lease of 5 minutes.
+    servers:
+      - $ref: "#/servers/postgres"
+    messages:
+      revisionUpdated:
+        $ref: "#/components/messages/RevisionUpdated"
+      taskCreated:
+        $ref: "#/components/messages/TaskCreated"
+      taskUpdated:
+        $ref: "#/components/messages/TaskUpdated"
+      taskCompleted:
+        $ref: "#/components/messages/TaskCompleted"
+      taskFailed:
+        $ref: "#/components/messages/TaskFailed"
+      taskCanceled:
+        $ref: "#/components/messages/TaskCanceled"
+      artifactPublished:
+        $ref: "#/components/messages/ArtifactPublished"
+  githubWebhook:
+    address: /webhooks/github
+    title: GitHub webhook
+    description: |
+      The webhooks of the GitHub App of up, for pushes and pull requests,
+      and of the repository, for packages, as GitHub Apps cannot subscribe to
+      package events. They are converted into events. The route is public;
+      deliveries are authenticated by their signature.
+    servers:
+      - $ref: "#/servers/up"
+    messages:
+      push:
+        $ref: "#/components/messages/GitHubPush"
+      pullRequest:
+        $ref: "#/components/messages/GitHubPullRequest"
+      registryPackage:
+        $ref: "#/components/messages/GitHubRegistryPackage"
+      package:
+        $ref: "#/components/messages/GitHubPackage"
+operations:
+  streamEvents:
+    action: send
+    channel:
+      $ref: "#/channels/events"
+    title: Stream events
+    summary: Streams all events to API clients.
+    security:
+      - $ref: "#/components/securitySchemes/oidc"
+      - $ref: "#/components/securitySchemes/bearer"
+    bindings:
+      http:
+        method: GET
+        query:
+          type: object
+          properties:
+            type:
+              description: |
+                Only streams events whose type starts with this prefix, such
+                as dev.nicklasfrahm.up.task. May be repeated.
+              type: array
+              items:
+                type: string
+            after:
+              description: Replays the stored events after this sequence first.
+              type: string
+              pattern: "^[0-9]+$"
+    messages:
+      - $ref: "#/channels/events/messages/revisionUpdated"
+      - $ref: "#/channels/events/messages/taskCreated"
+      - $ref: "#/channels/events/messages/taskUpdated"
+      - $ref: "#/channels/events/messages/taskCompleted"
+      - $ref: "#/channels/events/messages/taskFailed"
+      - $ref: "#/channels/events/messages/taskCanceled"
+      - $ref: "#/channels/events/messages/artifactPublished"
+  publishEvent:
+    action: send
+    channel:
+      $ref: "#/channels/replicas"
+    title: Publish event
+    summary: |
+      Stores and announces an event. Revisions are published by the replica
+      that loads a new commit and by the push webhook, tasks by the replica
+      that changes them and by the pull request webhook.
+  syncConfiguration:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Sync configuration
+    summary: |
+      Broadcast. Every replica serves the new commit right away and reloads
+      the tasks, of which the commit may have completed one.
+    messages:
+      - $ref: "#/channels/replicas/messages/revisionUpdated"
+  warmCaches:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Warm caches
+    summary: Exclusive. One replica fills the caches from the new commit.
+    messages:
+      - $ref: "#/channels/replicas/messages/revisionUpdated"
+  rebaseTasks:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Rebase tasks
+    summary: |
+      Exclusive. One replica plans the change of every running task again on
+      top of the new commit and replaces the commit of its pull request. Tasks
+      whose change the commit already contains are canceled and their pull
+      requests closed. Branches with commits the task did not make are left
+      alone.
+    messages:
+      - $ref: "#/channels/replicas/messages/revisionUpdated"
+  invalidateTasks:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Invalidate tasks
+    summary: Broadcast. Every replica reloads the tasks and renders them again.
+    messages:
+      - $ref: "#/channels/replicas/messages/taskCreated"
+      - $ref: "#/channels/replicas/messages/taskUpdated"
+      - $ref: "#/channels/replicas/messages/taskCompleted"
+      - $ref: "#/channels/replicas/messages/taskFailed"
+      - $ref: "#/channels/replicas/messages/taskCanceled"
+  refreshArtifacts:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Refresh artifacts
+    summary: |
+      Exclusive. One replica rebuilds the artifacts in the cache, which all
+      replicas share, unless they were refreshed after the publication was
+      received. The other publications of a release are coalesced this way.
+    messages:
+      - $ref: "#/channels/replicas/messages/artifactPublished"
+  renderArtifacts:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Render artifacts
+    summary: |
+      Broadcast. Every replica waits until the artifacts were refreshed after
+      the publication and renders the pages of the registry again.
+    messages:
+      - $ref: "#/channels/replicas/messages/artifactPublished"
+  receiveGitHubWebhook:
+    action: receive
+    channel:
+      $ref: "#/channels/githubWebhook"
+    title: Receive GitHub webhook
+    summary: |
+      Converts pushes to the served branch into revision.updated events,
+      closed or reopened pull requests of tasks into task events and
+      published or updated container packages linked to the repository into
+      artifact.published events. Other deliveries are accepted and ignored.
+    security:
+      - $ref: "#/components/securitySchemes/githubSignature"
+    bindings:
+      http:
+        method: POST
+components:
+  securitySchemes:
+    oidc:
+      type: openIdConnect
+      description: A session of the web interface, signed in with Dex.
+      openIdConnectUrl: https://auth.nicklasfrahm.dev/.well-known/openid-configuration
+    bearer:
+      type: httpBearer
+      description: An ID token issued by Dex to the client up.
+      bearerFormat: JWT
+    githubSignature:
+      type: httpApiKey
+      description: |
+        The HMAC-SHA256 of the payload with the webhook secret,
+        UP_GITHUB_WEBHOOK_SECRET, as sha256=<hex>.
+      name: X-Hub-Signature-256
+      in: header
+  messages:
+    RevisionUpdated:
+      name: dev.nicklasfrahm.up.revision.updated.v1
+      title: Revision updated
+      summary: The served branch moved to a new commit.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.revision.updated.v1
+              source:
+                description: URL of the repository without the .git suffix.
+                examples:
+                  - https://github.com/nicklasfrahm-dev/platform
+              id:
+                description: The branch and the commit, as <branch>@<commit>.
+                examples:
+                  - main@cba1d6f4a1e1bd7e3f1a9c0b5f3a2b1c0d9e8f7a
+              subject:
+                description: The branch.
+                examples:
+                  - main
+              time:
+                description: When the commit was made.
+              data:
+                $ref: "../domain/configuration/openapi.yaml#/components/schemas/Revision"
+    TaskCreated:
+      name: dev.nicklasfrahm.up.task.created.v1
+      title: Task created
+      summary: The pull request of a task was opened.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    TaskUpdated:
+      name: dev.nicklasfrahm.up.task.updated.v1
+      title: Task updated
+      summary: |
+        The pull request of a running task changed: it was rebased onto a new
+        commit of the base branch, with the ID <task>:updated:rebased:<commit>,
+        or reopened, with the ID <task>:updated:reopened:<delivery>.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    TaskCompleted:
+      name: dev.nicklasfrahm.up.task.completed.v1
+      title: Task completed
+      summary: The pull request of a task was merged.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    TaskFailed:
+      name: dev.nicklasfrahm.up.task.failed.v1
+      title: Task failed
+      summary: |
+        A task could not open its pull request or it was closed without
+        merging.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    TaskCanceled:
+      name: dev.nicklasfrahm.up.task.canceled.v1
+      title: Task canceled
+      summary: |
+        The base branch already contains the change of a task, so its pull
+        request was closed.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    ArtifactPublished:
+      name: dev.nicklasfrahm.up.artifact.published.v1
+      title: Artifact published
+      summary: |
+        A version of an artifact of the repository, such as an image or a
+        chart, was pushed or tagged.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.artifact.published.v1
+              source:
+                const: /api/v1/artifacts
+              id:
+                description: |
+                  The artifact, digest and tags, as <artifact>@<digest>:<tags>.
+                  The registry_package and the package webhook of a push yield
+                  the same event, so that either may be subscribed.
+                examples:
+                  - images/up@sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945:0.155.0
+              subject:
+                description: The name of the artifact.
+                examples:
+                  - images/up
+              time:
+                description: When the publication was received.
+              data:
+                $ref: "../domain/registry/openapi.yaml#/components/schemas/ArtifactVersion"
+    GitHubPush:
+      name: push
+      title: GitHub push
+      summary: Commits were pushed to a branch.
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/GitHubHeaders"
+      payload:
+        type: object
+        required: [ref, after, repository]
+        properties:
+          ref:
+            type: string
+            examples:
+              - refs/heads/main
+          after:
+            type: string
+            description: The commit the branch points to after the push.
+          deleted:
+            type: boolean
+          repository:
+            type: object
+            properties:
+              html_url:
+                type: string
+          head_commit:
+            type: object
+            properties:
+              id:
+                type: string
+              timestamp:
+                type: string
+                format: date-time
+    GitHubPullRequest:
+      name: pull_request
+      title: GitHub pull request
+      summary: A pull request changed.
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/GitHubHeaders"
+      payload:
+        type: object
+        required: [action, pull_request, repository]
+        properties:
+          action:
+            type: string
+            examples:
+              - closed
+              - reopened
+          pull_request:
+            type: object
+            description: |
+              The pull request. Pull requests of tasks are labelled up-task,
+              or also up-task-canceled once canceled, and carry their task in
+              a marker in their body.
+          repository:
+            type: object
+            properties:
+              full_name:
+                type: string
+                examples:
+                  - nicklasfrahm-dev/platform
+    GitHubRegistryPackage:
+      name: registry_package
+      title: GitHub registry package
+      summary: A version of a package was published or updated.
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/GitHubHeaders"
+      payload:
+        type: object
+        required: [action, registry_package, repository]
+        properties:
+          action:
+            type: string
+            examples:
+              - published
+              - updated
+          registry_package:
+            $ref: "#/components/schemas/GitHubPackage"
+          repository:
+            type: object
+            properties:
+              full_name:
+                type: string
+    GitHubPackage:
+      name: package
+      title: GitHub package
+      summary: |
+        A version of a package was published or updated. The repository
+        webhook is subscribed to it.
+      contentType: application/json
+      headers:
+        $ref: "#/components/schemas/GitHubHeaders"
+      payload:
+        type: object
+        required: [action, package, repository]
+        properties:
+          action:
+            type: string
+          package:
+            $ref: "#/components/schemas/GitHubPackage"
+          repository:
+            type: object
+            properties:
+              full_name:
+                type: string
+  schemas:
+    GitHubPackage:
+      type: object
+      description: |
+        A package with the version that was published. Only container
+        packages are converted.
+      properties:
+        name:
+          type: string
+          description: The name of the package, which may be URL-escaped.
+          examples:
+            - images/up
+        package_type:
+          type: string
+          examples:
+            - CONTAINER
+        package_version:
+          type: object
+          properties:
+            version:
+              type: string
+              description: The digest of the manifest.
+            created_at:
+              type: string
+              format: date-time
+            container_metadata:
+              type: object
+              properties:
+                tag:
+                  type: object
+                  properties:
+                    name:
+                      type: string
+                    digest:
+                      type: string
+    CloudEvent:
+      type: object
+      description: The context attributes of a CloudEvent 1.0.
+      required: [specversion, id, source, type]
+      properties:
+        specversion:
+          type: string
+          const: "1.0"
+        id:
+          type: string
+          description: Identifies the event within its source.
+        source:
+          type: string
+          format: uri-reference
+        type:
+          type: string
+        subject:
+          type: string
+        time:
+          type: string
+          format: date-time
+        datacontenttype:
+          type: string
+          const: application/json
+        data:
+          description: The resource the event is about.
+    TaskEvent:
+      allOf:
+        - $ref: "#/components/schemas/CloudEvent"
+        - type: object
+          properties:
+            source:
+              const: /api/v1/tasks
+            id:
+              description: |
+                The ID of the task and the transition, as <task>:<transition>,
+                followed by :<occurrence> for transitions that may happen more
+                than once.
+              examples:
+                - 019af5d2-3c4e-7a1b-9c2d-000000000001:completed
+            subject:
+              description: The ID of the task.
+            time:
+              description: When the task was updated.
+            data:
+              $ref: "../domain/task/openapi.yaml#/components/schemas/Task"
+    GitHubHeaders:
+      type: object
+      properties:
+        X-GitHub-Event:
+          type: string
+          description: The name of the event.
+        X-GitHub-Delivery:
+          type: string
+          description: The GUID of the delivery, kept on redelivery.
+        X-Hub-Signature-256:
+          type: string
+          description: The signature of the payload.

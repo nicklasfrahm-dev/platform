@@ -36,6 +36,7 @@ const (
 	appVersion  = "0.24.1"
 	evError     = "error"
 	evRevision  = "revision"
+	evArtifacts = "artifacts"
 	notFound    = "not found"
 	location    = "cph02"
 	dexRelease  = "deploy/clusters/prd-cph02/platform/dex.yml"
@@ -259,7 +260,19 @@ func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error)
 	}, nil
 }
 
-type fakeArtifacts struct{}
+// fakeArtifacts serves fixed artifacts. Its changes, if set, announce
+// published versions.
+type fakeArtifacts struct {
+	changes *pubsub.Broker[struct{}]
+}
+
+func (f fakeArtifacts) Subscribe() (<-chan struct{}, func()) {
+	if f.changes == nil {
+		return nil, func() {}
+	}
+
+	return f.changes.Subscribe()
+}
 
 func (fakeArtifacts) List(context.Context) (registry.ArtifactList, error) {
 	return registry.ArtifactList{Items: []registry.Artifact{{
@@ -337,6 +350,16 @@ func newTestRouterWithTasks(
 ) (*httptest.Server, *ui.Router, *pubsub.Broker[configuration.Revision]) {
 	t.Helper()
 
+	return newTestRouterWith(t, tasks, fakeArtifacts{})
+}
+
+func newTestRouterWith(
+	t *testing.T,
+	tasks ui.TaskService,
+	artifacts ui.ArtifactService,
+) (*httptest.Server, *ui.Router, *pubsub.Broker[configuration.Revision]) {
+	t.Helper()
+
 	events := pubsub.NewBroker[configuration.Revision]()
 	router := ui.NewRouter(ui.Services{
 		Configuration: fakeConfiguration{events: events},
@@ -345,7 +368,7 @@ func newTestRouterWithTasks(
 		Clusters:      fakeClusters{},
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
-		Artifacts:     fakeArtifacts{},
+		Artifacts:     artifacts,
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -529,7 +552,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
-		{path: registryStream, events: []string{"artifacts"}, want: dexReference},
+		{path: registryStream, events: []string{evArtifacts}, want: dexReference},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
@@ -589,7 +612,7 @@ func TestArtifactDetail(t *testing.T) {
 		{
 			// Rows link to the detail pages of artifacts.
 			path:  registryStream,
-			event: "artifacts",
+			event: evArtifacts,
 			want:  []string{`href="/app/registry/charts/dex"`, "14.0 MiB"},
 		},
 		{
@@ -675,6 +698,25 @@ func TestStreamRendersNewRevisions(t *testing.T) {
 	names, _ := stream.next(t, 3)
 	if names[0] != charts {
 		t.Fatalf("got events %v after a new revision, want charts first", names)
+	}
+}
+
+func TestRegistryStreamRendersPublishedArtifacts(t *testing.T) {
+	t.Parallel()
+
+	artifacts := fakeArtifacts{changes: pubsub.NewBroker[struct{}]()}
+	server, _, _ := newTestRouterWith(t, newFakeTasks(), artifacts)
+	stream := openStream(t, server.URL+"/app/events/registry")
+
+	stream.next(t, 3)
+
+	// The heartbeat of the test router is an hour, so only the publication
+	// can render the artifacts again.
+	artifacts.changes.Publish(struct{}{})
+
+	names, _ := stream.next(t, 3)
+	if names[0] != evArtifacts {
+		t.Fatalf("got events %v after a version was published, want artifacts first", names)
 	}
 }
 

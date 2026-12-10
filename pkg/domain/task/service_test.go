@@ -23,10 +23,54 @@ var errBoom = errors.New("boom")
 
 // fakeStore keeps opened pull requests in memory.
 type fakeStore struct {
-	mu      sync.Mutex
-	tasks   []task.Task
-	changes []task.Change
-	openErr error
+	mu        sync.Mutex
+	tasks     []task.Task
+	changes   []task.Change
+	openErr   error
+	rebaseErr error
+	// rebased are the changes tasks were rebased onto, by task ID.
+	rebased map[string]task.Change
+	// canceled are the reasons tasks were canceled for, by task ID.
+	canceled map[string]string
+}
+
+func (s *fakeStore) Rebase(_ context.Context, rebased task.Task, change task.Change) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.rebaseErr != nil {
+		return false, s.rebaseErr
+	}
+
+	if s.rebased == nil {
+		s.rebased = make(map[string]task.Change)
+	}
+
+	s.rebased[rebased.Metadata.Name] = change
+
+	return true, nil
+}
+
+func (s *fakeStore) Cancel(_ context.Context, canceled task.Task, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.canceled == nil {
+		s.canceled = make(map[string]string)
+	}
+
+	s.canceled[canceled.Metadata.Name] = reason
+
+	for i, t := range s.tasks {
+		if t.Metadata.Name == canceled.Metadata.Name {
+			pull := *t.Status.PullRequest
+			pull.State = task.PullRequestStateClosed
+			s.tasks[i].Status.PullRequest = &pull
+			s.tasks[i].Status.Phase = task.TaskPhaseCanceled
+		}
+	}
+
+	return nil
 }
 
 func (s *fakeStore) List(context.Context) ([]task.Task, error) {

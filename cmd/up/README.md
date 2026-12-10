@@ -51,6 +51,7 @@ The domains are:
   | `Running`   | Opening its pull request, or waiting for it to be merged.      |
   | `Completed` | Its pull request was merged.                                   |
   | `Failed`    | It could not open its pull request, or it was closed unmerged. |
+  | `Canceled`  | The base branch already contains its change, so it was closed. |
 
   The only type is `ChartUpgrade`, started from the page of a chart with
   outdated dependencies. It upgrades all dependencies of the chart to their
@@ -118,6 +119,80 @@ starts warm. Every kind has its own table, holding its resources as JSON, and
 The schema is migrated on startup with [goose](https://github.com/pressly/goose)
 from the migrations in [`pkg/cache/migrations`](../../pkg/cache/migrations).
 up does not start without the database.
+
+### Events
+
+Replicas and API clients learn about changes from events (`pkg/eventbus`),
+which are [CloudEvents](https://cloudevents.io) in the structured JSON format
+whose `data` is the API resource they are about. The event types, channels
+and payloads are described by the AsyncAPI document
+[`pkg/eventbus/asyncapi.yaml`](../../pkg/eventbus/asyncapi.yaml).
+
+| Type                                        | Published when                                       |
+| ------------------------------------------- | ---------------------------------------------------- |
+| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.             |
+| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.               |
+| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased or reopened.  |
+| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.               |
+| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.        |
+| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                   |
+| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged. |
+
+- **Transport:** Events are stored in the table `events` of the cache's
+  database and announced with `NOTIFY up_events` in the same transaction.
+  Every replica listens on a dedicated connection and catches up from the
+  table after it reconnected. Events are kept for 7 days.
+- **Idempotency:** Events are identified by their `source` and `id`, which
+  are derived from the fact they describe, such as `main@<commit>` or
+  `<task>:completed`. The webhook and every replica that notices a fact
+  publish it with the same event, which is only stored and delivered once.
+- **Delivery:** Broadcast subscriptions run on every replica. Exclusive
+  subscriptions run on one replica per event, which claims it in the table
+  `event_claims`. Failed events are retried with a growing backoff, up to 5
+  attempts, and events of a replica that stopped are taken over after 5
+  minutes. Events published while no replica ran are handled on startup if
+  they are younger than an hour.
+- **Producers:** A replica publishes every commit it loads, and with
+  `UP_GITHUB_WEBHOOK_SECRET`, the webhook of the GitHub App at
+  `POST /api/v1/webhooks/github` publishes pushes to `UP_GIT_BRANCH`,
+  closed or reopened pull requests of tasks and published container
+  packages linked to the repository right away. Tasks publish their
+  transitions; without a webhook, merged and closed pull requests are noticed
+  when the tasks are listed again.
+- **Consumers:** When a new commit is announced, every replica serves it
+  right away and reloads the tasks, one replica fills the caches from it and
+  one replica rebases the pull requests of all running tasks onto it: their
+  change is planned again on top of the new commit and replaces the task's
+  commit on its branch. Tasks whose change the new commit already contains
+  are canceled: their pull request is labelled `up-task-canceled`, closed
+  with a comment and its branch deleted. Branches that hold commits the task
+  did not make, such as fixes pushed by hand, are not rebased. When a task
+  changes, every replica reloads the tasks and renders the pages showing
+  them again. When a version of an artifact is published, one replica
+  rebuilds the artifacts in the cache unless they were refreshed after the
+  publication, which coalesces the packages of a release, and every replica
+  renders the pages of the registry again once they were rebuilt.
+
+API clients stream all events as server-sent events from `GET /api/v1/events`,
+authenticated like the rest of the API. Every server-sent event is named
+after the CloudEvent type and identified by its sequence, so that clients
+resume with `Last-Event-ID` or `?after=<sequence>`; `?type=<prefix>` filters
+by type:
+
+```bash
+curl -N -H "Authorization: Bearer $TOKEN" 'https://up.nicklasfrahm.dev/api/v1/events?type=dev.nicklasfrahm.up.task.'
+```
+
+Webhooks are delivered to `https://up.nicklasfrahm.dev/api/v1/webhooks/github`
+with the secret `UP_GITHUB_WEBHOOK_SECRET`, stored in Infisical (prd,
+/platform/up), by two senders:
+
+- The GitHub App, subscribed to the **Push** and **Pull request** events.
+- A webhook of the repository, subscribed to the **Packages** event, as
+  GitHub Apps cannot subscribe to package events.
+
+Without a webhook, published artifacts show up when the cache expires after
+5 minutes.
 
 ### API resources
 
@@ -198,6 +273,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
 | `UP_GITHUB_APP_PRIVATE_KEY`      |                                                    | PEM-encoded private key, instead of the file.       |
 | `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
+| `UP_GITHUB_WEBHOOK_SECRET`       |                                                    | Secret of the GitHub App's webhooks. Omit to poll.  |
 | `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
 | `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |
 | `UP_OIDC_ISSUER_URL`             | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                              |

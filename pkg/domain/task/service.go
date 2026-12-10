@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 )
 
 const (
@@ -73,14 +75,35 @@ type Store interface {
 	Get(ctx context.Context, id string) (Task, error)
 	// Open opens the pull request of a task with the change.
 	Open(ctx context.Context, task Task, change Change) (PullRequest, error)
+	// Rebase replaces the commit of a task's pull request with the change,
+	// which is planned on top of the new head of the base branch. It
+	// reports false if the pull request is already based on it and fails
+	// with ErrDiverged if the branch holds commits the task did not make.
+	Rebase(ctx context.Context, task Task, change Change) (bool, error)
+	// Cancel closes the pull request of a task that the base branch
+	// superseded, explaining why with reason.
+	Cancel(ctx context.Context, task Task, reason string) error
+}
+
+// Option configures a service.
+type Option func(*Service)
+
+// WithPublisher publishes the events of tasks to publisher.
+func WithPublisher(publisher eventbus.Publisher) Option {
+	return func(s *Service) {
+		s.publisher = publisher
+	}
 }
 
 // Service creates and lists tasks.
 type Service struct {
-	store   Store
-	drivers Drivers
-	logger  *slog.Logger
-	now     func() time.Time
+	store     Store
+	drivers   Drivers
+	logger    *slog.Logger
+	now       func() time.Time
+	publisher eventbus.Publisher
+	// changes notifies subscribers whenever tasks may have changed.
+	changes *pubsub.Broker[struct{}]
 
 	// local holds tasks until their pull request is listed by the store.
 	mu    sync.Mutex
@@ -93,19 +116,43 @@ type Service struct {
 
 // NewService creates a service that persists tasks in store. Without a store,
 // no tasks can be created.
-func NewService(store Store, drivers Drivers, logger *slog.Logger) *Service {
-	return &Service{
+func NewService(store Store, drivers Drivers, logger *slog.Logger, opts ...Option) *Service {
+	service := &Service{
 		store:   store,
 		drivers: drivers,
 		logger:  logger,
 		now:     time.Now,
+		changes: pubsub.NewBroker[struct{}](),
 		local:   make(map[string]Task),
 	}
+
+	for _, opt := range opts {
+		opt(service)
+	}
+
+	return service
 }
 
 // Enabled reports whether tasks can be created.
 func (s *Service) Enabled() bool {
 	return s.store != nil
+}
+
+// Subscribe notifies the subscriber whenever tasks may have changed, such as
+// when the pull request of a task was merged. The returned function cancels
+// the subscription.
+func (s *Service) Subscribe() (<-chan struct{}, func()) {
+	return s.changes.Subscribe()
+}
+
+// Invalidate makes the next list read the store and notifies the
+// subscribers. It is called when an event reports that a task changed.
+func (s *Service) Invalidate() {
+	s.cacheMu.Lock()
+	s.cachedAt = time.Time{}
+	s.cacheMu.Unlock()
+
+	s.changes.Publish(struct{}{})
 }
 
 // List returns all tasks, newest first.
@@ -194,7 +241,8 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	}
 
 	task = s.update(task, TaskPhaseRunning, &pullRequest)
-	s.invalidate()
+	s.Invalidate()
+	s.publish(runCtx, EventCreated, task, "")
 
 	s.logger.InfoContext(ctx, "Created task",
 		slog.String("id", name),
@@ -204,6 +252,41 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	)
 
 	return task, nil
+}
+
+// Rebase plans the change of every running task again, on top of the
+// configuration the service now serves, and rebases its pull request onto
+// it. Tasks whose change the base branch already contains are canceled and
+// their pull requests closed. Branches with commits that the task did not
+// make are left alone. It returns the errors of all tasks that could not be
+// rebased, so that the caller can retry.
+func (s *Service) Rebase(ctx context.Context) error {
+	if s.store == nil {
+		return nil
+	}
+
+	s.Invalidate()
+
+	list, err := s.List(ctx)
+	if err != nil {
+		return err
+	}
+
+	var errs []error
+
+	for _, task := range list.Items {
+		pull := task.Status.PullRequest
+		if task.Status.Phase != TaskPhaseRunning || pull == nil || pull.State != PullRequestStateOpen {
+			continue
+		}
+
+		err := s.rebase(ctx, task)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("failed to rebase task %s: %w", task.Metadata.Name, err))
+		}
+	}
+
+	return errors.Join(errs...)
 }
 
 // driver returns the driver of a task that can be created as specified.
@@ -293,6 +376,8 @@ func (s *Service) update(task Task, phase TaskPhase, pullRequest *PullRequest) T
 	s.local[task.Metadata.Name] = task
 	s.mu.Unlock()
 
+	s.changes.Publish(struct{}{})
+
 	return task
 }
 
@@ -300,6 +385,7 @@ func (s *Service) update(task Task, phase TaskPhase, pullRequest *PullRequest) T
 func (s *Service) fail(ctx context.Context, task Task, err error) (Task, error) {
 	task.Status.Message = err.Error()
 	task = s.update(task, TaskPhaseFailed, nil)
+	s.publish(context.WithoutCancel(ctx), EventFailed, task, "")
 
 	s.logger.WarnContext(ctx, "Failed to run task",
 		slog.String("id", task.Metadata.Name),
@@ -345,34 +431,160 @@ func (s *Service) merge(stored []Task) []Task {
 	return items
 }
 
-// stored returns the tasks of the store, cached for listTTL.
+// stored returns the tasks of the store, cached for listTTL. Tasks that
+// ended since the previous list are published, which reports merged and
+// closed pull requests if no webhook does.
 func (s *Service) stored(ctx context.Context) ([]Task, error) {
 	if s.store == nil {
 		return nil, nil
 	}
 
 	s.cacheMu.Lock()
-	defer s.cacheMu.Unlock()
 
 	if !s.cachedAt.IsZero() && s.now().Sub(s.cachedAt) < listTTL {
+		defer s.cacheMu.Unlock()
+
 		return s.cached, nil
 	}
 
 	tasks, err := s.store.List(ctx)
 	if err != nil {
+		s.cacheMu.Unlock()
+
 		return nil, fmt.Errorf("failed to list tasks: %w", err)
 	}
 
+	previous := s.cached
 	s.cached, s.cachedAt = tasks, s.now()
+	s.cacheMu.Unlock()
+
+	s.publishEnded(ctx, previous, tasks)
 
 	return tasks, nil
 }
 
-// invalidate makes the next list read the store.
-func (s *Service) invalidate() {
-	s.cacheMu.Lock()
-	s.cachedAt = time.Time{}
-	s.cacheMu.Unlock()
+// publishEnded publishes the terminal event of every task that was running
+// in previous and ended in current. Without a previous list, nothing is
+// known to have changed.
+func (s *Service) publishEnded(ctx context.Context, previous, current []Task) {
+	if previous == nil || s.publisher == nil {
+		return
+	}
+
+	running := make(map[string]bool, len(previous))
+	for _, task := range previous {
+		running[task.Metadata.Name] = task.Status.Phase == TaskPhaseRunning
+	}
+
+	for _, task := range current {
+		eventType, terminal := terminalEvent(task.Status.Phase)
+		if terminal && running[task.Metadata.Name] {
+			s.publish(ctx, eventType, task, "")
+		}
+	}
+}
+
+// publish publishes an event of a task on a best-effort basis: tasks are
+// backed by their pull requests, so a lost event only delays other replicas
+// noticing the change until their cache expires.
+func (s *Service) publish(ctx context.Context, eventType string, task Task, occurrence string) {
+	if s.publisher == nil {
+		return
+	}
+
+	e, err := NewEvent(eventType, task, occurrence)
+	if err == nil {
+		err = s.publisher.Publish(ctx, e)
+	}
+
+	if err != nil {
+		s.logger.WarnContext(ctx, "Failed to publish task event",
+			slog.String("id", task.Metadata.Name),
+			slog.String("type", eventType),
+			slog.Any("error", err),
+		)
+	}
+}
+
+// rebase rebases or cancels a single task.
+func (s *Service) rebase(ctx context.Context, task Task) error {
+	driver, ok := s.drivers[task.Spec.Type]
+	if !ok {
+		return nil
+	}
+
+	change, err := driver.Plan(ctx, task.Spec.Target)
+	if errors.Is(err, ErrInvalid) {
+		return s.cancel(ctx, task, err)
+	}
+
+	if err != nil {
+		return fmt.Errorf("failed to plan task: %w", err)
+	}
+
+	rebased, err := s.store.Rebase(ctx, task, change)
+	if errors.Is(err, ErrDiverged) {
+		s.logger.InfoContext(ctx, "Not rebasing task with foreign commits",
+			slog.String("id", task.Metadata.Name),
+			slog.Any("reason", err),
+		)
+
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("failed to rebase pull request: %w", err)
+	}
+
+	if !rebased {
+		return nil
+	}
+
+	// The pull request is shared with the cached tasks.
+	pull := *task.Status.PullRequest
+	pull.Title = change.Title
+	task.Status.PullRequest = &pull
+	task.Status.UpdatedAt = s.now()
+	s.Invalidate()
+	s.publish(ctx, EventUpdated, task, "rebased:"+change.Base)
+
+	s.logger.InfoContext(ctx, "Rebased task",
+		slog.String("id", task.Metadata.Name),
+		slog.String("base", change.Base),
+		slog.String("pullRequest", task.Status.PullRequest.Url),
+	)
+
+	return nil
+}
+
+// cancel closes the pull request of a task whose change the base branch
+// already contains, as explained by cause.
+func (s *Service) cancel(ctx context.Context, task Task, cause error) error {
+	reason := "The base branch already contains this change, so up closed this pull request " +
+		"and canceled its task:\n\n> " + cause.Error() + "\n"
+
+	err := s.store.Cancel(ctx, task, reason)
+	if err != nil {
+		return fmt.Errorf("failed to cancel task: %w", err)
+	}
+
+	// The pull request is shared with the cached tasks.
+	pull := *task.Status.PullRequest
+	pull.State = PullRequestStateClosed
+	task.Status.PullRequest = &pull
+	task.Status.Phase = TaskPhaseCanceled
+	task.Status.Message = canceledMessage
+	task.Status.UpdatedAt = s.now()
+	s.Invalidate()
+	s.publish(ctx, EventCanceled, task, "")
+
+	s.logger.InfoContext(ctx, "Canceled superseded task",
+		slog.String("id", task.Metadata.Name),
+		slog.String("pullRequest", task.Status.PullRequest.Url),
+		slog.Any("reason", cause),
+	)
+
+	return nil
 }
 
 // newTask creates a task resource.

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 )
 
 // Cache serves artifacts from the cache, which is filled by a Service. The
@@ -14,12 +15,15 @@ import (
 type Cache struct {
 	service   *Service
 	artifacts *cache.Collection[Artifact]
+	// changes notifies subscribers once published versions were cached.
+	changes *pubsub.Broker[struct{}]
 }
 
 // NewCache creates a cache of the artifacts of service.
 func NewCache(service *Service, opts cache.Options) *Cache {
 	return &Cache{
 		service: service,
+		changes: pubsub.NewBroker[struct{}](),
 		artifacts: cache.NewCollection(opts, cache.Artifacts,
 			func(ctx context.Context) ([]Artifact, string, error) {
 				list, err := service.List(ctx)

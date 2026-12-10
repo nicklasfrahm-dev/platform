@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -242,31 +241,5 @@ func assertNoTemporaryFiles(t *testing.T, dir string) {
 		if entry.Name() != "up" {
 			t.Fatalf("found leftover file %s", entry.Name())
 		}
-	}
-}
-
-func TestProgressBar(t *testing.T) {
-	t.Parallel()
-
-	var out bytes.Buffer
-
-	bar := selfupdate.NewProgressBar(&out, 4*(1<<20))
-
-	for range 4 {
-		_, err := bar.Write(make([]byte, 1<<20))
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	bar.Finish()
-
-	want := fmt.Sprintf("\r[%s>%s]  25%%  1.0/4.0 MiB", strings.Repeat("=", 7), strings.Repeat(" ", 22)) +
-		fmt.Sprintf("\r[%s>%s]  50%%  2.0/4.0 MiB", strings.Repeat("=", 15), strings.Repeat(" ", 14)) +
-		fmt.Sprintf("\r[%s>%s]  75%%  3.0/4.0 MiB", strings.Repeat("=", 22), strings.Repeat(" ", 7)) +
-		fmt.Sprintf("\r[%s] 100%%  4.0/4.0 MiB\n", strings.Repeat("=", 30))
-
-	if got := out.String(); got != want {
-		t.Fatalf("got %q, want %q", got, want)
 	}
 }

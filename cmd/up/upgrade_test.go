@@ -96,9 +96,9 @@ func TestCheckVersion(t *testing.T) {
 		wantHint string
 	}{
 		{
-			name:     "newer release",
-			updater:  releaseServerOf(latest),
-			current:  installed,
+			name:    "newer release",
+			updater: releaseServerOf(latest),
+			current: installed,
 			wantHint: "\nA new release of up is available: " + installed + " → " + latest + "\n" +
 				"Run `up upgrade` to install it.\n",
 		},

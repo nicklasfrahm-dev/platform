@@ -14,7 +14,7 @@ const (
 	// testIssuer is the OpenID Connect issuer served to the clients.
 	testIssuer = "https://auth.example.com"
 	// testRedirect is the loopback redirect of the clients.
-	testRedirect = "http://127.0.0.1:18080/callback"
+	testRedirect = "http://localhost:18080/callback"
 	// wantLoopback is the error of redirects off the loopback interface.
 	wantLoopback = "loopback"
 )

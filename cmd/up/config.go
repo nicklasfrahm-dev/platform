@@ -25,7 +25,7 @@ const (
 	defaultRedirect = "http://localhost:8080/"
 	// defaultClientRedirect is the loopback redirect of the CLI, registered
 	// with Dex next to defaultRedirect.
-	defaultClientRedirect = "http://127.0.0.1:18080/callback"
+	defaultClientRedirect = "http://localhost:18080/callback"
 	shutdownTimeout       = 15 * time.Second
 	readTimeout           = 10 * time.Second
 	writeTimeout          = 30 * time.Second

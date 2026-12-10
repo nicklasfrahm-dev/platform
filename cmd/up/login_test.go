@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -303,7 +304,7 @@ func oidcServer(serverURL, issuer string) server {
 		Authentication: discovery.Authentication{Type: discovery.AuthenticationOIDC, OIDC: &discovery.OIDC{
 			Issuer:      issuer,
 			ClientID:    "up",
-			RedirectURL: "http://127.0.0.1:0/callback",
+			RedirectURL: "http://localhost:0/callback",
 		}},
 	}}
 }
@@ -574,5 +575,56 @@ func TestBearerClientOnlyAuthenticatesTheServer(t *testing.T) {
 
 	if got := []string{<-headers, <-headers}; !slices.Equal(got, []string{"Bearer secret", ""}) {
 		t.Fatalf("got headers %q, want the token only for the server", got)
+	}
+}
+
+func TestListenLoopback(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		redirect  string
+		wantHosts []string
+	}{
+		{name: "localhost on both", redirect: "http://localhost:0/callback", wantHosts: []string{"127.0.0.1", "::1"}},
+		{name: "IP address only", redirect: "http://127.0.0.1:0/", wantHosts: []string{"127.0.0.1"}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			redirect, err := url.Parse(test.redirect)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			listeners, err := listenLoopback(t.Context(), redirect)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var hosts []string
+
+			for _, listener := range listeners {
+				t.Cleanup(func() { _ = listener.Close() })
+
+				host, port, err := net.SplitHostPort(listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if port != listenerPort(listeners[0]) {
+					t.Fatalf("got port %s on %s, want the same port on all addresses", port, host)
+				}
+
+				hosts = append(hosts, host)
+			}
+
+			// Hosts without IPv6 only listen on IPv4.
+			if !slices.Equal(hosts, test.wantHosts) && !slices.Equal(hosts, test.wantHosts[:1]) {
+				t.Fatalf("got hosts %q, want %q", hosts, test.wantHosts)
+			}
+		})
 	}
 }

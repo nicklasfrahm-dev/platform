@@ -109,7 +109,7 @@ spec:
       issuer: https://auth.nicklasfrahm.dev
       clientID: up
       scopes: [openid, profile, email, "federated:id"]
-      redirectURL: http://127.0.0.1:18080/callback
+      redirectURL: http://localhost:18080/callback
 status:
   version: v0.180.0
 ```
@@ -411,7 +411,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
 | `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
-| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://127.0.0.1:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
+| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
 | `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
 | `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
 

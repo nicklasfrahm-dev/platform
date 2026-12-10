@@ -454,14 +454,14 @@ func configCases(t *testing.T) []configCase {
 
 	tokenFile := filepath.Join(t.TempDir(), "token")
 	universal := map[string]string{
-		"UP_INFISICAL_PROJECT_ID":    projectID,
-		"UP_INFISICAL_CLIENT_ID":     clientID,
-		"UP_INFISICAL_CLIENT_SECRET": clientSecret,
+		"UP_SECRET_MANAGER_INFISICAL_PROJECT_ID":    projectID,
+		"UP_SECRET_MANAGER_INFISICAL_CLIENT_ID":     clientID,
+		"UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET": clientSecret,
 	}
 	jwt := map[string]string{
-		"UP_INFISICAL_PROJECT_ID":  projectID,
-		"UP_INFISICAL_IDENTITY_ID": identityID,
-		"UP_INFISICAL_TOKEN_FILE":  tokenFile,
+		"UP_SECRET_MANAGER_INFISICAL_PROJECT_ID":  projectID,
+		"UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID": identityID,
+		"UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE":  tokenFile,
 	}
 
 	with := func(env map[string]string, key, value string) map[string]string {
@@ -475,20 +475,20 @@ func configCases(t *testing.T) []configCase {
 		{name: "universal auth", env: universal, wantURL: infisical.DefaultURL, wantAuth: infisical.UniversalAuth{}},
 		{name: "jwt auth with projected token", env: jwt, wantURL: infisical.DefaultURL, wantAuth: infisical.JWTAuth{}},
 		{
-			name: "custom URL", env: with(universal, "UP_INFISICAL_URL", "https://eu.infisical.com/"),
+			name: "custom URL", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_URL", "https://eu.infisical.com/"),
 			wantURL: "https://eu.infisical.com", wantAuth: infisical.UniversalAuth{},
 		},
-		{name: "missing project", env: with(universal, "UP_INFISICAL_PROJECT_ID", ""), wantErr: true},
-		{name: "missing client secret", env: with(universal, "UP_INFISICAL_CLIENT_SECRET", ""), wantErr: true},
-		{name: "missing token source", env: with(jwt, "UP_INFISICAL_TOKEN_FILE", ""), wantErr: true},
-		{name: "ambiguous token source", env: with(jwt, "UP_INFISICAL_KUBE_CONTEXT", "dev"), wantErr: true},
+		{name: "missing project", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_PROJECT_ID", ""), wantErr: true},
+		{name: "missing client secret", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET", ""), wantErr: true},
+		{name: "missing token source", env: with(jwt, "UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE", ""), wantErr: true},
+		{name: "ambiguous token source", env: with(jwt, "UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT", "dev"), wantErr: true},
 		{
 			name: "invalid service account",
-			env: with(with(with(jwt, "UP_INFISICAL_TOKEN_FILE", ""), "UP_INFISICAL_KUBE_CONTEXT", "dev"),
-				"UP_INFISICAL_SERVICE_ACCOUNT", "up"),
+			env: with(with(with(jwt, "UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE", ""),
+				"UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT", "dev"), "UP_SECRET_MANAGER_INFISICAL_SERVICE_ACCOUNT", "up"),
 			wantErr: true,
 		},
-		{name: "invalid URL", env: with(universal, "UP_INFISICAL_URL", "not a url"), wantErr: true},
+		{name: "invalid URL", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_URL", "not a url"), wantErr: true},
 	}
 }
 

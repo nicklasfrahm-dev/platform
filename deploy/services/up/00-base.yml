@@ -60,11 +60,11 @@ env:
     # up signs in without a password as a machine identity that may change
     # them, whose JWT Auth verifies the projected token below with the keys at
     # https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks.
-    UP_SECRET_PROVIDER: "infisical"
-    UP_INFISICAL_URL: "https://eu.infisical.com"
-    UP_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
-    UP_INFISICAL_IDENTITY_ID: "ab93a921-9458-42b0-9c8e-9f5110551bd4"
-    UP_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
+    UP_SECRET_MANAGER_PROVIDER: "infisical"
+    UP_SECRET_MANAGER_INFISICAL_URL: "https://eu.infisical.com"
+    UP_SECRET_MANAGER_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
+    UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID: "ab93a921-9458-42b0-9c8e-9f5110551bd4"
+    UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
   fromSecrets:
     # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
     # the pull requests of tasks. The Secret up-github-app is created manually

@@ -36,6 +36,9 @@ const (
 	// secretType selects shared secrets instead of personal overrides.
 	secretType = "shared"
 
+	// envPrefix is the prefix of the environment variables of the provider.
+	envPrefix = "UP_SECRET_MANAGER_INFISICAL_"
+
 	// fieldProject and fieldEnvironment select the project and environment
 	// in queries and bodies.
 	fieldProject     = "projectId"
@@ -43,13 +46,13 @@ const (
 )
 
 var (
-	errMissingProject     = errors.New("UP_INFISICAL_PROJECT_ID must be set")
-	errMissingCredentials = errors.New("UP_INFISICAL_IDENTITY_ID or UP_INFISICAL_CLIENT_ID and " +
-		"UP_INFISICAL_CLIENT_SECRET must be set")
-	errMissingTokenSource = errors.New("UP_INFISICAL_IDENTITY_ID requires UP_INFISICAL_TOKEN_FILE or " +
-		"UP_INFISICAL_KUBE_CONTEXT")
-	errAmbiguousTokenSource = errors.New("only one of UP_INFISICAL_TOKEN_FILE and UP_INFISICAL_KUBE_CONTEXT " +
-		"may be set")
+	errMissingProject     = errors.New(envPrefix + "PROJECT_ID must be set")
+	errMissingCredentials = errors.New(envPrefix + "IDENTITY_ID or " + envPrefix + "CLIENT_ID and " +
+		envPrefix + "CLIENT_SECRET must be set")
+	errMissingTokenSource = errors.New(envPrefix + "IDENTITY_ID requires " + envPrefix + "TOKEN_FILE or " +
+		envPrefix + "KUBE_CONTEXT")
+	errAmbiguousTokenSource = errors.New("only one of " + envPrefix + "TOKEN_FILE and " + envPrefix +
+		"KUBE_CONTEXT may be set")
 	errApproval = errors.New("the change requires an approval in Infisical")
 )
 
@@ -63,17 +66,17 @@ type Config struct {
 	Auth Authenticator
 }
 
-// ConfigFromEnv reads the configuration from UP_INFISICAL_* variables via
-// getenv. With UP_INFISICAL_IDENTITY_ID, up signs in with JWT Auth and a
-// service account token, which is read from UP_INFISICAL_TOKEN_FILE, such as
+// ConfigFromEnv reads the configuration from UP_SECRET_MANAGER_INFISICAL_* variables via
+// getenv. With UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID, up signs in with JWT Auth and a
+// service account token, which is read from UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE, such as
 // a projected token in a pod, or requested with the context
-// UP_INFISICAL_KUBE_CONTEXT of a kubeconfig for local development. Otherwise,
-// up signs in with Universal Auth and UP_INFISICAL_CLIENT_ID and
-// UP_INFISICAL_CLIENT_SECRET.
+// UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT of a kubeconfig for local development. Otherwise,
+// up signs in with Universal Auth and UP_SECRET_MANAGER_INFISICAL_CLIENT_ID and
+// UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET.
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		URL:       strings.TrimSuffix(getenv("UP_INFISICAL_URL"), "/"),
-		ProjectID: getenv("UP_INFISICAL_PROJECT_ID"),
+		URL:       strings.TrimSuffix(getenv(envPrefix+"URL"), "/"),
+		ProjectID: getenv(envPrefix+"PROJECT_ID"),
 	}
 
 	if cfg.URL == "" {
@@ -82,7 +85,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 
 	_, err := url.ParseRequestURI(cfg.URL)
 	if err != nil {
-		return Config{}, fmt.Errorf("invalid UP_INFISICAL_URL: %w", err)
+		return Config{}, fmt.Errorf("invalid UP_SECRET_MANAGER_INFISICAL_URL: %w", err)
 	}
 
 	if cfg.ProjectID == "" {
@@ -101,11 +104,11 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 //
 //nolint:ireturn // Authenticators are pluggable.
 func authFromEnv(getenv func(string) string) (Authenticator, error) {
-	identityID := getenv("UP_INFISICAL_IDENTITY_ID")
+	identityID := getenv(envPrefix+"IDENTITY_ID")
 	if identityID == "" {
 		auth := UniversalAuth{
-			ClientID:     getenv("UP_INFISICAL_CLIENT_ID"),
-			ClientSecret: getenv("UP_INFISICAL_CLIENT_SECRET"),
+			ClientID:     getenv(envPrefix+"CLIENT_ID"),
+			ClientSecret: getenv(envPrefix+"CLIENT_SECRET"),
 		}
 
 		if auth.ClientID == "" || auth.ClientSecret == "" {
@@ -115,7 +118,7 @@ func authFromEnv(getenv func(string) string) (Authenticator, error) {
 		return auth, nil
 	}
 
-	tokenFile, kubeContext := getenv("UP_INFISICAL_TOKEN_FILE"), getenv("UP_INFISICAL_KUBE_CONTEXT")
+	tokenFile, kubeContext := getenv(envPrefix+"TOKEN_FILE"), getenv(envPrefix+"KUBE_CONTEXT")
 
 	switch {
 	case tokenFile != "" && kubeContext != "":
@@ -123,9 +126,9 @@ func authFromEnv(getenv func(string) string) (Authenticator, error) {
 	case tokenFile != "":
 		return JWTAuth{IdentityID: identityID, Tokens: FileTokenSource{Path: tokenFile}}, nil
 	case kubeContext != "":
-		tokens, err := NewKubeTokenSource(getenv("UP_INFISICAL_KUBECONFIG"), kubeContext,
-			envOr(getenv, "UP_INFISICAL_SERVICE_ACCOUNT", DefaultServiceAccount),
-			envOr(getenv, "UP_INFISICAL_AUDIENCE", DefaultAudience))
+		tokens, err := NewKubeTokenSource(getenv(envPrefix+"KUBECONFIG"), kubeContext,
+			envOr(getenv, envPrefix+"SERVICE_ACCOUNT", DefaultServiceAccount),
+			envOr(getenv, envPrefix+"AUDIENCE", DefaultAudience))
 		if err != nil {
 			return nil, err
 		}

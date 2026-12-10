@@ -380,9 +380,9 @@ Without a webhook, published artifacts show up when the cache expires after
 ### Secrets
 
 up proxies the secrets of services to a pluggable secret provider, selected
-with `UP_SECRET_PROVIDER`. Providers implement the `secret.Provider` interface
-in `pkg/domain/secret` and are registered by name; the first one is Infisical
-(`pkg/domain/secret/infisical`). The secrets of a service in an environment
+with `UP_SECRET_MANAGER_PROVIDER`. Providers implement the `secret.Provider`
+interface in `pkg/domain/secret` and are registered by name; the first one is
+Infisical (`pkg/domain/secret/infisical`). The secrets of a service in an environment
 are stored in the folder `/<tenant>/<service>` of that environment of the
 provider, where the tenant is resolved from the release files of the service.
 A service deployed to several tenants of an environment is rejected, as is an
@@ -486,40 +486,40 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 
 ## Configuration
 
-| Variable                         | Default                                            | Description                                         |
-| -------------------------------- | -------------------------------------------------- | --------------------------------------------------- |
-| `UP_ADDR`                        | `:8080`                                            | Address to listen on.                               |
-| `UP_LOG_LEVEL`                   | `info`                                             | One of `debug`, `info`, `warn` or `error`.          |
-| `UP_GIT_URL`                     | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                  |
-| `UP_GIT_BRANCH`                  | `main`                                             | Branch to serve.                                    |
-| `UP_GIT_MAX_AGE`                 | `1m`                                               | Age after which the snapshot is revalidated.        |
-| `UP_GITHUB_APP_ID`               |                                                    | GitHub App ID. Omit for anonymous access.           |
-| `UP_GITHUB_APP_INSTALLATION_ID`  |                                                    | Installation ID of the GitHub App.                  |
-| `UP_GITHUB_APP_PRIVATE_KEY_FILE` |                                                    | Path to the PEM-encoded private key of the app.     |
-| `UP_GITHUB_APP_PRIVATE_KEY`      |                                                    | PEM-encoded private key, instead of the file.       |
-| `UP_GITHUB_API_URL`              | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.           |
-| `UP_GITHUB_WEBHOOK_SECRET`       |                                                    | Secret of the GitHub App's webhooks. Omit to poll.  |
-| `UP_ENDOFLIFE_URL`               | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.       |
-| `UP_DATABASE_URL`                |                                                    | PostgreSQL database of the cache. Required.         |
-| `UP_OIDC_ISSUER_URL`             | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                              |
-| `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
-| `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
-| `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
-| `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
-| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
-| `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
-| `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
-| `UP_SECRET_PROVIDER`             |                                                    | Secret provider, `infisical`. Omit to disable.      |
-| `UP_INFISICAL_URL`               | `https://app.infisical.com`                        | Infisical, such as `https://eu.infisical.com`.      |
-| `UP_INFISICAL_PROJECT_ID`        |                                                    | ID of the Infisical project of the secrets.         |
-| `UP_INFISICAL_IDENTITY_ID`       |                                                    | Machine identity for JWT Auth with a token.         |
-| `UP_INFISICAL_TOKEN_FILE`        |                                                    | Projected service account token for JWT Auth.       |
-| `UP_INFISICAL_KUBE_CONTEXT`      |                                                    | Kube context to request the token with, locally.    |
-| `UP_INFISICAL_KUBECONFIG`        | `$KUBECONFIG` or `~/.kube/config`                  | Kubeconfig of `UP_INFISICAL_KUBE_CONTEXT`.          |
-| `UP_INFISICAL_SERVICE_ACCOUNT`   | `platform/up`                                      | Service account to request the token of.            |
-| `UP_INFISICAL_AUDIENCE`          | `infisical`                                        | Audience of the requested token.                    |
-| `UP_INFISICAL_CLIENT_ID`         |                                                    | Universal Auth client ID, without an identity ID.   |
-| `UP_INFISICAL_CLIENT_SECRET`     |                                                    | Universal Auth client secret.                       |
+| Variable                                      | Default                                            | Description                                               |
+| --------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `UP_ADDR`                                     | `:8080`                                            | Address to listen on.                                     |
+| `UP_LOG_LEVEL`                                | `info`                                             | One of `debug`, `info`, `warn` or `error`.                |
+| `UP_GIT_URL`                                  | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                        |
+| `UP_GIT_BRANCH`                               | `main`                                             | Branch to serve.                                          |
+| `UP_GIT_MAX_AGE`                              | `1m`                                               | Age after which the snapshot is revalidated.              |
+| `UP_GITHUB_APP_ID`                            |                                                    | GitHub App ID. Omit for anonymous access.                 |
+| `UP_GITHUB_APP_INSTALLATION_ID`               |                                                    | Installation ID of the GitHub App.                        |
+| `UP_GITHUB_APP_PRIVATE_KEY_FILE`              |                                                    | Path to the PEM-encoded private key of the app.           |
+| `UP_GITHUB_APP_PRIVATE_KEY`                   |                                                    | PEM-encoded private key, instead of the file.             |
+| `UP_GITHUB_API_URL`                           | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.                 |
+| `UP_GITHUB_WEBHOOK_SECRET`                    |                                                    | Secret of the GitHub App's webhooks. Omit to poll.        |
+| `UP_ENDOFLIFE_URL`                            | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.             |
+| `UP_DATABASE_URL`                             |                                                    | PostgreSQL database of the cache. Required.               |
+| `UP_OIDC_ISSUER_URL`                          | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                                    |
+| `UP_OIDC_CLIENT_ID`                           | `up`                                               | Client registered with the issuer.                        |
+| `UP_OIDC_REDIRECT_URL`                        | `http://localhost:8080/`                           | URL Dex redirects to after signing in.                    |
+| `UP_OIDC_ALLOWED_GROUPS`                      |                                                    | Comma-separated groups that may sign in, or anyone.       |
+| `UP_CLIENT_AUTH_TYPE`                         | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.          |
+| `UP_CLIENT_OIDC_REDIRECT_URL`                 | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.             |
+| `UP_CLIENT_EXEC_CMD`                          |                                                    | Command that prints a token, for `Exec`.                  |
+| `UP_CLIENT_EXEC_ARGS`                         |                                                    | Comma-separated arguments of the command.                 |
+| `UP_SECRET_MANAGER_PROVIDER`                  |                                                    | Secret provider, `infisical`. Omit to disable.            |
+| `UP_SECRET_MANAGER_INFISICAL_URL`             | `https://app.infisical.com`                        | Infisical, such as `https://eu.infisical.com`.            |
+| `UP_SECRET_MANAGER_INFISICAL_PROJECT_ID`      |                                                    | ID of the Infisical project of the secrets.               |
+| `UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID`     |                                                    | Machine identity for JWT Auth with a token.               |
+| `UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE`      |                                                    | Projected service account token for JWT Auth.             |
+| `UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT`    |                                                    | Kube context to request the token with, locally.          |
+| `UP_SECRET_MANAGER_INFISICAL_KUBECONFIG`      | `$KUBECONFIG` or `~/.kube/config`                  | Kubeconfig of `UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT`. |
+| `UP_SECRET_MANAGER_INFISICAL_SERVICE_ACCOUNT` | `platform/up`                                      | Service account to request the token of.                  |
+| `UP_SECRET_MANAGER_INFISICAL_AUDIENCE`        | `infisical`                                        | Audience of the requested token.                          |
+| `UP_SECRET_MANAGER_INFISICAL_CLIENT_ID`       |                                                    | Universal Auth client ID, without an identity ID.         |
+| `UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET`   |                                                    | Universal Auth client secret.                             |
 
 ## Deployment
 
@@ -583,9 +583,12 @@ to be allowed to create tokens of the service account:
 
 ```bash
 UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' \
-  UP_SECRET_PROVIDER=infisical UP_INFISICAL_URL=https://eu.infisical.com \
-  UP_INFISICAL_PROJECT_ID=<project ID> UP_INFISICAL_IDENTITY_ID=<identity ID> \
-  UP_INFISICAL_KUBE_CONTEXT=oidc@cph02 make watch/up
+  UP_SECRET_MANAGER_PROVIDER=infisical \
+  UP_SECRET_MANAGER_INFISICAL_URL=https://eu.infisical.com \
+  UP_SECRET_MANAGER_INFISICAL_PROJECT_ID=<project ID> \
+  UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID=<identity ID> \
+  UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT=oidc@cph02 \
+  make watch/up
 ```
 
 Code generators and air run via `go generate ./...` and `go tool` and are

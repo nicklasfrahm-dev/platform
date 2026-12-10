@@ -156,7 +156,7 @@ func SecretPanels(name string, secrets ServiceSecrets) templ.Component {
 		ctx = templ.ClearChildren(ctx)
 		switch {
 		case !secrets.Enabled:
-			templ_7745c5c3_Err = Empty(atoms.IconKey, "Secret management is not configured", "Set UP_SECRET_PROVIDER on the server to manage the secrets of services.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconKey, "Secret management is not configured", "Set UP_SECRET_MANAGER_PROVIDER on the server to manage the secrets of services.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

@@ -339,7 +339,8 @@ func (s *session) api(ctx context.Context, method, key string, body, out any) er
 		return cli.NewError(apiErr).WithHint("Secrets are stored per environment that the service is " +
 			"deployed to, as defined by the release files in deploy/clusters.")
 	case apiErr.StatusCode == http.StatusNotImplemented:
-		return cli.NewError(apiErr).WithHint("The server has no secret provider, set UP_SECRET_PROVIDER on the server.")
+		return cli.NewError(apiErr).WithHint("The server has no secret provider, " +
+			"set UP_SECRET_MANAGER_PROVIDER on the server.")
 	default:
 		return apiErr
 	}

@@ -75,7 +75,7 @@ type config struct {
 	ClientAuthentication discovery.Authentication
 	// SecretProvider is the name of the secret provider that up proxies the
 	// secrets of services to, such as infisical, which reads its own
-	// UP_<PROVIDER>_* variables. Without it, secret management is disabled.
+	// UP_SECRET_MANAGER_<PROVIDER>_* variables. Without it, secret management is disabled.
 	SecretProvider string
 }
 
@@ -104,7 +104,7 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		GitMaxAge:      defaultMaxAge,
 		EndOfLifeURL:   envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
 		DatabaseURL:    getenv("UP_DATABASE_URL"),
-		SecretProvider: getenv("UP_SECRET_PROVIDER"),
+		SecretProvider: getenv("UP_SECRET_MANAGER_PROVIDER"),
 	}
 
 	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {

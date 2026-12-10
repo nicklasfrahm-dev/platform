@@ -445,7 +445,7 @@ func newWorkflowServices(
 }
 
 // secretProviders registers the drivers of the secret providers that
-// UP_SECRET_PROVIDER selects from.
+// UP_SECRET_MANAGER_PROVIDER selects from.
 //
 //nolint:gochecknoglobals // A fixed registry of drivers.
 var secretProviders = secret.Registry{

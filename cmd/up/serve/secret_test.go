@@ -24,7 +24,7 @@ func TestNewSecretServiceDisablesMisconfiguredProvider(t *testing.T) {
 	}{
 		{name: "no provider"},
 		{name: "unknown provider", provider: "vault"},
-		// The test environment has no UP_INFISICAL_* credentials.
+		// The test environment has no UP_SECRET_MANAGER_INFISICAL_* credentials.
 		{name: "missing credentials", provider: "infisical"},
 	}
 

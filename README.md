@@ -191,7 +191,7 @@ CI in [`ci.yaml`](./.github/workflows/ci.yaml) runs at two points:
 
 Current patches:
 
-- [`siderolabs/sbc-raspberrypi`](./patches/siderolabs/sbc-raspberrypi) patches the Talos overlay for Raspberry Pi. It reclaims GPU memory on the Pi 3 and enables USB host mode. It builds a flashable Talos disk image and publishes the matching installer image to `ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi`.
+- [`siderolabs/sbc-raspberrypi`](./patches/siderolabs/sbc-raspberrypi) patches the Talos overlay for Raspberry Pi. It reclaims GPU memory on the Pi 3 and enables USB host mode. It builds a flashable Talos disk image and publishes the matching installer image to `ghcr.io/nicklasfrahm-dev/images/talos-installer/rpi-generic`.
 
 See [`patches/README.md`](./patches/README.md) for the full conventions.
 

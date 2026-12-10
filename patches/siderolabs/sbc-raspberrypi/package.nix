@@ -18,7 +18,7 @@ let
   talosVersion = "v1.14.7";
   # Where `publishInstaller` pushes to. Override at runtime with
   # SBC_RASPBERRYPI_INSTALLER_IMAGE if you don't want this one.
-  installerImage = "ghcr.io/nicklasfrahm-dev/images/siderolabs/sbc-raspberrypi";
+  installerImage = "ghcr.io/nicklasfrahm-dev/images/talos-installer/rpi-generic";
 
   src = fetchFromGitHub {
     owner = "siderolabs";
@@ -290,14 +290,14 @@ in
 
   # Publishes the installer image (what machine.install.image /
   # talosctl upgrade --image actually need) to installerImage above,
-  # tagged by Talos version. Same splice as buildImage, but runs `imager`
+  # tagged by Talos version without its leading `v`. Same splice as buildImage, but runs `imager`
   # with output kind `installer` instead of `image`.
   publishInstaller = writeShellApplication {
     name = "sbc-raspberrypi-publish-installer";
     runtimeInputs = [ ];
     text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
-      image="''${SBC_RASPBERRYPI_INSTALLER_IMAGE:-${installerImage}}:$talos_version"
+      image="''${SBC_RASPBERRYPI_INSTALLER_IMAGE:-${installerImage}}:''${talos_version#v}"
       registry_port="''${REGISTRY_PORT:-5050}"
       registry_container="sbc-raspberrypi-publish-registry-$$"
       workdir=""

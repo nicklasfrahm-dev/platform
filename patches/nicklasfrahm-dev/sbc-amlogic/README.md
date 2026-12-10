@@ -168,17 +168,17 @@ the installer and read back on upgrade, so the node must upgrade with the tag
 matching how it was installed:
 
 ```
-odroid-c4:v1.14.7       # off-disk-bootloader layout (USB / eMMC-main; usb mode)
-odroid-c4:v1.14.7-sd    # single-microSD layout (sd mode)
+odroid-c4:1.14.7        # off-disk-bootloader layout (USB / eMMC-main; usb mode)
+odroid-c4:1.14.7-sd     # single-microSD layout (sd mode)
 ```
 
 ```bash
 # USB system disk:
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7
+  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.7
 # single microSD:
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/images/nicklasfrahm-dev/sbc-amlogic/odroid-c4:v1.14.7-sd
+  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.7-sd
 ```
 
 Using the wrong tag would make the installer treat the disk as the other

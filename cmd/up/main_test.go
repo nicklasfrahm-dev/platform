@@ -151,7 +151,7 @@ func TestRootCommand(t *testing.T) {
 
 			var out bytes.Buffer
 
-			root := newRootCommand()
+			root := newRootCommand(unavailableUpdater(t))
 			root.SetOut(&out)
 			root.SetErr(&out)
 			root.SetArgs(test.args)

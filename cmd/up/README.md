@@ -3,6 +3,37 @@
 `up` is the monolithic control plane of the platform. It serves a JSON API at
 `/api/v1/` and a web interface at `/app/`.
 
+## Installation
+
+Install the latest stable release of the client to `~/.local/bin` on Linux or
+macOS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nicklasfrahm-dev/platform/main/cmd/up/install.sh | bash
+```
+
+Set `UP_INSTALL_DIR` to install it elsewhere. Afterwards, upgrade to the
+latest stable release with:
+
+```bash
+up upgrade
+```
+
+After every command, up checks for a newer stable release for at most a second
+and recommends `up upgrade` if there is one. The check is skipped silently if
+the release cannot be found in time, and not run by `up serve`.
+
+Releases are cut for the whole repository, but only the ones that changed up
+carry its binaries, `up-<os>-<arch>` for `linux` and `darwin` on `amd64` and
+`arm64` ([`release.yaml`](../../.github/workflows/release.yaml)). `up upgrade`
+verifies them against the SHA-256 digest that GitHub reports for each binary.
+
+To install the client from your checkout instead, run:
+
+```bash
+make install
+```
+
 ## Usage
 
 `up` runs in client mode by default. `up serve` runs the control plane, which

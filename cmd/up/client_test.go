@@ -30,7 +30,7 @@ func run(t *testing.T, stdin string, args ...string) (string, error) {
 
 	var out bytes.Buffer
 
-	root := newRootCommand()
+	root := newRootCommand(unavailableUpdater(t))
 	root.SetIn(strings.NewReader(stdin))
 	root.SetOut(&out)
 	root.SetErr(&out)

@@ -85,6 +85,14 @@ $(addprefix build/,$(SERVICES)): build/%: generate
 .PHONY: build
 build: $(addprefix build/,$(SERVICES)) ## Build all service binaries
 
+# The default is where `up upgrade` installs releases, too.
+INSTALL_DIR ?= $(HOME)/.local/bin
+
+.PHONY: install
+install: build/up ## Install the up CLI to ~/.local/bin
+	@mkdir -p $(INSTALL_DIR)
+	install -m 0755 $(BIN_DIR)/up $(INSTALL_DIR)/up
+
 ##> run/<name> ## Build and run a service, passing ARGS
 .PHONY: $(addprefix run/,$(SERVICES))
 $(addprefix run/,$(SERVICES)): run/%: build/%

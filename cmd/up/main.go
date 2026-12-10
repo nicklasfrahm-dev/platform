@@ -16,6 +16,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/cache"
+	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -28,6 +29,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
 
@@ -54,7 +56,8 @@ func newRootCommand() *cobra.Command {
 		},
 	}
 
-	root.AddCommand(newServeCommand())
+	root.AddCommand(newServeCommand(), newConfigCommand(), newVersionCommand())
+	withBanner(root)
 
 	return root
 }
@@ -139,7 +142,7 @@ func runServer() error {
 }
 
 // newMux registers the API, the event stream, the webhooks, the web
-// interface and the probes. The web interface is returned, too, as its event
+// interface, the configuration of the clients and the probes. The web interface is returned, too, as its event
 // streams must be closed on shutdown.
 func newMux(
 	cfg *config,
@@ -167,9 +170,18 @@ func newMux(
 		Tasks:         taskService,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
+	discovery.Register(mux, clientConfiguration(cfg))
 	registerProbes(mux, configService)
 
 	return mux, uiRouter, nil
+}
+
+// clientConfiguration returns the configuration that clients pull with
+// `up config add`.
+func clientConfiguration(cfg *config) discovery.ClientConfiguration {
+	return discovery.New(version.String(), discovery.ClientConfigurationSpec{
+		Authentication: cfg.ClientAuthentication,
+	})
 }
 
 // caches are the domain services, served from the cache.
@@ -426,8 +438,8 @@ func newTaskService(
 }
 
 // authenticate requires users to sign in to everything but the probes, the
-// landing page, the static assets and the webhooks, which are authenticated
-// by their signature. There is no way to turn it off, not even for local
+// landing page, the static assets, the configuration of the clients and
+// the webhooks, which are authenticated by their signature. There is no way to turn it off, not even for local
 // development.
 func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
 	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
@@ -437,7 +449,8 @@ func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *ht
 
 	authenticator.Register(mux)
 
-	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/", "POST "+webhook.GitHubPath), nil
+	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/",
+		"GET "+discovery.Path, "POST "+webhook.GitHubPath), nil
 }
 
 func registerProbes(mux *http.ServeMux, configService *configuration.Service) {

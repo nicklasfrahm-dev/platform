@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
 )
 
 const (
@@ -22,6 +23,8 @@ const (
 	// testKey is the private key of the GitHub App in tests.
 	testKey        = "key"
 	envDatabaseURL = "UP_DATABASE_URL"
+	// envClientAuthType selects how clients authenticate.
+	envClientAuthType = "UP_CLIENT_AUTH_TYPE"
 
 	testDatabaseURL = "postgres://up@localhost:5432/up"
 )
@@ -59,6 +62,14 @@ func TestLoadConfigDefaults(t *testing.T) {
 		EndOfLifeURL: "https://endoflife.date",
 		DatabaseURL:  testDatabaseURL,
 		OIDC:         auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
+		ClientAuthentication: discovery.Authentication{
+			Type: discovery.AuthenticationOIDC,
+			OIDC: &discovery.OIDC{
+				Issuer:   defaultIssuer,
+				ClientID: defaultClientID,
+				Scopes:   []string{"openid", "profile", "email", "federated:id"},
+			},
+		},
 	}
 	if !reflect.DeepEqual(*cfg, want) {
 		t.Fatalf("got %+v, want %+v", *cfg, want)
@@ -169,6 +180,10 @@ func TestLoadConfigErrors(t *testing.T) {
 			envPrivateKey: testKey, "UP_GITHUB_APP_PRIVATE_KEY_FILE": "/key.pem",
 		}},
 		{name: "missing database url", env: map[string]string{envDatabaseURL: ""}},
+		{name: "unknown client auth type", env: map[string]string{envClientAuthType: "Basic"}},
+		{name: "client auth command missing", env: map[string]string{
+			envClientAuthType: string(discovery.AuthenticationExec),
+		}},
 	}
 
 	for _, testCase := range tests {
@@ -178,6 +193,57 @@ func TestLoadConfigErrors(t *testing.T) {
 			_, err := loadConfig(lookup(testCase.env))
 			if err == nil {
 				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestLoadClientAuthentication(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want discovery.Authentication
+	}{
+		{
+			name: "OIDC of the server with groups",
+			env: map[string]string{
+				envClientAuthType:        string(discovery.AuthenticationOIDC),
+				"UP_OIDC_CLIENT_ID":      "cli",
+				"UP_OIDC_ALLOWED_GROUPS": "org:team",
+			},
+			want: discovery.Authentication{Type: discovery.AuthenticationOIDC, OIDC: &discovery.OIDC{
+				Issuer:   defaultIssuer,
+				ClientID: "cli",
+				Scopes:   []string{"openid", "profile", "email", "federated:id", "groups"},
+			}},
+		},
+		{
+			name: "command",
+			env: map[string]string{
+				envClientAuthType:     string(discovery.AuthenticationExec),
+				"UP_CLIENT_EXEC_CMD":  "gcloud",
+				"UP_CLIENT_EXEC_ARGS": "auth, print-identity-token",
+			},
+			want: discovery.Authentication{Type: discovery.AuthenticationExec, Exec: &discovery.Exec{
+				Cmd:  "gcloud",
+				Args: []string{"auth", "print-identity-token"},
+			}},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := loadConfig(lookup(test.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !reflect.DeepEqual(cfg.ClientAuthentication, test.want) {
+				t.Fatalf("got %+v, want %+v", cfg.ClientAuthentication, test.want)
 			}
 		})
 	}

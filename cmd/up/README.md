@@ -9,6 +9,63 @@
 is configured with the [environment variables](#configuration) below. The
 container image runs `up serve` unless other arguments are given.
 
+### Client
+
+The client only needs the URL of a server. It pulls everything else from the
+server's [client configuration](#client-configuration) and stores it in
+`$XDG_CONFIG_HOME/up/config.yaml`, such as `~/.config/up/config.yaml`, or in
+the file given with `--config`.
+
+| Command                | Description                                                       |
+| ---------------------- | ----------------------------------------------------------------- |
+| `up version`           | Print the version of the client.                                  |
+| `up config add`        | Add a server and pull its configuration.                          |
+| `up config use <name>` | Switch to another server.                                         |
+| `up config list`       | List the servers and mark the one in use.                         |
+
+`up config add` prompts for the URL of the server in a terminal UI, unless
+`--server` is given, and names the server after its host, unless `--name` is
+given. The pulled configuration is shown and must be accepted before it is
+saved, as a server could tell the client to run a command with `Exec`
+authentication. `--auto-accept` skips the review to run headless:
+
+```bash
+up config add --server https://up.nicklasfrahm.dev --name prd --auto-accept
+```
+
+The first server that is added is used right away. Adding a server with the
+name of an existing one replaces it, which also pulls its configuration again.
+
+### Client configuration
+
+The server serves the configuration of its clients at the public path
+`/.well-known/up-configuration` (`pkg/discovery`). It has the shape of a
+Kubernetes resource, so that more settings can be added to its spec later:
+
+```yaml
+apiVersion: up.nicklasfrahm.dev/v1
+kind: ClientConfiguration
+metadata:
+  name: default
+spec:
+  authentication:
+    type: OIDC
+    oidc:
+      issuer: https://auth.nicklasfrahm.dev
+      clientID: up
+      scopes: [openid, profile, email, "federated:id"]
+status:
+  version: v0.180.0
+```
+
+`spec.authentication.type` selects how clients authenticate:
+
+- **`OIDC`** (default): Sign in with OpenID Connect as the public client
+  `oidc.clientID` of `oidc.issuer`, requesting `oidc.scopes`. The server
+  advertises its own `UP_OIDC_*` settings, so that it accepts the ID tokens.
+- **`Exec`**: Run `exec.cmd` with `exec.args`, which prints the bearer token,
+  configured with `UP_CLIENT_EXEC_CMD` and `UP_CLIENT_EXEC_ARGS`.
+
 ## Architecture
 
 Each domain lives in `pkg/domain/<domain>` and follows the same layout:
@@ -260,8 +317,9 @@ to the root redirect to `/app/`.
   requested and only members of one of the groups are let in, such as
   `nicklasfrahm-dev:platform`.
 
-The probes, static assets and the landing page at `/`, where users also end
-up after signing out, are public. Everything
+The probes, static assets, the [client configuration](#client-configuration)
+and the landing page at `/`, where users also end up after signing out, are
+public. Everything
 else requires a session or token; authentication cannot be turned off. up
 discovers the issuer on startup and fails to start if it cannot reach it.
 
@@ -286,6 +344,9 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
+| `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
+| `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
+| `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
 
 ## Deployment
 

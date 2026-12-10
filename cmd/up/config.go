@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 )
 
@@ -65,6 +66,9 @@ type config struct {
 	// OIDC configures the sign in. It is always required, also for local
 	// development, and defaults to Dex.
 	OIDC auth.Config
+	// ClientAuthentication is how clients authenticate, which they pull from
+	// the server. It defaults to the OIDC settings of the server.
+	ClientAuthentication discovery.Authentication
 }
 
 type gitHubAppConfig struct {
@@ -126,7 +130,47 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		AllowedGroups: splitList(getenv("UP_OIDC_ALLOWED_GROUPS")),
 	}
 
+	cfg.ClientAuthentication, err = loadClientAuthentication(getenv, cfg.OIDC)
+	if err != nil {
+		return nil, err
+	}
+
 	return cfg, nil
+}
+
+// loadClientAuthentication returns how clients authenticate. With OIDC, they sign in
+// like the web interface, so that the server accepts their ID tokens.
+func loadClientAuthentication(getenv func(string) string, oidc auth.Config) (discovery.Authentication, error) {
+	var clientAuth discovery.Authentication
+
+	switch authType := discovery.AuthenticationType(getenv("UP_CLIENT_AUTH_TYPE")); authType {
+	case "", discovery.AuthenticationOIDC:
+		clientAuth = discovery.Authentication{
+			Type: discovery.AuthenticationOIDC,
+			OIDC: &discovery.OIDC{
+				Issuer:   oidc.IssuerURL,
+				ClientID: oidc.ClientID,
+				Scopes:   oidc.Scopes(),
+			},
+		}
+	case discovery.AuthenticationExec:
+		clientAuth = discovery.Authentication{
+			Type: discovery.AuthenticationExec,
+			Exec: &discovery.Exec{
+				Cmd:  getenv("UP_CLIENT_EXEC_CMD"),
+				Args: splitList(getenv("UP_CLIENT_EXEC_ARGS")),
+			},
+		}
+	default:
+		clientAuth.Type = authType
+	}
+
+	err := clientAuth.Validate()
+	if err != nil {
+		return discovery.Authentication{}, fmt.Errorf("invalid client authentication: %w", err)
+	}
+
+	return clientAuth, nil
 }
 
 // splitList splits a comma-separated list and drops empty items.

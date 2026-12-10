@@ -30,6 +30,9 @@ func TestParseServerURL(t *testing.T) {
 	}{
 		{name: "https by default", raw: "up.example.com", want: "https://up.example.com"},
 		{name: "http is kept", raw: "http://localhost:8080/", want: "http://localhost:8080"},
+		{name: "default https port", raw: "https://up.example.com:443", want: "https://up.example.com"},
+		{name: "default http port", raw: "http://[::1]:80/", want: "http://[::1]"},
+		{name: "other port of the scheme", raw: "http://localhost:443", want: "http://localhost:443"},
 		{name: "path is kept", raw: " https://example.com/up/?x=1#y ", want: "https://example.com/up"},
 		{name: "other scheme", raw: "ftp://example.com", wantErr: "http or https"},
 		{name: "no host", raw: "https://", wantErr: "must have a host"},

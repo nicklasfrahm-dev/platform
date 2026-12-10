@@ -26,6 +26,11 @@ const (
 	Name = "default"
 )
 
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
 // maxDocumentSize limits the size of a client configuration read by a client.
 const maxDocumentSize = 1 << 20
 
@@ -180,7 +185,7 @@ func ParseLoopbackURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("invalid oidc.redirectURL: %w", err)
 	}
 
-	if redirect.Scheme != "http" || redirect.Port() == "" || !isLoopback(redirect.Hostname()) {
+	if redirect.Scheme != schemeHTTP || redirect.Port() == "" || !isLoopback(redirect.Hostname()) {
 		return nil, fmt.Errorf("%w: %s", errRedirect, raw)
 	}
 
@@ -229,7 +234,9 @@ func Register(mux *http.ServeMux, config ClientConfiguration) {
 }
 
 // ParseServerURL parses the base URL of a server. A URL without a scheme
-// defaults to https. Trailing slashes, queries and fragments are dropped.
+// defaults to https. Default ports, trailing slashes, queries and fragments
+// are dropped, so that the host of the URL is the host and port of its
+// origin.
 func ParseServerURL(raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	if !strings.Contains(raw, "://") {
@@ -241,12 +248,17 @@ func ParseServerURL(raw string) (*url.URL, error) {
 		return nil, fmt.Errorf("invalid server URL: %w", err)
 	}
 
-	if server.Scheme != "http" && server.Scheme != "https" {
+	if server.Scheme != schemeHTTP && server.Scheme != schemeHTTPS {
 		return nil, errScheme
 	}
 
 	if server.Host == "" {
 		return nil, errHost
+	}
+
+	port := server.Port()
+	if (server.Scheme == schemeHTTP && port == "80") || (server.Scheme == schemeHTTPS && port == "443") {
+		server.Host = strings.TrimSuffix(server.Host, ":"+port)
 	}
 
 	server.Path = strings.TrimRight(server.Path, "/")

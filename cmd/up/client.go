@@ -80,7 +80,7 @@ func newConfigAddCommand(path *string) *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&opts.server, "server", "", "base URL of the server, such as https://up.example.com")
-	cmd.Flags().StringVar(&opts.name, "name", "", "name of the server (default: the host of its URL)")
+	cmd.Flags().StringVar(&opts.name, "name", "", "name of the server (default: the host and port of its origin)")
 	cmd.Flags().BoolVar(&opts.autoAccept, "auto-accept", false,
 		"accept the pulled configuration without reviewing it")
 
@@ -102,7 +102,9 @@ func runConfigAdd(ctx context.Context, stdin io.Reader, out io.Writer, path stri
 		return fmt.Errorf("failed to pull configuration: %w", err)
 	}
 
-	added := server{Name: cmp.Or(opts.name, serverURL.Hostname()), URL: serverURL.String(), Config: remote.Spec}
+	// The host and port of the origin tell servers apart by default, also
+	// servers on the same host.
+	added := server{Name: cmp.Or(opts.name, serverURL.Host), URL: serverURL.String(), Config: remote.Spec}
 
 	err = validateServerName(added.Name)
 	if err != nil {

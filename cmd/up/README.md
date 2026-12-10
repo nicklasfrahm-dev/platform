@@ -59,8 +59,9 @@ the file given with `--config`.
 | `up whoami [name]`     | Show who a server authenticates you as.                           |
 
 `up config add` prompts for the URL of the server in a terminal UI, unless
-`--server` is given, and names the server after its host, unless `--name` is
-given. The pulled configuration is shown and must be accepted before it is
+`--server` is given, and names the server after the host and port of its
+origin, such as `up.nicklasfrahm.dev` or `localhost:8080`, unless `--name` is
+given. The port is left out if it is the default of the scheme. The pulled configuration is shown and must be accepted before it is
 saved, as a server could tell the client to run a command with `Exec`
 authentication. `--auto-accept` skips the review to run headless:
 
@@ -70,7 +71,8 @@ up config add --server https://up.nicklasfrahm.dev --name prd --auto-accept
 
 The first server that is added is used right away. Adding a server with the
 name of an existing one replaces it, which also pulls its configuration again.
-Server names may only contain letters, digits, dots, dashes and underscores.
+Server names may only contain letters, digits, dots, dashes, underscores,
+colons and brackets.
 
 `up login` signs in as the server's configuration says and checks that the
 server accepts the token with `GET /api/v1/whoami`, which also tells who the

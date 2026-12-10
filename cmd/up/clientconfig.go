@@ -28,11 +28,15 @@ const clientConfigDirMode = 0o700
 var (
 	errUnknownServer = errors.New("unknown server")
 	errNoServer      = errors.New("no server is used, add one with `up config add`")
-	errServerName    = errors.New("server names may only contain letters, digits, dots, dashes and underscores")
+	errServerName    = errors.New(
+		"server names may only contain letters, digits, dots, dashes, underscores, colons and brackets",
+	)
 )
 
-// serverName matches the names of servers, which also name their credentials.
-var serverName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+// serverName matches the names of servers, which also name their credentials,
+// such as up.example.com, localhost:8080 or [::1]:8080. Slashes are not
+// allowed, so that names cannot point outside of the credentials directory.
+var serverName = regexp.MustCompile(`^[A-Za-z0-9\[][A-Za-z0-9._:\[\]-]*$`)
 
 // clientConfig is the configuration of the client. It lists the servers that
 // were added with `up config add` and the one that is used.

@@ -215,8 +215,7 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 	if err != nil {
 		g.deleteBranch(ctx, branch)
 
-		// Opening the pull request is what Open does, which its callers
-		// already name, and the error names the request that failed.
+		// Callers already wrap this as opening the pull request.
 		return PullRequest{}, err
 	}
 

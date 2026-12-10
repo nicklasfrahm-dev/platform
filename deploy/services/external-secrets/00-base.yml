@@ -2,11 +2,10 @@
 # into the clusters (see charts/external-secrets).
 infisical:
   enabled: true
-  # Infisical Cloud in the EU.
-  hostAPI: "https://eu.infisical.com"
-  # The project "platform", whose ID up uses (UP_SECRET_MANAGER_INFISICAL_PROJECT_ID in
-  # deploy/services/up/00-base.yml).
+  # The project "platform", whose ID up uses as
+  # UP_SECRET_MANAGER_INFISICAL_PROJECT_ID in deploy/services/up/00-base.yml.
   projectSlug: "platform-y-l0-f"
-  # The operator signs in without a password as a read-only machine identity,
-  # whose JWT Auth verifies the token of system:serviceaccount:platform:external-secrets,
-  # see charts/external-secrets.
+  # The operator signs in without a password as a read-only machine
+  # identity, whose JWT Auth verifies the token of
+  # system:serviceaccount:platform:external-secrets, see
+  # charts/external-secrets.

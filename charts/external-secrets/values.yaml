@@ -37,9 +37,9 @@ external-secrets:
 # such as prd.
 infisical:
   enabled: false
-  # Base URL of Infisical, such as https://eu.infisical.com for Infisical
-  # Cloud in the EU.
-  hostAPI: "https://app.infisical.com"
+  # Base URL of Infisical. Defaults to Infisical Cloud in the EU, use
+  # https://app.infisical.com for Infisical Cloud in the US.
+  hostAPI: "https://eu.infisical.com"
   # Slug of the Infisical project, which External Secrets requires instead of
   # its ID. Required if enabled.
   projectSlug: ""

@@ -120,7 +120,7 @@ func TestConfigAdd(t *testing.T) {
 		},
 		{name: "declined", auth: oidc, stdin: "n\n", args: serverArgs, wantErr: wantDeclined},
 		{name: "review without terminal", auth: oidc, args: serverArgs, wantErr: wantDeclined},
-		{name: "no server without terminal", auth: oidc, wantErr: "pass --server"},
+		{name: "no server without terminal", auth: oidc, wantErr: "Hint: Pass --server to run without a terminal."},
 		{
 			name:       "name from the origin",
 			auth:       oidc,
@@ -225,7 +225,8 @@ func assertOutput(t *testing.T, out string, want []string) {
 	}
 }
 
-// assertError checks that err contains want, or that there is none.
+// assertError checks that the message of err, or err as printed with its
+// hint, contains want, or that there is none.
 func assertError(t *testing.T, err error, want string) {
 	t.Helper()
 
@@ -237,7 +238,7 @@ func assertError(t *testing.T, err error, want string) {
 		return
 	}
 
-	if err == nil || !strings.Contains(err.Error(), want) {
+	if err == nil || !strings.Contains(err.Error(), want) && !strings.Contains(formatError(err, false), want) {
 		t.Fatalf("got error %v, want %q", err, want)
 	}
 }

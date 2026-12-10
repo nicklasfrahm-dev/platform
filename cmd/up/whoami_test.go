@@ -26,7 +26,7 @@ func TestWhoami(t *testing.T) {
 			},
 		},
 		{name: "revoked token", token: "revoked", wantErr: wantRejected},
-		{name: "without credentials", wantErr: "run `up login prd`"},
+		{name: "without credentials", wantErr: "Hint: Run `up login prd` to sign in."},
 	}
 
 	for _, test := range tests {

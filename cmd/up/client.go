@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -17,11 +19,14 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
+// serverURLHint suggests how to give the URL of a server without a prompt.
+const serverURLHint = "Pass --server to run without a terminal."
+
 // discoveryTimeout bounds pulling the configuration from a server.
 const discoveryTimeout = 10 * time.Second
 
 var (
-	errNoServerURL = errors.New("no server URL given, pass --server to run without a terminal")
+	errNoServerURL = errors.New("no server URL given")
 	errDeclined    = errors.New("configuration was declined, nothing was changed")
 )
 
@@ -142,11 +147,11 @@ func resolveServerURL(ctx context.Context, ask prompter, raw string) (*url.URL, 
 
 		raw, err = ask.serverURL(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("%w: %w", errNoServerURL, err)
+			return nil, newCLIError(fmt.Errorf("%w: %w", errNoServerURL, err)).WithHint(serverURLHint)
 		}
 
 		if raw == "" {
-			return nil, errNoServerURL
+			return nil, newCLIError(errNoServerURL).WithHint(serverURLHint)
 		}
 	}
 
@@ -190,11 +195,14 @@ func review(
 		return fmt.Errorf("failed to encode configuration: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(out, "Configuration pulled from %s (version %q):\n\n%s\n", added.URL, serverVersion, data)
+	style := newStyler(out)
+
+	_, _ = fmt.Fprintf(out, "%s %s %s:\n\n%s\n", style.bold("Configuration pulled from"), style.link(added.URL),
+		style.muted(fmt.Sprintf("(version %q)", serverVersion)), style.yaml(data))
 
 	if exec := added.Config.Authentication.Exec; exec != nil {
-		_, _ = fmt.Fprintf(out, "WARNING: The server asks up to run this command to authenticate:\n\n  %q %q\n\n",
-			exec.Cmd, exec.Args)
+		_, _ = fmt.Fprint(out, style.warning("The server asks up to run this command to authenticate:",
+			style.bold(fmt.Sprintf("  %q %q", exec.Cmd, exec.Args))))
 	}
 
 	verb := "Add"
@@ -217,15 +225,17 @@ func reportAdded(out io.Writer, cfg *clientConfig, added server, replaced bool) 
 		verb = "Replaced"
 	}
 
-	_, err := fmt.Fprintf(out, "%s server %q.\n", verb, added.Name)
+	style := newStyler(out)
+
+	_, err := fmt.Fprintln(out, style.success(verb+" server "+style.name(added.Name)+"."))
 	if err != nil {
 		return err //nolint:wrapcheck // Writing to the output only fails with it.
 	}
 
 	if cfg.Current == added.Name {
-		_, err = fmt.Fprintf(out, "Using server %q.\n", added.Name)
+		_, err = fmt.Fprintf(out, "Using server %s.\n", style.name(added.Name))
 	} else {
-		_, err = fmt.Fprintf(out, "Switch to it with: up config use %s\n", added.Name)
+		_, err = fmt.Fprintf(out, "Switch to it with %s.\n", style.command("up config use "+added.Name))
 	}
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
@@ -271,11 +281,54 @@ func newConfigUseCommand(path *string) *cobra.Command {
 				return err
 			}
 
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Using server %q.\n", args[0])
+			style := newStyler(cmd.OutOrStdout())
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), style.success("Using server "+style.name(args[0])+"."))
 
 			return err //nolint:wrapcheck // Writing to the output only fails with it.
 		},
 	}
+}
+
+// listServers writes a table of the servers of cfg to out. The header is
+// dimmed and the server in use is highlighted on terminals.
+func listServers(out io.Writer, cfg *clientConfig) error {
+	// Escape sequences would break the alignment of the columns, so the lines
+	// are styled once they are aligned.
+	var buf bytes.Buffer
+
+	table := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	_, _ = fmt.Fprintln(table, "CURRENT\tNAME\tURL\tAUTH")
+
+	for _, entry := range cfg.Servers {
+		current := ""
+		if entry.Name == cfg.Current {
+			current = "*"
+		}
+
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n",
+			current, entry.Name, entry.URL, entry.Config.Authentication.Type)
+	}
+
+	_ = table.Flush()
+
+	style := newStyler(out)
+	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+
+	for index, line := range lines {
+		switch {
+		case index == 0:
+			line = style.muted(line)
+		case cfg.Servers[index-1].Name == cfg.Current:
+			line = style.bold(line)
+		}
+
+		_, err := fmt.Fprintln(out, line)
+		if err != nil {
+			return err //nolint:wrapcheck // Writing to the output only fails with it.
+		}
+	}
+
+	return nil
 }
 
 // newConfigListCommand returns the command that lists the servers of the
@@ -292,20 +345,7 @@ func newConfigListCommand(path *string) *cobra.Command {
 				return err
 			}
 
-			table := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
-			_, _ = fmt.Fprintln(table, "CURRENT\tNAME\tURL\tAUTH")
-
-			for _, entry := range cfg.Servers {
-				current := ""
-				if entry.Name == cfg.Current {
-					current = "*"
-				}
-
-				_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n",
-					current, entry.Name, entry.URL, entry.Config.Authentication.Type)
-			}
-
-			return table.Flush()
+			return listServers(cmd.OutOrStdout(), cfg)
 		},
 	}
 }

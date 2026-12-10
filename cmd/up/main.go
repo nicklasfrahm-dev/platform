@@ -36,9 +36,12 @@ import (
 )
 
 func main() {
+	// The client logs for humans, `up serve` replaces the logger with its own.
+	slog.SetDefault(slog.New(newTintHandler(os.Stderr, slog.LevelInfo)))
+
 	err := newRootCommand(newUpdater()).Execute()
 	if err != nil {
-		slog.Error("Failed to run", slog.Any("error", err))
+		printError(os.Stderr, err)
 		os.Exit(1)
 	}
 }
@@ -52,7 +55,7 @@ func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 		Use:   "up",
 		Short: "Client of up, the control plane of the platform",
 		Args:  cobra.NoArgs,
-		// Errors are logged by main, like the ones of the server.
+		// Errors are printed by main for humans, together with their hints.
 		SilenceErrors: true,
 		SilenceUsage:  true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -94,7 +97,7 @@ func runServer() error {
 		return err
 	}
 
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := newLogger(os.Stdout, cfg.LogLevel)
 	slog.SetDefault(logger)
 
 	ctx, stop := signalContext(logger)

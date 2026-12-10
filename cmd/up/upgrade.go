@@ -84,13 +84,15 @@ func upgrade(ctx context.Context, out io.Writer, updater *selfupdate.Client, cur
 		return fmt.Errorf("failed to find the latest release: %w", err)
 	}
 
+	style := newStyler(out)
+
 	if current == release.Tag {
-		_, _ = fmt.Fprintf(out, "up %s is already the latest release\n", current)
+		_, _ = fmt.Fprintln(out, style.success("up "+style.bold(current)+" is already the latest release"))
 
 		return nil
 	}
 
-	_, _ = fmt.Fprintf(out, "Downloading up %s\n", release.Tag)
+	_, _ = fmt.Fprintf(out, "Downloading up %s\n", style.bold(release.Tag))
 
 	// The bar redraws its line, which only works on a terminal.
 	var (
@@ -113,7 +115,7 @@ func upgrade(ctx context.Context, out io.Writer, updater *selfupdate.Client, cur
 		return fmt.Errorf("failed to upgrade: %w", err)
 	}
 
-	_, _ = fmt.Fprintf(out, "Installed up %s to %s\n", release.Tag, path)
+	_, _ = fmt.Fprintln(out, style.success("Installed up "+style.bold(release.Tag)+" to "+path))
 
 	return nil
 }
@@ -134,7 +136,8 @@ func checkVersion(cmd *cobra.Command, updater *selfupdate.Client, current string
 		return
 	}
 
+	style := newStyler(cmd.ErrOrStderr())
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(),
-		"\nA new release of up is available: %s → %s\nRun `up upgrade` to install it.\n",
-		current, release.Tag)
+		"\nA new release of up is available: %s → %s\nRun %s to install it.\n",
+		style.muted(current), style.bold(release.Tag), style.command("up upgrade"))
 }

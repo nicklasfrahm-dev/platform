@@ -121,6 +121,27 @@ func newSecretServer(t *testing.T, provider domain.Provider) *httptest.Server {
 	return server
 }
 
+// signedIn serves the secret API with provider and returns the path of a
+// client configuration that is signed in to it.
+func signedIn(t *testing.T, provider domain.Provider) string {
+	t.Helper()
+
+	upServer := newSecretServer(t, provider)
+	sess, _ := clienttest.NewTestSession(t, clienttest.OIDCServer(upServer.URL, clienttest.IssuerURL))
+
+	creds := client.Credentials{
+		Issuer: clienttest.IssuerURL, ClientID: "up", IDToken: clienttest.IDToken,
+		Expiry: time.Now().Add(time.Hour),
+	}
+
+	err := creds.Save(client.CredentialsPath(sess.ConfigPath, clienttest.ServerName))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return sess.ConfigPath
+}
+
 // step is a command of TestCommands with its expected outcome.
 type step struct {
 	name    string
@@ -155,7 +176,7 @@ func steps() []step {
 		{name: "invalid key", stdin: "x", args: []string{setCmd, "database-url"}, wantErr: databaseURL},
 		{name: "empty value", args: []string{setCmd, "EMPTY"}, wantErr: "Pipe the value to stdin"},
 		{name: "not deployed", stdin: "x", args: []string{setCmd, "KEY", envFlag, "stg"}, wantErr: "deploy/clusters"},
-		{name: "unknown service", args: []string{listCmd, svcFlag, "nope"}, wantErr: "404 Not Found"},
+		{name: "unknown service", args: []string{listCmd, svcFlag, "nope"}, wantErr: "service not found"},
 	}
 }
 
@@ -163,20 +184,7 @@ func TestCommands(t *testing.T) {
 	t.Parallel()
 
 	provider := &mapProvider{secrets: map[string]string{}}
-	upServer := newSecretServer(t, provider)
-	sess, _ := clienttest.NewTestSession(t, clienttest.OIDCServer(upServer.URL, clienttest.IssuerURL))
-
-	creds := client.Credentials{
-		Issuer: clienttest.IssuerURL, ClientID: "up", IDToken: clienttest.IDToken,
-		Expiry: time.Now().Add(time.Hour),
-	}
-
-	err := creds.Save(client.CredentialsPath(sess.ConfigPath, clienttest.ServerName))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	scope := []string{envFlag, secretEnv, svcFlag, secretSvc, "--config", sess.ConfigPath}
+	scope := []string{envFlag, secretEnv, svcFlag, secretSvc, "--config", signedIn(t, provider)}
 
 	for _, step := range steps() {
 		out, err := run(t, step.stdin, append(slices.Clone(scope), step.args...)...)
@@ -214,4 +222,12 @@ func run(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 
 	return clienttest.Run(t, RootCommand(), stdin, args...)
+}
+
+func TestNotConfigured(t *testing.T) {
+	t.Parallel()
+
+	_, err := run(t, "", listCmd, envFlag, secretEnv, svcFlag, secretSvc, "--config",
+		signedIn(t, domain.Unconfigured{}))
+	clienttest.AssertError(t, err, "Hint: The server has no secret provider")
 }

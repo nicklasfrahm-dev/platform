@@ -475,8 +475,8 @@ func configCases(t *testing.T) []configCase {
 		{name: "universal auth", env: universal, wantURL: infisical.DefaultURL, wantAuth: infisical.UniversalAuth{}},
 		{name: "jwt auth with projected token", env: jwt, wantURL: infisical.DefaultURL, wantAuth: infisical.JWTAuth{}},
 		{
-			name: "custom URL", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_URL", "https://eu.infisical.com/"),
-			wantURL: "https://eu.infisical.com", wantAuth: infisical.UniversalAuth{},
+			name: "custom URL", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_URL", "https://app.infisical.com/"),
+			wantURL: "https://app.infisical.com", wantAuth: infisical.UniversalAuth{},
 		},
 		{name: "missing project", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_PROJECT_ID", ""), wantErr: true},
 		{name: "missing client secret", env: with(universal, "UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET", ""), wantErr: true},

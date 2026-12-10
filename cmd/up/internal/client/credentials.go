@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -206,14 +207,28 @@ func (s *Session) Whoami(ctx context.Context, entry Server, token string) (ident
 // a successful response. The detail of a problem that the server reports is
 // part of the error.
 func (s *Session) Get(ctx context.Context, entry Server, token, path, accept string) ([]byte, error) {
+	return s.Send(ctx, entry, token, http.MethodGet, path, nil, accept)
+}
+
+// Send sends a request with method to path of the API of entry with token
+// and returns the body of a successful response. body is sent as JSON unless
+// it is nil. The detail of a problem that the server reports is part of the
+// error, and a missing resource is reported as ErrNotFound.
+func (s *Session) Send(
+	ctx context.Context,
+	entry Server,
+	token, method, path string,
+	body any,
+	accept string,
+) ([]byte, error) {
 	client, err := s.bearerClient(entry, token)
 	if err != nil {
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+path, nil)
+	req, err := newRequest(ctx, method, entry.URL+path, body)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
+		return nil, err
 	}
 
 	req.Header.Set("Accept", accept+", application/problem+json")
@@ -225,21 +240,54 @@ func (s *Session) Get(ctx context.Context, entry Server, token, path, accept str
 
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response of server %q: %w", entry.Name, err)
 	}
 
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return body, nil
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, cli.NewError(fmt.Errorf("%w: %s", errRejected, resp.Status)).WithHint(loginHint(entry))
-	case http.StatusNotFound:
-		return nil, fmt.Errorf("%w %q: %s", ErrNotFound, entry.Name, problemDetail(resp.Status, body))
-	default:
-		return nil, fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, problemDetail(resp.Status, body))
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return nil, responseError(entry, resp, data)
 	}
+
+	return data, nil
+}
+
+// responseError reports an error response of entry with the detail of the
+// problem in its body.
+func responseError(entry Server, resp *http.Response, body []byte) error {
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return cli.NewError(fmt.Errorf("%w: %s", errRejected, resp.Status)).WithHint(loginHint(entry))
+	case http.StatusNotFound:
+		return fmt.Errorf("%w %q: %s", ErrNotFound, entry.Name, problemDetail(resp.Status, body))
+	default:
+		return fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, problemDetail(resp.Status, body))
+	}
+}
+
+// newRequest creates a request that sends body as JSON unless it is nil.
+func newRequest(ctx context.Context, method, endpoint string, body any) (*http.Request, error) {
+	var reader io.Reader
+
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return nil, fmt.Errorf("failed to encode request: %w", err)
+		}
+
+		reader = bytes.NewReader(data)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	return req, nil
 }
 
 // problemDetail returns the detail of the RFC 9457 problem in body, or status

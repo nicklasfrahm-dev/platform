@@ -5,6 +5,7 @@ package secret
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -61,13 +62,14 @@ func RootCommand() *cobra.Command {
 	_ = cmd.MarkPersistentFlagRequired("env")
 	_ = cmd.MarkPersistentFlagRequired("svc")
 
-	cmd.AddCommand(setCommand(opts), getCommand(opts), listCommand(opts), unsetCommand(opts))
+	cmd.AddCommand(newSecretSetCommand(opts), newSecretGetCommand(opts), newSecretListCommand(opts),
+		newSecretUnsetCommand(opts))
 
 	return cmd
 }
 
-// setCommand returns the command that creates or updates a secret.
-func setCommand(opts *options) *cobra.Command {
+// newSecretSetCommand returns the command that creates or updates a secret.
+func newSecretSetCommand(opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "set KEY",
 		Short: "Create or update a secret",
@@ -97,8 +99,8 @@ func setCommand(opts *options) *cobra.Command {
 	}
 }
 
-// getCommand returns the command that prints the value of a secret.
-func getCommand(opts *options) *cobra.Command {
+// newSecretGetCommand returns the command that prints the value of a secret.
+func newSecretGetCommand(opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:   "get KEY",
 		Short: "Print the value of a secret",
@@ -116,8 +118,8 @@ func getCommand(opts *options) *cobra.Command {
 	}
 }
 
-// listCommand returns the command that lists the secrets.
-func listCommand(opts *options) *cobra.Command {
+// newSecretListCommand returns the command that lists the secrets.
+func newSecretListCommand(opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:     "list",
 		Aliases: []string{"ls"},
@@ -129,8 +131,8 @@ func listCommand(opts *options) *cobra.Command {
 	}
 }
 
-// unsetCommand returns the command that deletes a secret.
-func unsetCommand(opts *options) *cobra.Command {
+// newSecretUnsetCommand returns the command that deletes a secret.
+func newSecretUnsetCommand(opts *options) *cobra.Command {
 	return &cobra.Command{
 		Use:     "unset KEY",
 		Aliases: []string{"delete", "rm"},
@@ -197,13 +199,16 @@ func readValue(stdin io.Reader, prompt io.Writer, key string) (string, error) {
 	}
 }
 
-// session is the session of the command, which adds the service and
-// environment of the secrets to the one of the client.
+// session is the session of the command, which adds its own steps and the
+// service and environment of the secrets to the one of the client.
 type session struct {
 	*client.Session
 
 	environment string
 	service     string
+
+	entry client.Server
+	token string
 }
 
 // newSession returns the session of cmd with the flags of opts.
@@ -218,7 +223,7 @@ func newSession(cmd *cobra.Command, opts *options) *session {
 func (s *session) set(ctx context.Context, key, value string) error {
 	var stored domain.Secret
 
-	err := s.api(ctx, http.MethodPut, key, domain.SecretValue{Value: value}, &stored)
+	err := s.send(ctx, http.MethodPut, key, domain.SecretValue{Value: value}, &stored)
 	if err != nil {
 		return err
 	}
@@ -239,7 +244,7 @@ func (s *session) set(ctx context.Context, key, value string) error {
 func (s *session) get(ctx context.Context, key string) error {
 	var got domain.Secret
 
-	err := s.api(ctx, http.MethodGet, key, nil, &got)
+	err := s.send(ctx, http.MethodGet, key, nil, &got)
 	if err != nil {
 		return err
 	}
@@ -257,7 +262,7 @@ func (s *session) get(ctx context.Context, key string) error {
 func (s *session) list(ctx context.Context) error {
 	var list domain.SecretList
 
-	err := s.api(ctx, http.MethodGet, "", nil, &list)
+	err := s.send(ctx, http.MethodGet, "", nil, &list)
 	if err != nil {
 		return err
 	}
@@ -301,7 +306,7 @@ func (s *session) list(ctx context.Context) error {
 }
 
 func (s *session) unset(ctx context.Context, key string) error {
-	err := s.api(ctx, http.MethodDelete, key, nil, nil)
+	err := s.send(ctx, http.MethodDelete, key, nil, nil)
 	if err != nil {
 		return err
 	}
@@ -317,31 +322,67 @@ func (s *session) scope() string {
 	return s.service + " in " + s.environment
 }
 
-// api sends a request to the secret API for the service and environment of
-// the session, and the secret key unless it is empty. Problems that the user
-// can solve come with a hint.
-func (s *session) api(ctx context.Context, method, key string, body, out any) error {
+// signIn picks the server in use and gets a token for it.
+func (s *session) signIn(ctx context.Context) error {
+	cfg, err := client.LoadConfig(s.ConfigPath)
+	if err != nil {
+		return err
+	}
+
+	s.entry, err = cfg.Server("")
+	if err != nil {
+		return err
+	}
+
+	s.token, err = s.BearerToken(ctx, s.entry)
+
+	return err
+}
+
+// send sends a request with method to the secret API for the service and
+// environment of the session, and the secret key unless it is empty. A
+// successful response is decoded into out unless it is nil. Problems that
+// the user can solve come with a hint.
+func (s *session) send(ctx context.Context, method, key string, body, out any) error {
+	err := s.signIn(ctx)
+	if err != nil {
+		return err
+	}
+
 	path := "/api/v1/services/" + url.PathEscape(s.service) +
 		"/environments/" + url.PathEscape(s.environment) + "/secrets"
 	if key != "" {
 		path += "/" + url.PathEscape(key)
 	}
 
-	err := s.API(ctx, method, path, body, out)
-
-	var apiErr *client.APIError
-	if !errors.As(err, &apiErr) {
-		return err
+	data, err := s.Send(ctx, s.entry, s.token, method, path, body, "application/json")
+	if err != nil {
+		return withHint(err)
 	}
 
+	if out == nil {
+		return nil
+	}
+
+	err = json.Unmarshal(data, out)
+	if err != nil {
+		return fmt.Errorf("failed to decode response: %w", err)
+	}
+
+	return nil
+}
+
+// withHint adds a hint to the problems that the user can solve, which the
+// server explains in the detail of the error.
+func withHint(err error) error {
 	switch {
-	case strings.Contains(apiErr.Detail, domain.ErrNotDeployed.Error()):
-		return cli.NewError(apiErr).WithHint("Secrets are stored per environment that the service is " +
+	case errors.Is(err, client.ErrNotFound) && strings.Contains(err.Error(), domain.ErrNotDeployed.Error()):
+		return cli.NewError(err).WithHint("Secrets are stored per environment that the service is " +
 			"deployed to, as defined by the release files in deploy/clusters.")
-	case apiErr.StatusCode == http.StatusNotImplemented:
-		return cli.NewError(apiErr).WithHint("The server has no secret provider, " +
+	case strings.Contains(err.Error(), domain.ErrNotConfigured.Error()):
+		return cli.NewError(err).WithHint("The server has no secret provider, " +
 			"set UP_SECRET_MANAGER_PROVIDER on the server.")
 	default:
-		return apiErr
+		return err
 	}
 }

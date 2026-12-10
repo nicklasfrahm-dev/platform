@@ -274,7 +274,7 @@ subcommands share:
 | Package                                         | Purpose                                                                      |
 | ----------------------------------------------- | ---------------------------------------------------------------------------- |
 | [`internal/cli`](./internal/cli)                | Styles of the output, spinners, errors with hints and terminal detection.    |
-| [`internal/client`](./internal/client)          | Client configuration, stored credentials and calls to the API of a server.   |
+| [`internal/client`](./internal/client)          | Client configuration, stored credentials and the session with a server.      |
 | [`internal/clienttest`](./internal/clienttest)  | Fake issuer and server for the tests of the client commands.                 |
 
 ### Cache
@@ -510,7 +510,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_CLIENT_EXEC_CMD`                          |                                                    | Command that prints a token, for `Exec`.                  |
 | `UP_CLIENT_EXEC_ARGS`                         |                                                    | Comma-separated arguments of the command.                 |
 | `UP_SECRET_MANAGER_PROVIDER`                  |                                                    | Secret provider, `infisical`. Omit to disable.            |
-| `UP_SECRET_MANAGER_INFISICAL_URL`             | `https://app.infisical.com`                        | Infisical, such as `https://eu.infisical.com`.            |
+| `UP_SECRET_MANAGER_INFISICAL_URL`             | `https://eu.infisical.com`                         | Infisical, such as `https://app.infisical.com` in the US. |
 | `UP_SECRET_MANAGER_INFISICAL_PROJECT_ID`      |                                                    | ID of the Infisical project of the secrets.               |
 | `UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID`     |                                                    | Machine identity for JWT Auth with a token.               |
 | `UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE`      |                                                    | Projected service account token for JWT Auth.             |
@@ -577,14 +577,13 @@ the client `up`.
 
 To manage secrets locally, run up on the host, where it signs in to
 Infisical with a token of the service account of up that it requests with a
-context of your kubeconfig, such as one added with `up cluster auth`. Its
-credential plugin does not run in the container of the stack. Your user needs
-to be allowed to create tokens of the service account:
+context of your kubeconfig, such as one added with `up cluster kubeconfig`.
+Its credential plugin does not run in the container of the stack. Your user
+needs to be allowed to create tokens of the service account:
 
 ```bash
 UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' \
   UP_SECRET_MANAGER_PROVIDER=infisical \
-  UP_SECRET_MANAGER_INFISICAL_URL=https://eu.infisical.com \
   UP_SECRET_MANAGER_INFISICAL_PROJECT_ID=<project ID> \
   UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID=<identity ID> \
   UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT=oidc@cph02 \

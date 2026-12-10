@@ -24,8 +24,8 @@ import (
 const (
 	// Name is the name of the provider in the secret.Registry.
 	Name = "infisical"
-	// DefaultURL is the base URL of Infisical Cloud in the US.
-	DefaultURL = "https://app.infisical.com"
+	// DefaultURL is the base URL of Infisical Cloud in the EU.
+	DefaultURL = "https://eu.infisical.com"
 	// DefaultTimeout bounds every request to the Infisical API.
 	DefaultTimeout = 15 * time.Second
 
@@ -58,7 +58,7 @@ var (
 
 // Config configures the Infisical provider.
 type Config struct {
-	// URL is the base URL of Infisical, such as https://eu.infisical.com.
+	// URL is the base URL of Infisical, such as https://app.infisical.com.
 	URL string
 	// ProjectID is the ID of the project that holds the secrets.
 	ProjectID string

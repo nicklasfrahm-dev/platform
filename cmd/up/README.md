@@ -50,6 +50,7 @@ the file given with `--config`.
 | Command                | Description                                                       |
 | ---------------------- | ----------------------------------------------------------------- |
 | `up version`           | Print the version of the client.                                  |
+| `up upgrade`           | Upgrade to the latest stable release.                             |
 | `up config add`        | Add a server and pull its configuration.                          |
 | `up config use <name>` | Switch to another server.                                         |
 | `up config list`       | List the servers and mark the one in use.                         |

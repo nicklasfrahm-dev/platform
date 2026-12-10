@@ -54,6 +54,10 @@ dex:
         redirectURIs:
           - "http://localhost:8080/"
           - "https://up.nicklasfrahm.dev/"
+          # The loopback redirect of the up CLI (RFC 8252). Dex only accepts
+          # listed redirects, so the CLI listens on this fixed port, which
+          # differs from `up serve` and kubelogin.
+          - "http://localhost:18080/callback"
   envVars:
     # The GitHub OIDC secrets are manually created using:
     # kubectl create secret generic dex-github --from-literal=GITHUB_CLIENT_ID=<client-id> --from-literal=GITHUB_CLIENT_SECRET=<client-secret>

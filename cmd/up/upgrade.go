@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
@@ -117,13 +116,6 @@ func upgrade(ctx context.Context, out io.Writer, updater *selfupdate.Client, cur
 	_, _ = fmt.Fprintf(out, "Installed up %s to %s\n", release.Tag, path)
 
 	return nil
-}
-
-// isTerminal reports whether out is a terminal.
-func isTerminal(out io.Writer) bool {
-	file, ok := out.(*os.File)
-
-	return ok && term.IsTerminal(int(file.Fd()))
 }
 
 // checkVersion recommends `up upgrade` if a stable release newer than the

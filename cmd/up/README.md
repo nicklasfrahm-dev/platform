@@ -40,6 +40,93 @@ make install
 is configured with the [environment variables](#configuration) below. The
 container image runs `up serve` unless other arguments are given.
 
+### Client
+
+The client only needs the URL of a server. It pulls everything else from the
+server's [client configuration](#client-configuration) and stores it in
+`$XDG_CONFIG_HOME/up/config.yaml`, such as `~/.config/up/config.yaml`, or in
+the file given with `--config`.
+
+| Command                | Description                                                       |
+| ---------------------- | ----------------------------------------------------------------- |
+| `up version`           | Print the version of the client.                                  |
+| `up upgrade`           | Upgrade to the latest stable release.                             |
+| `up config add`        | Add a server and pull its configuration.                          |
+| `up config use <name>` | Switch to another server.                                         |
+| `up config list`       | List the servers and mark the one in use.                         |
+| `up login [name]`      | Sign in to a server, the one in use by default.                   |
+| `up logout [name]`     | Delete the stored credentials of a server.                        |
+| `up whoami [name]`     | Show who a server authenticates you as.                           |
+
+`up config add` prompts for the URL of the server in a terminal UI, unless
+`--server` is given, and names the server after the host and port of its
+origin, such as `up.nicklasfrahm.dev` or `localhost:8080`, unless `--name` is
+given. The port is left out if it is the default of the scheme. The pulled configuration is shown and must be accepted before it is
+saved, as a server could tell the client to run a command with `Exec`
+authentication. `--auto-accept` skips the review to run headless:
+
+```bash
+up config add --server https://up.nicklasfrahm.dev --name prd --auto-accept
+```
+
+The first server that is added is used right away. Adding a server with the
+name of an existing one replaces it, which also pulls its configuration again.
+Server names may only contain letters, digits, dots, dashes, underscores,
+colons and brackets.
+
+`up login` signs in as the server's configuration says and checks that the
+server accepts the token with `GET /api/v1/whoami`, which also tells who the
+server authenticated the client as. `up whoami` shows that identity again:
+name, email address, subject, groups and when the token expires.
+
+- **OIDC:** The browser opens to sign in with the issuer, using the
+  authorization code flow with PKCE as a public client. The issuer redirects
+  back to `oidc.redirectURL`, where the client listens on the loopback
+  interface (RFC 8252); the URL is also printed in case no browser opens. The
+  ID token and a refresh token (`offline_access`) are stored in
+  `credentials/<name>.json` next to the client configuration, readable only by
+  the user, and the ID token is refreshed shortly before it expires. If the
+  stored credentials are still accepted, no browser opens; `up logout` deletes
+  them to sign in again.
+- **Exec:** The command runs without a shell and prints the token, which is
+  not stored, as the command runs for every request.
+
+### Client configuration
+
+The server serves the configuration of its clients at the public path
+`/.well-known/up-configuration` (`pkg/discovery`). It has the shape of a
+Kubernetes resource, so that more settings can be added to its spec later:
+
+```yaml
+apiVersion: up.nicklasfrahm.dev/v1
+kind: ClientConfiguration
+metadata:
+  name: default
+spec:
+  authentication:
+    type: OIDC
+    oidc:
+      issuer: https://auth.nicklasfrahm.dev
+      clientID: up
+      scopes: [openid, profile, email, "federated:id"]
+      redirectURL: http://localhost:18080/callback
+status:
+  version: v0.180.0
+```
+
+`spec.authentication.type` selects how clients authenticate:
+
+- **`OIDC`** (default): Sign in with OpenID Connect as the public client
+  `oidc.clientID` of `oidc.issuer`, requesting `oidc.scopes`. The server
+  advertises its own `UP_OIDC_*` settings, so that it accepts the ID tokens.
+  `oidc.redirectURL` (`UP_CLIENT_OIDC_REDIRECT_URL`) must be an `http` URL
+  with a port on the loopback interface, so that a server cannot make its
+  clients listen elsewhere, and must be registered with the issuer, as Dex only
+  accepts listed redirects. Port `0` picks a free port for issuers that accept
+  any loopback port.
+- **`Exec`**: Run `exec.cmd` with `exec.args`, which prints the bearer token,
+  configured with `UP_CLIENT_EXEC_CMD` and `UP_CLIENT_EXEC_ARGS`.
+
 ## Architecture
 
 Each domain lives in `pkg/domain/<domain>` and follows the same layout:
@@ -78,6 +165,11 @@ The domains are:
   with their hardware and network interfaces. Each machine is linked to the
   cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
   without a node are unassigned.
+- **identity**: The identity that a request was authenticated as, served at
+  `/api/v1/whoami` as an `Identity` resource whose `metadata.name` is the
+  subject and whose `status` holds the name, email address, groups and expiry
+  of the session, like a SelfSubjectReview of Kubernetes. It backs `up login`
+  and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
   a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
@@ -291,8 +383,9 @@ to the root redirect to `/app/`.
   requested and only members of one of the groups are let in, such as
   `nicklasfrahm-dev:platform`.
 
-The probes, static assets and the landing page at `/`, where users also end
-up after signing out, are public. Everything
+The probes, static assets, the [client configuration](#client-configuration)
+and the landing page at `/`, where users also end up after signing out, are
+public. Everything
 else requires a session or token; authentication cannot be turned off. up
 discovers the issuer on startup and fails to start if it cannot reach it.
 
@@ -317,6 +410,10 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_OIDC_CLIENT_ID`              | `up`                                               | Client registered with the issuer.                  |
 | `UP_OIDC_REDIRECT_URL`           | `http://localhost:8080/`                           | URL Dex redirects to after signing in.              |
 | `UP_OIDC_ALLOWED_GROUPS`         |                                                    | Comma-separated groups that may sign in, or anyone. |
+| `UP_CLIENT_AUTH_TYPE`            | `OIDC`                                             | Authentication of the clients, `OIDC` or `Exec`.    |
+| `UP_CLIENT_OIDC_REDIRECT_URL`    | `http://localhost:18080/callback`                  | Loopback redirect of the clients, for `OIDC`.       |
+| `UP_CLIENT_EXEC_CMD`             |                                                    | Command that prints a token, for `Exec`.            |
+| `UP_CLIENT_EXEC_ARGS`            |                                                    | Comma-separated arguments of the command.           |
 
 ## Deployment
 

@@ -97,6 +97,17 @@ type Config struct {
 	AllowedGroups []string
 }
 
+// Scopes returns the scopes to request, which carry the claims of the
+// identity. Groups are only requested if they restrict access.
+func (c Config) Scopes() []string {
+	scopes := []string{oidc.ScopeOpenID, scopeProfile, scopeEmail, scopeFederatedID}
+	if len(c.AllowedGroups) > 0 {
+		scopes = append(scopes, scopeGroups)
+	}
+
+	return scopes
+}
+
 // Identity is an authenticated user.
 type Identity struct {
 	Subject string
@@ -170,11 +181,6 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 		return nil, fmt.Errorf("failed to discover issuer: %w", err)
 	}
 
-	scopes := []string{oidc.ScopeOpenID, scopeProfile, scopeEmail, scopeFederatedID}
-	if len(cfg.AllowedGroups) > 0 {
-		scopes = append(scopes, scopeGroups)
-	}
-
 	// Public clients have no secret and identify themselves in the body.
 	endpoint := provider.Endpoint()
 	endpoint.AuthStyle = oauth2.AuthStyleInParams
@@ -185,7 +191,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 			ClientID:    cfg.ClientID,
 			Endpoint:    endpoint,
 			RedirectURL: cfg.RedirectURL,
-			Scopes:      scopes,
+			Scopes:      cfg.Scopes(),
 		},
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		allowed:  cfg.AllowedGroups,

@@ -99,7 +99,8 @@ templ Fields() {
 	</dl>
 }
 
-// Empty renders an empty state.
+// Empty renders an empty state. Children are shown below the description,
+// such as a command that fills the empty state.
 templ Empty(icon atoms.IconName, title, description string) {
 	<div class="empty">
 		<span class="empty-icon">
@@ -109,6 +110,7 @@ templ Empty(icon atoms.IconName, title, description string) {
 		if description != "" {
 			<p class="empty-description">{ description }</p>
 		}
+		{ children... }
 	</div>
 }
 

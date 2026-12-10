@@ -1,0 +1,4 @@
+infisical:
+  # The read-only machine identity "cph02", whose JWT Auth trusts the tokens
+  # of system:serviceaccount:platform:external-secrets issued by this cluster.
+  identityId: "5fd262c5-4c73-4312-aef2-3f759b7946c1"

@@ -38,7 +38,9 @@ BIN_DIR    := bin
 # that showing up as unrelated diff noise whenever someone re-runs `make
 # manifests` on a different machine or at a different time.
 CONTROLLER_GEN_VERSION := v0.17.2
-CRD_OUTPUT_DIR         := config/crd/bases
+# CRDs are rendered as regular templates of the kraut chart (not Helm's crds/
+# directory), so `helm upgrade` and ArgoCD keep them up to date.
+CRD_OUTPUT_DIR         := charts/kraut/templates/crds
 
 GIT_TAG    := $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 

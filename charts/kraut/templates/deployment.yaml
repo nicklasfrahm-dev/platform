@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "kraut.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "kraut.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "kraut.selectorLabels" . | nindent 6 }}
+  # A single hostNetwork pod pinned to one node: a RollingUpdate would
+  # deadlock, as the new pod can't bind the host ports the old one holds.
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "kraut.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "kraut.fullname" . }}
+      # DHCP is served on host interfaces, which only exist in the host
+      # network namespace.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ .Chart.Name }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --dhcp-namespace={{ .Release.Namespace }}
+            - --metrics-bind-address=:{{ .Values.ports.metrics }}
+            - --health-probe-bind-address=:{{ .Values.ports.health }}
+            {{- if .Values.leaderElect }}
+            - --leader-elect
+            {{- end }}
+            {{- with .Values.extraArgs }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.ports.metrics }}
+            - name: healthz
+              containerPort: {{ .Values.ports.health }}
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: healthz
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: healthz
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                # The binary carries cap_net_admin as a file capability, and
+                # the kernel refuses to exec it unless NET_ADMIN is in the
+                # bounding set (pkg/hostnat manages the uplink nftables rules).
+                - NET_ADMIN
+                # Bind the DHCP server port 67.
+                - NET_BIND_SERVICE
+                # Raw ICMP socket for probing addresses before leasing them;
+                # Talos disables unprivileged ping sockets (pkg/leaseprobe).
+                - NET_RAW
+          volumeMounts:
+            - name: talos-secrets
+              mountPath: /var/run/secrets/talos.dev
+      volumes:
+        - name: talos-secrets
+          secret:
+            secretName: {{ include "kraut.talosSecretName" . }}

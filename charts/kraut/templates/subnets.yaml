@@ -1,0 +1,12 @@
+{{- range $name, $spec := .Values.subnets }}
+---
+apiVersion: metal.nicklasfrahm.dev/v1alpha1
+kind: Subnet
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "kraut.labels" $ | nindent 4 }}
+spec:
+  {{- toYaml $spec | nindent 2 }}
+{{- end }}

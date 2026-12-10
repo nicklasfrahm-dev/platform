@@ -1,0 +1,5 @@
+# Let Alloy scrape kraut's controller-runtime metrics.
+podAnnotations:
+  k8s.grafana.com/scrape: "true"
+  k8s.grafana.com/metrics.portNumber: "8080"
+  k8s.grafana.com/metrics.path: /metrics

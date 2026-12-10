@@ -1,0 +1,69 @@
+# Default values for kraut.
+#
+# kraut runs as a single hostNetwork pod: it serves DHCP on, and configures
+# the addresses of, the host interfaces named by its Subnets. Pin it to the
+# node owning those interfaces with `nodeSelector`.
+
+image:
+  repository: ghcr.io/nicklasfrahm-dev/images/kraut
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Ports kraut binds in the host network namespace.
+ports:
+  metrics: 8080
+  health: 8081
+
+# Enable leader election through a coordination.k8s.io Lease.
+leaderElect: false
+
+# Additional command-line arguments.
+extraArgs: []
+
+# Talos API access, used to manage the served interfaces' addresses. Talos
+# turns the talos.dev ServiceAccount into a Secret mounted by the pod; this
+# requires a KubeTalosAPIAccessConfig on the node that allows these roles in
+# the release namespace.
+talos:
+  roles:
+    - os:admin
+
+crds:
+  # Install the metal.nicklasfrahm.dev CRDs (Subnet, Reservation, Lease).
+  install: true
+  # Annotate the CRDs with `helm.sh/resource-policy: keep`, so uninstalling
+  # the release doesn't delete them and, with them, every Subnet and Lease.
+  keep: true
+
+# Subnets to serve, keyed by name. Each value is a Subnet spec, see
+# `kubectl explain subnets.metal.nicklasfrahm.dev.spec`. They are created in
+# the release namespace, which is also the namespace kraut watches.
+subnets: {}
+#  vlan0120:
+#    cidr: 10.1.20.0/24
+#    poolStart: 10.1.20.10
+#    poolEnd: 10.1.20.200
+#    router: 10.1.20.1
+#    interface: enp1s0u3
+#    dnsServers:
+#      - 1.1.1.1
+#    uplink: Masquerade
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 128Mi
+  limits:
+    memory: 128Mi
+
+podAnnotations: {}
+
+nodeSelector: {}
+
+tolerations: []
+
+affinity: {}
+
+nameOverride: ""
+fullnameOverride: ""

@@ -1,0 +1,7 @@
+apiVersion: v2
+type: application
+name: kraut
+description: Kubernetes-native DHCP server that serves Subnets on a node's host interfaces and configures them through the Talos API.
+icon: https://raw.githubusercontent.com/kubernetes/community/refs/heads/master/icons/png/resources/labeled/crd-256.png
+version: 0.1.0
+appVersion: "latest"

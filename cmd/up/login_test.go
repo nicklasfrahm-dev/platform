@@ -21,7 +21,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
 )
 
 const (
@@ -37,6 +39,8 @@ const (
 	testIDToken = "valid"
 	// echoCmd prints its arguments as the token of Exec.
 	echoCmd = "echo"
+	// wantRejected is the error of tokens that the server does not accept.
+	wantRejected = "server rejected the token"
 )
 
 // fakeIssuer is an OpenID Connect issuer that signs in immediately.
@@ -233,19 +237,22 @@ func (f *fakeIssuer) accepts(token string) bool {
 	return slices.Contains(f.issued, token)
 }
 
-// newUpServer accepts the bearer tokens that accept accepts.
+// newUpServer accepts the bearer tokens that accept accepts as Jane.
 func newUpServer(t *testing.T, accept func(string) bool) *httptest.Server {
 	t.Helper()
 
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
 		token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-		if req.URL.Path != "/api/v1/configuration/revision" || !ok || !accept(token) {
+		if req.URL.Path != "/api/v1/whoami" || !ok || !accept(token) {
 			http.Error(writer, "unauthorized", http.StatusUnauthorized)
 
 			return
 		}
 
-		writeJSON(writer, map[string]string{"commit": "abc"})
+		writeJSON(writer, identity.New(auth.Identity{
+			Subject: "jane", Name: "Jane", Email: testEmail, Groups: []string{"org:team"},
+			Expiry: time.Now().Add(time.Hour),
+		}))
 	}))
 	t.Cleanup(server.Close)
 
@@ -311,7 +318,7 @@ func TestLoginOIDC(t *testing.T) {
 		wantErr string
 	}{
 		{name: "signed in"},
-		{name: "rejected by the server", reject: true, wantErr: "server rejected the token"},
+		{name: "rejected by the server", reject: true, wantErr: wantRejected},
 		{name: "unexpected state", state: "forged", wantErr: "unexpected state"},
 	}
 
@@ -340,7 +347,7 @@ func TestLoginOIDC(t *testing.T) {
 				return
 			}
 
-			assertOutput(t, out.String(), []string{"visit:", `Signed in to "prd" as jane@example.com.`})
+			assertOutput(t, out.String(), []string{"visit:", `Signed in to "prd" as Jane <jane@example.com>.`})
 			assertPrivate(t, credentialsPath(sess.configPath, testName))
 
 			if !issuer.accepts(creds.IDToken) || creds.RefreshToken != testRefreshToken || creds.Issuer != issuer.URL {
@@ -477,13 +484,13 @@ func TestLoginExec(t *testing.T) {
 		{
 			name:    "token printed",
 			exec:    discovery.Exec{Cmd: echoCmd, Args: []string{"  exec-token  "}},
-			wantOut: `Authenticated to "prd" with echo.`,
+			wantOut: `Signed in to "prd" as Jane <jane@example.com> with echo.`,
 		},
 		{name: "no token printed", exec: discovery.Exec{Cmd: "true"}, wantErr: "printed no token"},
 		{
 			name:    "arguments are not run by a shell",
 			exec:    discovery.Exec{Cmd: echoCmd, Args: []string{"$(id)"}},
-			wantErr: "server rejected the token",
+			wantErr: wantRejected,
 		},
 		{name: "rejected by the server", exec: discovery.Exec{Cmd: echoCmd, Args: []string{"bad"}}, wantErr: "rejected"},
 	}

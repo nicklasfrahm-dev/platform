@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
 )
 
 const (
@@ -30,12 +32,15 @@ const (
 	refreshSkew = time.Minute
 	// apiTimeout bounds requests to the API of a server.
 	apiTimeout = 30 * time.Second
+	// maxResponseSize limits the size of the API responses read.
+	maxResponseSize = 1 << 20
 )
 
 var (
 	errNotSignedIn = errors.New("not signed in")
 	errNoToken     = errors.New("command printed no token")
 	errRejected    = errors.New("server rejected the token")
+	errStatus      = errors.New("unexpected status")
 )
 
 // session is what the client commands that talk to a server need besides
@@ -176,7 +181,7 @@ func (s *session) refresh(ctx context.Context, cfg *discovery.OIDC, refreshToken
 		return nil, fmt.Errorf("failed to refresh token: %w", err)
 	}
 
-	creds, _, err := client.credentials(ctx, token, "")
+	creds, err := client.credentials(ctx, token, "")
 	if err != nil {
 		return nil, err
 	}
@@ -229,32 +234,57 @@ func (s *session) bearerClient(entry server, token string) (*http.Client, error)
 	}, nil
 }
 
-// verify checks that the server accepts token with an authenticated request.
-func (s *session) verify(ctx context.Context, entry server, token string) error {
+// whoami returns the identity that the server authenticates token as, which
+// also checks that the server accepts it.
+func (s *session) whoami(ctx context.Context, entry server, token string) (identity.Identity, error) {
 	client, err := s.bearerClient(entry, token)
 	if err != nil {
-		return err
+		return identity.Identity{}, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+"/api/v1/configuration/revision", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL+"/api/v1/whoami", nil)
 	if err != nil {
-		return fmt.Errorf("failed to create request: %w", err)
+		return identity.Identity{}, fmt.Errorf("failed to create request: %w", err)
 	}
+
+	req.Header.Set("Accept", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to reach server %q: %w", entry.Name, err)
+		return identity.Identity{}, fmt.Errorf("failed to reach server %q: %w", entry.Name, err)
 	}
 
-	_ = resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	switch resp.StatusCode {
 	case http.StatusOK:
-		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
-		return fmt.Errorf("%w: %s", errRejected, resp.Status)
+		return identity.Identity{}, fmt.Errorf("%w: %s, run `up login %s`", errRejected, resp.Status, entry.Name)
 	default:
-		return fmt.Errorf("failed to verify token with server %q: %s", entry.Name, resp.Status) //nolint:err113 // Unexpected.
+		return identity.Identity{}, fmt.Errorf("%w from server %q: %s", errStatus, entry.Name, resp.Status)
+	}
+
+	var user identity.Identity
+
+	err = json.NewDecoder(io.LimitReader(resp.Body, maxResponseSize)).Decode(&user)
+	if err != nil {
+		return identity.Identity{}, fmt.Errorf("failed to decode identity: %w", err)
+	}
+
+	return user, nil
+}
+
+// displayName formats the name and email address of user.
+func displayName(user identity.Identity) string {
+	name, email := user.Status.Name, user.Status.Email
+
+	switch {
+	case name == "":
+		return cmp.Or(email, user.Metadata.Name)
+	case email == "" || email == name:
+		return name
+	default:
+		return name + " <" + email + ">"
 	}
 }
 

@@ -107,7 +107,7 @@ func TestLoadConfigOIDC(t *testing.T) {
 	t.Parallel()
 
 	cfg, err := loadConfig(lookup(map[string]string{
-		"UP_OIDC_ISSUER_URL":     "https://auth.example.com",
+		"UP_OIDC_ISSUER_URL":     testIssuer,
 		"UP_OIDC_ALLOWED_GROUPS": "org:platform, ,org:admins",
 	}))
 	if err != nil {
@@ -115,7 +115,7 @@ func TestLoadConfigOIDC(t *testing.T) {
 	}
 
 	oidc := cfg.OIDC
-	if oidc.IssuerURL != "https://auth.example.com" || oidc.ClientID != defaultClientID ||
+	if oidc.IssuerURL != testIssuer || oidc.ClientID != defaultClientID ||
 		oidc.RedirectURL != defaultRedirect || !slices.Equal(oidc.AllowedGroups, []string{"org:platform", "org:admins"}) {
 		t.Fatalf("unexpected OIDC configuration: %+v", oidc)
 	}

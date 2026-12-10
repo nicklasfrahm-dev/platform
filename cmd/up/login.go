@@ -138,18 +138,22 @@ func (s *session) login(ctx context.Context, name string) error {
 func (s *session) loginWithOIDC(ctx context.Context, entry server) error {
 	// Stored credentials, refreshed if needed, spare the browser.
 	token, err := s.bearerToken(ctx, entry)
-	if err == nil && s.verify(ctx, entry, token) == nil {
-		_, err = fmt.Fprintf(s.out, "Already signed in to %q, run `up logout` first to sign in again.\n", entry.Name)
+	if err == nil {
+		user, whoamiErr := s.whoami(ctx, entry, token)
+		if whoamiErr == nil {
+			_, err = fmt.Fprintf(s.out, "Already signed in to %q as %s, run `up logout` first to sign in again.\n",
+				entry.Name, displayName(user))
 
-		return err //nolint:wrapcheck // Writing to the output only fails with it.
+			return err //nolint:wrapcheck // Writing to the output only fails with it.
+		}
 	}
 
-	creds, email, err := s.loginOIDC(ctx, entry)
+	creds, err := s.loginOIDC(ctx, entry)
 	if err != nil {
 		return err
 	}
 
-	err = s.verify(ctx, entry, creds.IDToken)
+	user, err := s.whoami(ctx, entry, creds.IDToken)
 	if err != nil {
 		return err
 	}
@@ -159,11 +163,7 @@ func (s *session) loginWithOIDC(ctx context.Context, entry server) error {
 		return err
 	}
 
-	if email == "" {
-		_, err = fmt.Fprintf(s.out, "Signed in to %q.\n", entry.Name)
-	} else {
-		_, err = fmt.Fprintf(s.out, "Signed in to %q as %s.\n", entry.Name, email)
-	}
+	_, err = fmt.Fprintf(s.out, "Signed in to %q as %s.\n", entry.Name, displayName(user))
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
 }
@@ -171,17 +171,19 @@ func (s *session) loginWithOIDC(ctx context.Context, entry server) error {
 // loginExec checks that the server accepts the token printed by the command.
 // Nothing is stored, as the command runs for every request.
 func (s *session) loginExec(ctx context.Context, entry server) error {
+	cmd := entry.Config.Authentication.Exec.Cmd
+
 	token, err := s.execToken(ctx, entry.Config.Authentication.Exec)
 	if err != nil {
 		return err
 	}
 
-	err = s.verify(ctx, entry, token)
+	user, err := s.whoami(ctx, entry, token)
 	if err != nil {
 		return err
 	}
 
-	_, err = fmt.Fprintf(s.out, "Authenticated to %q with %s.\n", entry.Name, entry.Config.Authentication.Exec.Cmd)
+	_, err = fmt.Fprintf(s.out, "Signed in to %q as %s with %s.\n", entry.Name, displayName(user), cmd)
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
 }
@@ -216,22 +218,21 @@ func (s *session) logout(name string) error {
 }
 
 // loginOIDC signs in with the authorization code flow and PKCE, receiving the
-// code on the loopback redirect of the server (RFC 8252). It returns the
-// credentials and the email address of the user.
-func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, string, error) {
+// code on the loopback redirect of the server (RFC 8252).
+func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, error) {
 	cfg := entry.Config.Authentication.OIDC
 	ctx = oidc.ClientContext(ctx, s.httpClient)
 
 	redirect, err := discovery.ParseLoopbackURL(cfg.RedirectURL)
 	if err != nil {
-		return nil, "", err //nolint:wrapcheck // The error names the field.
+		return nil, err //nolint:wrapcheck // The error names the field.
 	}
 
 	var listenConfig net.ListenConfig
 
 	listener, err := listenConfig.Listen(ctx, "tcp", redirect.Host)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to listen on the redirect %s: %w", redirect, err)
+		return nil, fmt.Errorf("failed to listen on the redirect %s: %w", redirect, err)
 	}
 
 	// Port 0 picks a free port, which issuers may accept for loopback
@@ -245,7 +246,7 @@ func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, st
 	if err != nil {
 		_ = listener.Close()
 
-		return nil, "", err
+		return nil, err
 	}
 
 	state, nonce, verifier := rand.Text(), rand.Text(), oauth2.GenerateVerifier()
@@ -263,12 +264,12 @@ func (s *session) loginOIDC(ctx context.Context, entry server) (*credentials, st
 
 	code, err := waitForCode(ctx, results)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 
 	token, err := client.config.Exchange(ctx, code, oauth2.VerifierOption(verifier))
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to exchange authorization code: %w", err)
+		return nil, fmt.Errorf("failed to exchange authorization code: %w", err)
 	}
 
 	return client.credentials(ctx, token, nonce)
@@ -376,31 +377,21 @@ func clientScopes(scopes []string) []string {
 	return scopes
 }
 
-// credentials verifies the ID token of token and returns the credentials and
-// the email address of the user. nonce is checked unless it is empty, as
-// refreshed ID tokens carry none.
-func (c *oidcClient) credentials(ctx context.Context, token *oauth2.Token, nonce string) (*credentials, string, error) {
+// credentials verifies the ID token of token and returns the credentials.
+// nonce is checked unless it is empty, as refreshed ID tokens carry none.
+func (c *oidcClient) credentials(ctx context.Context, token *oauth2.Token, nonce string) (*credentials, error) {
 	raw, _ := token.Extra("id_token").(string)
 	if raw == "" {
-		return nil, "", errNoIDToken
+		return nil, errNoIDToken
 	}
 
 	idToken, err := c.verifier.Verify(ctx, raw)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to verify ID token: %w", err)
+		return nil, fmt.Errorf("failed to verify ID token: %w", err)
 	}
 
 	if nonce != "" && idToken.Nonce != nonce {
-		return nil, "", errNonce
-	}
-
-	var claims struct {
-		Email string `json:"email"`
-	}
-
-	err = idToken.Claims(&claims)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to read claims: %w", err)
+		return nil, errNonce
 	}
 
 	return &credentials{
@@ -409,5 +400,5 @@ func (c *oidcClient) credentials(ctx context.Context, token *oauth2.Token, nonce
 		IDToken:      raw,
 		RefreshToken: token.RefreshToken,
 		Expiry:       idToken.Expiry,
-	}, claims.Email, nil
+	}, nil
 }

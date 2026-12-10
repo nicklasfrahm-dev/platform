@@ -20,6 +20,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -62,7 +63,7 @@ func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 		},
 	}
 
-	root.AddCommand(newServeCommand(), newConfigCommand(), newLoginCommand(), newLogoutCommand(),
+	root.AddCommand(newServeCommand(), newConfigCommand(), newLoginCommand(), newLogoutCommand(), newWhoamiCommand(),
 		newVersionCommand(), newUpgradeCommand(updater))
 	withBanner(root)
 
@@ -220,6 +221,7 @@ func registerAPI(mux *http.ServeMux, configService *configuration.Service, domai
 	machine.NewRouter(domains.machines).Register(mux)
 	registry.NewRouter(domains.artifacts).Register(mux)
 	task.NewRouter(taskService).Register(mux)
+	identity.NewRouter().Register(mux)
 }
 
 // cachedArtifacts returns the cache of the artifacts, or nil without a

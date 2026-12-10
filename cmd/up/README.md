@@ -56,6 +56,7 @@ the file given with `--config`.
 | `up config list`       | List the servers and mark the one in use.                         |
 | `up login [name]`      | Sign in to a server, the one in use by default.                   |
 | `up logout [name]`     | Delete the stored credentials of a server.                        |
+| `up whoami [name]`     | Show who a server authenticates you as.                           |
 
 `up config add` prompts for the URL of the server in a terminal UI, unless
 `--server` is given, and names the server after its host, unless `--name` is
@@ -72,7 +73,9 @@ name of an existing one replaces it, which also pulls its configuration again.
 Server names may only contain letters, digits, dots, dashes and underscores.
 
 `up login` signs in as the server's configuration says and checks that the
-server accepts the token with `GET /api/v1/configuration/revision`:
+server accepts the token with `GET /api/v1/whoami`, which also tells who the
+server authenticated the client as. `up whoami` shows that identity again:
+name, email address, subject, groups and when the token expires.
 
 - **OIDC:** The browser opens to sign in with the issuer, using the
   authorization code flow with PKCE as a public client. The issuer redirects
@@ -160,6 +163,11 @@ The domains are:
   with their hardware and network interfaces. Each machine is linked to the
   cluster nodes of the same name in `clusters/<name>/meta.yaml`; machines
   without a node are unassigned.
+- **identity**: The identity that a request was authenticated as, served at
+  `/api/v1/whoami` as an `Identity` resource whose `metadata.name` is the
+  subject and whose `status` holds the name, email address, groups and expiry
+  of the session, like a SelfSubjectReview of Kubernetes. It backs `up login`
+  and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
   a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:

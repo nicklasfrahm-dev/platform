@@ -1,0 +1,112 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: subnets.metal.nicklasfrahm.dev
+spec:
+  group: metal.nicklasfrahm.dev
+  names:
+    kind: Subnet
+    listKind: SubnetList
+    plural: subnets
+    singular: subnet
+  scope: Namespaced
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.cidr
+      name: CIDR
+      type: string
+    - jsonPath: .spec.router
+      name: Router
+      type: string
+    - jsonPath: .spec.interface
+      name: Interface
+      type: string
+    - jsonPath: .spec.vlan
+      name: VLAN
+      type: integer
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: Subnet is the Schema for the subnets API.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              SubnetSpec defines a VLAN's DHCP pool, replacing one isc-dhcp-server
+              `subnet { }` block.
+            properties:
+              cidr:
+                description: CIDR is the subnet's network range, e.g. "10.0.11.0/24".
+                type: string
+              dnsServers:
+                description: DNSServers are the resolvers advertised to clients on
+                  this subnet.
+                items:
+                  type: string
+                type: array
+              interface:
+                description: |-
+                  Interface is the host network interface kraut listens on to serve
+                  this subnet, e.g. "eth1". Leaving it empty means this Subnet is
+                  declared but not yet served: nothing binds to a live interface for it
+                  until this field names one.
+                type: string
+              poolEnd:
+                description: PoolEnd is the last address kraut may lease out.
+                type: string
+              poolStart:
+                description: PoolStart is the first address kraut may lease out.
+                type: string
+              router:
+                description: Router is the default gateway advertised to clients on
+                  this subnet.
+                type: string
+              uplink:
+                default: Routed
+                description: |-
+                  Uplink sets how this subnet reaches beyond the node, through the node's
+                  default-route interface.
+                enum:
+                - Masquerade
+                - Routed
+                - Isolated
+                type: string
+              vlan:
+                description: |-
+                  VLAN serves this subnet tagged with this 802.1Q VLAN ID on a VLAN
+                  interface named <interface>.<vlan>, instead of untagged on the
+                  interface itself. Several Subnets with different VLANs can share one
+                  interface, making it a trunk.
+                format: int32
+                maximum: 4094
+                minimum: 1
+                type: integer
+            required:
+            - cidr
+            - poolEnd
+            - poolStart
+            - router
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources: {}

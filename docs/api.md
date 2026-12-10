@@ -20,7 +20,7 @@ Returns a list of all machines.
       "kind": "Machine",
       "apiVersion": "cloud.nicklasfrahm.dev/v1beta1",
       "metadata": {
-        "name": "ant",
+        "name": "jackal",
         "creationTimestamp": null
       },
       "spec": {
@@ -49,7 +49,7 @@ Returns the configuration of a single machine.
   "kind": "Machine",
   "apiVersion": "cloud.nicklasfrahm.dev/v1beta1",
   "metadata": {
-    "name": "ant",
+    "name": "jackal",
     "creationTimestamp": null
   },
   "spec": {

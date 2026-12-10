@@ -41,7 +41,6 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `keda`                 | KEDA event-driven autoscaling, with an HA in-memory Prometheus for label-discovered scaling metrics      |
 | `kraut`                | Kubernetes-native DHCP server for Talos nodes, with its `metal.nicklasfrahm.dev` CRDs                    |
 | `kserve`               | KServe model serving                                                                                     |
-| `kubeconfig-server`    | Serves non-sensitive, OIDC-based kubeconfig files                                                        |
 | `llm`                  | A large language model served by vLLM on KServe                                                          |
 | `metrics-server`       | Kubernetes Metrics Server                                                                                |
 | `monitoring-client`    | Ships cluster logs and metrics to the OTEL gateway via Grafana's `k8s-monitoring`                        |

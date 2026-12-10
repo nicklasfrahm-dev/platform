@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nicklasfrahm-dev/platform/cmd/up/cluster"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/config"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/login"
@@ -54,7 +55,7 @@ func newRootCommand(updater *selfupdate.Client) *cobra.Command {
 	}
 
 	root.AddCommand(serve.RootCommand(), config.RootCommand(), login.RootCommand(), logout.RootCommand(),
-		whoami.RootCommand(), talos.RootCommand(), versioncmd.RootCommand(), upgrade.RootCommand())
+		whoami.RootCommand(), cluster.RootCommand(), talos.RootCommand(), versioncmd.RootCommand(), upgrade.RootCommand())
 	withBanner(root)
 
 	return root

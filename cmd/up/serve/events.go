@@ -287,7 +287,7 @@ func startBus(
 		announceRevisions(ctx, logger, revisions, bus)
 	}()
 
-	go resync(ctx, logger, resyncInterval, configService, taskService, warmers)
+	go resync(ctx, logger, resyncInterval, configService, taskService, secretService, warmers)
 
 	go func() {
 		defer close(done)
@@ -306,7 +306,8 @@ func startBus(
 
 // resync checks the sources that may change without an event whenever their
 // cached state expired: the repository and the pull requests of tasks, which
-// webhooks may not report, and the upstream data of the cached resources.
+// webhooks may not report, the secret provider, whose own interface changes
+// secrets, too, and the upstream data of the cached resources.
 // Their changes are announced on the event bus, which renders them in the
 // web interface, so that its event streams never poll.
 func resync(
@@ -315,6 +316,7 @@ func resync(
 	interval time.Duration,
 	configService *configuration.Service,
 	taskService *task.Service,
+	secretService *secret.Service,
 	warmers []warmer,
 ) {
 	ticker := time.NewTicker(interval)
@@ -333,7 +335,7 @@ func resync(
 
 		// Stale caches are refreshed in the background, which announces
 		// the refresh.
-		errs := []error{taskService.Sync(ctx)}
+		errs := []error{taskService.Sync(ctx), secretService.Sync(ctx)}
 		for _, stale := range warmers {
 			errs = append(errs, stale.Warm(ctx))
 		}

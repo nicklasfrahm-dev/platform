@@ -32,6 +32,10 @@ type Scope struct {
 
 // Entry is a secret as stored by a secret provider.
 type Entry struct {
+	// ID identifies the secret in the provider, which assigns a new one
+	// when the secret is deleted and created again, or is empty if the
+	// provider does not assign IDs.
+	ID string
 	// Key is the name of the secret, such as DATABASE_URL.
 	Key string
 	// Value is the value of the secret. Lists may leave it empty.
@@ -54,13 +58,16 @@ type Provider interface {
 	// List returns the secrets of the scope. A scope without secrets, also
 	// one whose folder does not exist, has none.
 	List(ctx context.Context, scope Scope) ([]Entry, error)
+	// ListAll returns the secrets of all folders of an environment by their
+	// folder, such as /platform/up, without their values.
+	ListAll(ctx context.Context, environment string) (map[string][]Entry, error)
 	// Get returns a secret with its value.
 	Get(ctx context.Context, scope Scope, key string) (Entry, error)
 	// Set creates or updates a secret, creating the folder of the scope if
 	// needed.
 	Set(ctx context.Context, scope Scope, key, value string) (Entry, error)
-	// Delete deletes a secret.
-	Delete(ctx context.Context, scope Scope, key string) error
+	// Delete deletes a secret and returns it as it was, without its value.
+	Delete(ctx context.Context, scope Scope, key string) (Entry, error)
 }
 
 // Factory creates a provider from the configuration that getenv looks up.
@@ -111,6 +118,11 @@ func (Unconfigured) List(context.Context, Scope) ([]Entry, error) {
 	return nil, ErrNotConfigured
 }
 
+// ListAll implements Provider.
+func (Unconfigured) ListAll(context.Context, string) (map[string][]Entry, error) {
+	return nil, ErrNotConfigured
+}
+
 // Get implements Provider.
 func (Unconfigured) Get(context.Context, Scope, string) (Entry, error) {
 	return Entry{}, ErrNotConfigured
@@ -122,6 +134,6 @@ func (Unconfigured) Set(context.Context, Scope, string, string) (Entry, error) {
 }
 
 // Delete implements Provider.
-func (Unconfigured) Delete(context.Context, Scope, string) error {
-	return ErrNotConfigured
+func (Unconfigured) Delete(context.Context, Scope, string) (Entry, error) {
+	return Entry{}, ErrNotConfigured
 }

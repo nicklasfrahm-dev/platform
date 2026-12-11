@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -32,14 +33,16 @@ func errOf[T any](_ T, err error) error {
 	return err
 }
 
-// memoryProvider stores secrets in memory.
+// memoryProvider stores secrets in memory. Like Infisical, it assigns every
+// secret an ID and counts its versions.
 type memoryProvider struct {
 	mu      sync.Mutex
-	secrets map[secret.Scope]map[string]string
+	secrets map[secret.Scope]map[string]secret.Entry
+	created int
 }
 
 func newMemoryProvider() *memoryProvider {
-	return &memoryProvider{secrets: map[secret.Scope]map[string]string{}}
+	return &memoryProvider{secrets: map[secret.Scope]map[string]secret.Entry{}}
 }
 
 func (*memoryProvider) Name() string { return providerName }
@@ -49,23 +52,43 @@ func (p *memoryProvider) List(_ context.Context, scope secret.Scope) ([]secret.E
 	defer p.mu.Unlock()
 
 	entries := make([]secret.Entry, 0, len(p.secrets[scope]))
-	for key, value := range p.secrets[scope] {
-		entries = append(entries, secret.Entry{Key: key, Value: value, Version: 1})
+	for _, entry := range p.secrets[scope] {
+		entries = append(entries, entry)
 	}
 
 	return entries, nil
+}
+
+func (p *memoryProvider) ListAll(_ context.Context, environment string) (map[string][]secret.Entry, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	folders := map[string][]secret.Entry{}
+
+	for scope, entries := range p.secrets {
+		if scope.Environment != environment {
+			continue
+		}
+
+		for _, entry := range entries {
+			entry.Value = ""
+			folders[scope.Path] = append(folders[scope.Path], entry)
+		}
+	}
+
+	return folders, nil
 }
 
 func (p *memoryProvider) Get(_ context.Context, scope secret.Scope, key string) (secret.Entry, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	value, ok := p.secrets[scope][key]
+	entry, ok := p.secrets[scope][key]
 	if !ok {
 		return secret.Entry{}, secret.ErrNotFound
 	}
 
-	return secret.Entry{Key: key, Value: value, Version: 1}, nil
+	return entry, nil
 }
 
 func (p *memoryProvider) Set(_ context.Context, scope secret.Scope, key, value string) (secret.Entry, error) {
@@ -73,25 +96,36 @@ func (p *memoryProvider) Set(_ context.Context, scope secret.Scope, key, value s
 	defer p.mu.Unlock()
 
 	if p.secrets[scope] == nil {
-		p.secrets[scope] = map[string]string{}
+		p.secrets[scope] = map[string]secret.Entry{}
 	}
 
-	p.secrets[scope][key] = value
+	entry, ok := p.secrets[scope][key]
+	if !ok {
+		p.created++
+		entry = secret.Entry{ID: "secret-" + strconv.Itoa(p.created), Key: key}
+	}
 
-	return secret.Entry{Key: key, Value: value, Version: 1}, nil
+	entry.Value = value
+	entry.Version++
+	p.secrets[scope][key] = entry
+
+	return entry, nil
 }
 
-func (p *memoryProvider) Delete(_ context.Context, scope secret.Scope, key string) error {
+func (p *memoryProvider) Delete(_ context.Context, scope secret.Scope, key string) (secret.Entry, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if _, ok := p.secrets[scope][key]; !ok {
-		return secret.ErrNotFound
+	entry, ok := p.secrets[scope][key]
+	if !ok {
+		return secret.Entry{}, secret.ErrNotFound
 	}
 
 	delete(p.secrets[scope], key)
 
-	return nil
+	entry.Value = ""
+
+	return entry, nil
 }
 
 // staticInstances serves fixed instances per service.
@@ -104,6 +138,19 @@ func (s staticInstances) Instances(_ context.Context, name string) (service.Inst
 	}
 
 	return service.InstanceList{Items: instances}, nil
+}
+
+func (s staticInstances) AllInstances(context.Context) (service.InstanceList, error) {
+	var all []service.Instance
+
+	for name, instances := range s {
+		for _, instance := range instances {
+			instance.Spec.Service = name
+			all = append(all, instance)
+		}
+	}
+
+	return service.InstanceList{Items: all}, nil
 }
 
 func instance(tenant, environment string) service.Instance {
@@ -197,7 +244,7 @@ func TestSetStoresInTenantFolder(t *testing.T) {
 		t.Fatalf("got status %+v, want tenant platform at %s", stored.Status, upPath)
 	}
 
-	if value := provider.secrets[secret.Scope{Environment: prd, Path: upPath}][dbKey]; value != dbURL {
+	if value := provider.secrets[secret.Scope{Environment: prd, Path: upPath}][dbKey].Value; value != dbURL {
 		t.Fatalf("provider stored %q, want %q", value, dbURL)
 	}
 

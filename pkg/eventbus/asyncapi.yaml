@@ -61,6 +61,10 @@ channels:
         $ref: "#/components/messages/ArtifactPublished"
       cacheRefreshed:
         $ref: "#/components/messages/CacheRefreshed"
+      secretSet:
+        $ref: "#/components/messages/SecretSet"
+      secretDeleted:
+        $ref: "#/components/messages/SecretDeleted"
   replicas:
     address: up_events
     title: Replicas
@@ -90,6 +94,10 @@ channels:
         $ref: "#/components/messages/ArtifactPublished"
       cacheRefreshed:
         $ref: "#/components/messages/CacheRefreshed"
+      secretSet:
+        $ref: "#/components/messages/SecretSet"
+      secretDeleted:
+        $ref: "#/components/messages/SecretDeleted"
   githubWebhook:
     address: /webhooks/github
     title: GitHub webhook
@@ -145,6 +153,8 @@ operations:
       - $ref: "#/channels/events/messages/taskCanceled"
       - $ref: "#/channels/events/messages/artifactPublished"
       - $ref: "#/channels/events/messages/cacheRefreshed"
+      - $ref: "#/channels/events/messages/secretSet"
+      - $ref: "#/channels/events/messages/secretDeleted"
   publishEvent:
     action: send
     channel:
@@ -154,7 +164,8 @@ operations:
       Stores and announces an event. Revisions are published by the replica
       that loads a new commit and by the push webhook, tasks by the replica
       that changes them and by the pull request webhook, refreshes by the
-      replica that refreshes a cache.
+      replica that refreshes a cache, secrets by the replica that changes them
+      and by every replica that notices a change in the secret provider.
   syncConfiguration:
     action: receive
     channel:
@@ -222,6 +233,15 @@ operations:
       the publication and renders the pages of the registry again.
     messages:
       - $ref: "#/channels/replicas/messages/artifactPublished"
+  invalidateSecrets:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Invalidate secrets
+    summary: Broadcast. Every replica renders the secrets of the service again.
+    messages:
+      - $ref: "#/channels/replicas/messages/secretSet"
+      - $ref: "#/channels/replicas/messages/secretDeleted"
   renderCaches:
     action: receive
     channel:
@@ -359,6 +379,22 @@ components:
                 description: When the publication was received.
               data:
                 $ref: "../api/openapi.yaml#/components/schemas/ArtifactVersion"
+    SecretSet:
+      name: dev.nicklasfrahm.up.secret.set.v1
+      title: Secret set
+      summary: |
+        A secret was created or updated, through up or in the secret provider
+        itself, which replicas notice within 30 seconds.
+      payload:
+        $ref: "#/components/schemas/SecretEvent"
+    SecretDeleted:
+      name: dev.nicklasfrahm.up.secret.deleted.v1
+      title: Secret deleted
+      summary: |
+        A secret was deleted, through up or in the secret provider itself,
+        which replicas notice within 30 seconds.
+      payload:
+        $ref: "#/components/schemas/SecretEvent"
     CacheRefreshed:
       name: dev.nicklasfrahm.up.cache.refreshed.v1
       title: Cache refreshed
@@ -590,6 +626,47 @@ components:
               description: When the task was updated.
             data:
               $ref: "../api/openapi.yaml#/components/schemas/Task"
+    SecretEvent:
+      allOf:
+        - $ref: "#/components/schemas/CloudEvent"
+        - type: object
+          properties:
+            source:
+              const: /api/v1/secrets
+            id:
+              description: |
+                The ID of the secret in the provider, its key and its version,
+                as <id>/<key>@<version>, or <id>/<key>:deleted for deletions.
+                up and every replica that notices the change in the provider
+                publish the same event, which is only delivered once. It is
+                random for providers that do not assign IDs.
+              examples:
+                - 6f1c2b8e-4d2a-4f7e-9a51-3c0d2e7b9a10/DATABASE_URL@3
+            subject:
+              description: The secret, as <service>/<environment>/<key>.
+              examples:
+                - up/prd/DATABASE_URL
+            data:
+              description: The changed secret. Events never carry its value.
+              type: object
+              required: [service, environment, key]
+              properties:
+                service:
+                  type: string
+                environment:
+                  type: string
+                key:
+                  type: string
+                version:
+                  type: integer
+                  description: |
+                    The version after the secret was set, or before it was
+                    deleted.
+                actor:
+                  type: string
+                  description: |
+                    The subject of the user who changed the secret through up,
+                    absent for changes in the secret provider itself.
     GitHubHeaders:
       type: object
       properties:

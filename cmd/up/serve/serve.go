@@ -49,13 +49,15 @@ import (
 const defaultWorkflowAppVersion = "0"
 
 // workflowAppVersion returns the application version of up's workflows for
-// the version of up: its major version, such as 0 for v0.176.1, or
-// defaultWorkflowAppVersion if it is not a semantic version. Replicas only
+// the version of up: its major version, such as 0 for v0.176.1 or 0.176.1,
+// or defaultWorkflowAppVersion if it is not a semantic version. Replicas only
 // resume the workflows of their own application version, so it only
 // changes with major releases. Within one, workflows change their steps with
 // patches or new versions of themselves, which resume the workflows in
 // flight, see pkg/workflow.
 func workflowAppVersion(version string) string {
+	// The semver package only accepts versions with the prefix v.
+	version = "v" + strings.TrimPrefix(version, "v")
 	if !semver.IsValid(version) {
 		return defaultWorkflowAppVersion
 	}

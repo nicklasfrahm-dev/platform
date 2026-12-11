@@ -1,0 +1,47 @@
+rook-ceph-cluster:
+  cephClusterSpec:
+    resources:
+      # CPU p99 is 131m; memory climbs ~55MiB/day and was OOMKilled at 1000Mi.
+      mgr:
+        limits:
+          memory: "1536Mi"
+        requests:
+          cpu: "250m"
+          memory: "1536Mi"
+      # CPU p99 is 52m; memory plateaus at ~450MiB and was OOMKilled at 500Mi.
+      mon:
+        limits:
+          memory: "768Mi"
+        requests:
+          cpu: "100m"
+          memory: "768Mi"
+      # CPU p99 is 62m; memory peaks at ~1570MiB.
+      osd:
+        limits:
+          memory: "2000Mi"
+        requests:
+          cpu: "150m"
+          memory: "2000Mi"
+      prepareosd:
+        requests:
+          cpu: "100m"
+          memory: "50Mi"
+      mgr-sidecar:
+        limits:
+          memory: "128Mi"
+        requests:
+          cpu: "100m"
+          memory: "128Mi"
+      cleanup:
+        limits:
+          memory: "100Mi"
+        requests:
+          cpu: "100m"
+          memory: "100Mi"
+      # CPU p99 is 10m; memory peaks at ~30MiB.
+      exporter:
+        limits:
+          memory: "50Mi"
+        requests:
+          cpu: "20m"
+          memory: "50Mi"

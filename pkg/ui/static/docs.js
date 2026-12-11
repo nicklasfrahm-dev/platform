@@ -298,6 +298,161 @@
     init(event.detail.elt);
   });
 
+  // The search palette finds operations and schemas. Its entries are
+  // rendered by the server and filtered here.
+  var palette = document.querySelector("[data-docs-palette]");
+
+  function paletteResults() {
+    return Array.prototype.slice.call(palette.querySelectorAll("[data-docs-result]"));
+  }
+
+  function visibleResults() {
+    return paletteResults().filter(function (result) {
+      return !result.parentElement.hidden;
+    });
+  }
+
+  function activeResult() {
+    return palette.querySelector("[data-docs-result].active");
+  }
+
+  function activate(result) {
+    paletteResults().forEach(function (other) {
+      other.classList.toggle("active", other === result);
+      other.parentElement.setAttribute("aria-selected", String(other === result));
+    });
+
+    if (result) {
+      result.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  // Shows the entries that contain every word of the query. Entries whose
+  // title starts with the first word come first, then the ones whose title
+  // contains it, each in the order of the reference.
+  function filter(query) {
+    var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+    var list = palette.querySelector("[data-docs-results]");
+
+    var entries = paletteResults().map(function (result) {
+      var title = result.dataset.title;
+      var score = 2;
+
+      if (terms.length === 0 || title.indexOf(terms[0]) === 0) {
+        score = 0;
+      } else if (title.indexOf(terms[0]) > 0) {
+        score = 1;
+      }
+
+      return {
+        result: result,
+        score: score,
+        index: Number(result.dataset.index),
+        match: terms.every(function (term) {
+          return result.dataset.search.indexOf(term) >= 0;
+        }),
+      };
+    });
+
+    entries.sort(function (a, b) {
+      return a.score - b.score || a.index - b.index;
+    });
+
+    entries.forEach(function (entry) {
+      entry.result.parentElement.hidden = !entry.match;
+      list.appendChild(entry.result.parentElement);
+    });
+
+    var visible = visibleResults();
+    palette.querySelector("[data-docs-results-empty]").hidden = visible.length > 0;
+    activate(visible[0] || null);
+  }
+
+  function openPalette() {
+    if (!palette || palette.open) {
+      return;
+    }
+
+    var input = palette.querySelector("[data-docs-search]");
+    palette.showModal();
+    input.select();
+    filter(input.value);
+  }
+
+  // Moves the active entry by offset among the visible ones.
+  function move(offset) {
+    var visible = visibleResults();
+    var index = visible.indexOf(activeResult()) + offset;
+
+    if (visible.length > 0) {
+      activate(visible[(index + visible.length) % visible.length]);
+    }
+  }
+
+  if (palette) {
+    paletteResults().forEach(function (result, index) {
+      result.dataset.index = String(index);
+    });
+
+    // ⌘K is shown on Apple devices, Ctrl K elsewhere.
+    var apple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    if (!apple) {
+      document.querySelectorAll("[data-docs-shortcut]").forEach(function (kbd) {
+        kbd.textContent = "Ctrl K";
+      });
+    }
+
+    document.addEventListener("keydown", function (event) {
+      var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (palette.open) {
+          palette.close();
+        } else {
+          openPalette();
+        }
+      } else if (event.key === "/" && !typing && !palette.open) {
+        event.preventDefault();
+        openPalette();
+      }
+    });
+
+    palette.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        move(event.key === "ArrowDown" ? 1 : -1);
+      } else if (event.key === "Enter" && activeResult()) {
+        event.preventDefault();
+        location.href = activeResult().href;
+      }
+    });
+
+    palette.addEventListener("input", function (event) {
+      if (event.target.matches("[data-docs-search]")) {
+        filter(event.target.value);
+      }
+    });
+
+    palette.addEventListener("mousemove", function (event) {
+      var result = event.target.closest("[data-docs-result]");
+      if (result && result !== activeResult()) {
+        activate(result);
+      }
+    });
+
+    // Clicks on the backdrop target the dialog itself.
+    palette.addEventListener("click", function (event) {
+      if (event.target === palette) {
+        palette.close();
+      }
+    });
+
+    document.querySelectorAll("[data-docs-search-open]").forEach(function (button) {
+      button.addEventListener("click", openPalette);
+    });
+  }
+
   document.querySelectorAll("[data-docs-token]").forEach(function (input) {
     input.value = token;
   });

@@ -2097,13 +2097,14 @@ a.page-crumb:hover {
   min-width: 0;
 }
 
+/* The samples stay below the search, which is 61px high. */
 .docs-aside {
   position: sticky;
-  top: 24px;
+  top: 84px;
   display: grid;
   gap: 16px;
   min-width: 0;
-  max-height: calc(100vh - 48px);
+  max-height: calc(100vh - 108px);
   overflow-y: auto;
 }
 
@@ -2508,6 +2509,162 @@ a.page-crumb:hover {
   border-bottom: 1px solid var(--border);
 }
 
+/* The search of the API reference stays at the top of the page. */
+.docs-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  padding: 12px 40px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.docs-search-trigger {
+  width: 100%;
+  max-width: 560px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.docs-search-trigger:hover {
+  border-color: var(--border-strong);
+}
+
+.docs-search-placeholder {
+  flex: 1;
+  color: var(--faint);
+}
+
+/* The palette is a modal dialog in the upper third of the window, like the
+   command palettes of editors. */
+.docs-palette {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 96px));
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+.docs-palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.docs-palette::backdrop {
+  background: rgba(10, 10, 10, 0.5);
+}
+
+.docs-palette-search {
+  flex: none;
+  width: auto;
+  height: 48px;
+  margin: 0;
+  padding: 0 12px 0 16px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.docs-palette-search:focus-within {
+  border-color: var(--border);
+}
+
+.docs-palette-results {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.docs-palette-results > li[hidden] {
+  display: none;
+}
+
+.docs-palette-result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.docs-palette-result.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.docs-palette-icon {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 46px;
+  color: var(--muted);
+}
+
+.docs-palette-text {
+  display: grid;
+  min-width: 0;
+}
+
+.docs-palette-title {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.docs-palette-detail {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.docs-palette-group {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.docs-palette-empty {
+  padding: 24px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.docs-palette-empty[hidden] {
+  display: none;
+}
+
+.docs-palette-footer {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.docs-palette-footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 @media (max-width: 1024px) {
   .docs-page {
     grid-template-columns: minmax(0, 1fr);
@@ -2544,5 +2701,18 @@ a.page-crumb:hover {
 
   .docs-operation-summary {
     grid-column: 1 / -1;
+  }
+
+  .docs-topbar {
+    padding: 10px 16px;
+  }
+
+  .docs-palette {
+    margin-top: 16px;
+  }
+
+  .docs-palette-group,
+  .docs-palette-footer {
+    display: none;
   }
 }

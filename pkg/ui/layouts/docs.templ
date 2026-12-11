@@ -54,6 +54,7 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 					</div>
 				</aside>
 				<main class="main">
+					@components.DocsSearch(ref)
 					<div class="content docs-content">
 						{ children... }
 					</div>

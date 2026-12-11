@@ -20,7 +20,11 @@ func docsPages(serverURL string) []docsPage {
 		{
 			path:       "/docs/",
 			wantStatus: http.StatusOK,
-			contains:   []string{"Up API", "Clusters", `href="/docs/operations/listClusters"`, serverURL},
+			contains: []string{
+				"Up API", "Clusters", `href="/docs/operations/listClusters"`, serverURL,
+				// The search palette holds every operation and schema.
+				"data-docs-palette", `data-title="download the kubeconfig of a cluster"`, `data-title="clusterspec"`,
+			},
 		},
 		{
 			path:       "/docs/operations/createTask",

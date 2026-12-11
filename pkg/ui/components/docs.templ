@@ -367,3 +367,81 @@ templ CopyButton() {
 		@atoms.Icon(atoms.IconCopy)
 	</button>
 }
+
+// DocsSearch opens a palette that finds operations and schemas of the API
+// reference, also with ⌘K or Ctrl+K. All entries are rendered into the
+// palette, which filters them in the browser.
+templ DocsSearch(ref *apidocs.Reference) {
+	<div class="docs-topbar">
+		<button class="search docs-search-trigger" type="button" data-docs-search-open aria-haspopup="dialog">
+			@atoms.Icon(atoms.IconSearch)
+			<span class="docs-search-placeholder">Search the API</span>
+			<kbd class="kbd" data-docs-shortcut>⌘K</kbd>
+		</button>
+	</div>
+	<dialog class="docs-palette" aria-label="Search the API" data-docs-palette>
+		<label class="search docs-palette-search">
+			@atoms.Icon(atoms.IconSearch)
+			<input
+				type="search"
+				placeholder="Search operations and schemas"
+				aria-label="Search operations and schemas"
+				autocomplete="off"
+				spellcheck="false"
+				data-docs-search
+			/>
+			<kbd class="kbd">esc</kbd>
+		</label>
+		<ul class="docs-palette-results" role="listbox" data-docs-results>
+			for _, group := range ref.Groups {
+				for _, operation := range group.Operations {
+					<li role="option">
+						<a
+							class="docs-palette-result"
+							href={ OperationURL(operation.ID) }
+							data-docs-result
+							data-title={ strings.ToLower(OperationTitle(operation)) }
+							data-search={ strings.ToLower(strings.Join([]string{
+								operation.Method, operation.Path, operation.Summary, operation.ID, group.Name,
+							}, " ")) }
+						>
+							@MethodBadge(operation.Method)
+							<span class="docs-palette-text">
+								<span class="docs-palette-title">{ OperationTitle(operation) }</span>
+								<span class="docs-palette-detail">{ operation.Path }</span>
+							</span>
+							<span class="docs-palette-group">{ group.Name }</span>
+						</a>
+					</li>
+				}
+			}
+			for _, schema := range ref.Schemas {
+				<li role="option">
+					<a
+						class="docs-palette-result"
+						href={ SchemaURL(schema.Name) }
+						data-docs-result
+						data-title={ strings.ToLower(schema.Name) }
+						data-search={ strings.ToLower(schema.Name + " schema " + schema.Schema.Description) }
+					>
+						<span class="docs-palette-icon">
+							@atoms.Icon(atoms.IconBraces)
+						</span>
+						<span class="docs-palette-text">
+							<span class="docs-palette-title">{ schema.Name }</span>
+							if schema.Schema.Description != "" {
+								<span class="docs-palette-detail">{ schema.Schema.Description }</span>
+							}
+						</span>
+						<span class="docs-palette-group">Schema</span>
+					</a>
+				</li>
+			}
+		</ul>
+		<p class="docs-palette-empty" data-docs-results-empty hidden>No operations or schemas match your search.</p>
+		<footer class="docs-palette-footer">
+			<span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> to navigate</span>
+			<span><kbd class="kbd">↵</kbd> to open</span>
+		</footer>
+	</dialog>
+}

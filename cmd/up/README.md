@@ -551,6 +551,16 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_ID`       |                                                    | Universal Auth client ID, without an identity ID.         |
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET`   |                                                    | Universal Auth client secret.                             |
 
+Tracing is configured with the standard
+[OpenTelemetry environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).
+It is enabled as soon as `OTEL_EXPORTER_OTLP_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, unless `OTEL_SDK_DISABLED=true` or
+`OTEL_TRACES_EXPORTER=none`, and exports over `http/protobuf` or `grpc`, as
+selected by `OTEL_EXPORTER_OTLP_PROTOCOL`. Every request but the probes is
+traced and continues the trace of the gateway, and its log line carries the
+`trace_id`. The [`service`](../../charts/service) chart sets these variables in
+the cluster.
+
 ## Deployment
 
 Merging to `main` releases the repository and publishes the image

@@ -32,9 +32,3 @@ k8s-monitoring:
             memory: 48Mi
           limits:
             memory: 48Mi
-
-# Let the public-web-gateway's Envoy proxies send traces to the alloy-relay.
-relay:
-  envoyProxyNamespaces:
-    platform:
-      enabled: true

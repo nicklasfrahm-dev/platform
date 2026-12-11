@@ -1,4 +1,12 @@
 gateway:
+  proxy:
+    # Forward traces to monitoring-client's cluster-internal OTLP relay, which
+    # ships them on to monitoring-server's OTEL gateway.
+    tracing:
+      enabled: true
+      backendRef:
+        name: monitoring-client-alloy-relay
+        namespace: monitoring-system
   infrastructure:
     labels:
       serving.kserve.io/gateway: public-web-gateway

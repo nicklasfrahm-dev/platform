@@ -1,2 +1,8 @@
 # Base values for the monitoring-client release. Cluster identity and the
 # OTEL gateway destination are configured per cluster in 20-cluster-<cluster>.yml.
+
+# Let the public-web-gateway's Envoy proxies send traces to the alloy-relay.
+relay:
+  envoyProxyNamespaces:
+    platform:
+      enabled: true

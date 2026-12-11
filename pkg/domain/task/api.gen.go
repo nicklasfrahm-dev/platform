@@ -154,8 +154,9 @@ type TaskList struct {
 
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull
 // request or wait for it to be merged. Completed tasks have been merged.
-// Failed tasks could not open their pull request or it was closed
-// without merging. Canceled tasks were superseded by a change of the
+// Failed tasks could not be planned, such as for a chart that is up to
+// date, could not open their pull request, or it was closed without
+// merging. Canceled tasks were superseded by a change of the
 // base branch, which already contains what they would change, and their
 // pull request was closed.
 type TaskPhase string
@@ -183,8 +184,9 @@ type TaskStatus struct {
 
 	// Phase Open tasks have not started yet. Running tasks are opening their pull
 	// request or wait for it to be merged. Completed tasks have been merged.
-	// Failed tasks could not open their pull request or it was closed
-	// without merging. Canceled tasks were superseded by a change of the
+	// Failed tasks could not be planned, such as for a chart that is up to
+	// date, could not open their pull request, or it was closed without
+	// merging. Canceled tasks were superseded by a change of the
 	// base branch, which already contains what they would change, and their
 	// pull request was closed.
 	Phase       TaskPhase    `json:"phase"`
@@ -206,12 +208,15 @@ type ServerInterface interface {
 	// ListTasks List all tasks.
 	// (GET /api/v1/tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request)
-	// CreateTask Create a task and open its pull request.
+	// CreateTask Create a task, which opens its pull request in the background.
 	// (POST /api/v1/tasks)
 	CreateTask(w http.ResponseWriter, r *http.Request)
 	// GetTask Get a task.
 	// (GET /api/v1/tasks/{id})
 	GetTask(w http.ResponseWriter, r *http.Request, id string)
+	// GetTaskStatus Get the status of a task.
+	// (GET /api/v1/tasks/{id}/status)
+	GetTaskStatus(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -268,6 +273,32 @@ func (siw *ServerInterfaceWrapper) GetTask(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTaskStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskStatus(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -400,6 +431,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks", wrapper.ListTasks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/tasks", wrapper.CreateTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks/{id}", wrapper.GetTask)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks/{id}/status", wrapper.GetTaskStatus)
 
 	return m
 }
@@ -522,17 +554,59 @@ func (response GetTaskdefaultApplicationProblemPlusJSONResponse) VisitGetTaskRes
 	return err
 }
 
+type GetTaskStatusRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetTaskStatusResponseObject interface {
+	VisitGetTaskStatusResponse(w http.ResponseWriter) error
+}
+
+type GetTaskStatus200JSONResponse TaskStatus
+
+func (response GetTaskStatus200JSONResponse) VisitGetTaskStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTaskStatusdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetTaskStatusdefaultApplicationProblemPlusJSONResponse) VisitGetTaskStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListTasks List all tasks.
 	// (GET /api/v1/tasks)
 	ListTasks(ctx context.Context, request ListTasksRequestObject) (ListTasksResponseObject, error)
-	// CreateTask Create a task and open its pull request.
+	// CreateTask Create a task, which opens its pull request in the background.
 	// (POST /api/v1/tasks)
 	CreateTask(ctx context.Context, request CreateTaskRequestObject) (CreateTaskResponseObject, error)
 	// GetTask Get a task.
 	// (GET /api/v1/tasks/{id})
 	GetTask(ctx context.Context, request GetTaskRequestObject) (GetTaskResponseObject, error)
+	// GetTaskStatus Get the status of a task.
+	// (GET /api/v1/tasks/{id}/status)
+	GetTaskStatus(ctx context.Context, request GetTaskStatusRequestObject) (GetTaskStatusResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -651,6 +725,32 @@ func (sh *strictHandler) GetTask(w http.ResponseWriter, r *http.Request, id stri
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetTaskResponseObject); ok {
 		if err := validResponse.VisitGetTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTaskStatus operation middleware
+func (sh *strictHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetTaskStatusRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetTaskStatus(ctx, request.(GetTaskStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTaskStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTaskStatusResponseObject); ok {
+		if err := validResponse.VisitGetTaskStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

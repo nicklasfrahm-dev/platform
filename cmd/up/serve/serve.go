@@ -42,11 +42,12 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
-// workflowVersion is the version of up's workflows. Replicas only resume
-// the workflows of their own version, so it stays the same across releases
-// of up and only changes if the steps of a workflow change such that the
-// workflows that are in flight could not be resumed.
-const workflowVersion = "1"
+// workflowAppVersion is the application version of up's workflows. Replicas
+// only resume the workflows of their own application version, so it never
+// changes: workflows change their steps with patches or new versions of
+// themselves instead, which resume the workflows in flight, see
+// pkg/workflow.
+const workflowAppVersion = "1"
 
 // workflowApp is the name of up as the application of its workflows.
 const workflowApp = "up-server"
@@ -388,7 +389,7 @@ func newWorkflowEngine(ctx context.Context, cfg *config, logger *slog.Logger) (*
 	engine, err := workflow.NewDBOS(context.WithoutCancel(ctx), workflow.DBOSConfig{
 		AppName:     workflowApp,
 		DatabaseURL: cfg.DatabaseURL,
-		Version:     workflowVersion,
+		Version:     workflowAppVersion,
 		Logger:      logger.With(slog.String("component", "workflow")),
 	})
 	if err != nil {

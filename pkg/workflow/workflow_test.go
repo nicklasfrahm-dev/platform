@@ -109,13 +109,25 @@ func traceOf(ctx workflow.Context, _ struct{}) (string, error) {
 	return traceID, nil
 }
 
-// fixture is an engine with greet, block and traceOf registered, which
-// record their spans.
+// patchedPath is a workflow that reports whether it took the new path of a
+// patch.
+func patchedPath(ctx workflow.Context, _ struct{}) (bool, error) {
+	patched, err := ctx.Patched("new-path")
+	if err != nil {
+		return false, fmt.Errorf("failed to check patch: %w", err)
+	}
+
+	return patched, nil
+}
+
+// fixture is an engine with greet, block, traceOf and patchedPath
+// registered, which record their spans.
 type fixture struct {
 	engine   workflow.Engine
 	greeter  workflow.Workflow[greeting, reply]
 	blocker  workflow.Workflow[string, string]
 	tracer   workflow.Workflow[struct{}, string]
+	patcher  workflow.Workflow[struct{}, bool]
 	provider *sdktrace.TracerProvider
 	recorder *tracetest.SpanRecorder
 }
@@ -147,11 +159,17 @@ func register(t *testing.T, engine workflow.Engine, suffix string) fixture {
 		t.Fatal(err)
 	}
 
+	patcher, err := workflow.Register(engine, "patch"+suffix, patchedPath, tracing...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	return fixture{
 		engine:   engine,
 		greeter:  greeter,
 		blocker:  blocker,
 		tracer:   tracer,
+		patcher:  patcher,
 		provider: provider,
 		recorder: recorder,
 	}
@@ -171,6 +189,7 @@ func engineTests() map[string]engineTest {
 		"traced":           testTraced,
 		"traced steps":     testTracedSteps,
 		"untraced":         testUntraced,
+		"patched":          testPatched,
 	}
 }
 
@@ -224,6 +243,20 @@ func testTracedSteps(t *testing.T, fix fixture) {
 	got, err := run.Result(waitContext(t))
 	if want := request.SpanContext().TraceID().String(); err != nil || got != want {
 		t.Fatalf("got trace %s, %v in the step, want %s", got, err, want)
+	}
+}
+
+func testPatched(t *testing.T, fix fixture) {
+	t.Helper()
+
+	run, err := fix.patcher.Start(t.Context(), struct{}{}, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	patched, err := run.Result(waitContext(t))
+	if err != nil || !patched {
+		t.Fatalf("got %v, %v, want a new workflow to take the new path", patched, err)
 	}
 }
 
@@ -391,7 +424,10 @@ func testList(t *testing.T, fix fixture) {
 	status := find(t, engine, greeter.Name(), run.ID())
 	checkListed(t, status, before)
 
-	later, err := engine.List(t.Context(), workflow.Filter{Name: greeter.Name(), CreatedAfter: time.Now().Add(time.Hour)})
+	later, err := engine.List(t.Context(), workflow.Filter{
+		Names:        []string{greeter.Name()},
+		CreatedAfter: time.Now().Add(time.Hour),
+	})
 	if err != nil || len(later) != 0 {
 		t.Fatalf("got %d workflows, %v, want none created in an hour", len(later), err)
 	}
@@ -452,6 +488,54 @@ func TestMemory(t *testing.T) {
 	}
 }
 
+func TestVersions(t *testing.T) {
+	t.Parallel()
+
+	engine := workflow.NewMemory()
+
+	retired, err := workflow.Register(engine, "greet", greet, workflow.WithVersion(1), workflow.Retired())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	current, err := workflow.Register(engine, "greet", greet, workflow.WithVersion(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if retired.Name() != "greet/v1" || current.Name() != "greet/v2" {
+		t.Fatalf("got names %s and %s, want greet/v1 and greet/v2", retired.Name(), current.Name())
+	}
+
+	_, err = retired.Start(t.Context(), greeting{Name: "old"}, workflow.StartOptions{})
+	if !errors.Is(err, workflow.ErrRetired) {
+		t.Fatalf("got %v, want %v", err, workflow.ErrRetired)
+	}
+
+	checkVersionsListed(t, engine, retired, current)
+}
+
+// checkVersionsListed runs the current version and checks that listing all
+// versions finds its workflow.
+func checkVersionsListed(t *testing.T, engine workflow.Engine, retired, current workflow.Workflow[greeting, reply]) {
+	t.Helper()
+
+	run, err := current.Start(t.Context(), greeting{Name: "new"}, workflow.StartOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = run.Result(waitContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	statuses, err := engine.List(t.Context(), workflow.Filter{Names: []string{retired.Name(), current.Name()}})
+	if err != nil || len(statuses) != 1 || statuses[0].Name != current.Name() {
+		t.Fatalf("got %+v, %v, want the workflow of the current version", statuses, err)
+	}
+}
+
 func TestMemoryRegisterTwice(t *testing.T) {
 	t.Parallel()
 
@@ -509,7 +593,7 @@ func waitContext(t *testing.T) context.Context {
 func find(t *testing.T, engine workflow.Engine, name, workflowID string) workflow.Status {
 	t.Helper()
 
-	statuses, err := engine.List(t.Context(), workflow.Filter{Name: name})
+	statuses, err := engine.List(t.Context(), workflow.Filter{Names: []string{name}})
 	if err != nil {
 		t.Fatal(err)
 	}

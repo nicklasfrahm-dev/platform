@@ -116,7 +116,7 @@ func (m *Memory) List(_ context.Context, filter Filter) ([]Status, error) {
 
 	for _, workflow := range m.workflows {
 		status := workflow.status
-		if filter.Name != "" && status.Name != filter.Name {
+		if len(filter.Names) > 0 && !slices.Contains(filter.Names, status.Name) {
 			continue
 		}
 
@@ -205,6 +205,17 @@ func (c memoryContext) ID() string {
 // Trace implements Context.
 func (c memoryContext) Trace() map[string]string {
 	return c.trace
+}
+
+// Patched implements Context. Memory never resumes workflows, so they all
+// take the new path.
+func (c memoryContext) Patched(string) (bool, error) {
+	return true, nil
+}
+
+// DeprecatePatch implements Context.
+func (c memoryContext) DeprecatePatch(string) error {
+	return nil
 }
 
 // Step implements Context.

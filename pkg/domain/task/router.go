@@ -88,6 +88,24 @@ func (r *Router) GetTask(ctx context.Context, req GetTaskRequestObject) (GetTask
 	return GetTask200JSONResponse(task), nil
 }
 
+// GetTaskStatus implements StrictServerInterface.
+func (r *Router) GetTaskStatus(
+	ctx context.Context,
+	req GetTaskStatusRequestObject,
+) (GetTaskStatusResponseObject, error) {
+	task, err := r.service.Get(ctx, req.Id)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, err
+		}
+
+		return GetTaskStatusdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
+	}
+
+	return GetTaskStatus200JSONResponse(task.Status), nil
+}
+
 // ErrorStatus maps domain errors to HTTP status codes. Unknown errors are
 // reported as internal errors by the caller.
 func ErrorStatus(err error) (int, bool) {

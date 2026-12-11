@@ -249,7 +249,11 @@ The domains are:
   [workflow](#workflows) whose ID is the task's ID, so a task that has not
   opened its pull request yet, or failed before, is listed from its workflow
   for 24 hours, by every replica. Only one task with the same type and target
-  runs at a time. Tasks require the GitHub App, which needs read and
+  runs at a time. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  the `Open` task as soon as its workflow is queued; its progress, such as
+  its pull request or why it failed, shows in its status subresource
+  (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
+  such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled.
@@ -339,10 +343,21 @@ step whose result is recorded.
   another replica or after a restart: starting it, the workflow and every
   step that runs get spans, and the GitHub requests and events of the steps
   join the trace. Workflows started outside of a trace run without spans.
-- **Versions:** Replicas only resume the workflows of their own version,
-  `workflowVersion` in [`serve`](./serve/serve.go). It stays the same across
-  releases of up and only changes if the steps of a workflow change such
-  that workflows in flight could not be resumed.
+- **Changing workflows:** Workflows in flight resume with the code of the
+  release that runs them, which replays the steps they recorded, so their
+  steps must not change under them. Replicas only resume the workflows of
+  their application version, `workflowAppVersion` in
+  [`serve`](./serve/serve.go), which therefore never changes. Instead:
+  - Small changes are patches: `if patched, _ := ctx.Patched("name"); patched`
+    takes the new path in workflows that had not passed this point before
+    the release, while the others keep the old one. Once none takes the old
+    path, replace the branch with `ctx.DeprecatePatch("name")`, and remove
+    that once no workflow that recorded the patch runs anymore.
+  - Larger changes are a new version of the workflow, registered under
+    `<name>/v<version>` with `workflow.WithVersion`, such as `task/v2`.
+    Keep the previous version as it is, registered with `workflow.Retired()`
+    and listed with the tasks, until none of its workflows is queued or
+    running anymore, then remove it.
 
 ### Events
 

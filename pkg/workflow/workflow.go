@@ -21,6 +21,8 @@ var (
 	ErrDuplicate = errors.New("duplicate workflow")
 	// ErrUnknown is returned if a workflow is started that is not registered.
 	ErrUnknown = errors.New("unknown workflow")
+	// ErrRetired is returned if a retired version of a workflow is started.
+	ErrRetired = errors.New("retired workflow")
 )
 
 // State is the state of a workflow.
@@ -59,6 +61,16 @@ type Context interface {
 	// resumed workflow gets the recorded output of the steps it completed
 	// before, which do not run again.
 	Step(name string, fn StepFunc) (json.RawMessage, error)
+	// Patched reports whether the workflow takes the new path at the patch
+	// called name, which changes its steps from here on. Workflows that
+	// recorded a step here before the patch existed take the old path, all
+	// others the new one. Once no workflow takes the old path anymore,
+	// replace the patch with DeprecatePatch.
+	Patched(name string) (bool, error)
+	// DeprecatePatch replaces the patch called name, once every workflow
+	// takes its new path, so that workflows that recorded the patch still
+	// resume. Once none of them runs anymore, remove the call.
+	DeprecatePatch(name string) error
 }
 
 // StartOptions configure how a workflow is started.
@@ -90,8 +102,9 @@ type Handle interface {
 
 // Filter selects workflows.
 type Filter struct {
-	// Name selects the workflows registered under the name.
-	Name string
+	// Names selects the workflows registered under any of the names, such
+	// as all versions of a workflow, unless it is empty.
+	Names []string
 	// CreatedAfter selects the workflows created after the time, unless it
 	// is zero.
 	CreatedAfter time.Time
@@ -128,24 +141,70 @@ type Engine interface {
 	List(ctx context.Context, filter Filter) ([]Status, error)
 }
 
-// Workflow is a registered workflow with an input of type I and an output of
-// type O, which are encoded as JSON.
+// Option configures a registered workflow.
+type Option func(*registration)
+
+// registration configures a registered workflow.
+type registration struct {
+	tracing tracing
+	version int
+	retired bool
+}
+
+// WithVersion registers the workflow as version of it, 1 by default.
+//
+// Small changes to the steps of a workflow are made with patches, see
+// Context.Patched. Larger ones are made in a new version: the previous
+// version is kept as it is and registered as Retired, so that the workflows
+// in flight finish with it, while new ones start with the new version.
+func WithVersion(version int) Option {
+	return func(r *registration) {
+		r.version = version
+	}
+}
+
+// Retired registers a version of a workflow only to resume the workflows in
+// flight that started it. Starting it fails with ErrRetired. Remove the
+// version once none of its workflows is queued or running anymore.
+func Retired() Option {
+	return func(r *registration) {
+		r.retired = true
+	}
+}
+
+// VersionName returns the name that a version of the workflow called name is
+// registered under, such as task/v1.
+func VersionName(name string, version int) string {
+	return fmt.Sprintf("%s/v%d", name, version)
+}
+
+// Workflow is a registered version of a workflow with an input of type I and
+// an output of type O, which are encoded as JSON.
 type Workflow[I, O any] struct {
 	engine  Engine
 	name    string
 	tracing tracing
+	retired bool
 }
 
-// Register registers run as the workflow called name with engine. A
-// workflow started in a trace continues it when it runs, with a span for the
-// workflow and for every step that runs.
+// Register registers run as a version of the workflow called name with
+// engine, under the name VersionName returns. A workflow started in a trace
+// continues it when it runs, with a span for the workflow and for every
+// step that runs.
 func Register[I, O any](
 	engine Engine,
 	name string,
 	run func(ctx Context, input I) (O, error),
 	opts ...Option,
 ) (Workflow[I, O], error) {
-	tracing := newTracing(opts)
+	config := registration{tracing: defaultTracing(), version: 1}
+
+	for _, opt := range opts {
+		opt(&config)
+	}
+
+	name = VersionName(name, config.version)
+	tracing := config.tracing
 
 	err := engine.Register(name, func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
 		ctx, span := tracing.startRunning(ctx, name)
@@ -164,7 +223,7 @@ func Register[I, O any](
 		return Workflow[I, O]{}, fmt.Errorf("failed to register workflow %s: %w", name, err)
 	}
 
-	return Workflow[I, O]{engine: engine, name: name, tracing: tracing}, nil
+	return Workflow[I, O]{engine: engine, name: name, tracing: tracing, retired: config.retired}, nil
 }
 
 // runDecoded runs a workflow with its decoded input and encodes its output.
@@ -189,7 +248,7 @@ func runDecoded[I, O any](
 	return encode(output)
 }
 
-// Name returns the name the workflow is registered under.
+// Name returns the name the version of the workflow is registered under.
 func (w Workflow[I, O]) Name() string {
 	return w.name
 }
@@ -197,6 +256,10 @@ func (w Workflow[I, O]) Name() string {
 // Start starts the workflow with input. If ctx belongs to a trace, starting
 // the workflow is traced and the workflow continues the trace.
 func (w Workflow[I, O]) Start(ctx context.Context, input I, opts StartOptions) (Run[O], error) {
+	if w.retired {
+		return Run[O]{}, fmt.Errorf("%w: %s", ErrRetired, w.name)
+	}
+
 	raw, err := encode(input)
 	if err != nil {
 		return Run[O]{}, err

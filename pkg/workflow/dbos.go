@@ -249,8 +249,8 @@ func (d *DBOS) List(ctx context.Context, filter Filter) ([]Status, error) {
 		dbos.WithFilterLoadOutput(true),
 	}
 
-	if filter.Name != "" {
-		options = append(options, dbos.WithFilterName(filter.Name))
+	if len(filter.Names) > 0 {
+		options = append(options, dbos.WithFilterName(filter.Names...))
 	}
 
 	if !filter.CreatedAfter.IsZero() {
@@ -403,6 +403,26 @@ type dbosContext struct {
 // Trace implements Context.
 func (c dbosContext) Trace() map[string]string {
 	return c.trace
+}
+
+// Patched implements Context.
+func (c dbosContext) Patched(name string) (bool, error) {
+	patched, err := dbos.Patch(c.Context, name)
+	if err != nil {
+		return false, fmt.Errorf("failed to check patch %s: %w", name, err)
+	}
+
+	return patched, nil
+}
+
+// DeprecatePatch implements Context.
+func (c dbosContext) DeprecatePatch(name string) error {
+	err := dbos.DeprecatePatch(c.Context, name)
+	if err != nil {
+		return fmt.Errorf("failed to deprecate patch %s: %w", name, err)
+	}
+
+	return nil
 }
 
 // ID implements Context.

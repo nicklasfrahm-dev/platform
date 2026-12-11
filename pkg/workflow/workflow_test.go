@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -144,22 +145,23 @@ func register(t *testing.T, engine workflow.Engine, suffix string) fixture {
 		workflow.WithPropagator(propagation.TraceContext{}),
 	}
 
-	greeter, err := workflow.Register(engine, "greet"+suffix, greet, tracing...)
+	greeter, err := workflow.Register(engine, "greet"+suffix, workflow.Versions[greeting, reply]{1: greet}, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	blocker, err := workflow.Register(engine, "block"+suffix, block, tracing...)
+	blocker, err := workflow.Register(engine, "block"+suffix, workflow.Versions[string, string]{1: block}, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	tracer, err := workflow.Register(engine, "trace"+suffix, traceOf, tracing...)
+	tracer, err := workflow.Register(engine, "trace"+suffix, workflow.Versions[struct{}, string]{1: traceOf}, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	patcher, err := workflow.Register(engine, "patch"+suffix, patchedPath, tracing...)
+	patcher, err := workflow.Register(engine, "patch"+suffix,
+		workflow.Versions[struct{}, bool]{1: patchedPath}, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,51 +490,56 @@ func TestMemory(t *testing.T) {
 	}
 }
 
+// greetV1 is the first version of greet, which only greets.
+func greetV1(ctx workflow.Context, input greeting) (reply, error) {
+	text, err := workflow.Step(ctx, "greet", func(context.Context) (string, error) {
+		return "hello " + input.Name, nil
+	})
+	if err != nil {
+		return reply{}, fmt.Errorf("failed to greet: %w", err)
+	}
+
+	return reply{Text: text, Steps: 1}, nil
+}
+
 func TestVersions(t *testing.T) {
 	t.Parallel()
 
 	engine := workflow.NewMemory()
 
-	retired, err := workflow.Register(engine, "greet", greet, workflow.WithVersion(1), workflow.Retired())
+	greeter, err := workflow.Register(engine, "greet", workflow.Versions[greeting, reply]{1: greetV1, 2: greet})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	current, err := workflow.Register(engine, "greet", greet, workflow.WithVersion(2))
+	if greeter.Name() != "greet/v2" || !slices.Equal(greeter.Names(), []string{"greet/v1", "greet/v2"}) {
+		t.Fatalf("got %s of %v, want greet/v2 of greet/v1 and greet/v2", greeter.Name(), greeter.Names())
+	}
+
+	run, err := greeter.Start(t.Context(), greeting{Name: "new"}, workflow.StartOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if retired.Name() != "greet/v1" || current.Name() != "greet/v2" {
-		t.Fatalf("got names %s and %s, want greet/v1 and greet/v2", retired.Name(), current.Name())
+	got, err := run.Result(waitContext(t))
+	if err != nil || got.Steps != 2 {
+		t.Fatalf("got %+v, %v, want the latest version to run", got, err)
 	}
 
-	_, err = retired.Start(t.Context(), greeting{Name: "old"}, workflow.StartOptions{})
-	if !errors.Is(err, workflow.ErrRetired) {
-		t.Fatalf("got %v, want %v", err, workflow.ErrRetired)
+	statuses, err := engine.List(t.Context(), workflow.Filter{Names: greeter.Names()})
+	if err != nil || len(statuses) != 1 || statuses[0].Name != greeter.Name() {
+		t.Fatalf("got %+v, %v, want the workflow of the latest version", statuses, err)
 	}
-
-	checkVersionsListed(t, engine, retired, current)
 }
 
-// checkVersionsListed runs the current version and checks that listing all
-// versions finds its workflow.
-func checkVersionsListed(t *testing.T, engine workflow.Engine, retired, current workflow.Workflow[greeting, reply]) {
-	t.Helper()
+func TestRegisterWithoutVersions(t *testing.T) {
+	t.Parallel()
 
-	run, err := current.Start(t.Context(), greeting{Name: "new"}, workflow.StartOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	_, err = run.Result(waitContext(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	statuses, err := engine.List(t.Context(), workflow.Filter{Names: []string{retired.Name(), current.Name()}})
-	if err != nil || len(statuses) != 1 || statuses[0].Name != current.Name() {
-		t.Fatalf("got %+v, %v, want the workflow of the current version", statuses, err)
+	for _, versions := range []workflow.Versions[greeting, reply]{{}, {0: greet}} {
+		_, err := workflow.Register(workflow.NewMemory(), "greet", versions)
+		if !errors.Is(err, workflow.ErrInvalidVersion) {
+			t.Fatalf("got %v for versions %v, want %v", err, versions, workflow.ErrInvalidVersion)
+		}
 	}
 }
 
@@ -541,12 +548,12 @@ func TestMemoryRegisterTwice(t *testing.T) {
 
 	engine := workflow.NewMemory()
 
-	_, err := workflow.Register(engine, "greet", greet)
+	_, err := workflow.Register(engine, "greet", workflow.Versions[greeting, reply]{1: greet})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	_, err = workflow.Register(engine, "greet", greet)
+	_, err = workflow.Register(engine, "greet", workflow.Versions[greeting, reply]{1: greet})
 	if err == nil {
 		t.Fatal("got no error, want registering a name twice to fail")
 	}
@@ -559,10 +566,12 @@ func TestStepCounts(t *testing.T) {
 
 	var runs atomic.Int32
 
-	counter, err := workflow.Register(engine, "count", func(ctx workflow.Context, _ struct{}) (int, error) {
-		return workflow.Step(ctx, "count", func(context.Context) (int, error) {
-			return int(runs.Add(1)), nil
-		})
+	counter, err := workflow.Register(engine, "count", workflow.Versions[struct{}, int]{
+		1: func(ctx workflow.Context, _ struct{}) (int, error) {
+			return workflow.Step(ctx, "count", func(context.Context) (int, error) {
+				return int(runs.Add(1)), nil
+			})
+		},
 	})
 	if err != nil {
 		t.Fatal(err)

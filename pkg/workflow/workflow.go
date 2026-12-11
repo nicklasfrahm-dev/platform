@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"go.opentelemetry.io/otel/trace"
@@ -21,8 +23,9 @@ var (
 	ErrDuplicate = errors.New("duplicate workflow")
 	// ErrUnknown is returned if a workflow is started that is not registered.
 	ErrUnknown = errors.New("unknown workflow")
-	// ErrRetired is returned if a retired version of a workflow is started.
-	ErrRetired = errors.New("retired workflow")
+	// ErrInvalidVersion is returned if a workflow is registered without
+	// versions or with a version below 1.
+	ErrInvalidVersion = errors.New("invalid workflow version")
 )
 
 // State is the state of a workflow.
@@ -147,66 +150,70 @@ type Option func(*registration)
 // registration configures a registered workflow.
 type registration struct {
 	tracing tracing
-	version int
-	retired bool
 }
 
-// WithVersion registers the workflow as version of it, 1 by default.
+// Versions are the versions of a workflow by their number, starting at 1.
 //
 // Small changes to the steps of a workflow are made with patches, see
 // Context.Patched. Larger ones are made in a new version: the previous
-// version is kept as it is and registered as Retired, so that the workflows
-// in flight finish with it, while new ones start with the new version.
-func WithVersion(version int) Option {
-	return func(r *registration) {
-		r.version = version
-	}
-}
+// versions stay as they are, so that the workflows in flight finish with the
+// code they started with, side by side with the new version, which starts
+// all new workflows. Remove a version once none of its workflows is queued
+// or running anymore. All versions share their input and output types, so a
+// new version may only add fields to them.
+type Versions[I, O any] map[int]func(ctx Context, input I) (O, error)
 
-// Retired registers a version of a workflow only to resume the workflows in
-// flight that started it. Starting it fails with ErrRetired. Remove the
-// version once none of its workflows is queued or running anymore.
-func Retired() Option {
-	return func(r *registration) {
-		r.retired = true
-	}
-}
-
-// VersionName returns the name that a version of the workflow called name is
-// registered under, such as task/v1.
-func VersionName(name string, version int) string {
-	return fmt.Sprintf("%s/v%d", name, version)
-}
-
-// Workflow is a registered version of a workflow with an input of type I and
-// an output of type O, which are encoded as JSON.
+// Workflow is a registered workflow with an input of type I and an output of
+// type O, which are encoded as JSON.
 type Workflow[I, O any] struct {
 	engine  Engine
 	name    string
+	names   []string
 	tracing tracing
-	retired bool
 }
 
-// Register registers run as a version of the workflow called name with
-// engine, under the name VersionName returns. A workflow started in a trace
-// continues it when it runs, with a span for the workflow and for every
-// step that runs.
+// Register registers the versions of the workflow called name with engine,
+// each as <name>/v<version>, such as task/v2. Every version resumes the
+// workflows in flight that it started, while Start always starts the latest
+// version. A workflow started in a trace continues it when it runs, with a
+// span for the workflow and for every step that runs.
 func Register[I, O any](
 	engine Engine,
 	name string,
-	run func(ctx Context, input I) (O, error),
+	versions Versions[I, O],
 	opts ...Option,
 ) (Workflow[I, O], error) {
-	config := registration{tracing: defaultTracing(), version: 1}
+	config := registration{tracing: defaultTracing()}
 
 	for _, opt := range opts {
 		opt(&config)
 	}
 
-	name = VersionName(name, config.version)
-	tracing := config.tracing
+	numbers := slices.Sorted(maps.Keys(versions))
+	if len(numbers) == 0 || numbers[0] < 1 {
+		return Workflow[I, O]{}, fmt.Errorf("%w: %s has versions %v", ErrInvalidVersion, name, numbers)
+	}
 
-	err := engine.Register(name, func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
+	names := make([]string, 0, len(numbers))
+
+	for _, number := range numbers {
+		versionName := fmt.Sprintf("%s/v%d", name, number)
+
+		err := engine.Register(versionName, traced(config.tracing, versionName, versions[number]))
+		if err != nil {
+			return Workflow[I, O]{}, fmt.Errorf("failed to register workflow %s: %w", versionName, err)
+		}
+
+		names = append(names, versionName)
+	}
+
+	return Workflow[I, O]{engine: engine, name: names[len(names)-1], names: names, tracing: config.tracing}, nil
+}
+
+// traced returns the workflow that runs a version of a workflow, traced as
+// name.
+func traced[I, O any](tracing tracing, name string, run func(ctx Context, input I) (O, error)) Func {
+	return func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
 		ctx, span := tracing.startRunning(ctx, name)
 		defer span.End()
 
@@ -218,12 +225,7 @@ func Register[I, O any](
 		}
 
 		return output, nil
-	})
-	if err != nil {
-		return Workflow[I, O]{}, fmt.Errorf("failed to register workflow %s: %w", name, err)
 	}
-
-	return Workflow[I, O]{engine: engine, name: name, tracing: tracing, retired: config.retired}, nil
 }
 
 // runDecoded runs a workflow with its decoded input and encodes its output.
@@ -248,18 +250,21 @@ func runDecoded[I, O any](
 	return encode(output)
 }
 
-// Name returns the name the version of the workflow is registered under.
+// Name returns the name of the latest version, which starts new workflows.
 func (w Workflow[I, O]) Name() string {
 	return w.name
 }
 
-// Start starts the workflow with input. If ctx belongs to a trace, starting
-// the workflow is traced and the workflow continues the trace.
-func (w Workflow[I, O]) Start(ctx context.Context, input I, opts StartOptions) (Run[O], error) {
-	if w.retired {
-		return Run[O]{}, fmt.Errorf("%w: %s", ErrRetired, w.name)
-	}
+// Names returns the names of all versions, oldest first, which list the
+// workflows of the workflow.
+func (w Workflow[I, O]) Names() []string {
+	return slices.Clone(w.names)
+}
 
+// Start starts the latest version of the workflow with input. If ctx belongs
+// to a trace, starting the workflow is traced and the workflow continues the
+// trace.
+func (w Workflow[I, O]) Start(ctx context.Context, input I, opts StartOptions) (Run[O], error) {
 	raw, err := encode(input)
 	if err != nil {
 		return Run[O]{}, err

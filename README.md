@@ -30,6 +30,7 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `argocd-apps`          | One ArgoCD `ApplicationSet` per tenant, generated from `deploy/` ([details](#how-argocd-finds-releases)) |
 | `authz`                | RBAC roles within the cluster                                                                            |
 | `bgp-loadbalancing`    | BGP load balancing via Cilium                                                                            |
+| `bin-packing`          | A bin-packing `MostAllocated` scheduler that all pods are assigned to, and the descheduler to repack     |
 | `cert-manager`         | cert-manager                                                                                             |
 | `cilium`               | Cilium CNI                                                                                               |
 | `cnpg-operator`        | CloudNativePG operator                                                                                   |

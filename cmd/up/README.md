@@ -412,7 +412,8 @@ The commands live in [`secret`](./secret). Keys are environment variable
 names in upper case, such as `DATABASE_URL`.
 Values are never taken from the command line, so that they stay out of the
 history of the shell. The service page shows the secrets of every environment
-in its **Secrets** tab with masked values, which are revealed one at a time.
+in its **Secrets** tab with masked values, which are revealed one at a time,
+can be copied once revealed, and are masked again with **Hide**.
 Every read of a value and every change is logged with the user, and changes
 are published as `secret.set.v1` and `secret.deleted.v1` events, which never
 carry the value.

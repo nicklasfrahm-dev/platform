@@ -1491,21 +1491,23 @@ a.page-crumb:hover {
 }
 
 .code-copy-icon .lucide-check,
-.code-copy.copied .lucide-copy {
+.copied .code-copy-icon .lucide-copy {
   opacity: 0;
   transform: scale(0.6);
 }
 
-.code-copy.copied .lucide-check {
+.copied .code-copy-icon .lucide-check {
   opacity: 1;
   transform: none;
   color: var(--success-fg);
 }
 
 /* Secrets are masked until revealed one at a time. Revealed values keep
-   their line breaks, such as those of private keys. */
+   their line breaks, such as those of private keys, and wrap above their
+   buttons when they are long. */
 .secret-mask {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }

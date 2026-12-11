@@ -1507,6 +1507,12 @@ a.page-crumb:hover {
    remaining width and wraps, so that revealing and masking a value never
    resizes the columns. Revealed values keep their line breaks, such as those
    of private keys. */
+/* Keys and the other columns align with the first line of values that span
+   several lines, such as private keys. */
+.secret-table td {
+  vertical-align: baseline;
+}
+
 .secret-value {
   width: 100%;
 }

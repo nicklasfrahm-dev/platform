@@ -276,7 +276,7 @@ func environmentSecrets(name string, env EnvironmentSecrets) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		default:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"table-wrap\"><table class=\"table\"><thead><tr><th>Key</th><th>Value</th><th class=\"num hide-sm\">Version</th><th class=\"hide-sm\">Updated</th></tr></thead> <tbody>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 3, "<div class=\"table-wrap\"><table class=\"table secret-table\"><thead><tr><th>Key</th><th>Value</th><th class=\"num hide-sm\">Version</th><th class=\"hide-sm\">Updated</th></tr></thead> <tbody>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

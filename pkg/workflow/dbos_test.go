@@ -133,7 +133,7 @@ func TestDBOSResumes(t *testing.T) {
 	launch(t, second)
 	release()
 
-	status := waitForState(t, second, name, run.ID(), workflow.StateSucceeded)
+	status := waitForState(t, second, interrupted.Name(), run.ID(), workflow.StateSucceeded)
 
 	output, err := workflow.Decode[string](status.Output)
 	if err != nil || output != key {
@@ -142,6 +142,106 @@ func TestDBOSResumes(t *testing.T) {
 
 	if counted := counter.counted.Load(); counted != 1 {
 		t.Fatalf("got the first step run %d times, want once", counted)
+	}
+}
+
+// patchable is a workflow whose path after its first step changes: the
+// unpatched one runs the step old, the patched one the step new.
+type patchable struct {
+	patch   bool
+	patched atomic.Bool
+	oldRuns atomic.Int32
+	newRuns atomic.Int32
+}
+
+func (p *patchable) run(ctx workflow.Context, key string) (string, error) {
+	_, err := workflow.Step(ctx, "first", func(context.Context) (string, error) { return "first", nil })
+	if err != nil {
+		return "", fmt.Errorf("failed to run first step: %w", err)
+	}
+
+	patched := false
+
+	if p.patch {
+		patched, err = ctx.Patched("new-step")
+		if err != nil {
+			return "", fmt.Errorf("failed to check patch: %w", err)
+		}
+
+		p.patched.Store(patched)
+	}
+
+	step := "old"
+	if patched {
+		step = "new"
+	}
+
+	_, err = workflow.Step(ctx, step, func(context.Context) (string, error) {
+		if patched {
+			p.newRuns.Add(1)
+		} else {
+			p.oldRuns.Add(1)
+		}
+
+		return step, nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to run %s step: %w", step, err)
+	}
+
+	return block(ctx, key)
+}
+
+// TestDBOSPatchKeepsOldPath checks that a workflow that passed a patch point
+// before the patch existed resumes on the old path.
+func TestDBOSPatchKeepsOldPath(t *testing.T) {
+	t.Parallel()
+
+	suffix := "-" + uuid.NewString()
+	name := "patch" + suffix
+	key := uuid.NewString()
+	release := hold(key)
+
+	unpatched := &patchable{}
+	first := newDBOS(t, "test"+suffix)
+
+	old, err := workflow.Register(first, name, unpatched.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = first.Launch()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := old.Start(t.Context(), key, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The old step ran and is recorded right after, while the last step
+	// waits.
+	waitFor(t, func() bool { return unpatched.oldRuns.Load() == 1 })
+	time.Sleep(time.Second)
+
+	_ = first.Shutdown(time.Second)
+
+	patched := &patchable{patch: true}
+	second := newDBOS(t, "test"+suffix)
+
+	_, err = workflow.Register(second, name, patched.run)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	launch(t, second)
+	release()
+
+	waitForState(t, second, old.Name(), run.ID(), workflow.StateSucceeded)
+
+	if patched.patched.Load() || patched.newRuns.Load() != 0 {
+		t.Fatal("got the new path, want the resumed workflow to stay on the old path")
 	}
 }
 

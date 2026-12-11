@@ -17,6 +17,10 @@ const (
 	// workflowName is the name of the workflow that opens the pull requests
 	// of tasks.
 	workflowName = "task"
+	// workflowVersion is the version of the workflow that new tasks start.
+	// Small changes to its steps are patches, see workflow.Context.Patched,
+	// larger ones a new version, see workflow.WithVersion.
+	workflowVersion = 1
 	// queueName is the queue that runs the workflows of tasks.
 	queueName = "tasks"
 )
@@ -28,16 +32,9 @@ type runInput struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// runOutput is the output of the workflow of a task. Tasks that cannot be
-// created end without a pull request instead of failing, so that they are
-// neither shown nor reported as failed.
+// runOutput is the output of the workflow of a task.
 type runOutput struct {
 	PullRequest *PullRequest `json:"pullRequest,omitempty"`
-	// Invalid explains why the task is invalid, such as a chart that is up
-	// to date.
-	Invalid string `json:"invalid,omitempty"`
-	// Conflict is the ID of an equal task that is in progress.
-	Conflict string `json:"conflict,omitempty"`
 }
 
 // planned is the change a task plans, or why it is invalid.
@@ -83,7 +80,10 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	}
 
 	if plan.Invalid != "" {
-		return runOutput{Invalid: plan.Invalid}, nil
+		//nolint:err113 // The step recorded why the task is invalid as text.
+		invalid := errors.New(plan.Invalid)
+
+		return s.fail(ctx, task, fmt.Errorf("failed to plan task: %w", invalid))
 	}
 
 	s.changes.Publish(struct{}{})
@@ -96,7 +96,7 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	}
 
 	if conflict != "" {
-		return runOutput{Conflict: conflict}, nil
+		return s.fail(ctx, task, fmt.Errorf("%w: %s is in progress", ErrConflict, conflict))
 	}
 
 	pullRequest, err := s.open(ctx, task, plan.Change)
@@ -247,7 +247,7 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 // are left out.
 func (s *Service) workflowTasks(ctx context.Context) ([]Task, error) {
 	statuses, err := s.engine.List(ctx, workflow.Filter{
-		Name:         workflowName,
+		Names:        s.workflows,
 		CreatedAfter: s.now().Add(-retention),
 	})
 	if err != nil {
@@ -270,8 +270,8 @@ func (s *Service) workflowTasks(ctx context.Context) ([]Task, error) {
 	return tasks, nil
 }
 
-// toWorkflowTask returns the task of a workflow, unless the workflow ended
-// without a pull request.
+// toWorkflowTask returns the task of a workflow, unless the workflow
+// succeeded without a pull request, which no version of it does.
 func toWorkflowTask(status workflow.Status) (Task, bool, error) {
 	input, err := workflow.Decode[runInput](status.Input)
 	if err != nil {
@@ -328,19 +328,4 @@ func combine(stored, running []Task) []Task {
 // may run at a time.
 func deduplicationID(spec TaskSpec) string {
 	return string(spec.Type) + "/" + spec.Target
-}
-
-// reportedError is an error that a workflow reported as text. It still
-// matches the error it was caused by.
-type reportedError struct {
-	cause   error
-	message string
-}
-
-func (e reportedError) Error() string {
-	return e.message
-}
-
-func (e reportedError) Is(target error) bool {
-	return target == e.cause
 }

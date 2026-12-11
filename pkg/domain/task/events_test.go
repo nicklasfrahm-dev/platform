@@ -79,7 +79,7 @@ func createRunning(t *testing.T, service *task.Service) task.Task {
 		t.Fatal(err)
 	}
 
-	return created
+	return waitForTask(t, service, created.Metadata.Name, opened)
 }
 
 func TestNewEvent(t *testing.T) {
@@ -223,12 +223,14 @@ func TestCreatePublishesFailure(t *testing.T) {
 
 	service, publisher := newPublishingService(t, &fakeStore{openErr: errBoom}, fakeDriver{})
 
-	failed, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
-	if err == nil {
-		t.Fatal("got no error, want the failure to open the pull request")
+	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	want := []string{task.EventFailed + " " + failed.Metadata.Name + ":failed"}
+	waitForTask(t, service, created.Metadata.Name, failed)
+
+	want := []string{task.EventFailed + " " + created.Metadata.Name + ":failed"}
 	if got := publisher.published(); !slices.Equal(got, want) {
 		t.Fatalf("got events %v, want %v", got, want)
 	}

@@ -23,22 +23,19 @@ const (
 	keyStepName = attribute.Key("workflow.step.name")
 )
 
-// Option configures a registered workflow.
-type Option func(*tracing)
-
 // WithTracerProvider traces the workflow with provider instead of the global
 // tracer provider.
 func WithTracerProvider(provider trace.TracerProvider) Option {
-	return func(t *tracing) {
-		t.provider = provider
+	return func(r *registration) {
+		r.tracing.provider = provider
 	}
 }
 
 // WithPropagator stores the trace context of the workflow with propagator
 // instead of the global propagator.
 func WithPropagator(propagator propagation.TextMapPropagator) Option {
-	return func(t *tracing) {
-		t.propagator = propagator
+	return func(r *registration) {
+		r.tracing.propagator = propagator
 	}
 }
 
@@ -52,17 +49,10 @@ type tracing struct {
 	propagator propagation.TextMapPropagator
 }
 
-// newTracing returns the tracing of a workflow configured by opts. It
-// defaults to the global tracer provider and propagator, which the telemetry
-// package sets up.
-func newTracing(opts []Option) tracing {
-	config := tracing{provider: otel.GetTracerProvider(), propagator: otel.GetTextMapPropagator()}
-
-	for _, opt := range opts {
-		opt(&config)
-	}
-
-	return config
+// defaultTracing traces with the global tracer provider and propagator,
+// which the telemetry package sets up.
+func defaultTracing() tracing {
+	return tracing{provider: otel.GetTracerProvider(), propagator: otel.GetTextMapPropagator()}
 }
 
 // startProducing starts the span of starting the workflow called name, if
@@ -126,6 +116,16 @@ func (c tracedContext) ID() string {
 // Trace implements Context.
 func (c tracedContext) Trace() map[string]string {
 	return c.workflow.Trace()
+}
+
+// Patched implements Context.
+func (c tracedContext) Patched(name string) (bool, error) {
+	return c.workflow.Patched(name) //nolint:wrapcheck // Engines describe the error.
+}
+
+// DeprecatePatch implements Context.
+func (c tracedContext) DeprecatePatch(name string) error {
+	return c.workflow.DeprecatePatch(name) //nolint:wrapcheck // Engines describe the error.
 }
 
 // Step implements Context. The context of the step carries its span, so

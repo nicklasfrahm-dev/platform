@@ -29,9 +29,6 @@ const (
 	// KindTaskList is the kind of lists of tasks.
 	KindTaskList = "TaskList"
 
-	// runTimeout bounds how long creating a task waits for its pull request
-	// to be opened. The workflow keeps running afterwards.
-	runTimeout = 2 * time.Minute
 	// listTTL is how long the stored tasks are cached.
 	listTTL = 30 * time.Second
 	// retention is how long tasks are shown that the store does not list,
@@ -120,10 +117,13 @@ func WithPublisher(publisher eventbus.Publisher) Option {
 
 // Service creates and lists tasks.
 type Service struct {
-	store     Store
-	drivers   Drivers
-	engine    workflow.Engine
-	workflow  workflow.Workflow[runInput, runOutput]
+	store    Store
+	drivers  Drivers
+	engine   workflow.Engine
+	workflow workflow.Workflow[runInput, runOutput]
+	// workflows are the names of all registered versions of the workflow,
+	// which list the tasks.
+	workflows []string
 	logger    *slog.Logger
 	now       func() time.Time
 	publisher eventbus.Publisher
@@ -165,12 +165,16 @@ func NewService(
 		opt(service)
 	}
 
-	run, err := workflow.Register(engine, workflowName, service.run)
+	// Retired versions of the workflow are registered with workflow.Retired
+	// next to the current one, and their names added to the workflows, so
+	// that they finish the tasks they started.
+	run, err := workflow.Register(engine, workflowName, service.run, workflow.WithVersion(workflowVersion))
 	if err != nil {
 		return nil, fmt.Errorf("failed to register task workflow: %w", err)
 	}
 
 	service.workflow = run
+	service.workflows = []string{run.Name()}
 
 	return service, nil
 }
@@ -262,11 +266,11 @@ func (s *Service) Get(ctx context.Context, name string) (Task, error) {
 	return task, nil
 }
 
-// Create starts the workflow that plans the change of a task and opens its
-// pull request. It returns once the pull request has been opened, or after
-// runTimeout, in which case the task keeps running. The workflow is detached
-// from ctx and resumes after a restart. Only one task with the same spec
-// runs at a time.
+// Create queues the workflow that plans the change of a task and opens its
+// pull request, and returns the open task right away. The workflow runs
+// detached from ctx, continues its trace and resumes after a restart. Its
+// progress shows in the status of the task. Only one task with the same
+// spec runs at a time.
 func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	err := s.validate(ctx, spec)
 	if err != nil {
@@ -280,7 +284,7 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 
 	now := s.now()
 
-	run, err := s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, workflow.StartOptions{
+	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, workflow.StartOptions{
 		ID:              name,
 		Queue:           queueName,
 		DeduplicationID: deduplicationID(spec),
@@ -295,30 +299,13 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 
 	s.changes.Publish(struct{}{})
 
-	waitCtx, cancel := context.WithTimeout(ctx, runTimeout)
-	defer cancel()
+	s.logger.InfoContext(ctx, "Queued task",
+		slog.String("id", name),
+		slog.String("type", string(spec.Type)),
+		slog.String("target", spec.Target),
+	)
 
-	output, err := run.Result(waitCtx)
-	if waitCtx.Err() != nil {
-		return newTask(name, spec, TaskStatus{Phase: TaskPhaseRunning, CreatedAt: now, UpdatedAt: s.now()}), nil
-	}
-
-	if err != nil {
-		status := TaskStatus{Phase: TaskPhaseFailed, CreatedAt: now, UpdatedAt: s.now(), Message: err.Error()}
-
-		return newTask(name, spec, status), fmt.Errorf("failed to run task: %w", err)
-	}
-
-	switch {
-	case output.Invalid != "":
-		return Task{}, fmt.Errorf("failed to plan task: %w", reportedError{cause: ErrInvalid, message: output.Invalid})
-	case output.Conflict != "":
-		return Task{}, fmt.Errorf("%w: %s", ErrConflict, output.Conflict)
-	}
-
-	status := TaskStatus{Phase: TaskPhaseRunning, CreatedAt: now, UpdatedAt: s.now(), PullRequest: output.PullRequest}
-
-	return newTask(name, spec, status), nil
+	return newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now}), nil
 }
 
 // Rebase plans the change of every running task again, on top of the

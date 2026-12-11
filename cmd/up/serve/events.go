@@ -95,11 +95,7 @@ func subscribe(
 			Name:     "invalidate-secrets",
 			Types:    secret.EventTypes,
 			Delivery: eventbus.Broadcast,
-			Handler: func(context.Context, event.Event) error {
-				secretService.Invalidate()
-
-				return nil
-			},
+			Handler:  invalidate(secretService.Invalidate),
 		},
 		{
 			Name:     "render-caches",
@@ -132,12 +128,18 @@ func scanSubscriptions(scans *vulnerability.Service) []eventbus.Subscription {
 		Name:     "invalidate-scans",
 		Types:    vulnerability.EventTypes,
 		Delivery: eventbus.Broadcast,
-		Handler: func(context.Context, event.Event) error {
-			scans.Invalidate()
-
-			return nil
-		},
+		Handler:  invalidate(scans.Invalidate),
 	}}
+}
+
+// invalidate handles events by invalidating what the web interface shows,
+// so that it renders it again.
+func invalidate(invalidate func()) eventbus.Handler {
+	return func(context.Context, event.Event) error {
+		invalidate()
+
+		return nil
+	}
 }
 
 // argoCDSubscriptions forward a push to the ArgoCD instances of the clusters

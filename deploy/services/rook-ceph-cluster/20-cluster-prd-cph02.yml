@@ -177,13 +177,6 @@ oauth2-proxy:
           scope: "openid email profile offline_access"
           allowedGroups:
             - nicklasfrahm-dev:platform
-  resources:
-    limits:
-      cpu: "50m"
-      memory: "128Mi"
-    requests:
-      cpu: "50m"
-      memory: "128Mi"
   extraArgs:
     - --skip-provider-button=true
     - --reverse-proxy=true

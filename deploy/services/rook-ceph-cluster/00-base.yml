@@ -1,20 +1,19 @@
 rook-ceph-cluster:
   cephClusterSpec:
     resources:
-      # CPU p99 is 131m; memory climbs ~55MiB/day and was OOMKilled at 1000Mi.
       mgr:
         limits:
-          memory: "1536Mi"
+          memory: "1000Mi"
         requests:
           cpu: "250m"
-          memory: "1536Mi"
-      # CPU p99 is 52m; memory plateaus at ~450MiB and was OOMKilled at 500Mi.
+          memory: "1000Mi"
+      # CPU p99 is 52m.
       mon:
         limits:
-          memory: "768Mi"
+          memory: "500Mi"
         requests:
           cpu: "100m"
-          memory: "768Mi"
+          memory: "500Mi"
       # CPU p99 is 62m; memory peaks at ~1570MiB.
       osd:
         limits:
@@ -45,3 +44,11 @@ rook-ceph-cluster:
         requests:
           cpu: "20m"
           memory: "50Mi"
+
+oauth2-proxy:
+  resources:
+    limits:
+      memory: "128Mi"
+    requests:
+      cpu: "50m"
+      memory: "128Mi"

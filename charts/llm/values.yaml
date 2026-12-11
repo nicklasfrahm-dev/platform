@@ -94,9 +94,10 @@ model:
 
 tracing:
   enabled: true
-  # gRPC endpoint of the platform Tempo OTLP receiver (see charts/tempo).
-  # Cross-namespace, so the short Service DNS name is enough.
-  otlpEndpoint: "grpc://tempo.monitoring-system:4317"
+  # gRPC endpoint of the platform OTEL gateway, which forwards traces to
+  # Tempo (see charts/monitoring-server). Cross-namespace, so the short
+  # Service DNS name is enough.
+  otlpEndpoint: "grpc://monitoring-server-otel-gateway.monitoring-system:4317"
 
 route:
   hostname: "llm.cph02.nicklasfrahm.dev"

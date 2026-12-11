@@ -4,7 +4,8 @@ platform:
   domain: ""
 
 # Alloy OTEL gateway (upstream grafana/alloy subchart, aliased as "otel-gateway"):
-# the public ingest endpoint that receives OTLP telemetry and forwards logs to Loki.
+# the public ingest endpoint that receives OTLP telemetry and forwards logs to
+# Loki, metrics to Mimir and traces to Tempo.
 # See https://github.com/grafana/alloy/blob/main/operations/helm/charts/alloy/values.yaml
 otel-gateway:
   enabled: true
@@ -46,8 +47,8 @@ otel-gateway:
         }
 
         // OTLP gateway: accept telemetry over gRPC (4317) and HTTP (4318) and
-        // forward logs to Loki and metrics to Mimir via their native OTLP
-        // endpoints.
+        // forward logs to Loki, metrics to Mimir and traces to Tempo via their
+        // native OTLP endpoints.
         otelcol.receiver.otlp "gateway" {
           grpc {
             endpoint = "0.0.0.0:4317"
@@ -56,9 +57,9 @@ otel-gateway:
             endpoint = "0.0.0.0:4318"
           }
           output {
-            // Traces are dropped: no backend is wired up yet.
             logs    = [otelcol.processor.batch.gateway.input]
             metrics = [otelcol.processor.batch.gateway.input]
+            traces  = [otelcol.processor.batch.gateway.input]
           }
         }
 
@@ -66,6 +67,7 @@ otel-gateway:
           output {
             logs    = [otelcol.exporter.otlphttp.loki.input]
             metrics = [otelcol.exporter.otlphttp.mimir.input]
+            traces  = [otelcol.exporter.otlp.tempo.input]
           }
         }
 
@@ -78,6 +80,18 @@ otel-gateway:
         otelcol.exporter.otlphttp "mimir" {
           client {
             endpoint = "http://monitoring-server-mimir-distributor:8080/otlp"
+          }
+        }
+
+        // Tempo's OTLP gRPC receiver. Like the "monitoring-server-*" hosts
+        // above, this assumes the release is named "monitoring-server".
+        otelcol.exporter.otlp "tempo" {
+          client {
+            endpoint = "monitoring-server-tempo:4317"
+            // Tempo is reached over plain gRPC inside the cluster.
+            tls {
+              insecure = true
+            }
           }
         }
 
@@ -374,6 +388,61 @@ mimir:
         memory: "256Mi"
       limits:
         memory: "256Mi"
+
+# Values for the grafana-community/tempo subchart: a single-binary Tempo with
+# ephemeral, short-retention local storage. Receives traces from the OTEL
+# gateway above.
+# See https://github.com/grafana-community/helm-charts/blob/main/charts/tempo/values.yaml
+tempo:
+  enabled: true
+
+  tempo:
+    reportingEnabled: false
+    server:
+      log_format: json
+    storage:
+      trace:
+        backend: local
+        local:
+          path: /var/tempo/traces
+        wal:
+          path: /var/tempo/wal
+    retention: 24h
+
+    # Grafana's TraceQL metrics queries (e.g. the rate() function Traces
+    # Drilldown uses) are served by the metrics-generator's local-blocks
+    # processor. Without it running, the querier's recent-data query path
+    # fails with "error finding generators: empty ring".
+    metricsGenerator:
+      enabled: true
+    overrides:
+      defaults:
+        metrics_generator:
+          processors:
+            - local-blocks
+
+    # Satisfy the restricted PodSecurity standard explicitly, since the
+    # chart's pod-level defaults don't set allowPrivilegeEscalation/capabilities.
+    securityContext:
+      allowPrivilegeEscalation: false
+      capabilities:
+        drop: ["ALL"]
+      seccompProfile:
+        type: RuntimeDefault
+
+  # Jaeger-compatible query UI sidecar: not needed since Grafana queries
+  # Tempo's HTTP API directly (see charts/grafana's Tempo datasource).
+  tempoQuery:
+    enabled: false
+
+  # Back /var/tempo with a PVC so traces survive pod restarts, not just for
+  # the life of the pod.
+  persistence:
+    enabled: true
+    storageClassName: ceph-block
+    # 24h retention on a homelab's trace volume; the Jaeger setup this
+    # replaces only needed a 256Mi badger volume for the same window.
+    size: 1Gi
 
 # Ceph object buckets provisioned by this chart (see templates/*/objectbucketclaim.yaml).
 cephBuckets:

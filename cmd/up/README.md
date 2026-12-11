@@ -19,6 +19,10 @@ latest stable release with:
 up upgrade
 ```
 
+After the upgrade, up shows the features and bug fixes of every release since
+the replaced version. `up upgrade --dry-run` shows them without installing
+anything.
+
 While every command runs, up checks for a newer stable release in the
 background for at most a second and recommends `up upgrade` after the command
 if there is one, even if the command failed or only printed its help. The check
@@ -53,6 +57,7 @@ the file given with `--config`.
 | --------------------------------- | ------------------------------------------------------- |
 | `up version`                      | Print the version of the client.                        |
 | `up upgrade`                      | Upgrade to the latest stable release.                   |
+| `up upgrade --dry-run`            | Show what changed in the latest release.                |
 | `up config add`                   | Add a server and pull its configuration.                |
 | `up config use <name>`            | Switch to another server.                               |
 | `up config list`                  | List the servers and mark the one in use.               |

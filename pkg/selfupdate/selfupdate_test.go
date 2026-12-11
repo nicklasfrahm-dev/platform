@@ -114,6 +114,32 @@ func TestLatestUnexpectedStatus(t *testing.T) {
 	}
 }
 
+func TestReleases(t *testing.T) {
+	t.Parallel()
+
+	releases, err := releasesServer(t, `[
+		{"tag_name": "v0.178.0", "assets": [{"name": "up-linux-amd64"}]},
+		{"tag_name": "v0.180.0", "assets": [{"name": "other-linux-amd64"}]},
+		{"tag_name": "v0.179.0", "body": "### Features\n\n* **up:** add notes\n", "assets": [{"name": "up-linux-amd64"}]}
+	]`).Releases(t.Context(), asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tags := make([]string, 0, len(releases))
+	for _, release := range releases {
+		tags = append(tags, release.Tag)
+	}
+
+	if got, want := strings.Join(tags, ","), "v0.179.0,v0.178.0"; got != want {
+		t.Fatalf("Releases() tags = %s, want %s", got, want)
+	}
+
+	if features := releases[0].Notes.Features; len(features) != 1 || features[0].Description != "add notes" {
+		t.Fatalf("Releases() features = %+v, want the parsed notes", features)
+	}
+}
+
 func TestNewer(t *testing.T) {
 	t.Parallel()
 

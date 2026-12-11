@@ -64,17 +64,24 @@ func RootCommand() *cobra.Command {
 // newCommand returns the command that installs the latest stable release of
 // up found by updater.
 func newCommand(updater *selfupdate.Client) *cobra.Command {
-	return &cobra.Command{
+	var dryRun bool
+
+	cmd := &cobra.Command{
 		Use:   "upgrade",
 		Short: "Install the latest stable release of up",
-		Long:  "Install the latest stable release of up to ~/.local/bin/up.",
-		Args:  cobra.NoArgs,
+		Long: "Install the latest stable release of up to ~/.local/bin/up and show what changed since the " +
+			"current version.",
+		Args: cobra.NoArgs,
 		// Checking for a newer release after an upgrade would compare the
 		// release with the version of the replaced binary.
 		Annotations: map[string]string{SkipVersionCheck: "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+
+			if dryRun {
+				return preview(ctx, cmd.OutOrStdout(), updater, version.String())
+			}
 
 			path, err := installPath()
 			if err != nil {
@@ -84,20 +91,25 @@ func newCommand(updater *selfupdate.Client) *cobra.Command {
 			return upgrade(ctx, cmd.ErrOrStderr(), updater, version.String(), path)
 		},
 	}
+
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what changed in the latest release without installing it")
+
+	return cmd
 }
 
 // upgrade installs the latest stable release of up to path, unless it is
-// the current version, and reports the progress to out.
+// the current version, and reports the progress and the changes to out.
 func upgrade(ctx context.Context, out io.Writer, updater *selfupdate.Client, current, path string) error {
-	release, err := latestRelease(ctx, out, updater)
+	releases, err := listReleases(ctx, out, updater)
 	if err != nil {
 		return err
 	}
 
+	release := releases[0]
 	style := cli.NewStyler(out)
 
 	if current == release.Tag {
-		_, _ = fmt.Fprintln(out, style.Success("up "+style.Bold(current)+" is already the latest release."))
+		printLatest(out, style, current)
 
 		return nil
 	}
@@ -132,25 +144,95 @@ func upgrade(ctx context.Context, out io.Writer, updater *selfupdate.Client, cur
 
 	_, _ = fmt.Fprintln(out, style.Success("Installed up "+style.Bold(release.Tag)+" to "+homePath(path)+"."))
 
-	if release.URL != "" {
-		_, _ = fmt.Fprintf(out, "%s %s\n", style.Muted("Release notes:"), style.Link(release.URL))
-	}
+	printNotes(out, style, release, selfupdate.NotesSince(releases, current))
 
 	return nil
 }
 
-// latestRelease finds the latest stable release of up while a spinner shows
-// that it is being checked.
-func latestRelease(ctx context.Context, out io.Writer, updater *selfupdate.Client) (selfupdate.Release, error) {
+// preview shows on out what changed in the latest stable release of up since
+// current, without installing it.
+func preview(ctx context.Context, out io.Writer, updater *selfupdate.Client, current string) error {
+	releases, err := listReleases(ctx, out, updater)
+	if err != nil {
+		return err
+	}
+
+	release := releases[0]
+	style := cli.NewStyler(out)
+
+	if current == release.Tag {
+		printLatest(out, style, current)
+
+		return nil
+	}
+
+	_, _ = fmt.Fprintf(out, "A new release of up is available: %s → %s\n", style.Muted(current), style.Bold(release.Tag))
+
+	printNotes(out, style, release, selfupdate.NotesSince(releases, current))
+
+	_, _ = fmt.Fprintf(out, "\nRun %s to install it.\n", style.Command("up upgrade"))
+
+	return nil
+}
+
+// listReleases lists the stable releases of up, the latest first, while a
+// spinner shows that they are being checked.
+func listReleases(ctx context.Context, out io.Writer, updater *selfupdate.Client) ([]selfupdate.Release, error) {
 	spin := cli.StartSpinner(out, "", "Checking for the latest release of up")
 	defer spin.Stop("")
 
-	release, err := updater.Latest(ctx, assetName())
+	releases, err := updater.Releases(ctx, assetName())
 	if err != nil {
-		return selfupdate.Release{}, fmt.Errorf("failed to find the latest release: %w", err)
+		return nil, fmt.Errorf("failed to find the latest release: %w", err)
 	}
 
-	return release, nil
+	return releases, nil
+}
+
+// printLatest tells on out that current is the latest release of up.
+func printLatest(out io.Writer, style cli.Styler, current string) {
+	_, _ = fmt.Fprintln(out, style.Success("up "+style.Bold(current)+" is already the latest release."))
+}
+
+// printNotes shows the features and bug fixes of notes on out, followed by a
+// link to the release notes of release.
+func printNotes(out io.Writer, style cli.Styler, release selfupdate.Release, notes selfupdate.Notes) {
+	printChanges(out, style, "Features", notes.Features)
+	printChanges(out, style, "Bug fixes", notes.Fixes)
+
+	if release.URL != "" {
+		_, _ = fmt.Fprintf(out, "\n%s %s\n", style.Muted("Release notes:"), style.Link(release.URL))
+	}
+}
+
+// printChanges shows changes on out as a list below title. It shows nothing
+// if there are no changes.
+func printChanges(out io.Writer, style cli.Styler, title string, changes []selfupdate.Change) {
+	if len(changes) == 0 {
+		return
+	}
+
+	_, _ = fmt.Fprintf(out, "\n%s\n", style.Bold(title))
+
+	for _, change := range changes {
+		_, _ = fmt.Fprintf(out, "  • %s\n", formatChange(style, change))
+	}
+}
+
+// formatChange renders a change as one line. The scope is shown unless it is
+// up itself, and the pull request trails the description.
+func formatChange(style cli.Styler, change selfupdate.Change) string {
+	line := change.Description
+
+	if change.Scope != "" && change.Scope != binaryName {
+		line = style.Bold(change.Scope+":") + " " + line
+	}
+
+	if change.PullRequest != "" {
+		line += " " + style.Muted("("+change.PullRequest+")")
+	}
+
+	return line
 }
 
 // homePath abbreviates the home directory at the start of path with ~.

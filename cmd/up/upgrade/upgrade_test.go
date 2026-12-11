@@ -32,7 +32,22 @@ const (
 	devBuild = "dev"
 )
 
-// releaseServer serves the release tag with the binary of this platform.
+// latestNotes are the release notes of the release served by releaseServer.
+const latestNotes = "### Features\n\n" +
+	"* **up:** add release notes ([#2](https://github.com/owner/repo/issues/2)) " +
+	"([abcdef0](https://github.com/owner/repo/commit/abcdef0))\n\n" +
+	"### Bug Fixes\n\n" +
+	"* **deps:** bump go ([#1](https://github.com/owner/repo/issues/1))\n"
+
+// wantChanges are latestNotes as shown by printNotes without colors.
+const wantChanges = "\nFeatures\n  • add release notes (#2)\n\nBug fixes\n  • deps: bump go (#1)\n"
+
+// oldFix is a bug fix of an old release served by releaseServer, which is
+// not newer than any version in the tests.
+const oldFix = "fix an old bug"
+
+// releaseServer serves the release tag with the binary of this platform,
+// next to an old release.
 func releaseServer(t *testing.T, tag string) *selfupdate.Client {
 	t.Helper()
 
@@ -41,9 +56,11 @@ func releaseServer(t *testing.T, tag string) *selfupdate.Client {
 	var server *httptest.Server
 
 	mux.HandleFunc("GET /repos/owner/repo/releases", func(writer http.ResponseWriter, _ *http.Request) {
-		_, _ = fmt.Fprintf(writer, `[{"tag_name": %q, "html_url": %q, `+
-			`"assets": [{"name": %q, "browser_download_url": %q, "size": %d}]}]`,
-			tag, releaseNotes+tag, assetName(), server.URL+"/download/"+assetName(), len(binary))
+		_, _ = fmt.Fprintf(writer, `[{"tag_name": %q, "html_url": %q, "body": %q, `+
+			`"assets": [{"name": %q, "browser_download_url": %q, "size": %d}]}, `+
+			`{"tag_name": "v0.1.0", "body": %q, "assets": [{"name": %q}]}]`,
+			tag, releaseNotes+tag, latestNotes, assetName(), server.URL+"/download/"+assetName(), len(binary),
+			"### Bug Fixes\n\n* **up:** "+oldFix+"\n", assetName())
 	})
 	mux.HandleFunc("GET /download/", func(writer http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(writer, binary)
@@ -197,9 +214,13 @@ func TestUpgrade(t *testing.T) {
 				t.Fatalf("got output %q, want it to start with %q", got, test.wantOut)
 			}
 
-			notes := "\nRelease notes: " + releaseNotes + latest + "\n"
+			notes := wantChanges + "\nRelease notes: " + releaseNotes + latest + "\n"
 			if strings.HasSuffix(got, notes) != test.wantNotes {
 				t.Fatalf("got output %q, want release notes %t", got, test.wantNotes)
+			}
+
+			if strings.Contains(got, oldFix) {
+				t.Fatalf("got output %q, want no changes of releases older than %s", got, test.current)
 			}
 
 			assertInstalled(t, path, test.wantInstalled)
@@ -226,6 +247,45 @@ func assertInstalled(t *testing.T, path string, want bool) {
 
 	if string(got) != binary {
 		t.Fatalf("installed %q, want %q", got, binary)
+	}
+}
+
+func TestPreview(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		current string
+		want    string
+	}{
+		{
+			name:    "upgrade available",
+			current: installed,
+			want: "A new release of up is available: " + installed + " → " + latest + "\n" + wantChanges +
+				"\nRelease notes: " + releaseNotes + latest + "\n\nRun `up upgrade` to install it.\n",
+		},
+		{
+			name:    "up to date",
+			current: latest,
+			want:    "up " + latest + " is already the latest release.\n",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+
+			err := preview(t.Context(), &out, releaseServer(t, latest), test.current)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := out.String(); got != test.want {
+				t.Fatalf("got output %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

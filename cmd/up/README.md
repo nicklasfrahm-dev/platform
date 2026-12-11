@@ -551,6 +551,21 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_ID`       |                                                    | Universal Auth client ID, without an identity ID.         |
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET`   |                                                    | Universal Auth client secret.                             |
 
+Tracing is configured with the standard
+[OpenTelemetry environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).
+It is enabled as soon as `OTEL_EXPORTER_OTLP_ENDPOINT` or
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set, unless `OTEL_SDK_DISABLED=true` or
+`OTEL_TRACES_EXPORTER=none`, and exports over `grpc` or, as selected by
+`OTEL_EXPORTER_OTLP_PROTOCOL`, `http/protobuf`. Every request but the probes is
+traced and continues the W3C trace context of the gateway, and its log line
+carries the `trace_id`. The trace continues into the queries of the database,
+the calls to other services, such as the OpenID Connect issuer and the Git
+remote, which receive the trace context in their headers, and the handlers of
+the published events, which carry it in the `traceparent` attribute of the
+Distributed Tracing extension of CloudEvents. Background work
+outside of a request does not start traces. The
+[`service`](../../charts/service) chart sets these variables in the cluster.
+
 ## Deployment
 
 Merging to `main` releases the repository and publishes the image

@@ -2,12 +2,12 @@ package serve
 
 import (
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/argocd"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 // argoCDTimeout bounds every request to a webhook of ArgoCD.
@@ -33,7 +33,7 @@ func newArgoCDNotifier(cfg *config, configService *configuration.Service, logger
 		// The kubelet renews the projected token, which is read for every
 		// push.
 		Tokens: infisical.FileTokenSource{Path: cfg.ArgoCDTokenFile},
-		Client: &http.Client{Timeout: argoCDTimeout},
+		Client: telemetry.NewHTTPClient(argoCDTimeout),
 		Logger: logger,
 	})
 }

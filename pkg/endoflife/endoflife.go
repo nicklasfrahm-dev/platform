@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -104,7 +106,7 @@ func NewClient(baseURL string, ttl time.Duration) *Client {
 	return &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
 		ttl:     ttl,
-		client:  &http.Client{Timeout: requestTimeout},
+		client:  telemetry.NewHTTPClient(requestTimeout),
 		now:     time.Now,
 		cache:   make(map[string]cacheEntry),
 	}

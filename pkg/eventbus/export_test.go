@@ -1,5 +1,13 @@
 package eventbus
 
+import (
+	"context"
+
+	"github.com/cloudevents/sdk-go/v2/event"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
+)
+
 // WatchBuffer exposes watchBuffer to tests.
 const WatchBuffer = watchBuffer
 
@@ -26,4 +34,22 @@ func (f Fanout) Publish(envelope Envelope) {
 // Close exposes fanout.close to tests.
 func (f Fanout) Close() {
 	f.fanout.close()
+}
+
+// WithTrace exposes withTrace to tests.
+func WithTrace(ctx context.Context, propagator propagation.TextMapPropagator, evt event.Event) event.Event {
+	return withTrace(ctx, propagator, evt)
+}
+
+// StartHandling exposes startHandling to tests.
+//
+//nolint:ireturn // Spans are interfaces.
+func StartHandling(
+	ctx context.Context,
+	provider trace.TracerProvider,
+	propagator propagation.TextMapPropagator,
+	sub Subscription,
+	evt event.Event,
+) (context.Context, trace.Span) {
+	return startHandling(ctx, provider, propagator, sub, evt)
 }

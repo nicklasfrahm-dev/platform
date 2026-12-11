@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -158,7 +159,7 @@ func Factory(getenv func(string) string) (secret.Provider, error) {
 		return nil, err
 	}
 
-	return New(cfg, &http.Client{Timeout: DefaultTimeout}), nil
+	return New(cfg, telemetry.NewHTTPClient(DefaultTimeout)), nil
 }
 
 // Provider stores secrets in Infisical.

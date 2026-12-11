@@ -20,6 +20,8 @@ import (
 
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -95,7 +97,7 @@ func NewGitHubApp(appID, installationID int64, privateKeyPEM []byte, apiURL stri
 		installationID: installationID,
 		key:            key,
 		apiURL:         strings.TrimSuffix(apiURL, "/"),
-		client:         &http.Client{Timeout: tokenRequestTimeout},
+		client:         telemetry.NewHTTPClient(tokenRequestTimeout),
 		now:            time.Now,
 	}, nil
 }

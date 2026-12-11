@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/cloudevents/sdk-go/v2/event"
+	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
+	"go.opentelemetry.io/otel"
 )
 
 const (
@@ -153,7 +155,15 @@ type worker struct {
 
 // OpenPostgres connects to the database at url and migrates its schema.
 func OpenPostgres(ctx context.Context, url string, opts Options) (*Postgres, error) {
-	pool, err := pgxpool.New(ctx, url)
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("failed to configure database: %w", err)
+	}
+
+	// Traces the queries of traced operations, such as requests.
+	config.ConnConfig.Tracer = otelpgx.NewTracer()
+
+	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to configure database: %w", err)
 	}
@@ -228,6 +238,8 @@ func (p *Postgres) Publish(ctx context.Context, events ...event.Event) error {
 	rows := make([]row, 0, len(events))
 
 	for _, evt := range events {
+		evt = withTrace(ctx, otel.GetTextMapPropagator(), evt)
+
 		err := evt.Validate()
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidEvent, err)
@@ -483,14 +495,19 @@ func (p *Postgres) work(ctx context.Context, subscriber *worker) {
 		case <-ctx.Done():
 			return
 		case envelope := <-subscriber.queue:
+			eventCtx, span := startHandling(ctx, otel.GetTracerProvider(), otel.GetTextMapPropagator(),
+				subscriber.sub, envelope.Event)
+
 			if subscriber.sub.Delivery == Exclusive {
-				p.handleExclusive(ctx, subscriber.sub, envelope)
+				p.handleExclusive(eventCtx, subscriber.sub, envelope)
 			} else {
-				err := p.handle(ctx, subscriber.sub, envelope)
+				err := p.handle(eventCtx, subscriber.sub, envelope)
 				if err != nil {
-					p.logFailure(ctx, subscriber.sub, envelope, 1, err)
+					p.logFailure(eventCtx, subscriber.sub, envelope, 1, err)
 				}
 			}
+
+			span.End()
 		}
 	}
 }
@@ -500,7 +517,12 @@ func (p *Postgres) handle(ctx context.Context, sub Subscription, envelope Envelo
 	ctx, cancel := context.WithTimeout(ctx, p.opts.Lease)
 	defer cancel()
 
-	return sub.Handler(ctx, envelope.Event)
+	err := sub.Handler(ctx, envelope.Event)
+	if err != nil {
+		recordError(ctx, err)
+	}
+
+	return err
 }
 
 // handleExclusive claims an event for this replica, handles it and records

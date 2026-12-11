@@ -716,6 +716,15 @@ components:
         datacontenttype:
           type: string
           const: application/json
+        traceparent:
+          type: string
+          description: >-
+            W3C trace context of the operation that published the event, as
+            defined by the Distributed Tracing extension of CloudEvents. Only
+            set for events published within a trace.
+        tracestate:
+          type: string
+          description: Vendor-specific W3C trace state that accompanies traceparent.
         data:
           description: The resource the event is about.
     TaskEvent:

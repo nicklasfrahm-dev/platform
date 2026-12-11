@@ -42,6 +42,16 @@ argocd:
     enabled: false
   notifications:
     enabled: false
+  # The webhooks have no secret, as the gateway authenticates them (webhook).
+  # Versions of ArgoCD newer than v3.6 only accept them with this variable.
+  server:
+    env:
+      - name: ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED
+        value: "true"
+  applicationSet:
+    extraEnv:
+      - name: ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED
+        value: "true"
 
 httpRoute:
   enabled: true
@@ -49,3 +59,20 @@ httpRoute:
     namespace: platform
     name: public-web-gateway
   hostname: "REPLACE_ME.argocd.example.com"
+
+# The webhooks of argocd-server and the applicationset-controller, which up
+# (cmd/up) forwards the pushes of the GitHub App to, so that the clusters
+# sync right away instead of with their next poll. They are served on
+# httpRoute.hostname at /api/webhook and /api/webhook/applicationset.
+webhook:
+  enabled: true
+  # The gateway only admits projected tokens of these service accounts,
+  # which the issuer of their cluster signs. Its keys are fetched from
+  # jwksURI, as the discovery document of the issuer advertises an internal
+  # address.
+  auth:
+    issuer: "https://cph02.nicklasfrahm.dev:6443"
+    jwksURI: "https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks"
+    audience: "argocd-webhook"
+    subjects:
+      - "system:serviceaccount:platform:up"

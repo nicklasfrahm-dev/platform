@@ -1,0 +1,44 @@
+{{- if .Values.webhook.enabled }}
+# The webhooks get a route of their own, which the SecurityPolicy of the
+# webhooks targets. Its exact paths take precedence over the prefix of the
+# route of argocd-server.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ printf "%s-webhook" .Release.Name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "argocd.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - namespace: {{ .Values.httpRoute.gateway.namespace | quote }}
+      name: {{ .Values.httpRoute.gateway.name | quote }}
+  hostnames:
+    - {{ .Values.httpRoute.hostname | quote }}
+  rules:
+    # argocd-server refreshes the applications.
+    - matches:
+        - path:
+            type: Exact
+            value: /api/webhook
+      backendRefs:
+        - name: {{ printf "%s-server" .Release.Name | quote }}
+          namespace: {{ .Release.Namespace | quote }}
+          port: 80
+    # The applicationset-controller refreshes the Git generators, so that
+    # added or removed release files create or delete applications. It
+    # serves its webhook at /api/webhook, too.
+    - matches:
+        - path:
+            type: Exact
+            value: /api/webhook/applicationset
+      filters:
+        - type: URLRewrite
+          urlRewrite:
+            path:
+              type: ReplaceFullPath
+              replaceFullPath: /api/webhook
+      backendRefs:
+        - name: {{ printf "%s-applicationset-controller" .Release.Name | quote }}
+          namespace: {{ .Release.Namespace | quote }}
+          port: 7000
+{{- end }}

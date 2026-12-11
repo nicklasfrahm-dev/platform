@@ -389,6 +389,21 @@ with the secret `UP_GITHUB_WEBHOOK_SECRET`, stored in Infisical (prd,
 Without a webhook, published artifacts show up when the cache expires after
 5 minutes.
 
+### ArgoCD webhooks
+
+With `UP_ARGOCD_TOKEN_FILE`, up forwards every push to
+`UP_GIT_BRANCH` to the ArgoCD instances of the clusters it affects, so that
+they sync right away instead of with their next poll. A cluster has an
+instance if it deploys the `argocd` chart, served at
+`https://argocd.<location>.<domain>`, and a push affects it if it changed a
+file in `deploy/clusters/<cluster>` or a value file of one of its releases.
+One replica sends the push to `/api/webhook` (argocd-server) and
+`/api/webhook/applicationset` (applicationset-controller). The gateway
+admits only the projected token of up's service account for the audience
+`argocd-webhook`, which it verifies with the keys of the issuer of cph02
+(`webhook.auth` of `charts/argocd`). ArgoCD has no webhook secret and
+accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
+
 ### Secrets
 
 up proxies the secrets of services to a pluggable secret provider, selected
@@ -513,6 +528,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_APP_PRIVATE_KEY`                   |                                                    | PEM-encoded private key, instead of the file.             |
 | `UP_GITHUB_API_URL`                           | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.                 |
 | `UP_GITHUB_WEBHOOK_SECRET`                    |                                                    | Secret of the GitHub App's webhooks. Omit to poll.        |
+| `UP_ARGOCD_TOKEN_FILE`                        |                                                    | Token for the webhooks of ArgoCD. Omit to not notify it.  |
 | `UP_ENDOFLIFE_URL`                            | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.             |
 | `UP_DATABASE_URL`                             |                                                    | PostgreSQL database of the cache. Required.               |
 | `UP_OIDC_ISSUER_URL`                          | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                                    |

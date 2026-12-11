@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/cloudevents/sdk-go/v2/event"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/argocd"
 	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
@@ -53,6 +55,8 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //   - Every replica renders the secrets again when one changed.
 //   - Every replica renders the cached resources again when any replica
 //     refreshed them.
+//   - One replica forwards a push to the ArgoCD instances of the clusters it
+//     affects, if argoCD is not nil.
 func subscribe(
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
@@ -61,6 +65,7 @@ func subscribe(
 	secretService *secret.Service,
 	artifacts *registry.Cache,
 	refreshes *pubsub.Broker[struct{}],
+	argoCD *argocd.Notifier,
 ) error {
 	revisions := []string{configuration.EventRevisionUpdated}
 	sync := syncRevision(configService)
@@ -102,9 +107,7 @@ func subscribe(
 		},
 	}
 
-	if artifacts != nil {
-		subscriptions = append(subscriptions, artifactSubscriptions(artifacts)...)
-	}
+	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), argoCDSubscriptions(argoCD))
 
 	for _, sub := range subscriptions {
 		err := bus.Subscribe(sub)
@@ -116,12 +119,31 @@ func subscribe(
 	return nil
 }
 
+// argoCDSubscriptions forward a push to the ArgoCD instances of the clusters
+// it affects on one replica, unless argoCD is nil.
+func argoCDSubscriptions(argoCD *argocd.Notifier) []eventbus.Subscription {
+	if argoCD == nil {
+		return nil
+	}
+
+	return []eventbus.Subscription{{
+		Name:     "notify-argocd",
+		Types:    []string{argocd.EventPushReceived},
+		Delivery: eventbus.Exclusive,
+		Handler:  argoCD.Handle,
+	}}
+}
+
 // artifactSubscriptions refresh the artifacts when a version was published:
 // one replica rebuilds them in the cache, which all replicas share, and every
 // replica renders the pages showing them again once they were rebuilt.
 // Publications that the cache was already refreshed after, such as the other
-// packages of a release, are coalesced.
+// packages of a release, are coalesced. Without artifacts, there are none.
 func artifactSubscriptions(artifacts *registry.Cache) []eventbus.Subscription {
+	if artifacts == nil {
+		return nil
+	}
+
 	published := []string{registry.EventArtifactPublished}
 
 	return []eventbus.Subscription{
@@ -261,6 +283,7 @@ func announceRevisions(
 // stopped.
 func startBus(
 	ctx context.Context,
+	cfg *config,
 	logger *slog.Logger,
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
@@ -269,9 +292,10 @@ func startBus(
 	secretService *secret.Service,
 ) (func(), error) {
 	warmers := domains.warmers()
+	argoCD := newArgoCDNotifier(cfg, configService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
-		domains.refreshes)
+		domains.refreshes, argoCD)
 	if err != nil {
 		return nil, err
 	}
@@ -348,17 +372,30 @@ func resync(
 }
 
 // registerEvents registers the event stream and the webhooks.
-func registerEvents(mux *http.ServeMux, cfg *config, bus *eventbus.Postgres, logger *slog.Logger) error {
+func registerEvents(
+	mux *http.ServeMux,
+	cfg *config,
+	bus *eventbus.Postgres,
+	logger *slog.Logger,
+	notifyArgoCD bool,
+) error {
 	eventbus.NewRouter(bus, logger, eventbus.DefaultHeartbeat).Register(mux)
 
-	return registerWebhooks(mux, cfg, bus, logger)
+	return registerWebhooks(mux, cfg, bus, logger, notifyArgoCD)
 }
 
 // registerWebhooks receives the webhooks of the GitHub App if a secret is
 // configured: pushes to the served branch announce new commits, closed pull
 // requests of tasks complete, fail or cancel them and published packages
-// refresh the artifacts.
-func registerWebhooks(mux *http.ServeMux, cfg *config, publisher eventbus.Publisher, logger *slog.Logger) error {
+// refresh the artifacts. If notifyArgoCD is set, pushes to the served
+// branch are also forwarded to the ArgoCD instances of the clusters.
+func registerWebhooks(
+	mux *http.ServeMux,
+	cfg *config,
+	publisher eventbus.Publisher,
+	logger *slog.Logger,
+	notifyArgoCD bool,
+) error {
 	if cfg.GitHubWebhookSecret == nil {
 		return nil
 	}
@@ -371,6 +408,10 @@ func registerWebhooks(mux *http.ServeMux, cfg *config, publisher eventbus.Publis
 	receiver := webhook.NewGitHub(cfg.GitHubWebhookSecret, publisher, logger)
 	receiver.Handle("push", configuration.PushConverter(cfg.GitURL, cfg.GitBranch))
 	receiver.Handle("pull_request", pullRequests)
+
+	if notifyArgoCD {
+		receiver.Handle("push", argocd.PushConverter(cfg.GitURL, cfg.GitBranch))
+	}
 
 	// The registry is only read as the GitHub App.
 	if cfg.GitHubApp != nil {

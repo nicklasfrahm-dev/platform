@@ -47,6 +47,8 @@ channels:
     messages:
       revisionUpdated:
         $ref: "#/components/messages/RevisionUpdated"
+      pushReceived:
+        $ref: "#/components/messages/PushReceived"
       taskCreated:
         $ref: "#/components/messages/TaskCreated"
       taskUpdated:
@@ -80,6 +82,8 @@ channels:
     messages:
       revisionUpdated:
         $ref: "#/components/messages/RevisionUpdated"
+      pushReceived:
+        $ref: "#/components/messages/PushReceived"
       taskCreated:
         $ref: "#/components/messages/TaskCreated"
       taskUpdated:
@@ -146,6 +150,7 @@ operations:
               pattern: "^[0-9]+$"
     messages:
       - $ref: "#/channels/events/messages/revisionUpdated"
+      - $ref: "#/channels/events/messages/pushReceived"
       - $ref: "#/channels/events/messages/taskCreated"
       - $ref: "#/channels/events/messages/taskUpdated"
       - $ref: "#/channels/events/messages/taskCompleted"
@@ -252,14 +257,32 @@ operations:
       again, as the cache that all replicas share was refreshed.
     messages:
       - $ref: "#/channels/replicas/messages/cacheRefreshed"
+  notifyArgoCD:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Notify ArgoCD
+    summary: |
+      Exclusive. Once the pushed commit is served, one replica sends the push
+      as GitHub's push event to the webhooks of argocd-server, at
+      /api/webhook, and of the applicationset-controller, at
+      /api/webhook/applicationset, of every cluster with an ArgoCD instance
+      that the push affects, at https://argocd.<location>.<domain>. A push
+      affects a cluster if it changed a file in its directory in
+      deploy/clusters or a value file of one of its releases; a push of which
+      GitHub did not list all commits affects all clusters. Every request
+      carries a projected token of up's service account, which the gateway
+      verifies.
+    messages:
+      - $ref: "#/channels/replicas/messages/pushReceived"
   receiveGitHubWebhook:
     action: receive
     channel:
       $ref: "#/channels/githubWebhook"
     title: Receive GitHub webhook
     summary: |
-      Converts pushes to the served branch into revision.updated events,
-      closed or reopened pull requests of tasks into task events and
+      Converts pushes to the served branch into revision.updated events and,
+      if ArgoCD is notified, push.received events, closed or reopened pull requests of tasks into task events and
       published or updated container packages linked to the repository into
       artifact.published events. Other deliveries are accepted and ignored.
     security:
@@ -312,6 +335,37 @@ components:
                 description: When the commit was made.
               data:
                 $ref: "../api/openapi.yaml#/components/schemas/Revision"
+    PushReceived:
+      name: dev.nicklasfrahm.up.push.received.v1
+      title: Push received
+      summary: |
+        The served branch was pushed to. Only published by the push webhook
+        if ArgoCD is notified.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.push.received.v1
+              source:
+                description: URL of the repository without the .git suffix.
+                examples:
+                  - https://github.com/nicklasfrahm-dev/platform
+              id:
+                description: |
+                  The branch and the commits before and after the push, as
+                  <branch>@<before>..<after>.
+                examples:
+                  - main@1111111111111111111111111111111111111111..2222222222222222222222222222222222222222
+              subject:
+                description: The branch.
+                examples:
+                  - main
+              time:
+                description: When the head commit was made.
+              data:
+                $ref: "#/components/schemas/Push"
     TaskCreated:
       name: dev.nicklasfrahm.up.task.created.v1
       title: Task created
@@ -453,6 +507,9 @@ components:
             type: string
             examples:
               - refs/heads/main
+          before:
+            type: string
+            description: The commit the branch pointed to before the push.
           after:
             type: string
             description: The commit the branch points to after the push.
@@ -463,6 +520,26 @@ components:
             properties:
               html_url:
                 type: string
+              default_branch:
+                type: string
+          commits:
+            type: array
+            description: The commits of the push, at most 20.
+            items:
+              type: object
+              properties:
+                added:
+                  type: array
+                  items:
+                    type: string
+                modified:
+                  type: array
+                  items:
+                    type: string
+                removed:
+                  type: array
+                  items:
+                    type: string
           head_commit:
             type: object
             properties:
@@ -546,6 +623,41 @@ components:
               full_name:
                 type: string
   schemas:
+    Push:
+      type: object
+      description: A push to the served branch with the files it changed.
+      required: [repository, branch, before, after, committedAt, truncated]
+      properties:
+        repository:
+          type: string
+          description: The web URL of the repository.
+        branch:
+          type: string
+        defaultBranch:
+          type: string
+          description: The default branch of the repository.
+        before:
+          type: string
+          description: The commit the branch pointed to before the push.
+        after:
+          type: string
+          description: The commit the branch points to after the push.
+        committedAt:
+          type: string
+          format: date-time
+          description: When the head commit was made.
+        files:
+          type: array
+          description: |
+            The paths the push added, modified or removed, relative to the
+            root of the repository, sorted and without duplicates.
+          items:
+            type: string
+        truncated:
+          type: boolean
+          description: |
+            GitHub did not list all commits of the push, so that files may
+            miss changes.
     GitHubPackage:
       type: object
       description: |

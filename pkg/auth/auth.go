@@ -25,6 +25,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/nicklasfrahm-dev/platform/pkg/problem"
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 	"golang.org/x/oauth2"
 )
 
@@ -166,6 +167,8 @@ type Authenticator struct {
 	allowed      []string
 	secure       bool
 	logger       *slog.Logger
+	// client sends the requests to the issuer, such as the code exchange.
+	client *http.Client
 }
 
 // New discovers the issuer and creates an authenticator. ctx must outlive the
@@ -175,6 +178,13 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 	if err != nil {
 		return nil, fmt.Errorf("invalid redirect URL: %w", err)
 	}
+
+	// Requests to the issuer continue the trace of their request, such as the
+	// code exchange of a sign in. Like http.DefaultClient, the client has no
+	// timeout, as the contexts of the requests bound them. The signing keys
+	// are fetched with ctx, so their requests are not traced.
+	client := telemetry.NewHTTPClient(0)
+	ctx = oidc.ClientContext(ctx, client)
 
 	provider, err := oidc.NewProvider(ctx, cfg.IssuerURL)
 	if err != nil {
@@ -197,6 +207,7 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 		allowed:  cfg.AllowedGroups,
 		secure:   redirect.Scheme == "https",
 		logger:   logger,
+		client:   client,
 	}, nil
 }
 
@@ -406,7 +417,9 @@ func (a *Authenticator) exchange(writer http.ResponseWriter, req *http.Request) 
 		return session{}, err
 	}
 
-	token, err := a.oauth.Exchange(req.Context(), query.Get(paramCode), oauth2.VerifierOption(flow.Verifier))
+	ctx := context.WithValue(req.Context(), oauth2.HTTPClient, a.client)
+
+	token, err := a.oauth.Exchange(ctx, query.Get(paramCode), oauth2.VerifierOption(flow.Verifier))
 	if err != nil {
 		return session{}, fmt.Errorf("failed to exchange code: %w", err)
 	}

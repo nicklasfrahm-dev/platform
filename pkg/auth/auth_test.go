@@ -21,6 +21,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -51,6 +54,8 @@ type provider struct {
 	nonce     string
 	challenge string
 	groups    []string
+	// traceparent is the trace context of the last token request.
+	traceparent string
 }
 
 func newProvider(t *testing.T) *provider {
@@ -96,6 +101,8 @@ func (p *provider) keys(writer http.ResponseWriter, _ *http.Request) {
 func (p *provider) token(writer http.ResponseWriter, req *http.Request) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	p.traceparent = req.Header.Get("Traceparent")
 
 	sum := sha256.Sum256([]byte(req.PostFormValue("code_verifier")))
 	if req.PostFormValue(paramCode) != authCode || req.PostFormValue("client_id") != clientID ||
@@ -311,6 +318,41 @@ func TestSignIn(t *testing.T) {
 
 	if res.status != http.StatusOK || res.body != username {
 		t.Fatalf("got %d %q, want %d %q", res.status, res.body, http.StatusOK, username)
+	}
+}
+
+// The test sets the global propagator, which the client of the issuer uses,
+// so it must not run in parallel.
+//
+//nolint:paralleltest
+func TestExchangeContinuesTrace(t *testing.T) {
+	previous := otel.GetTextMapPropagator()
+
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	t.Cleanup(func() { otel.SetTextMapPropagator(previous) })
+
+	traceID := trace.TraceID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	parent := trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    traceID,
+		SpanID:     trace.SpanID{1, 2, 3, 4, 5, 6, 7, 8},
+		TraceFlags: trace.FlagsSampled,
+		Remote:     true,
+	})
+
+	prov := newProvider(t)
+	handler := newHandler(t, prov)
+	traced := http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
+		handler.ServeHTTP(writer, req.WithContext(trace.ContextWithSpanContext(req.Context(), parent)))
+	})
+
+	signIn(t, prov, traced, nil)
+
+	prov.mu.Lock()
+	got := prov.traceparent
+	prov.mu.Unlock()
+
+	if !strings.HasPrefix(got, "00-"+traceID.String()+"-") {
+		t.Errorf("token request traceparent = %q, want trace %s", got, traceID)
 	}
 }
 

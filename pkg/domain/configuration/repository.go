@@ -12,7 +12,11 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/transport/client"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/storage/memory"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 // ErrBranchNotFound is returned if the remote does not have the configured branch.
@@ -57,6 +61,19 @@ type GitRepository struct {
 	url    string
 	branch string
 	auth   Authenticator
+}
+
+// TraceGitRequests makes the HTTP requests of Git operations continue the
+// traces of their contexts, such as a fetch for a request, see
+// telemetry.NewHTTPClient. go-git sends them with a client of the whole
+// process, whose registry of protocols is not synchronized, so it must be
+// called before the first Git operation. Like the default client of go-git,
+// the client has no timeout, as the contexts of the operations bound them.
+func TraceGitRequests() {
+	transport := githttp.NewClient(telemetry.NewHTTPClient(0))
+
+	client.InstallProtocol("http", transport)
+	client.InstallProtocol("https", transport)
 }
 
 // NewGitRepository creates a repository for the branch of the Git remote at url.

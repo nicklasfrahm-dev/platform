@@ -402,6 +402,9 @@ func newConfigService(cfg *config, logger *slog.Logger) (*configuration.Service,
 		return nil, nil, err
 	}
 
+	// Before the first fetch, as the HTTP client of Git is process-wide.
+	configuration.TraceGitRequests()
+
 	var auth configuration.Authenticator = configuration.Anonymous{}
 	if app != nil {
 		auth = app

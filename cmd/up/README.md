@@ -559,9 +559,10 @@ It is enabled as soon as `OTEL_EXPORTER_OTLP_ENDPOINT` or
 `OTEL_EXPORTER_OTLP_PROTOCOL`, `http/protobuf`. Every request but the probes is
 traced and continues the W3C trace context of the gateway, and its log line
 carries the `trace_id`. The trace continues into the queries of the database,
-the calls to other services, which receive the trace context in their headers,
-and the handlers of the published events, which carry it in the `traceparent`
-attribute of the Distributed Tracing extension of CloudEvents. Background work
+the calls to other services, such as the OpenID Connect issuer and the Git
+remote, which receive the trace context in their headers, and the handlers of
+the published events, which carry it in the `traceparent` attribute of the
+Distributed Tracing extension of CloudEvents. Background work
 outside of a request does not start traces. The
 [`service`](../../charts/service) chart sets these variables in the cluster.
 

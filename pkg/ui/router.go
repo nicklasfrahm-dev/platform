@@ -208,7 +208,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 // registerService registers the page of a service. Its secrets change
 // outside of the configuration, so its stream also renders them again
-// whenever they changed. Their values are revealed one at a time.
+// whenever they changed. Their values are revealed one at a time and masked
+// again on request.
 func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Service(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
@@ -216,6 +217,7 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/events/services/{name}", r.watch(r.serviceDetail, r.secretChanges))
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/reveal",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealSecret)))
+	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
 }
 
 // registerTasks registers the task pages. Tasks change when their pull
@@ -381,7 +383,15 @@ func (r *Router) revealSecret(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	templ.Handler(components.RevealedSecret(revealed.Spec.Value)).ServeHTTP(writer, req)
+	templ.Handler(components.RevealedSecret(req.PathValue("name"), req.PathValue("environment"),
+		req.PathValue("key"), revealed.Spec.Value)).ServeHTTP(writer, req)
+}
+
+// maskSecret renders the mask of a secret in place of its revealed value, so
+// that the value is no longer part of the page.
+func maskSecret(writer http.ResponseWriter, req *http.Request) {
+	templ.Handler(components.MaskedSecret(req.PathValue("name"), req.PathValue("environment"),
+		req.PathValue("key"))).ServeHTTP(writer, req)
 }
 
 // clusterLinks links deployed clusters to their cluster pages. Pages still

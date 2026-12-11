@@ -22,6 +22,7 @@ const (
 	dexSecretKey   = "CLIENT_SECRET"
 	dexSecretValue = "s3cr3t-value"
 	revealPath     = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/reveal"
+	maskPath       = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/mask"
 	dexEnvironment = "prd"
 	dexTenant      = "platform"
 )
@@ -145,6 +146,8 @@ func TestRevealSecret(t *testing.T) {
 		want   string
 	}{
 		{name: "reveals", path: revealPath, status: http.StatusOK, want: dexSecretValue},
+		{name: "copies", path: revealPath, status: http.StatusOK, want: `data-copy="` + dexSecretValue + `"`},
+		{name: "hides", path: revealPath, status: http.StatusOK, want: `hx-get="` + maskPath + `"`},
 		{name: "missing secret", path: strings.Replace(revealPath, dexSecretKey, "MISSING", 1),
 			status: http.StatusOK, want: secret.ErrNotFound.Error()},
 		{name: "cross-site request", path: revealPath,
@@ -183,5 +186,37 @@ func TestRevealSecret(t *testing.T) {
 				t.Fatalf("got Cache-Control %q, want no-store", resp.Header.Get("Cache-Control"))
 			}
 		})
+	}
+}
+
+func TestMaskSecret(t *testing.T) {
+	t.Parallel()
+
+	server := newSecretsServer(t, fakeSecrets{})
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+maskPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	body, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("got %d, want %d: %s", resp.StatusCode, http.StatusOK, body)
+	}
+
+	if !strings.Contains(string(body), revealPath) {
+		t.Fatalf("response does not contain %q:\n%s", revealPath, body)
+	}
+
+	if strings.Contains(string(body), dexSecretValue) {
+		t.Fatalf("mask reveals the value of the secret:\n%s", body)
 	}
 }

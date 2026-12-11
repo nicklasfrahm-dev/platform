@@ -34,6 +34,17 @@ gateway:
         userAgent: "%REQ(USER-AGENT)%"
         requestID: "%REQ(X-REQUEST-ID)%"
         forwardedFor: "%REQ(X-FORWARDED-FOR)%"
+    tracing:
+      # Export OpenTelemetry traces of proxied requests over OTLP/gRPC, e.g.
+      # to the monitoring-client chart's alloy-relay. A backend in another
+      # namespace must grant access to this EnvoyProxy via a ReferenceGrant.
+      enabled: false
+      # Percentage of requests to trace.
+      samplingRate: 100
+      backendRef:
+        name: ""
+        namespace: ""
+        port: 4317
   proxyProtocol:
     enabled: true
     # Set to true only if not all upstream traffic sends the PROXY protocol

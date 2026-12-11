@@ -2097,15 +2097,12 @@ a.page-crumb:hover {
   min-width: 0;
 }
 
-/* The samples stay below the search, which is 61px high. */
+/* The samples scroll with the page, so that only the page scrolls. */
 .docs-aside {
-  position: sticky;
-  top: 84px;
   display: grid;
+  align-content: start;
   gap: 16px;
   min-width: 0;
-  max-height: calc(100vh - 108px);
-  overflow-y: auto;
 }
 
 .docs-intro {
@@ -2361,11 +2358,13 @@ a.page-crumb:hover {
   display: none;
 }
 
+/* Code grows with its content and wraps long lines instead of scrolling,
+   which copying keeps as they are. */
 .docs-code {
-  max-height: 560px;
   margin: 0;
   padding: 16px;
-  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   background: var(--surface-sunken);
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -2496,7 +2495,10 @@ a.page-crumb:hover {
   padding: 10px 16px;
 }
 
+/* Responses can be whole files, so they are the only code that scrolls. */
 .docs-try-response .docs-code {
+  max-height: 480px;
+  overflow-y: auto;
   border-top: 1px solid var(--border);
 }
 
@@ -2668,12 +2670,6 @@ a.page-crumb:hover {
 @media (max-width: 1024px) {
   .docs-page {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .docs-aside {
-    position: static;
-    max-height: none;
-    overflow: visible;
   }
 }
 

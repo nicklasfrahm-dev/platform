@@ -1,0 +1,38 @@
+{{- if (index .Values "otel-gateway").enabled }}
+{{- range $cluster, $enabled := .Values.auth.clusters }}
+{{- if $enabled }}
+---
+# Header-based route: OTLP/gRPC telemetry tagged "X-Cluster: {{ $cluster }}" is
+# admitted for this cluster and authorized by the matching SecurityPolicy. A
+# GRPCRoute makes Envoy talk HTTP/2 to the backend regardless of the Service's
+# appProtocol. Matching only the OTLP Export methods keeps it disjoint from the
+# HTTPRoute on the same hostname.
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  name: {{ include "monitoring-server.gateway" $ }}-{{ $cluster }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "monitoring-server.gateway.labels" $ | nindent 4 }}
+spec:
+  hostnames:
+    - {{ include "monitoring-server.gateway.host" $ | quote }}
+  parentRefs:
+    - name: {{ $.Values.route.gateway.name }}
+      namespace: {{ $.Values.route.gateway.namespace }}
+  rules:
+    - matches:
+        - method:
+            type: RegularExpression
+            service: 'opentelemetry\.proto\.collector\.(logs|metrics|trace)\.v1\.(Logs|Metrics|Trace)Service'
+            method: Export
+          headers:
+            - name: X-Cluster
+              value: {{ $cluster | quote }}
+      backendRefs:
+        # Alloy OTLP/gRPC receiver (see otel-gateway.alloy.extraPorts).
+        - name: {{ include "monitoring-server.gateway" $ }}
+          port: 4317
+{{- end }}
+{{- end }}
+{{- end }}

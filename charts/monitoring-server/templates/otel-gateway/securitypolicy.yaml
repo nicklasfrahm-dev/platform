@@ -2,7 +2,7 @@
 {{- range $cluster, $enabled := .Values.auth.clusters }}
 {{- if $enabled }}
 ---
-# Accept only JWTs signed by cluster "{{ $cluster }}"'s OIDC issuer on its route.
+# Accept only JWTs signed by cluster "{{ $cluster }}"'s OIDC issuer on its routes.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:
@@ -14,6 +14,9 @@ spec:
   targetRefs:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
+      name: {{ include "monitoring-server.gateway" $ }}-{{ $cluster }}
+    - group: gateway.networking.k8s.io
+      kind: GRPCRoute
       name: {{ include "monitoring-server.gateway" $ }}-{{ $cluster }}
   jwt:
     providers:

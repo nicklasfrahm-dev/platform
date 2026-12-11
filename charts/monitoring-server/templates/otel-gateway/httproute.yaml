@@ -2,8 +2,10 @@
 {{- range $cluster, $enabled := .Values.auth.clusters }}
 {{- if $enabled }}
 ---
-# Header-based route: telemetry tagged "X-Cluster: {{ $cluster }}" is admitted
-# for this cluster and authorized by the matching SecurityPolicy.
+# Header-based route: OTLP/HTTP telemetry tagged "X-Cluster: {{ $cluster }}" is
+# admitted for this cluster and authorized by the matching SecurityPolicy.
+# Matching only the OTLP/HTTP paths keeps it disjoint from the GRPCRoute on the
+# same hostname.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
@@ -19,7 +21,10 @@ spec:
       namespace: {{ $.Values.route.gateway.namespace }}
   rules:
     - matches:
-        - headers:
+        - path:
+            type: PathPrefix
+            value: /v1/
+          headers:
             - name: X-Cluster
               value: {{ $cluster | quote }}
       backendRefs:

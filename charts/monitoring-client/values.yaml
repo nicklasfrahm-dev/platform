@@ -25,10 +25,11 @@ k8s-monitoring:
   # monitoring-server chart's otel-gateway). Authenticates with this pod's own
   # projected ServiceAccount token: the gateway validates it against this
   # cluster's own OIDC issuer JWKS, so no extra credentials are needed.
+  # Uses OTLP/gRPC, so url is a "host:port" target (TLS is on by default).
   destinations:
     monitoring-server:
       type: otlp
-      protocol: http
+      protocol: grpc
       url: ""
       metrics:
         enabled: true

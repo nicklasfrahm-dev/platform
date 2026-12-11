@@ -7,7 +7,7 @@ k8s-monitoring:
 
   destinations:
     monitoring-server:
-      url: https://otel.nicklasfrahm.dev
+      url: otel.nicklasfrahm.dev:443
       extraHeaders:
         X-Cluster: cph02
 

@@ -1,0 +1,449 @@
+package components
+
+import (
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// DocsNav lists the operations of every tag and the schemas of the API
+// reference. The schemas are collapsed unless one of them is active.
+templ DocsNav(ref *apidocs.Reference, active string) {
+	<nav class="nav docs-nav" aria-label="API reference">
+		@docsNavItem(DocsURL, atoms.IconBook, "Overview", active == "")
+		for _, group := range ref.Groups {
+			<p class="nav-section">{ group.Name }</p>
+			for _, operation := range group.Operations {
+				<a
+					class={ "nav-item docs-nav-operation", templ.KV("active", active == operation.ID) }
+					href={ OperationURL(operation.ID) }
+					if active == operation.ID {
+						aria-current="page"
+					}
+				>
+					@MethodBadge(operation.Method)
+					<span class="truncate">{ OperationTitle(operation) }</span>
+				</a>
+			}
+		}
+		<details class="docs-nav-schemas" open?={ strings.HasPrefix(active, SchemaPrefix) }>
+			<summary class="nav-section">Schemas</summary>
+			for _, schema := range ref.Schemas {
+				@docsNavItem(SchemaURL(schema.Name), atoms.IconBraces, schema.Name, active == SchemaPrefix+schema.Name)
+			}
+		</details>
+	</nav>
+}
+
+templ docsNavItem(href templ.SafeURL, icon atoms.IconName, label string, active bool) {
+	<a
+		class={ "nav-item", templ.KV("active", active) }
+		href={ href }
+		if active {
+			aria-current="page"
+		}
+	>
+		@atoms.Icon(icon)
+		<span class="truncate">{ label }</span>
+	</a>
+}
+
+// MethodBadge renders an HTTP method in the color of its kind.
+templ MethodBadge(method string) {
+	<span class={ "method method-" + strings.ToLower(method) }>{ method }</span>
+}
+
+// Endpoint renders the method and path of an operation.
+templ Endpoint(operation apidocs.Operation) {
+	<div class="docs-endpoint">
+		@MethodBadge(operation.Method)
+		<code class="docs-path">{ operation.Path }</code>
+	</div>
+}
+
+// Prose renders text of the specification, whose paragraphs are separated
+// by blank lines.
+templ Prose(text string) {
+	for _, paragraph := range paragraphs(text) {
+		<p class="docs-prose">{ paragraph }</p>
+	}
+}
+
+// OperationList links the operations of a tag.
+templ OperationList(operations []apidocs.Operation) {
+	<ul class="docs-operations">
+		for _, operation := range operations {
+			<li>
+				<a class="docs-operation-link" href={ OperationURL(operation.ID) }>
+					@MethodBadge(operation.Method)
+					<code class="docs-path">{ operation.Path }</code>
+					<span class="docs-operation-summary">{ operation.Summary }</span>
+				</a>
+			</li>
+		}
+	</ul>
+}
+
+// Parameters documents the parameters of an operation in one location, such
+// as the path.
+templ Parameters(params []apidocs.Parameter) {
+	<ul class="schema-fields">
+		for _, param := range params {
+			<li class="schema-field">
+				<div class="schema-field-head">
+					<span class="schema-name">{ param.Name }</span>
+					<span class="schema-type">{ param.Type }</span>
+					if param.Required {
+						<span class="schema-required">required</span>
+					}
+				</div>
+				if param.Description != "" {
+					<p class="schema-description">{ param.Description }</p>
+				}
+				if param.Example != "" {
+					<p class="schema-meta">Example: <code class="code">{ param.Example }</code></p>
+				}
+			</li>
+		}
+	</ul>
+}
+
+// SchemaTree documents the fields of a schema. Fields with fields of their
+// own can be expanded, the first level is expanded already.
+templ SchemaTree(field apidocs.Field) {
+	if len(field.Fields) == 0 {
+		<ul class="schema-fields">
+			<li class="schema-field">
+				@schemaFieldHead(field)
+			</li>
+		</ul>
+	} else {
+		@schemaFields(field.Fields)
+	}
+}
+
+templ schemaFields(fields []apidocs.Field) {
+	<ul class="schema-fields">
+		for _, field := range fields {
+			<li class="schema-field">
+				if len(field.Fields) > 0 {
+					<details class="schema-details">
+						<summary class="schema-summary">
+							@atoms.Icon(atoms.IconChevron)
+							@schemaFieldHead(field)
+						</summary>
+						@schemaFields(field.Fields)
+					</details>
+				} else {
+					@schemaFieldHead(field)
+				}
+			</li>
+		}
+	</ul>
+}
+
+templ schemaFieldHead(field apidocs.Field) {
+	<div class="schema-field-body">
+		<div class="schema-field-head">
+			if field.Name != "" {
+				<span class="schema-name">{ field.Name }</span>
+			}
+			if field.Ref != "" {
+				<a class="schema-type schema-link" href={ SchemaURL(field.Ref) }>{ field.Type }</a>
+			} else {
+				<span class="schema-type">{ field.Type }</span>
+			}
+			if field.Format != "" {
+				<span class="schema-format">{ field.Format }</span>
+			}
+			if field.Required {
+				<span class="schema-required">required</span>
+			}
+		</div>
+		if field.Description != "" {
+			<p class="schema-description">{ field.Description }</p>
+		}
+		if len(field.Enum) > 0 {
+			<p class="schema-meta">
+				Allowed values:
+				<span class="chips">
+					for _, value := range field.Enum {
+						@atoms.Chip(value)
+					}
+				</span>
+			</p>
+		}
+		if field.Example != "" && len(field.Enum) == 0 {
+			<p class="schema-meta">Example: <code class="code">{ field.Example }</code></p>
+		}
+	</div>
+}
+
+// DocsTabs switches between panels, such as the responses of an operation.
+// Tab bars with the same sync key switch together and remember the choice,
+// such as the language of samples. The first tab is active without
+// JavaScript.
+templ DocsTabs(sync string, ids []string, labels []string) {
+	<div class="tabs docs-tabs" role="tablist" data-docs-tabs={ sync }>
+		for i, id := range ids {
+			<button
+				class={ "tab", templ.KV("active", i == 0) }
+				type="button"
+				role="tab"
+				aria-selected={ boolString(i == 0) }
+				data-docs-tab={ id }
+			>
+				{ labels[i] }
+			</button>
+		}
+	</div>
+}
+
+// DocsTabPanel holds the content of a tab of DocsTabs.
+templ DocsTabPanel(id string, first bool) {
+	<div class="docs-tab-panel" role="tabpanel" data-docs-panel={ id } hidden?={ !first }>
+		{ children... }
+	</div>
+}
+
+// RequestSamples shows a request to an operation in every language. The Try
+// it form replaces it with samples of the values that are entered.
+templ RequestSamples(samples []apidocs.Sample) {
+	<section id={ SamplesID } class="docs-card" data-docs-tabset>
+		<header class="docs-card-header">
+			<h2 class="docs-card-title">Request sample</h2>
+			@CopyButton()
+		</header>
+		@DocsTabs(LanguageSync, sampleIDs(samples), sampleLabels(samples))
+		for i, sample := range samples {
+			@DocsTabPanel(sample.Language.ID, i == 0) {
+				@Code(sample.Code, sample.Language.ID)
+			}
+		}
+	</section>
+}
+
+// ResponseExamples shows the examples of the responses of an operation, such
+// as one for every problem of the default response.
+templ ResponseExamples(responses []apidocs.Response) {
+	if examples := responseExamples(responses); len(examples) > 0 {
+		<section class="docs-card" data-docs-tabset>
+			<header class="docs-card-header">
+				<h2 class="docs-card-title">Response example</h2>
+				@CopyButton()
+			</header>
+			@DocsTabs("", exampleIDs(examples), exampleLabels(examples))
+			for i, example := range examples {
+				@DocsTabPanel(example.ID, i == 0) {
+					if example.Summary != "" {
+						<p class="docs-example-summary">{ example.Summary }</p>
+					}
+					@JSON(example.JSON)
+				}
+			}
+		</section>
+	}
+}
+
+// TryIt sends a request to the operation from the browser, with the
+// parameters and the body that are entered, and shows the response. The
+// request samples follow the entered values.
+templ TryIt(operation apidocs.Operation) {
+	<section class="docs-card">
+		<header class="docs-card-header">
+			<h2 class="docs-card-title">Try it</h2>
+		</header>
+		<form
+			class="docs-try"
+			data-docs-try
+			data-method={ operation.Method }
+			data-path={ operation.Path }
+			if operation.Body != nil {
+				data-content-type={ operation.Body.ContentType }
+			}
+			hx-post={ string(SamplesURL(operation.ID)) }
+			hx-trigger="input changed delay:300ms"
+			hx-target={ "#" + SamplesID }
+			hx-swap="outerHTML"
+		>
+			for _, param := range operation.Parameters {
+				<label class="docs-try-field">
+					<span class="docs-try-label">
+						<span class="schema-name">{ param.Name }</span>
+						<span class="schema-type">{ param.In }</span>
+						if param.Required {
+							<span class="schema-required">required</span>
+						}
+					</span>
+					<input
+						class="docs-input"
+						name={ apidocs.ParamKey(param) }
+						value={ param.Example }
+						placeholder={ param.Type }
+						autocomplete="off"
+						spellcheck="false"
+						data-in={ param.In }
+						data-name={ param.Name }
+						required?={ param.Required }
+					/>
+				</label>
+			}
+			if operation.Body != nil {
+				<label class="docs-try-field">
+					<span class="docs-try-label">
+						<span class="schema-name">body</span>
+						<span class="schema-type">{ operation.Body.ContentType }</span>
+					</span>
+					<textarea class="docs-input docs-textarea" name="body" rows="8" spellcheck="false" data-docs-body>{ operation.Body.Example }</textarea>
+				</label>
+			}
+			<div class="docs-try-actions">
+				<button class="button button-small" type="submit" data-docs-send>
+					@atoms.Icon(atoms.IconSend)
+					Send request
+				</button>
+				<span class="docs-try-auth" data-docs-try-auth></span>
+			</div>
+		</form>
+		<div class="docs-try-response" data-docs-response hidden>
+			<div class="docs-try-status">
+				<span class="badge" data-docs-response-status></span>
+				<span class="docs-try-meta" data-docs-response-meta></span>
+			</div>
+			<pre class="docs-code"><code data-docs-response-body></code></pre>
+		</div>
+	</section>
+}
+
+// DocsAuth shows how the requests of Try it authenticate: with the session
+// of the signed in user, or else with a bearer token that is entered, which
+// is kept in the browser tab.
+templ DocsAuth() {
+	if _, ok := auth.FromContext(ctx); ok {
+		<div class="docs-auth">
+			@Account()
+			<p class="docs-auth-hint">Try it sends requests with your session.</p>
+		</div>
+	} else {
+		<div class="docs-auth">
+			<label class="docs-try-label" for="docs-token">Bearer token</label>
+			<input
+				id="docs-token"
+				class="docs-input"
+				type="password"
+				placeholder="Paste an ID token"
+				autocomplete="off"
+				spellcheck="false"
+				data-docs-token
+			/>
+			<p class="docs-auth-hint">
+				Kept in this tab only. Or
+				<a class="link" href={ templ.URL(auth.LoginPath + "?" + auth.RedirectParam + "=/docs/") } data-docs-login>sign in</a>.
+			</p>
+		</div>
+	}
+}
+
+// ExampleCard shows a JSON example, such as of a schema.
+templ ExampleCard(title, example string) {
+	if example != "" {
+		<section class="docs-card" data-docs-tabset>
+			<header class="docs-card-header">
+				<h2 class="docs-card-title">{ title }</h2>
+				@CopyButton()
+			</header>
+			<div class="docs-tab-panel">
+				@JSON(example)
+			</div>
+		</section>
+	}
+}
+
+// CopyButton copies the code of the visible panel of its card.
+templ CopyButton() {
+	<button class="icon-button docs-copy" type="button" title="Copy" aria-label="Copy" data-docs-copy hidden>
+		@atoms.Icon(atoms.IconCopy)
+	</button>
+}
+
+// DocsSearch opens a palette that finds operations and schemas of the API
+// reference, also with ⌘K or Ctrl+K. All entries are rendered into the
+// palette, which filters them in the browser.
+templ DocsSearch(ref *apidocs.Reference) {
+	<div class="docs-topbar">
+		<button class="search docs-search-trigger" type="button" data-docs-search-open aria-haspopup="dialog">
+			@atoms.Icon(atoms.IconSearch)
+			<span class="docs-search-placeholder">Search the API</span>
+			<kbd class="kbd" data-docs-shortcut>⌘K</kbd>
+		</button>
+	</div>
+	<dialog class="docs-palette" aria-label="Search the API" data-docs-palette>
+		<label class="search docs-palette-search">
+			@atoms.Icon(atoms.IconSearch)
+			<input
+				type="search"
+				placeholder="Search operations and schemas"
+				aria-label="Search operations and schemas"
+				autocomplete="off"
+				spellcheck="false"
+				data-docs-search
+			/>
+			<kbd class="kbd">esc</kbd>
+		</label>
+		<ul class="docs-palette-results" role="listbox" data-docs-results>
+			for _, group := range ref.Groups {
+				for _, operation := range group.Operations {
+					<li role="option">
+						<a
+							class="docs-palette-result"
+							href={ OperationURL(operation.ID) }
+							data-docs-result
+							data-kind="operation"
+							data-title={ strings.ToLower(OperationTitle(operation)) }
+							data-search={ strings.ToLower(strings.Join([]string{
+								operation.Method, operation.Path, operation.Summary, operation.ID, group.Name,
+							}, " ")) }
+						>
+							@MethodBadge(operation.Method)
+							<span class="docs-palette-text">
+								<span class="docs-palette-title">{ OperationTitle(operation) }</span>
+								<span class="docs-palette-detail">{ operation.Path }</span>
+							</span>
+							<span class="docs-palette-group">{ group.Name }</span>
+						</a>
+					</li>
+				}
+			}
+			for _, schema := range ref.Schemas {
+				<li role="option">
+					<a
+						class="docs-palette-result"
+						href={ SchemaURL(schema.Name) }
+						data-docs-result
+						data-kind="schema"
+						data-title={ strings.ToLower(schema.Name) }
+						data-search={ strings.ToLower(schema.Name + " schema " + schema.Schema.Description) }
+					>
+						<span class="docs-palette-icon">
+							@atoms.Icon(atoms.IconBraces)
+						</span>
+						<span class="docs-palette-text">
+							<span class="docs-palette-title">{ schema.Name }</span>
+							if schema.Schema.Description != "" {
+								<span class="docs-palette-detail">{ schema.Schema.Description }</span>
+							}
+						</span>
+						<span class="docs-palette-group">Schema</span>
+					</a>
+				</li>
+			}
+		</ul>
+		<p class="docs-palette-empty" data-docs-results-empty hidden>No operations or schemas match your search.</p>
+		<footer class="docs-palette-footer">
+			<span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> to navigate</span>
+			<span><kbd class="kbd">↵</kbd> to open</span>
+		</footer>
+	</dialog>
+}

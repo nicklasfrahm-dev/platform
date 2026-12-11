@@ -4,5 +4,7 @@ generate:
   models: true
 output-options:
   prefer-skip-optional-pointer: true
-  # The schemas are only referenced by the specs of the domains.
+  # The schemas are only referenced by the operations of the domains.
   skip-prune: true
+  overlay:
+    path: overlay.yaml

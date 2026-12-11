@@ -272,7 +272,7 @@ components:
               time:
                 description: When the commit was made.
               data:
-                $ref: "../domain/configuration/openapi.yaml#/components/schemas/Revision"
+                $ref: "../api/openapi.yaml#/components/schemas/Revision"
     TaskCreated:
       name: dev.nicklasfrahm.up.task.created.v1
       title: Task created
@@ -339,7 +339,7 @@ components:
               time:
                 description: When the publication was received.
               data:
-                $ref: "../domain/registry/openapi.yaml#/components/schemas/ArtifactVersion"
+                $ref: "../api/openapi.yaml#/components/schemas/ArtifactVersion"
     GitHubPush:
       name: push
       title: GitHub push
@@ -527,7 +527,7 @@ components:
             time:
               description: When the task was updated.
             data:
-              $ref: "../domain/task/openapi.yaml#/components/schemas/Task"
+              $ref: "../api/openapi.yaml#/components/schemas/Task"
     GitHubHeaders:
       type: object
       properties:

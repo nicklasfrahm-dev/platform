@@ -1996,3 +1996,740 @@ a.page-crumb:hover {
 .date .muted {
   font-size: 12px;
 }
+
+/* ==========================================================================
+   API reference
+   ========================================================================== */
+
+/* Separates the developer links from the platform in the navigation. */
+.nav-section-spaced {
+  margin-top: 18px;
+}
+
+/* The sidebar of the API reference lists every operation and schema, so the
+   navigation scrolls on its own. It extends into the padding of the sidebar
+   to not clip the marker of the active item. */
+.docs-sidebar .docs-nav {
+  min-height: 0;
+  margin: 0 -14px;
+  padding: 0 14px 8px;
+  overflow-y: auto;
+}
+
+.docs-nav .nav-section {
+  margin-top: 14px;
+}
+
+.docs-nav-operation {
+  gap: 8px;
+  font-size: 13px;
+}
+
+.docs-nav-schemas > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.docs-nav-schemas > summary::-webkit-details-marker {
+  display: none;
+}
+
+.docs-nav-schemas > summary::after {
+  content: " +";
+}
+
+.docs-nav-schemas[open] > summary::after {
+  content: " −";
+}
+
+.method {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  min-width: 46px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--neutral-bg);
+  color: var(--neutral-fg);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.6;
+}
+
+.method-get {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.method-post {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.method-put,
+.method-patch {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.method-delete {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.docs-content {
+  max-width: 1400px;
+}
+
+/* Operations and schemas are documented next to their samples, which stay
+   in view while scrolling, like in Stoplight Elements. */
+.docs-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 460px);
+  align-items: start;
+  gap: 40px;
+}
+
+.docs-main {
+  display: grid;
+  align-content: start;
+  gap: 28px;
+  min-width: 0;
+}
+
+/* The samples scroll with the page, so that only the page scrolls. */
+.docs-aside {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+
+.docs-intro {
+  display: grid;
+  gap: 10px;
+}
+
+.docs-prose {
+  max-width: 72ch;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.docs-endpoint {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.docs-endpoint .method {
+  min-width: 54px;
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.docs-path {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.docs-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.docs-section .docs-tab-panel {
+  display: grid;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.docs-content-type {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.docs-group {
+  display: grid;
+  gap: 12px;
+}
+
+.docs-operations {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docs-operation-link {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+
+.docs-operation-summary {
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: color 120ms var(--ease);
+}
+
+.docs-operation-link:hover .docs-operation-summary {
+  color: var(--text);
+}
+
+/* Schemas are trees of fields. Fields with fields of their own expand like
+   folders, their fields are indented along a guide line. */
+.schema-fields {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border);
+}
+
+.schema-fields .schema-fields {
+  margin-left: 7px;
+  padding-left: 13px;
+  border-top: none;
+  border-left: 1px solid var(--border);
+}
+
+.schema-field {
+  border-bottom: 1px solid var(--border);
+}
+
+.schema-fields .schema-fields > .schema-field:last-child {
+  border-bottom: none;
+}
+
+.schema-field-body {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 0;
+}
+
+/* Leaves are indented by the width of the chevron of expandable fields, so
+   that all names line up. */
+.schema-field > .schema-field-body {
+  padding-left: 20px;
+}
+
+.schema-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.schema-name {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.schema-type,
+.schema-format {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.schema-format {
+  color: var(--faint);
+}
+
+.schema-link {
+  color: var(--accent-text);
+  text-decoration: none;
+}
+
+.schema-link:hover {
+  text-decoration: underline;
+}
+
+.schema-required {
+  color: var(--warning-fg);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.schema-description {
+  max-width: 72ch;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.schema-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.schema-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.schema-summary::-webkit-details-marker {
+  display: none;
+}
+
+.schema-summary > .icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 13px;
+  color: var(--faint);
+  transition: transform 120ms var(--ease);
+}
+
+.schema-details[open] > .schema-summary > .icon {
+  transform: rotate(90deg);
+}
+
+.docs-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.docs-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 42px;
+  padding: 6px 8px 0 16px;
+}
+
+.docs-card-title {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.docs-card .docs-tabs {
+  gap: 16px;
+  padding: 0 16px;
+}
+
+/* The tabs of the API reference are buttons, as they switch panels on the
+   page instead of linking to another one. */
+.docs-tabs .tab {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+
+.docs-tabs .tab.active {
+  border-bottom-color: var(--accent);
+}
+
+.docs-tab-panel[hidden] {
+  display: none;
+}
+
+/* Code grows with its content and wraps long lines instead of scrolling,
+   which copying keeps as they are. */
+.docs-code {
+  margin: 0;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--surface-sunken);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+.docs-card .docs-code {
+  border-top: 1px solid var(--border);
+}
+
+.tok-key {
+  color: var(--accent-text);
+}
+
+.tok-string {
+  color: var(--success-fg);
+}
+
+.tok-number {
+  color: var(--info-fg);
+}
+
+.tok-literal {
+  color: var(--warning-fg);
+}
+
+.tok-keyword {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.tok-function,
+.tok-flag {
+  color: var(--info-fg);
+}
+
+.tok-variable {
+  color: var(--warning-fg);
+}
+
+.tok-comment {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.docs-copy:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.docs-copy.copied {
+  color: var(--success-fg);
+}
+
+.docs-copy[hidden] {
+  display: none;
+}
+
+.docs-example-summary {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docs-example-summary + .docs-code {
+  border-top: none;
+}
+
+/* Try it sends requests from the browser with the values entered. */
+.docs-try {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.docs-try-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.docs-try-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.docs-input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+.docs-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.docs-textarea {
+  resize: vertical;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.docs-try-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.docs-try-auth,
+.docs-try-meta,
+.docs-auth-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docs-try-response {
+  border-top: 1px solid var(--border);
+}
+
+.docs-try-response[hidden] {
+  display: none;
+}
+
+.docs-try-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+
+/* Responses can be whole files, so they are the only code that scrolls. */
+.docs-try-response .docs-code {
+  max-height: 480px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+/* The sidebar shows the account the requests of Try it are sent as, or an
+   input for a bearer token. */
+.docs-auth {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+/* The search of the API reference stays at the top of the page. */
+.docs-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  padding: 12px 40px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.docs-search-trigger {
+  width: 100%;
+  max-width: 560px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.docs-search-trigger:hover {
+  border-color: var(--border-strong);
+}
+
+.docs-search-placeholder {
+  flex: 1;
+  color: var(--faint);
+}
+
+/* The palette is a modal dialog in the upper third of the window, like the
+   command palettes of editors. */
+.docs-palette {
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(560px, calc(100vh - 96px));
+  margin: 12vh auto auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+.docs-palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.docs-palette::backdrop {
+  background: rgba(10, 10, 10, 0.5);
+}
+
+.docs-palette-search {
+  flex: none;
+  width: auto;
+  height: 48px;
+  margin: 0;
+  padding: 0 12px 0 16px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+
+.docs-palette-search:focus-within {
+  border-color: var(--border);
+}
+
+.docs-palette-results {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.docs-palette-results > li[hidden] {
+  display: none;
+}
+
+.docs-palette-result {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.docs-palette-result.active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.docs-palette-icon {
+  display: inline-flex;
+  justify-content: center;
+  min-width: 46px;
+  color: var(--muted);
+}
+
+.docs-palette-text {
+  display: grid;
+  min-width: 0;
+}
+
+.docs-palette-title {
+  overflow: hidden;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.docs-palette-detail {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.docs-palette-group {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.docs-palette-empty {
+  padding: 24px 16px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.docs-palette-empty[hidden] {
+  display: none;
+}
+
+.docs-palette-footer {
+  display: flex;
+  flex: none;
+  gap: 16px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.docs-palette-footer span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (max-width: 1024px) {
+  .docs-page {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* On narrow screens the overview lists the operations and schemas instead of
+   the sidebar. */
+@media (max-width: 768px) {
+  .docs-sidebar .docs-nav {
+    display: none;
+  }
+
+  /* The sidebar keeps the authentication of Try it below the wordmark. */
+  .docs-sidebar {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .docs-sidebar .sidebar-footer {
+    display: grid;
+  }
+
+  .docs-operation-link {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .docs-operation-summary {
+    grid-column: 1 / -1;
+  }
+
+  .docs-topbar {
+    padding: 10px 16px;
+  }
+
+  .docs-palette {
+    margin-top: 16px;
+  }
+
+  .docs-palette-group,
+  .docs-palette-footer {
+    display: none;
+  }
+}

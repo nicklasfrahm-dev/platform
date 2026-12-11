@@ -14,7 +14,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -45,9 +45,9 @@ type Entry struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     EntrySpec               `json:"spec"`
-	Status   EntryStatus             `json:"status"`
+	Metadata ObjectMeta  `json:"metadata"`
+	Spec     EntrySpec   `json:"spec"`
+	Status   EntryStatus `json:"status"`
 }
 
 // EntryList defines model for EntryList.
@@ -60,7 +60,7 @@ type EntryList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // EntrySpec defines model for EntrySpec.
@@ -79,12 +79,27 @@ type EntryStatus struct {
 // EntryType defines model for EntryType.
 type EntryType string
 
-// Problem defines model for Problem.
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
+
+// Problem An RFC 9457 problem details object.
+//
+// Example: {"detail":"cluster not found","status":404,"title":"Not Found"}
 type Problem struct {
+	// Detail What went wrong.
 	Detail string `json:"detail,omitempty"`
-	Status int    `json:"status"`
-	Title  string `json:"title"`
-	Type   string `json:"type,omitempty"`
+
+	// Status Status code of the response.
+	Status int `json:"status"`
+
+	// Title Text of the status code.
+	Title string `json:"title"`
+
+	// Type URI of the type of the problem. Omitted, which means about:blank.
+	Type string `json:"type,omitempty"`
 }
 
 // RevisionResource The revision of the configuration that is served. Its name is the
@@ -97,7 +112,7 @@ type RevisionResource struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The repository and branch that are served.
 	Spec RevisionSpec `json:"spec"`

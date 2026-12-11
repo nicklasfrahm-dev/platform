@@ -144,7 +144,8 @@ func (r *Router) Close() {
 	r.closeOnce.Do(func() { close(r.closed) })
 }
 
-// Register registers the pages, event streams and assets on mux.
+// Register registers the pages, event streams, assets and the API reference
+// on mux.
 func (r *Router) Register(mux *http.ServeMux) {
 	static, err := fs.Sub(staticFiles, "static")
 	if err != nil {
@@ -198,6 +199,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	r.registerTasks(mux)
 
 	r.registerRegistry(mux)
+
+	registerDocs(mux)
 
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {

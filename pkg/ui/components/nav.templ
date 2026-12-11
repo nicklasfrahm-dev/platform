@@ -39,5 +39,10 @@ templ Nav(active string) {
 				<span>{ item.Label }</span>
 			</a>
 		}
+		<p class="nav-section nav-section-spaced">Developers</p>
+		<a class="nav-item" href={ DocsURL }>
+			@atoms.Icon(atoms.IconBook)
+			<span>API reference</span>
+		</a>
 	</nav>
 }

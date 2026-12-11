@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -24,6 +24,9 @@ type Hardware struct {
 	Vendor string `json:"vendor,omitempty"`
 }
 
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
 // Machine defines model for Machine.
 type Machine struct {
 	// APIVersion Example: up.nicklasfrahm.dev/v1
@@ -33,7 +36,7 @@ type Machine struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The spec of the machine's file in deploy/machines.
 	Spec   MachineSpec   `json:"spec"`
@@ -50,7 +53,7 @@ type MachineList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // MachineSpec The spec of the machine's file in deploy/machines.
@@ -92,12 +95,24 @@ type NodeReference struct {
 	Role string `json:"role"`
 }
 
-// Problem defines model for Problem.
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
+
+// Problem An RFC 9457 problem details object.
+//
+// Example: {"detail":"cluster not found","status":404,"title":"Not Found"}
 type Problem struct {
+	// Detail What went wrong.
 	Detail string `json:"detail,omitempty"`
-	Status int    `json:"status"`
-	Title  string `json:"title"`
-	Type   string `json:"type,omitempty"`
+
+	// Status Status code of the response.
+	Status int `json:"status"`
+
+	// Title Text of the status code.
+	Title string `json:"title"`
+
+	// Type URI of the type of the problem. Omitted, which means about:blank.
+	Type string `json:"type,omitempty"`
 }
 
 // ServerInterface represents all server handlers.

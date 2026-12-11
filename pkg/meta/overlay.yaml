@@ -1,0 +1,17 @@
+overlay: 1.0.0
+info:
+  title: Metadata of the up API
+  version: 1.0.0
+# The metadata is defined by the schemas of the up API that refer to their Go
+# type with x-go-type. Everything else is generated into the domain packages.
+actions:
+  - target: $.paths.*
+    remove: true
+  - target: $.components.responses.*
+    remove: true
+  - target: $.components.schemas[?(!@['x-go-type'])]
+    remove: true
+  - target: $.components.schemas.*['x-go-type']
+    remove: true
+  - target: $.components.schemas.*['x-go-type-import']
+    remove: true

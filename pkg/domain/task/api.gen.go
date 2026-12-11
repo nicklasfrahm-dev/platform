@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"time"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -87,12 +87,27 @@ type CreateTaskRequest struct {
 	Spec TaskSpec `json:"spec"`
 }
 
-// Problem defines model for Problem.
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
+
+// Problem An RFC 9457 problem details object.
+//
+// Example: {"detail":"cluster not found","status":404,"title":"Not Found"}
 type Problem struct {
+	// Detail What went wrong.
 	Detail string `json:"detail,omitempty"`
-	Status int    `json:"status"`
-	Title  string `json:"title"`
-	Type   string `json:"type,omitempty"`
+
+	// Status Status code of the response.
+	Status int `json:"status"`
+
+	// Title Text of the status code.
+	Title string `json:"title"`
+
+	// Type URI of the type of the problem. Omitted, which means about:blank.
+	Type string `json:"type,omitempty"`
 }
 
 // PullRequest defines model for PullRequest.
@@ -119,9 +134,9 @@ type Task struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     TaskSpec                `json:"spec"`
-	Status   TaskStatus              `json:"status"`
+	Metadata ObjectMeta `json:"metadata"`
+	Spec     TaskSpec   `json:"spec"`
+	Status   TaskStatus `json:"status"`
 }
 
 // TaskList defines model for TaskList.
@@ -134,7 +149,7 @@ type TaskList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull

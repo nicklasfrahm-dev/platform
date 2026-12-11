@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"net/http"
 
-	externalRef0 "github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/oapi-codegen/runtime"
 )
 
@@ -31,7 +31,7 @@ type Instance struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
+	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec The release as declared by its release file.
 	Spec InstanceSpec `json:"spec"`
@@ -50,7 +50,7 @@ type InstanceList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // InstanceSpec The release as declared by its release file.
@@ -83,12 +83,27 @@ type InstanceStatus struct {
 	ValueFiles []string `json:"valueFiles"`
 }
 
-// Problem defines model for Problem.
+// ListMeta Metadata of a list of resources.
+type ListMeta = meta.ListMeta
+
+// ObjectMeta Metadata of a resource.
+type ObjectMeta = meta.ObjectMeta
+
+// Problem An RFC 9457 problem details object.
+//
+// Example: {"detail":"cluster not found","status":404,"title":"Not Found"}
 type Problem struct {
+	// Detail What went wrong.
 	Detail string `json:"detail,omitempty"`
-	Status int    `json:"status"`
-	Title  string `json:"title"`
-	Type   string `json:"type,omitempty"`
+
+	// Status Status code of the response.
+	Status int `json:"status"`
+
+	// Title Text of the status code.
+	Title string `json:"title"`
+
+	// Type URI of the type of the problem. Omitted, which means about:blank.
+	Type string `json:"type,omitempty"`
 }
 
 // Resource defines model for Service.
@@ -100,9 +115,9 @@ type Resource struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a resource.
-	Metadata externalRef0.ObjectMeta `json:"metadata"`
-	Spec     ServiceSpec             `json:"spec"`
-	Status   ServiceStatus           `json:"status"`
+	Metadata ObjectMeta    `json:"metadata"`
+	Spec     ServiceSpec   `json:"spec"`
+	Status   ServiceStatus `json:"status"`
 }
 
 // ServiceList defines model for ServiceList.
@@ -115,7 +130,7 @@ type ServiceList struct {
 	Kind string `json:"kind"`
 
 	// Metadata Metadata of a list of resources.
-	Metadata externalRef0.ListMeta `json:"metadata"`
+	Metadata ListMeta `json:"metadata"`
 }
 
 // ServiceSpec defines model for ServiceSpec.
@@ -133,9 +148,6 @@ type ServiceStatus struct {
 	Instances int `json:"instances"`
 }
 
-// Name defines model for Name.
-type Name = string
-
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListServices List all services.
@@ -143,10 +155,10 @@ type ServerInterface interface {
 	ListServices(w http.ResponseWriter, r *http.Request)
 	// GetService Get a service.
 	// (GET /api/v1/services/{name})
-	GetService(w http.ResponseWriter, r *http.Request, name Name)
+	GetService(w http.ResponseWriter, r *http.Request, name string)
 	// ListInstances List the instances of a service across all clusters.
 	// (GET /api/v1/services/{name}/instances)
-	ListInstances(w http.ResponseWriter, r *http.Request, name Name)
+	ListInstances(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -179,7 +191,7 @@ func (siw *ServerInterfaceWrapper) GetService(w http.ResponseWriter, r *http.Req
 	_ = err
 
 	// ------------- Path parameter "name" -------------
-	var name Name
+	var name string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -205,7 +217,7 @@ func (siw *ServerInterfaceWrapper) ListInstances(w http.ResponseWriter, r *http.
 	_ = err
 
 	// ------------- Path parameter "name" -------------
-	var name Name
+	var name string
 
 	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
 	if err != nil {
@@ -392,7 +404,7 @@ func (response ListServicesdefaultApplicationProblemPlusJSONResponse) VisitListS
 }
 
 type GetServiceRequestObject struct {
-	Name Name `json:"name"`
+	Name string `json:"name"`
 }
 
 type GetServiceResponseObject interface {
@@ -431,7 +443,7 @@ func (response GetServicedefaultApplicationProblemPlusJSONResponse) VisitGetServ
 }
 
 type ListInstancesRequestObject struct {
-	Name Name `json:"name"`
+	Name string `json:"name"`
 }
 
 type ListInstancesResponseObject interface {
@@ -549,7 +561,7 @@ func (sh *strictHandler) ListServices(w http.ResponseWriter, r *http.Request) {
 }
 
 // GetService operation middleware
-func (sh *strictHandler) GetService(w http.ResponseWriter, r *http.Request, name Name) {
+func (sh *strictHandler) GetService(w http.ResponseWriter, r *http.Request, name string) {
 	var request GetServiceRequestObject
 
 	request.Name = name
@@ -575,7 +587,7 @@ func (sh *strictHandler) GetService(w http.ResponseWriter, r *http.Request, name
 }
 
 // ListInstances operation middleware
-func (sh *strictHandler) ListInstances(w http.ResponseWriter, r *http.Request, name Name) {
+func (sh *strictHandler) ListInstances(w http.ResponseWriter, r *http.Request, name string) {
 	var request ListInstancesRequestObject
 
 	request.Name = name

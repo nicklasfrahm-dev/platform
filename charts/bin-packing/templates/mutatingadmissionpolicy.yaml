@@ -4,9 +4,9 @@
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicy
 metadata:
-  name: {{ include "scheduling.scheduler.fullname" . }}
+  name: {{ include "bin-packing.scheduler.fullname" . }}
   labels:
-    {{- include "scheduling.labels" . | nindent 4 }}
+    {{- include "bin-packing.labels" . | nindent 4 }}
   annotations:
     # Only assign pods to the scheduler once it is running.
     argocd.argoproj.io/sync-wave: "1"
@@ -55,13 +55,13 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: MutatingAdmissionPolicyBinding
 metadata:
-  name: {{ include "scheduling.scheduler.fullname" . }}
+  name: {{ include "bin-packing.scheduler.fullname" . }}
   labels:
-    {{- include "scheduling.labels" . | nindent 4 }}
+    {{- include "bin-packing.labels" . | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-wave: "1"
 spec:
-  policyName: {{ include "scheduling.scheduler.fullname" . }}
+  policyName: {{ include "bin-packing.scheduler.fullname" . }}
   matchResources:
     namespaceSelector:
       matchExpressions:

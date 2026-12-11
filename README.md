@@ -30,6 +30,7 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `argocd-apps`          | One ArgoCD `ApplicationSet` per tenant, generated from `deploy/` ([details](#how-argocd-finds-releases)) |
 | `authz`                | RBAC roles within the cluster                                                                            |
 | `bgp-loadbalancing`    | BGP load balancing via Cilium                                                                            |
+| `bin-packing`          | A bin-packing `MostAllocated` scheduler that all pods are assigned to, and the descheduler to repack     |
 | `cert-manager`         | cert-manager                                                                                             |
 | `cilium`               | Cilium CNI                                                                                               |
 | `cnpg-operator`        | CloudNativePG operator                                                                                   |
@@ -49,7 +50,6 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `oidc-discovery-proxy` | Exposes the cluster's OIDC discovery endpoints publicly                                                  |
 | `rook-ceph`            | Rook Ceph operator                                                                                       |
 | `rook-ceph-cluster`    | A Rook Ceph cluster                                                                                      |
-| `scheduling`           | A bin-packing `MostAllocated` scheduler that all pods are assigned to, and the descheduler to repack     |
 | `service`              | A generic service: Deployment, Service, HTTPRoute, HPA, PDB and secret env                               |
 
 ### Chart CI and publishing

@@ -2,15 +2,15 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "scheduling.scheduler.fullname" . }}
+  name: {{ include "bin-packing.scheduler.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+    {{- include "bin-packing.scheduler.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.scheduler.replicas }}
   selector:
     matchLabels:
-      {{- include "scheduling.scheduler.selectorLabels" . | nindent 6 }}
+      {{- include "bin-packing.scheduler.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       annotations:
@@ -19,9 +19,9 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
       labels:
-        {{- include "scheduling.scheduler.selectorLabels" . | nindent 8 }}
+        {{- include "bin-packing.scheduler.selectorLabels" . | nindent 8 }}
     spec:
-      serviceAccountName: {{ include "scheduling.scheduler.fullname" . }}
+      serviceAccountName: {{ include "bin-packing.scheduler.fullname" . }}
       priorityClassName: {{ .Values.scheduler.priorityClassName }}
       securityContext:
         runAsNonRoot: true
@@ -37,7 +37,7 @@ spec:
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:
-              {{- include "scheduling.scheduler.selectorLabels" . | nindent 14 }}
+              {{- include "bin-packing.scheduler.selectorLabels" . | nindent 14 }}
       {{- with .Values.scheduler.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -92,18 +92,18 @@ spec:
       volumes:
         - name: config
           configMap:
-            name: {{ include "scheduling.scheduler.fullname" . }}
+            name: {{ include "bin-packing.scheduler.fullname" . }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ include "scheduling.scheduler.fullname" . }}
+  name: {{ include "bin-packing.scheduler.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+    {{- include "bin-packing.scheduler.labels" . | nindent 4 }}
 spec:
   maxUnavailable: 1
   selector:
     matchLabels:
-      {{- include "scheduling.scheduler.selectorLabels" . | nindent 6 }}
+      {{- include "bin-packing.scheduler.selectorLabels" . | nindent 6 }}
 {{- end }}

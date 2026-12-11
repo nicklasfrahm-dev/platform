@@ -1,5 +1,5 @@
 apiVersion: v2
-name: scheduling
+name: bin-packing
 description: A bin-packing kube-scheduler with the MostAllocated scoring strategy, a CEL policy that assigns pods to it, and the descheduler to repack nodes.
 type: application
 icon: https://raw.githubusercontent.com/kubernetes-sigs/descheduler/master/assets/logo/descheduler-stacked-color.png

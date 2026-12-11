@@ -51,7 +51,7 @@ mutation:
 
   # Must match the DefaultEvictor labelSelector of the descheduler's
   # bin-packing profile below.
-  label: scheduling.nicklasfrahm.dev/bin-pack
+  label: bin-packing.nicklasfrahm.dev/enabled
 
   # Pods in these namespaces keep the default scheduler. The release
   # namespace is always excluded, as the bin-packing scheduler can't place
@@ -135,7 +135,7 @@ descheduler:
               nodeFit: true
               labelSelector:
                 matchLabels:
-                  scheduling.nicklasfrahm.dev/bin-pack: "true"
+                  bin-packing.nicklasfrahm.dev/enabled: "true"
               podProtections:
                 defaultDisabled:
                   - PodsWithLocalStorage

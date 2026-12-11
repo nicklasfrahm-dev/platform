@@ -1,14 +1,14 @@
 {{/*
 Expand the name of the chart.
 */}}
-{{- define "scheduling.name" -}}
+{{- define "bin-packing.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Create a default fully qualified app name.
 */}}
-{{- define "scheduling.fullname" -}}
+{{- define "bin-packing.fullname" -}}
 {{- if .Values.fullnameOverride }}
 {{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
 {{- else }}
@@ -24,16 +24,16 @@ Create a default fully qualified app name.
 {{/*
 Create chart name and version as used by the chart label.
 */}}
-{{- define "scheduling.chart" -}}
+{{- define "bin-packing.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Common labels
 */}}
-{{- define "scheduling.labels" -}}
-helm.sh/chart: {{ include "scheduling.chart" . }}
-{{ include "scheduling.selectorLabels" . }}
+{{- define "bin-packing.labels" -}}
+helm.sh/chart: {{ include "bin-packing.chart" . }}
+{{ include "bin-packing.selectorLabels" . }}
 {{- if .Chart.AppVersion }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 {{- end }}
@@ -43,30 +43,30 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{/*
 Selector labels
 */}}
-{{- define "scheduling.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "scheduling.name" . }}
+{{- define "bin-packing.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "bin-packing.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
 Name of the resources of the bin-packing scheduler.
 */}}
-{{- define "scheduling.scheduler.fullname" -}}
-{{- printf "%s-%s" (include "scheduling.fullname" .) .Values.scheduler.name | trunc 63 | trimSuffix "-" }}
+{{- define "bin-packing.scheduler.fullname" -}}
+{{- printf "%s-%s" (include "bin-packing.fullname" .) .Values.scheduler.name | trunc 63 | trimSuffix "-" }}
 {{- end }}
 
 {{/*
 Labels of the bin-packing scheduler.
 */}}
-{{- define "scheduling.scheduler.labels" -}}
-{{ include "scheduling.labels" . }}
+{{- define "bin-packing.scheduler.labels" -}}
+{{ include "bin-packing.labels" . }}
 app.kubernetes.io/component: scheduler
 {{- end }}
 
 {{/*
 Selector labels of the bin-packing scheduler.
 */}}
-{{- define "scheduling.scheduler.selectorLabels" -}}
-{{ include "scheduling.selectorLabels" . }}
+{{- define "bin-packing.scheduler.selectorLabels" -}}
+{{ include "bin-packing.selectorLabels" . }}
 app.kubernetes.io/component: scheduler
 {{- end }}

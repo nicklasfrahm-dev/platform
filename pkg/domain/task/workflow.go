@@ -15,12 +15,10 @@ import (
 
 const (
 	// workflowName is the name of the workflow that opens the pull requests
-	// of tasks.
+	// of tasks. Small changes to its steps are patches, see
+	// workflow.Context.Patched, larger ones a new version, see
+	// workflow.Versions.
 	workflowName = "task"
-	// workflowVersion is the version of the workflow that new tasks start.
-	// Small changes to its steps are patches, see workflow.Context.Patched,
-	// larger ones a new version, see workflow.WithVersion.
-	workflowVersion = 1
 	// queueName is the queue that runs the workflows of tasks.
 	queueName = "tasks"
 )

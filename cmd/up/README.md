@@ -353,11 +353,14 @@ step whose result is recorded.
     the release, while the others keep the old one. Once none takes the old
     path, replace the branch with `ctx.DeprecatePatch("name")`, and remove
     that once no workflow that recorded the patch runs anymore.
-  - Larger changes are a new version of the workflow, registered under
-    `<name>/v<version>` with `workflow.WithVersion`, such as `task/v2`.
-    Keep the previous version as it is, registered with `workflow.Retired()`
-    and listed with the tasks, until none of its workflows is queued or
-    running anymore, then remove it.
+  - Larger changes are a new version of the workflow, added to its
+    `workflow.Versions`, such as `{1: runV1, 2: run}`. Every version is
+    registered as `<name>/v<version>`, such as `task/v2`, and runs side by
+    side with the others: the workflows in flight finish with the version
+    they started, while every new workflow starts the latest version. Keep
+    a version as it is until none of its workflows is queued or running
+    anymore, then remove it. Versions share their input and output types,
+    so a new version may only add fields to them.
 
 ### Events
 

@@ -102,7 +102,7 @@ func TestDBOSResumes(t *testing.T) {
 
 	first := newDBOS(t, "test"+suffix)
 
-	interrupted, err := workflow.Register(first, name, counter.run)
+	interrupted, err := workflow.Register(first, name, workflow.Versions[string, string]{1: counter.run})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +125,7 @@ func TestDBOSResumes(t *testing.T) {
 
 	second := newDBOS(t, "test"+suffix)
 
-	_, err = workflow.Register(second, name, counter.run)
+	_, err = workflow.Register(second, name, workflow.Versions[string, string]{1: counter.run})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestDBOSPatchKeepsOldPath(t *testing.T) {
 	unpatched := &patchable{}
 	first := newDBOS(t, "test"+suffix)
 
-	old, err := workflow.Register(first, name, unpatched.run)
+	old, err := workflow.Register(first, name, workflow.Versions[string, string]{1: unpatched.run})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +230,7 @@ func TestDBOSPatchKeepsOldPath(t *testing.T) {
 	patched := &patchable{patch: true}
 	second := newDBOS(t, "test"+suffix)
 
-	_, err = workflow.Register(second, name, patched.run)
+	_, err = workflow.Register(second, name, workflow.Versions[string, string]{1: patched.run})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,6 +242,101 @@ func TestDBOSPatchKeepsOldPath(t *testing.T) {
 
 	if patched.patched.Load() || patched.newRuns.Load() != 0 {
 		t.Fatal("got the new path, want the resumed workflow to stay on the old path")
+	}
+}
+
+// versioned counts the runs of the steps of two versions of a workflow. The
+// first version waits until its key is released, the second one does not.
+type versioned struct {
+	v1Runs atomic.Int32
+	v2Runs atomic.Int32
+}
+
+func (v *versioned) runV1(ctx workflow.Context, key string) (string, error) {
+	_, err := workflow.Step(ctx, "v1", func(context.Context) (int32, error) { return v.v1Runs.Add(1), nil })
+	if err != nil {
+		return "", fmt.Errorf("failed to run v1 step: %w", err)
+	}
+
+	return block(ctx, key)
+}
+
+func (v *versioned) runV2(ctx workflow.Context, _ string) (string, error) {
+	_, err := workflow.Step(ctx, "v2", func(context.Context) (int32, error) { return v.v2Runs.Add(1), nil })
+	if err != nil {
+		return "", fmt.Errorf("failed to run v2 step: %w", err)
+	}
+
+	return "v2", nil
+}
+
+// interruptV1 starts the first version of the versioned workflow on an
+// engine that is shut down while the workflow waits, and returns its ID.
+func interruptV1(t *testing.T, suffix, name, key string, runs *versioned) string {
+	t.Helper()
+
+	engine := newDBOS(t, "test"+suffix)
+
+	old, err := workflow.Register(engine, name, workflow.Versions[string, string]{1: runs.runV1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = engine.Launch()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run, err := old.Start(t.Context(), key, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, func() bool { return runs.v1Runs.Load() == 1 })
+
+	_ = engine.Shutdown(time.Second)
+
+	return run.ID()
+}
+
+// TestDBOSRunsVersionsSideBySide checks that a release with a new version of
+// a workflow resumes the workflows in flight with the version they started,
+// while it starts new workflows with the new version.
+func TestDBOSRunsVersionsSideBySide(t *testing.T) {
+	t.Parallel()
+
+	suffix := "-" + uuid.NewString()
+	name := "versioned" + suffix
+	key := uuid.NewString()
+	release := hold(key)
+	runs := &versioned{}
+	inFlight := interruptV1(t, suffix, name, key, runs)
+
+	second := newDBOS(t, "test"+suffix)
+
+	current, err := workflow.Register(second, name, workflow.Versions[string, string]{1: runs.runV1, 2: runs.runV2})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	launch(t, second)
+
+	started, err := current.Start(t.Context(), "new", workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := started.Result(waitContext(t))
+	if err != nil || got != "v2" {
+		t.Fatalf("got %s, %v, want a new workflow to run the latest version", got, err)
+	}
+
+	release()
+
+	status := waitForState(t, second, name+"/v1", inFlight, workflow.StateSucceeded)
+	if status.Name != name+"/v1" || runs.v1Runs.Load() != 1 || runs.v2Runs.Load() != 1 {
+		t.Fatalf("got %s with %d v1 and %d v2 runs, want the workflow in flight to finish with v1",
+			status.Name, runs.v1Runs.Load(), runs.v2Runs.Load())
 	}
 }
 

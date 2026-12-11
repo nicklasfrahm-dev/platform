@@ -165,16 +165,17 @@ func NewService(
 		opt(service)
 	}
 
-	// Retired versions of the workflow are registered with workflow.Retired
-	// next to the current one, and their names added to the workflows, so
-	// that they finish the tasks they started.
-	run, err := workflow.Register(engine, workflowName, service.run, workflow.WithVersion(workflowVersion))
+	// New tasks start the latest version, while the tasks in flight finish
+	// with the version they started, see workflow.Versions.
+	run, err := workflow.Register(engine, workflowName, workflow.Versions[runInput, runOutput]{
+		1: service.run,
+	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to register task workflow: %w", err)
 	}
 
 	service.workflow = run
-	service.workflows = []string{run.Name()}
+	service.workflows = run.Names()
 
 	return service, nil
 }

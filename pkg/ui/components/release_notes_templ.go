@@ -51,7 +51,7 @@ func ReleaseNotes(releases []selfupdate.Release) templ.Component {
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(releases) == 0 {
-				templ_7745c5c3_Err = Empty(atoms.IconRocket, "No release notes", "No release has changed up yet.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Empty(atoms.IconScrollText, "No release notes", "No release has changed up yet.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

@@ -45,7 +45,7 @@ func ReleaseNotes() templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.PageHeader(components.Trail("release-notes", ""), atoms.IconRocket, "Release notes", "Changes to up in every release.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.PageHeader(components.Trail("release-notes", ""), atoms.IconScrollText, "Release notes", "Changes to up in every release.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

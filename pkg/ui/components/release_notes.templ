@@ -15,7 +15,7 @@ const ReleaseScope = "up"
 templ ReleaseNotes(releases []selfupdate.Release) {
 	@Panel("", nil) {
 		if len(releases) == 0 {
-			@Empty(atoms.IconRocket, "No release notes", "No release has changed up yet.")
+			@Empty(atoms.IconScrollText, "No release notes", "No release has changed up yet.")
 		} else {
 			<ol class="release-log">
 				for _, release := range releases {

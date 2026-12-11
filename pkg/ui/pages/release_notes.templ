@@ -9,7 +9,7 @@ import (
 // ReleaseNotes shows the release notes of up.
 templ ReleaseNotes() {
 	@layouts.Base("Release notes", streamURL("release-notes"), "release-notes") {
-		@components.PageHeader(components.Trail("release-notes", ""), atoms.IconRocket, "Release notes", "Changes to up in every release.")
+		@components.PageHeader(components.Trail("release-notes", ""), atoms.IconScrollText, "Release notes", "Changes to up in every release.")
 		<div sse-swap="release-notes">
 			@atoms.Skeleton(8)
 		</div>

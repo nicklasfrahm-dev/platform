@@ -49,6 +49,7 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `oidc-discovery-proxy` | Exposes the cluster's OIDC discovery endpoints publicly                                                  |
 | `rook-ceph`            | Rook Ceph operator                                                                                       |
 | `rook-ceph-cluster`    | A Rook Ceph cluster                                                                                      |
+| `scheduling`           | A bin-packing `MostAllocated` scheduler that all pods are assigned to, and the descheduler to repack     |
 | `service`              | A generic service: Deployment, Service, HTTPRoute, HPA, PDB and secret env                               |
 
 ### Chart CI and publishing

@@ -1,0 +1,102 @@
+{{- if .Values.scheduler.enabled }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}-kube-scheduler
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:kube-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "scheduling.scheduler.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}-volume-scheduler
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:volume-scheduler
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "scheduling.scheduler.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# The system:kube-scheduler role only grants access to the lease named
+# "kube-scheduler", but this scheduler elects its leader with its own lease.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+rules:
+  - apiGroups:
+      - coordination.k8s.io
+    resources:
+      - leases
+    verbs:
+      - create
+  - apiGroups:
+      - coordination.k8s.io
+    resources:
+      - leases
+    resourceNames:
+      - {{ .Values.scheduler.name }}
+    verbs:
+      - get
+      - list
+      - update
+      - watch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}-leader-election
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "scheduling.scheduler.fullname" . }}-leader-election
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "scheduling.scheduler.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+---
+# Allows the scheduler to read the client CA from the
+# extension-apiserver-authentication ConfigMap to authenticate requests to its
+# secure port.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}-authentication-reader
+  namespace: kube-system
+  labels:
+    {{- include "scheduling.scheduler.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: extension-apiserver-authentication-reader
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "scheduling.scheduler.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

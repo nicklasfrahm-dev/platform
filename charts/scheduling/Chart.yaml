@@ -1,0 +1,16 @@
+apiVersion: v2
+name: scheduling
+description: A bin-packing kube-scheduler with the MostAllocated scoring strategy, a CEL policy that assigns pods to it, and the descheduler to repack nodes.
+type: application
+icon: https://raw.githubusercontent.com/kubernetes-sigs/descheduler/master/assets/logo/descheduler-stacked-color.png
+version: 0.1.0
+# The version of the bin-packing kube-scheduler. Keep it in line with the
+# Kubernetes version of the cluster.
+appVersion: "1.37.3"
+dependencies:
+  - name: descheduler
+    version: 0.37.0
+    repository: https://kubernetes-sigs.github.io/descheduler/
+    condition: descheduler.enabled
+    tags:
+      - scheduling

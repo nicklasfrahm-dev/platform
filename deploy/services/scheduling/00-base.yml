@@ -1,0 +1,7 @@
+# Remove the upstream descheduler CPU limit. This null is also set in the
+# chart's values.yaml, but Helm only honors nulls for subchart defaults when
+# they come from a user-supplied value file like this one.
+descheduler:
+  resources:
+    limits:
+      cpu: null

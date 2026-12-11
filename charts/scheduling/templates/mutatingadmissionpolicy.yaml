@@ -1,0 +1,72 @@
+{{- if .Values.mutation.enabled }}
+{{- $label := .Values.mutation.label | quote }}
+{{- $excludedNamespaces := append .Values.mutation.excludedNamespaces .Release.Namespace | uniq }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}
+  labels:
+    {{- include "scheduling.labels" . | nindent 4 }}
+  annotations:
+    # Only assign pods to the scheduler once it is running.
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  # Pods keep the default scheduler if the policy fails to evaluate.
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+          - ""
+        apiVersions:
+          - v1
+        operations:
+          - CREATE
+        resources:
+          - pods
+  matchConditions:
+    # Leave pods alone that ask for a different scheduler.
+    - name: default-or-bin-packing-scheduler
+      expression: >-
+        !has(object.spec.schedulerName) ||
+        object.spec.schedulerName in ["default-scheduler", {{ .Values.scheduler.name | quote }}]
+    # Pods with a nodeName, such as static pods, bypass the scheduler.
+    - name: not-bound-to-node
+      expression: >-
+        !has(object.spec.nodeName) || object.spec.nodeName == ""
+    - name: not-opted-out
+      expression: >-
+        !has(object.metadata.labels) ||
+        !({{ $label }} in object.metadata.labels) ||
+        object.metadata.labels[{{ $label }}] != "false"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |-
+          Object{
+            metadata: Object.metadata{
+              labels: {{ "{" }}{{ $label }}: "true"{{ "}" }}
+            },
+            spec: Object.spec{
+              schedulerName: {{ .Values.scheduler.name | quote }}
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "scheduling.scheduler.fullname" . }}
+  labels:
+    {{- include "scheduling.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  policyName: {{ include "scheduling.scheduler.fullname" . }}
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            {{- toYaml $excludedNamespaces | nindent 12 }}
+{{- end }}

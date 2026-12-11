@@ -1,0 +1,154 @@
+# A second kube-scheduler that packs pods onto as few nodes as possible. It
+# runs next to the default kube-scheduler and only places pods whose
+# spec.schedulerName matches its name.
+# Reference: https://kubernetes.io/docs/tasks/extend-kubernetes/configure-multiple-schedulers/
+scheduler:
+  enabled: true
+
+  # The schedulerName pods use to select this scheduler. It also names the
+  # leader election lease.
+  name: most-allocated
+
+  image:
+    repository: registry.k8s.io/kube-scheduler
+    # Defaults to "v" followed by the chart's appVersion.
+    tag: ""
+    pullPolicy: IfNotPresent
+
+  # Only the leader schedules, so a second replica only shortens failover.
+  # That is still worth it: while no replica is running, no pod assigned to
+  # this scheduler can be placed.
+  replicas: 2
+
+  priorityClassName: system-cluster-critical
+
+  # The NodeResourcesFit plugin scores nodes higher the more of these
+  # resources are already requested on them.
+  # Reference: https://kubernetes.io/docs/concepts/scheduling-eviction/resource-bin-packing/
+  scoringResources:
+    - name: cpu
+      weight: 1
+    - name: memory
+      weight: 1
+
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi
+
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# A MutatingAdmissionPolicy that assigns new pods to the bin-packing
+# scheduler and labels them, so the descheduler knows which pods it may evict
+# for repacking. Pods that set the label to "false" are left alone.
+mutation:
+  enabled: true
+
+  # Must match the DefaultEvictor labelSelector of the descheduler's
+  # bin-packing profile below.
+  label: scheduling.nicklasfrahm.dev/bin-pack
+
+  # Pods in these namespaces keep the default scheduler. The release
+  # namespace is always excluded, as the bin-packing scheduler can't place
+  # its own pods.
+  excludedNamespaces:
+    - kube-system
+
+# Values for the upstream kubernetes-sigs/descheduler subchart.
+# See https://github.com/kubernetes-sigs/descheduler/blob/master/charts/descheduler/values.yaml
+descheduler:
+  enabled: true
+
+  # Run continuously instead of spawning a Job every two minutes.
+  kind: Deployment
+  deschedulingInterval: 5m
+
+  cmdOptions:
+    v: 3
+    logging-format: json
+
+  # The upstream chart sets a CPU limit. These nulls only take effect when
+  # they also come from a user-supplied value file.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: null
+      memory: 128Mi
+
+  deschedulerPolicy:
+    # Bound the disruption of a single descheduling cycle.
+    maxNoOfPodsToEvictPerNamespace: 1
+    maxNoOfPodsToEvictTotal: 5
+    profiles:
+      # Evict pods that no longer satisfy their scheduling constraints, or are
+      # crash looping, so that they are scheduled again. The upstream
+      # RemoveDuplicates and LowNodeUtilization plugins are left out, as they
+      # spread pods across nodes and would undo the bin-packing.
+      - name: hygiene
+        pluginConfig:
+          - name: DefaultEvictor
+            args:
+              # Only evict pods that fit on another node.
+              nodeFit: true
+              podProtections:
+                defaultDisabled:
+                  - PodsWithLocalStorage
+                extraEnabled:
+                  - PodsWithPVC
+          - name: RemovePodsHavingTooManyRestarts
+            args:
+              podRestartThreshold: 100
+              includingInitContainers: true
+          - name: RemovePodsViolatingNodeAffinity
+            args:
+              nodeAffinityType:
+                - requiredDuringSchedulingIgnoredDuringExecution
+          - name: RemovePodsViolatingNodeTaints
+          - name: RemovePodsViolatingInterPodAntiAffinity
+          - name: RemovePodsViolatingTopologySpreadConstraint
+        plugins:
+          balance:
+            enabled:
+              - RemovePodsViolatingTopologySpreadConstraint
+          deschedule:
+            enabled:
+              - RemovePodsHavingTooManyRestarts
+              - RemovePodsViolatingNodeTaints
+              - RemovePodsViolatingNodeAffinity
+              - RemovePodsViolatingInterPodAntiAffinity
+      # Evict pods from underutilized nodes, so that the bin-packing scheduler
+      # places them on fuller nodes. This only works for pods placed by a
+      # MostAllocated scheduler, which the label selector ensures. Otherwise,
+      # the default scheduler would spread them out again.
+      # Reference: https://github.com/kubernetes-sigs/descheduler#highnodeutilization
+      - name: bin-packing
+        pluginConfig:
+          - name: DefaultEvictor
+            args:
+              nodeFit: true
+              labelSelector:
+                matchLabels:
+                  scheduling.nicklasfrahm.dev/bin-pack: "true"
+              podProtections:
+                defaultDisabled:
+                  - PodsWithLocalStorage
+                extraEnabled:
+                  - PodsWithPVC
+          - name: HighNodeUtilization
+            args:
+              # A node is underutilized if its requests are below all of
+              # these percentages of its allocatable resources.
+              thresholds:
+                cpu: 20
+                memory: 20
+        plugins:
+          balance:
+            enabled:
+              - HighNodeUtilization

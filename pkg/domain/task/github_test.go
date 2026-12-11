@@ -22,7 +22,7 @@ const (
 	taskID        = "019af5d2-3c4e-7a1b-9c2d-3e4f5a6b7c8d"
 	mergedID      = "019af5d2-3c4e-7a1b-9c2d-000000000006"
 	closedID      = "019af5d2-3c4e-7a1b-9c2d-000000000005"
-	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","targets":[{"service":"cert-manager"}]} -->`
+	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","application":"cert-manager"} -->`
 	// legacyMarker is the marker of a task opened by an earlier release,
 	// which had a single target.
 	legacyMarker = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
@@ -324,7 +324,7 @@ func TestGitHubList(t *testing.T) {
 				got.Status.PullRequest.State, w.id, w.phase, w.state)
 		}
 
-		if got.Spec.Type != task.ChartUpgrade || task.FormatTargets(got.Spec.Targets) != target {
+		if got.Spec.Type != task.ChartUpgrade || got.Spec.Application != target || len(got.Spec.Targets) != 0 {
 			t.Errorf("got spec %+v, want a ChartUpgrade of %s", got.Spec, target)
 		}
 	}

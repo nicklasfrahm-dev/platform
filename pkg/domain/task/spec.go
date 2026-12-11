@@ -1,12 +1,8 @@
 package task
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 	"strings"
-
-	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 )
 
 const (
@@ -59,21 +55,12 @@ func FormatTargets(targets []TaskTarget) string {
 // validateSpec checks that a task of a supported type can be created as
 // specified.
 func validateSpec(spec TaskSpec) error {
-	switch spec.Type {
-	case ChartUpgrade:
-		if spec.Application != "" {
-			return fmt.Errorf("%w: %s tasks have no application", ErrInvalid, spec.Type)
-		}
-
-		if len(spec.Targets) == 0 {
-			return fmt.Errorf("%w: missing targets", ErrInvalid)
-		}
-	case ChartRelease:
-		if spec.Application == "" {
-			return fmt.Errorf("%w: missing application", ErrInvalid)
-		}
-	default:
+	if spec.Type != ChartUpgrade && spec.Type != ChartRelease {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
+	}
+
+	if spec.Application == "" {
+		return fmt.Errorf("%w: missing application", ErrInvalid)
 	}
 
 	services := make(map[string]bool, len(spec.Targets))
@@ -81,6 +68,10 @@ func validateSpec(spec TaskSpec) error {
 	for _, target := range spec.Targets {
 		if target.Service == "" {
 			return fmt.Errorf("%w: target without service", ErrInvalid)
+		}
+
+		if spec.Type == ChartUpgrade && target.Key != "" {
+			return fmt.Errorf("%w: %s targets name dependencies without keys", ErrInvalid, spec.Type)
 		}
 
 		if services[target.Service] {
@@ -93,45 +84,14 @@ func validateSpec(spec TaskSpec) error {
 	return nil
 }
 
-// normalized returns the targets of spec sorted by service, with the keys
-// that their type defaults to set, so that equal specs are equal.
-func normalized(spec TaskSpec) []TaskTarget {
-	targets := slices.Clone(spec.Targets)
-
-	for i := range targets {
-		if spec.Type == ChartRelease {
-			targets[i].Key = cmp.Or(targets[i].Key, service.DefaultReleaseKey)
-		}
-	}
-
-	slices.SortFunc(targets, func(a, b TaskTarget) int { return cmp.Compare(a.Service, b.Service) })
-
-	return targets
-}
-
-// specID identifies the change of a spec: equal specs have the same ID.
+// specID identifies the binding of a spec: its type and application, of
+// which only one task may be in progress at a time.
 func specID(spec TaskSpec) string {
-	return string(spec.Type) + "/" + spec.Application + "/" + FormatTargets(normalized(spec))
+	return string(spec.Type) + "/" + spec.Application
 }
 
-// Overlaps reports whether two specs change the same files, so that they
-// must not be in progress at once: they are of the same type, release the
-// same application, and share a target. A release without targets changes
-// all instances of its application.
+// Overlaps reports whether two specs are bound to the same type and
+// application, so that they must not be in progress at once.
 func Overlaps(spec, other TaskSpec) bool {
-	if spec.Type != other.Type || spec.Application != other.Application {
-		return false
-	}
-
-	if spec.Type == ChartRelease && (len(spec.Targets) == 0 || len(other.Targets) == 0) {
-		return true
-	}
-
-	for _, target := range spec.Targets {
-		if slices.ContainsFunc(other.Targets, func(t TaskTarget) bool { return t.Service == target.Service }) {
-			return true
-		}
-	}
-
-	return false
+	return specID(spec) == specID(other)
 }

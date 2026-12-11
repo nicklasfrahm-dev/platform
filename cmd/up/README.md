@@ -226,8 +226,8 @@ The domains are:
   and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
-  a UUID v7 that sorts by creation time, a `type`, `targets`, an
-  `application` for releases, and a phase:
+  a UUID v7 that sorts by creation time, a `type`, an `application` (the
+  chart it changes), optional `targets`, and a phase:
 
   | Phase       | Meaning                                                        |
   | ----------- | -------------------------------------------------------------- |
@@ -237,17 +237,18 @@ The domains are:
   | `Failed`    | It could not be planned or open its pull request, or it was closed unmerged. |
   | `Canceled`  | The base branch already contains its change, so it was closed. |
 
-  A task changes all of its targets in a single pull request. Each target
-  is a `service` with an optional `key`, whose meaning depends on the type:
+  A task changes its application in a single pull request, and only one
+  task of a type and application is in progress at a time. Each target is a
+  `service` with an optional `key`, whose meaning depends on the type:
 
-  - `ChartUpgrade` upgrades the dependencies of the charts its targets name
-    (their directories in `charts/`) to their latest upstream version in
-    `Chart.yaml`, only the dependency named by the `key` of a target if it
-    has one. It bumps each chart's version by the largest change of any of
-    its upgraded dependencies (major, minor or patch) and moves `appVersion`
-    along if it was the version of an upgraded dependency. Only the values are
-    replaced, so comments and formatting are kept. Charts that are up to date
-    are left out.
+  - `ChartUpgrade` upgrades the dependencies of the chart named by
+    `application` (its directory in `charts/`) to their latest upstream
+    version in `Chart.yaml`: those whose names its targets give, or all of
+    them without targets. Its targets have no key. It bumps the chart's
+    version by the largest change of any upgraded dependency (major, minor or
+    patch) and moves `appVersion` along if it was the version of an upgraded
+    dependency. Only the values are replaced, so comments and formatting are
+    kept.
   - `ChartRelease` releases the version in `charts/` of the chart named by
     `application` to the outdated instances of the services its targets name,
     or to all instances that deploy it without targets. The `key` of a target
@@ -259,7 +260,8 @@ The domains are:
   targets as a comma-separated list of `service[:key]`:
 
   ```bash
-  up task create --type ChartUpgrade --targets cert-manager,dex
+  up task create --type ChartUpgrade --application dex
+  up task create --type ChartUpgrade --application dex --targets postgresql
   up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
   up task status <id>
   ```
@@ -271,9 +273,7 @@ The domains are:
   labelled pull requests, cached for 30 seconds. Every task runs as a durable
   [workflow](#workflows) whose ID is the task's ID, so a task that has not
   opened its pull request yet, or failed before, is listed from its workflow
-  for 24 hours, by every replica. Tasks that change the same files do not run
-  at once: tasks of the same type, and of the same application for releases,
-  that share a target, or releases of an application without targets. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  for 24 hours, by every replica. Creating a task (`POST /api/v1/tasks`) returns `201` with
   the `Open` task as soon as its workflow is queued; its progress, such as
   its pull request or why it failed, shows in its status subresource
   (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,

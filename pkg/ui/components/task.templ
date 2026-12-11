@@ -200,7 +200,7 @@ templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 				hx-disabled-elt="find button"
 			>
 				<input type="hidden" name="type" value={ string(task.ChartUpgrade) }/>
-				<input type="hidden" name="targets" value={ c.Metadata.Name }/>
+				<input type="hidden" name="application" value={ c.Metadata.Name }/>
 				<button class="button button-small" type="submit">
 					@atoms.Icon(atoms.IconRocket)
 					<span>Upgrade dependencies</span>
@@ -246,21 +246,14 @@ templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
 // taskTarget links the objects a task changes.
 templ taskTarget(t task.Task) {
 	switch t.Spec.Type {
-		case task.ChartUpgrade:
-			for i, target := range t.Spec.Targets {
-				if i > 0 {
-					<span>, </span>
-				}
-				<a class="link" href={ ChartURL(target.Service) }>{ targetLabel(target) }</a>
-			}
-		case task.ChartRelease:
+		case task.ChartUpgrade, task.ChartRelease:
 			<a class="link" href={ ChartURL(t.Spec.Application) }>{ t.Spec.Application }</a>
 			if len(t.Spec.Targets) > 0 {
-				<span> to </span>
+				<span>{ targetsLabel(t.Spec.Type) }</span>
 				<span class="mono">{ task.FormatTargets(t.Spec.Targets) }</span>
 			}
 		default:
-			<span class="mono">{ task.FormatTargets(t.Spec.Targets) }</span>
+			<span class="mono">{ t.Spec.Application }</span>
 	}
 }
 
@@ -297,19 +290,21 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 // TaskTargetURL returns the UI page of the object a task changes, or the page
 // of the task itself if it changes several objects or one without a page.
 func TaskTargetURL(t task.Task) templ.SafeURL {
-	switch {
-	case t.Spec.Type == task.ChartUpgrade && len(t.Spec.Targets) == 1:
-		return ChartURL(t.Spec.Targets[0].Service)
-	case t.Spec.Type == task.ChartRelease:
+	switch t.Spec.Type {
+	case task.ChartUpgrade, task.ChartRelease:
 		return ChartURL(t.Spec.Application)
 	default:
 		return TaskURL(t.Metadata.Name)
 	}
 }
 
-// targetLabel shows a target in its text form, such as dex:image.tag.
-func targetLabel(target task.TaskTarget) string {
-	return task.FormatTargets([]task.TaskTarget{target})
+// targetsLabel introduces the targets of a task after its application.
+func targetsLabel(taskType task.TaskType) string {
+	if taskType == task.ChartUpgrade {
+		return " only "
+	}
+
+	return " to "
 }
 
 // taskTitle is the title of a task's pull request, or what the task does if
@@ -330,8 +325,10 @@ func taskSummary(t task.Task) string {
 	}
 
 	switch {
+	case t.Spec.Type == task.ChartUpgrade && len(services) == 0:
+		return "Upgrade the dependencies of " + t.Spec.Application
 	case t.Spec.Type == task.ChartUpgrade:
-		return "Upgrade the dependencies of " + strings.Join(services, ", ")
+		return "Upgrade " + strings.Join(services, ", ") + " of " + t.Spec.Application
 	case t.Spec.Type == task.ChartRelease && len(services) == 0:
 		return "Release " + t.Spec.Application + " to all instances"
 	case t.Spec.Type == task.ChartRelease:

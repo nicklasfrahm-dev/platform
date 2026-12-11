@@ -84,11 +84,13 @@ func (e TaskType) Valid() bool {
 
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
-	// Spec What the task changes, in a single pull request. ChartUpgrade tasks
-	// upgrade the dependencies of the charts their targets name. ChartRelease
-	// tasks release the version in charts/ of the chart named by
-	// application, to the instances of the services their targets name, or
-	// to all instances that deploy it without targets.
+	// Spec What the task changes, in a single pull request. Only one task of a
+	// type and application is in progress at a time. ChartUpgrade tasks
+	// upgrade the dependencies of the chart named by application, those
+	// their targets name or all of them without targets. ChartRelease tasks
+	// release the version in charts/ of the chart named by application, to
+	// the instances of the services their targets name, or to all instances
+	// that deploy it without targets.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -141,11 +143,13 @@ type Task struct {
 	// Metadata Metadata of a resource.
 	Metadata ObjectMeta `json:"metadata"`
 
-	// Spec What the task changes, in a single pull request. ChartUpgrade tasks
-	// upgrade the dependencies of the charts their targets name. ChartRelease
-	// tasks release the version in charts/ of the chart named by
-	// application, to the instances of the services their targets name, or
-	// to all instances that deploy it without targets.
+	// Spec What the task changes, in a single pull request. Only one task of a
+	// type and application is in progress at a time. ChartUpgrade tasks
+	// upgrade the dependencies of the chart named by application, those
+	// their targets name or all of them without targets. ChartRelease tasks
+	// release the version in charts/ of the chart named by application, to
+	// the instances of the services their targets name, or to all instances
+	// that deploy it without targets.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -172,23 +176,24 @@ type TaskList struct {
 // pull request was closed.
 type TaskPhase string
 
-// TaskSpec What the task changes, in a single pull request. ChartUpgrade tasks
-// upgrade the dependencies of the charts their targets name. ChartRelease
-// tasks release the version in charts/ of the chart named by
-// application, to the instances of the services their targets name, or
-// to all instances that deploy it without targets.
+// TaskSpec What the task changes, in a single pull request. Only one task of a
+// type and application is in progress at a time. ChartUpgrade tasks
+// upgrade the dependencies of the chart named by application, those
+// their targets name or all of them without targets. ChartRelease tasks
+// release the version in charts/ of the chart named by application, to
+// the instances of the services their targets name, or to all instances
+// that deploy it without targets.
 type TaskSpec struct {
-	// Application Chart that a ChartRelease task releases.
+	// Application Chart that the task upgrades or releases.
 	//
 	// Example: cert-manager
-	Application string `json:"application,omitempty"`
+	Application string `json:"application"`
 
-	// Targets Objects the task changes. Required for ChartUpgrade tasks and
-	// optional for ChartRelease tasks.
+	// Targets What the task changes of its application, all of it without targets.
 	Targets []TaskTarget `json:"targets,omitempty"`
 
-	// Type What the task does. ChartUpgrade upgrades the dependencies of charts
-	// to their latest upstream version and bumps their versions.
+	// Type What the task does. ChartUpgrade upgrades the dependencies of a chart
+	// to their latest upstream version and bumps its version.
 	// ChartRelease deploys the version of a chart in charts/ to its
 	// outdated instances.
 	Type TaskType `json:"type"`
@@ -215,25 +220,24 @@ type TaskStatus struct {
 
 // TaskTarget defines model for TaskTarget.
 type TaskTarget struct {
-	// Key For ChartUpgrade tasks, the only dependency to upgrade instead of
-	// all. For ChartRelease tasks, the dotted path of the value in the
+	// Key For ChartRelease tasks, the dotted path of the value in the
 	// release files of the instances that holds the version of the
-	// chart, chart.tag by default.
+	// chart, chart.tag by default. ChartUpgrade targets have no key.
 	//
 	//
 	// Example: image.tag
 	Key string `json:"key,omitempty"`
 
-	// Service The chart directory for ChartUpgrade tasks, or the service whose
-	// instances a ChartRelease task changes.
+	// Service The dependency of the chart that a ChartUpgrade task upgrades, or
+	// the service whose instances a ChartRelease task releases to.
 	//
 	//
 	// Example: envoy-gateway
 	Service string `json:"service"`
 }
 
-// TaskType What the task does. ChartUpgrade upgrades the dependencies of charts
-// to their latest upstream version and bumps their versions.
+// TaskType What the task does. ChartUpgrade upgrades the dependencies of a chart
+// to their latest upstream version and bumps its version.
 // ChartRelease deploys the version of a chart in charts/ to its
 // outdated instances.
 type TaskType string

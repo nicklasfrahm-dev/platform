@@ -2,6 +2,7 @@ package task
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -119,24 +120,14 @@ type marker struct {
 	Type        TaskType     `json:"type"`
 	Application string       `json:"application,omitempty"`
 	Targets     []TaskTarget `json:"targets,omitempty"`
-	// Target is the only target of the markers of earlier releases: the
-	// chart of upgrades and the application of releases.
+	// Target is the chart of the markers of earlier releases, which is the
+	// application now.
 	Target string `json:"target,omitempty"`
 }
 
 // spec returns the spec of the task of the marker.
 func (m marker) spec() TaskSpec {
-	spec := TaskSpec{Type: m.Type, Application: m.Application, Targets: m.Targets}
-
-	switch {
-	case m.Target == "":
-	case m.Type == ChartRelease && spec.Application == "":
-		spec.Application = m.Target
-	case len(spec.Targets) == 0:
-		spec.Targets = []TaskTarget{{Service: m.Target}}
-	}
-
-	return spec
+	return TaskSpec{Type: m.Type, Application: cmp.Or(m.Application, m.Target), Targets: m.Targets}
 }
 
 // pullRequest holds the fields shared by GitHub's issue and pull request

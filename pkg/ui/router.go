@@ -600,10 +600,7 @@ func (r *Router) chartTasks(
 		return upgrade, release
 	}
 
-	upgrades := task.InProgress(tasks.Items, task.TaskSpec{
-		Type:    task.ChartUpgrade,
-		Targets: []task.TaskTarget{{Service: detail.Metadata.Name}},
-	})
+	upgrades := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Application: detail.Metadata.Name})
 	if len(upgrades) > 0 {
 		upgrade.Active = &upgrades[0]
 	}

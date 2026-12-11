@@ -95,7 +95,8 @@ otel-gateway:
           }
         }
 
-# Public GRPCRoute that exposes the Alloy OTLP/gRPC receiver. One route is
+# Public routes that expose the Alloy OTLP receivers on one hostname: an
+# HTTPRoute for OTLP/HTTP (/v1/*) and a GRPCRoute for OTLP/gRPC. One pair is
 # rendered per enabled entry in auth.clusters, each matched on the X-Cluster
 # header and guarded by its own SecurityPolicy. The hostname is built as
 # "<subdomain>.<platform.domain>".
@@ -110,9 +111,9 @@ auth:
   # Matches the Kubernetes API server's own OIDC discovery path (also used by
   # the llm chart's jwksUri), not "/v1/openid/jwks".
   jwksPath: "/openid/v1/jwks"
-  # Each "true" entry admits a cluster: it creates a GRPCRoute matching
-  # "X-Cluster: <cluster>" plus a SecurityPolicy that accepts JWTs from
-  # https://oidc.<cluster>.<platform.domain><jwksPath>.
+  # Each "true" entry admits a cluster: it creates an HTTPRoute and a
+  # GRPCRoute matching "X-Cluster: <cluster>" plus a SecurityPolicy that
+  # accepts JWTs from https://oidc.<cluster>.<platform.domain><jwksPath>.
   clusters: {}
   # cph02: true
 

@@ -33,10 +33,10 @@ templ ReleaseNotes(releases []selfupdate.Release) {
 						</div>
 						<ul class="release-log-changes">
 							for _, change := range release.Notes.Features {
-								@releaseChange("feat", atoms.ToneAccent, change)
+								@releaseChange("feat", atoms.ToneInfo, change)
 							}
 							for _, change := range release.Notes.Fixes {
-								@releaseChange("fix", atoms.ToneInfo, change)
+								@releaseChange("fix", atoms.ToneAccent, change)
 							}
 						</ul>
 					</li>

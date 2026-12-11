@@ -103,13 +103,13 @@ func ReleaseNotes(releases []selfupdate.Release) templ.Component {
 						return templ_7745c5c3_Err
 					}
 					for _, change := range release.Notes.Features {
-						templ_7745c5c3_Err = releaseChange("feat", atoms.ToneAccent, change).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = releaseChange("feat", atoms.ToneInfo, change).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}
 					}
 					for _, change := range release.Notes.Fixes {
-						templ_7745c5c3_Err = releaseChange("fix", atoms.ToneInfo, change).Render(ctx, templ_7745c5c3_Buffer)
+						templ_7745c5c3_Err = releaseChange("fix", atoms.ToneAccent, change).Render(ctx, templ_7745c5c3_Buffer)
 						if templ_7745c5c3_Err != nil {
 							return templ_7745c5c3_Err
 						}

@@ -18,20 +18,26 @@ const newChartVersion = "1.1.0"
 const instanceTarget = "prd-cph02/platform/cert-manager"
 
 // fakeChartReleasePlanner returns a fixed release or error and records the
-// targets it planned.
+// targets and version it planned.
 type fakeChartReleasePlanner struct {
 	release service.ChartRelease
 	err     error
 	targets *[]service.ReleaseTarget
+	version *string
 }
 
 func (p fakeChartReleasePlanner) PlanChartRelease(
 	_ context.Context,
 	_ string,
 	targets []service.ReleaseTarget,
+	version string,
 ) (service.ChartRelease, error) {
 	if p.targets != nil {
 		*p.targets = targets
+	}
+
+	if p.version != nil {
+		*p.version = version
 	}
 
 	return p.release, p.err
@@ -137,5 +143,29 @@ func TestChartReleaseDriverTargets(t *testing.T) {
 
 	if title := "feat(charts): release cert-manager 1.1.0 to cert-manager and dex"; change.Title != title {
 		t.Fatalf("got title %q, want %q", change.Title, title)
+	}
+}
+
+func TestChartReleaseDriverVersion(t *testing.T) {
+	t.Parallel()
+
+	var version string
+
+	planner := fakeChartReleasePlanner{
+		release: service.ChartRelease{Chart: target, Version: pinnedVersion, Revision: baseCommit},
+		version: &version,
+	}
+
+	spec := releaseSpec()
+	spec.Version = pinnedVersion
+
+	change, err := task.NewChartReleaseDriver(planner).Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if version != spec.Version || !strings.Contains(change.Description, "that deploy another version") {
+		t.Fatalf("got version %q and description %q, want the pinned version for all other versions",
+			version, change.Description)
 	}
 }

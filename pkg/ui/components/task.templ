@@ -298,6 +298,16 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 	}
 }
 
+// releaseName names the chart that a release releases, with its version if
+// the task pins one.
+func releaseName(spec task.TaskSpec) string {
+	if spec.Version == "" {
+		return spec.Application
+	}
+
+	return spec.Application + " " + spec.Version
+}
+
 // targetsLabel introduces the targets of a task after its application.
 func targetsLabel(taskType task.TaskType) string {
 	if taskType == task.ChartUpgrade {
@@ -330,9 +340,9 @@ func taskSummary(t task.Task) string {
 	case t.Spec.Type == task.ChartUpgrade:
 		return "Upgrade " + strings.Join(services, ", ") + " of " + t.Spec.Application
 	case t.Spec.Type == task.ChartRelease && len(services) == 0:
-		return "Release " + t.Spec.Application + " to all instances"
+		return "Release " + releaseName(t.Spec) + " to all instances"
 	case t.Spec.Type == task.ChartRelease:
-		return "Release " + t.Spec.Application + " to " + strings.Join(services, ", ")
+		return "Release " + releaseName(t.Spec) + " to " + strings.Join(services, ", ")
 	default:
 		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}

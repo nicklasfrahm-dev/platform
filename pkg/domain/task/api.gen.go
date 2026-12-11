@@ -197,6 +197,15 @@ type TaskSpec struct {
 	// ChartRelease deploys the version of a chart in charts/ to its
 	// outdated instances.
 	Type TaskType `json:"type"`
+
+	// Version Version of the chart that a ChartRelease task releases instead of
+	// the version in charts/, to all instances that deploy another
+	// version, so that it may also roll back. ChartUpgrade tasks have no
+	// version.
+	//
+	//
+	// Example: 1.19.2
+	Version string `json:"version,omitempty"`
 }
 
 // TaskStatus defines model for TaskStatus.

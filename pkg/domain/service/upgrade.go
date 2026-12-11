@@ -75,16 +75,24 @@ type ChartRelease struct {
 	Upgrades []Upgrade
 }
 
-// PlanChartRelease plans deploying the version of the chart with the given
-// name in charts/ to its outdated instances: to those of the services that
-// targets select, or to all of them without targets.
-func (s *Service) PlanChartRelease(ctx context.Context, name string, targets []ReleaseTarget) (ChartRelease, error) {
+// PlanChartRelease plans deploying a version of the chart with the given name
+// to the instances of the services that targets select, or to all of them
+// without targets. Without a version, it deploys the version in charts/ to
+// the instances that deploy an older one. With a version, it deploys that
+// version to all instances that deploy another one, which may be newer.
+func (s *Service) PlanChartRelease(
+	ctx context.Context,
+	name string,
+	targets []ReleaseTarget,
+	version string,
+) (ChartRelease, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
 		return ChartRelease{}, err
 	}
 
-	release := ChartRelease{Chart: name, Version: state.Charts[name], Revision: state.Revision.Commit}
+	release := ChartRelease{Chart: name, Version: cmp.Or(version, state.Charts[name]), Revision: state.Revision.Commit}
+	outdated := outdatedBy(release.Version, version != "")
 	deployed := make(map[string]bool)
 
 	for _, instance := range state.Releases {
@@ -95,12 +103,12 @@ func (s *Service) PlanChartRelease(ctx context.Context, name string, targets []R
 
 		deployed[instance.Service] = true
 
-		upgrade, outdated, err := planUpgrade(instance, key, release.Version, release.Revision)
+		upgrade, changed, err := planUpgrade(instance, key, release.Version, release.Revision, outdated)
 		if err != nil {
 			return ChartRelease{}, err
 		}
 
-		if outdated {
+		if changed {
 			release.Upgrades = append(release.Upgrades, upgrade)
 		}
 	}
@@ -121,6 +129,17 @@ func (s *Service) PlanChartRelease(ctx context.Context, name string, targets []R
 	slices.SortFunc(release.Upgrades, func(a, b Upgrade) int { return cmp.Compare(a.Target, b.Target) })
 
 	return release, nil
+}
+
+// outdatedBy reports whether an instance that deploys a version is outdated
+// by a release of latest: if it deploys an older version, or another one if
+// the release pins latest.
+func outdatedBy(latest string, pinned bool) func(current string) bool {
+	if pinned {
+		return func(current string) bool { return current != latest }
+	}
+
+	return func(current string) bool { return helmrepo.Newer(latest, current) }
 }
 
 // releaseKey returns the key of the release files of the instances of
@@ -157,8 +176,8 @@ func checkDeployed(name string, targets []ReleaseTarget, deployed map[string]boo
 }
 
 // planUpgrade sets the value at key of the release file of an instance to
-// latest, if the version it holds is older.
-func planUpgrade(release Release, key, latest, revision string) (Upgrade, bool, error) {
+// latest, if outdated reports that the version it holds is outdated.
+func planUpgrade(release Release, key, latest, revision string, outdated func(string) bool) (Upgrade, bool, error) {
 	path := strings.Split(key, ".")
 
 	current, err := chart.Value(release.Source, path)
@@ -170,7 +189,7 @@ func planUpgrade(release Release, key, latest, revision string) (Upgrade, bool, 
 		return Upgrade{}, false, fmt.Errorf("failed to read %s: %w", release.Path, err)
 	}
 
-	if !helmrepo.Newer(latest, current) {
+	if !outdated(current) {
 		return Upgrade{}, false, nil
 	}
 

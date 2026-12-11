@@ -44,6 +44,7 @@ func RootCommand() *cobra.Command {
 type createOptions struct {
 	taskType    string
 	application string
+	version     string
 	targets     string
 }
 
@@ -62,12 +63,14 @@ func newCreateCommand(configPath *string) *cobra.Command {
 			"ChartRelease tasks release the version in charts/ of the chart named by --application " +
 			"to the instances of the services their targets name, or to all of its instances " +
 			"without targets. The key of a target is the value of the release files that holds " +
-			"the version, chart.tag by default.",
+			"the version, chart.tag by default. With --version, it releases that version instead " +
+			"of the one in charts/ to all instances that deploy another one, so that it can also roll back.",
 		Example: "  up task create --type ChartUpgrade --application dex\n" +
 			"  up task create --type ChartUpgrade --application dex --targets postgresql\n" +
 			"  up task create --type ChartRelease --application envoy-gateway\n" +
 			"  up task create --type ChartRelease --application cert-manager " +
-			"--targets cert-manager,envoy-gateway:image.tag",
+			"--targets cert-manager,envoy-gateway:image.tag\n" +
+			"  up task create --type ChartRelease --application cert-manager --version 1.19.1",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			targets, err := domain.ParseTargets(opts.targets)
@@ -79,6 +82,7 @@ func newCreateCommand(configPath *string) *cobra.Command {
 			spec := domain.TaskSpec{
 				Type:        domain.TaskType(opts.taskType),
 				Application: opts.application,
+				Version:     opts.version,
 				Targets:     targets,
 			}
 
@@ -89,6 +93,8 @@ func newCreateCommand(configPath *string) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.taskType, "type", "t", "", "type of the task, ChartUpgrade or ChartRelease (required)")
 	flags.StringVarP(&opts.application, "application", "a", "", "chart that the task upgrades or releases (required)")
+	flags.StringVar(&opts.version, "version", "",
+		"version that a ChartRelease task releases instead of the one in charts/")
 	flags.StringVar(&opts.targets, "targets", "", "targets, such as cert-manager,envoy-gateway:image.tag")
 
 	_ = cmd.MarkFlagRequired("type")

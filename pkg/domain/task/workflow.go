@@ -62,6 +62,7 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 		attribute.String("task.id", task.Metadata.Name),
 		attribute.String("task.type", string(task.Spec.Type)),
 		attribute.String("task.application", task.Spec.Application),
+		attribute.String("task.version", task.Spec.Version),
 		attribute.String("task.targets", FormatTargets(task.Spec.Targets)),
 	)
 

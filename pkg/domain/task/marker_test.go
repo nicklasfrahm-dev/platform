@@ -19,7 +19,7 @@ func TestMarkerSpec(t *testing.T) {
 		want   task.TaskSpec
 	}{
 		{
-			name:   "targets",
+			name: "targets",
 			marker: task.Marker{
 				Type: task.ChartUpgrade, Application: dexChart, Targets: []task.TaskTarget{{Service: postgres}},
 			},
@@ -29,6 +29,11 @@ func TestMarkerSpec(t *testing.T) {
 			name:   "earlier upgrade",
 			marker: task.Marker{Type: task.ChartUpgrade, Target: dexChart},
 			want:   task.TaskSpec{Type: task.ChartUpgrade, Application: dexChart},
+		},
+		{
+			name:   "pinned release",
+			marker: task.Marker{Type: task.ChartRelease, Application: dexChart, Version: "1.2.0"},
+			want:   task.TaskSpec{Type: task.ChartRelease, Application: dexChart, Version: "1.2.0"},
 		},
 		{
 			name:   "earlier release",

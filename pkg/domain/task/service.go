@@ -304,6 +304,7 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 		slog.String("id", name),
 		slog.String("type", string(spec.Type)),
 		slog.String("application", spec.Application),
+		slog.String("version", spec.Version),
 		slog.String("targets", FormatTargets(spec.Targets)),
 	)
 

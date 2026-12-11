@@ -137,7 +137,7 @@ func TestCommands(t *testing.T) {
 
 	out, err := clienttest.Run(t, task.RootCommand(), "", append([]string{
 		"create", "--type", "ChartRelease", "--application", certManager,
-		"--targets", "cert-manager,envoy-gateway:image.tag",
+		"--version", "1.19.1", "--targets", "cert-manager,envoy-gateway:image.tag",
 	}, config...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -153,6 +153,7 @@ func TestCommands(t *testing.T) {
 	want := domain.TaskSpec{
 		Type:        domain.ChartRelease,
 		Application: certManager,
+		Version:     "1.19.1",
 		Targets:     []domain.TaskTarget{{Service: certManager}, {Service: "envoy-gateway", Key: "image.tag"}},
 	}
 	if got := driver.planned(); !reflect.DeepEqual(got, want) {

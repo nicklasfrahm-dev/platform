@@ -119,6 +119,7 @@ type marker struct {
 	ID          string       `json:"id"`
 	Type        TaskType     `json:"type"`
 	Application string       `json:"application,omitempty"`
+	Version     string       `json:"version,omitempty"`
 	Targets     []TaskTarget `json:"targets,omitempty"`
 	// Target is the chart of the markers of earlier releases, which is the
 	// application now.
@@ -127,7 +128,12 @@ type marker struct {
 
 // spec returns the spec of the task of the marker.
 func (m marker) spec() TaskSpec {
-	return TaskSpec{Type: m.Type, Application: cmp.Or(m.Application, m.Target), Targets: m.Targets}
+	return TaskSpec{
+		Type:        m.Type,
+		Application: cmp.Or(m.Application, m.Target),
+		Version:     m.Version,
+		Targets:     m.Targets,
+	}
 }
 
 // pullRequest holds the fields shared by GitHub's issue and pull request
@@ -513,6 +519,7 @@ func description(task Task, change Change) (string, error) {
 		ID:          task.Metadata.Name,
 		Type:        task.Spec.Type,
 		Application: task.Spec.Application,
+		Version:     task.Spec.Version,
 		Targets:     task.Spec.Targets,
 	})
 	if err != nil {

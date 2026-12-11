@@ -146,12 +146,13 @@ k8s-monitoring:
       # (each replica computes the same full snapshot), so this needs no
       # autosharding: only one replica answers a given scrape.
       replicas: 2
+      # CPU p99 is 4m; memory peaks at ~42Mi.
       resources:
         requests:
-          cpu: "50m"
-          memory: "128Mi"
+          cpu: "10m"
+          memory: "64Mi"
         limits:
-          memory: "128Mi"
+          memory: "64Mi"
       deploy: true
     node-exporter:
       resources:
@@ -169,10 +170,19 @@ k8s-monitoring:
     # across replicas.
     alloy-metrics:
       presets: [clustered, statefulset]
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
+            cpu: "10m"
+            memory: "16Mi"
+          limits:
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 58m; memory plateaus at ~250Mi and was OOMKilled at 256Mi.
+        resources:
+          requests:
+            cpu: "70m"
             memory: "256Mi"
           limits:
             memory: "256Mi"
@@ -194,10 +204,19 @@ k8s-monitoring:
     # duplicate events.
     alloy-singleton:
       presets: [singleton, deployment]
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
+            cpu: "10m"
+            memory: "16Mi"
+          limits:
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 5m; memory peaks at ~108Mi.
+        resources:
+          requests:
+            cpu: "20m"
             memory: "128Mi"
           limits:
             memory: "128Mi"
@@ -208,10 +227,19 @@ k8s-monitoring:
       presets: [deployment]
       controller:
         replicas: 2
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
+            cpu: "10m"
+            memory: "16Mi"
+          limits:
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 15m; memory peaks at ~91Mi.
+        resources:
+          requests:
+            cpu: "20m"
             memory: "128Mi"
           limits:
             memory: "128Mi"

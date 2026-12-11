@@ -3,7 +3,7 @@ type: application
 name: monitoring-client
 description: Ship cluster logs, metrics and traces to the public OTEL gateway via Grafana's k8s-monitoring chart.
 icon: https://grafana.com/static/assets/img/blog/grafana_icon.png
-version: 0.4.0
+version: 0.4.1
 appVersion: "4.6.3"
 dependencies:
   - repository: https://grafana.github.io/helm-charts

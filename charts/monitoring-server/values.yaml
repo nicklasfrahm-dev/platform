@@ -21,6 +21,13 @@ otel-gateway:
       - --watched-dir=/etc/alloy
       - --reload-url=http://localhost:12345/-/reload
       - --log-format=json
+    # Peaks at ~8Mi. The chart default sets no limit.
+    resources:
+      requests:
+        cpu: "10m"
+        memory: "16Mi"
+      limits:
+        memory: "16Mi"
 
   alloy:
     # Expose the OTLP receiver ports (the chart only opens 12345 by default).
@@ -33,9 +40,10 @@ otel-gateway:
         port: 4318
         targetPort: 4318
         protocol: TCP
+    # CPU p99 is 25m; memory spikes to ~237Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "40m"
         memory: "256Mi"
       limits:
         memory: "256Mi"
@@ -216,6 +224,14 @@ loki:
       limits:
         memory: "512Mi"
 
+  # The rules sidecar on each instance. Peaks at ~98Mi.
+  sidecar:
+    resources:
+      requests:
+        memory: "128Mi"
+      limits:
+        memory: "128Mi"
+
   # Disable the simple-scalable / microservice components.
   write:
     replicas: 0
@@ -315,21 +331,23 @@ mimir:
 
   # Required to coordinate the ingester/store-gateway zone-aware rollout.
   # Override the subchart's own default memory limit (200Mi) so it matches
-  # the request, per this repo's resource policy.
+  # the request, per this repo's resource policy. CPU p99 is 1m; memory peaks
+  # at ~34Mi.
   rollout_operator:
     resources:
       requests:
-        cpu: "100m"
-        memory: "100Mi"
+        cpu: "10m"
+        memory: "64Mi"
       limits:
-        memory: "100Mi"
+        memory: "64Mi"
 
   ingester:
     persistentVolume:
       storageClass: ceph-block
+    # CPU p99 is 31m; memory peaks at ~162Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "40m"
         memory: "256Mi"
       limits:
         memory: "256Mi"
@@ -337,17 +355,19 @@ mimir:
   distributor:
     # Two replicas so the write path survives a single pod restart.
     replicas: 2
+    # CPU p99 is 30m; memory peaks at ~185Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "40m"
         memory: "256Mi"
       limits:
         memory: "256Mi"
 
   querier:
+    # CPU p99 is 22m; memory peaks at ~91Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "30m"
         memory: "128Mi"
       limits:
         memory: "128Mi"
@@ -355,17 +375,19 @@ mimir:
   query_frontend:
     # Two replicas so the read path survives a single pod restart.
     replicas: 2
+    # CPU p99 is 19m; memory peaks at ~92Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "30m"
         memory: "128Mi"
       limits:
         memory: "128Mi"
 
   query_scheduler:
+    # CPU p99 is 7m; memory peaks at ~88Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "20m"
         memory: "128Mi"
       limits:
         memory: "128Mi"
@@ -373,9 +395,10 @@ mimir:
   store_gateway:
     persistentVolume:
       storageClass: ceph-block
+    # CPU p99 is 15m; memory peaks at ~162Mi.
     resources:
       requests:
-        cpu: "100m"
+        cpu: "30m"
         memory: "256Mi"
       limits:
         memory: "256Mi"
@@ -383,12 +406,13 @@ mimir:
   compactor:
     persistentVolume:
       storageClass: ceph-block
+    # CPU p99 is 25m; memory peaks at ~100Mi.
     resources:
       requests:
-        cpu: "100m"
-        memory: "256Mi"
+        cpu: "30m"
+        memory: "128Mi"
       limits:
-        memory: "256Mi"
+        memory: "128Mi"
 
 # Values for the grafana-community/tempo subchart: a single-binary Tempo with
 # ephemeral, short-retention local storage. Receives traces from the OTEL
@@ -430,6 +454,13 @@ tempo:
         drop: ["ALL"]
       seccompProfile:
         type: RuntimeDefault
+
+    # Peaks at ~575Mi over its first few hours.
+    resources:
+      requests:
+        memory: "768Mi"
+      limits:
+        memory: "768Mi"
 
   # Jaeger-compatible query UI sidecar: not needed since Grafana queries
   # Tempo's HTTP API directly (see charts/grafana's Tempo datasource).

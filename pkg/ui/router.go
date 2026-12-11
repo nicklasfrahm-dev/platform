@@ -24,6 +24,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
 )
@@ -94,6 +95,12 @@ type SecretService interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
+// ReleaseService provides the stable releases of the platform repository,
+// the highest version first.
+type ReleaseService interface {
+	Stable(ctx context.Context) ([]selfupdate.Release, error)
+}
+
 // CacheService announces refreshes of the cached resources.
 type CacheService interface {
 	// Subscribe notifies the subscriber whenever cached resources were
@@ -111,6 +118,7 @@ type Services struct {
 	Tasks         TaskService
 	Artifacts     ArtifactService
 	Secrets       SecretService
+	Releases      ReleaseService
 	// Caches is optional; without it, pages only show refreshed resources
 	// once the configuration changes.
 	Caches CacheService
@@ -126,6 +134,7 @@ type Router struct {
 	tasks     TaskService
 	artifacts ArtifactService
 	secrets   SecretService
+	releases  ReleaseService
 	caches    CacheService
 	logger    *slog.Logger
 	heartbeat time.Duration
@@ -144,6 +153,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		tasks:     services.Tasks,
 		artifacts: services.Artifacts,
 		secrets:   services.Secrets,
+		releases:  services.Releases,
 		caches:    services.Caches,
 		logger:    logger,
 		heartbeat: heartbeat,
@@ -215,6 +225,9 @@ func (r *Router) Register(mux *http.ServeMux) {
 	r.registerRegistry(mux)
 
 	registerDocs(mux)
+
+	mux.HandleFunc("GET /app/release-notes", page(func(*http.Request) templ.Component { return pages.ReleaseNotes() }))
+	mux.HandleFunc("GET /app/events/release-notes", r.stream(r.releaseNotes))
 
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
@@ -306,6 +319,25 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 		event:     "overview",
 		component: components.Overview(snapshot.Revision, services.Items, charts.Items, links),
 	}}, nil
+}
+
+// releaseNotes renders the changes of up of every release that has any.
+func (r *Router) releaseNotes(ctx context.Context, _ *http.Request) ([]fragment, error) {
+	releases, err := r.releases.Stable(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	notes := make([]selfupdate.Release, 0, len(releases))
+
+	for _, release := range releases {
+		release.Notes = release.Notes.Scoped(components.ReleaseScope)
+		if !release.Notes.Empty() {
+			notes = append(notes, release)
+		}
+	}
+
+	return []fragment{{event: "release-notes", component: components.ReleaseNotes(notes)}}, nil
 }
 
 func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {

@@ -372,6 +372,7 @@ func newTestRouterWith(
 		Tasks:         tasks,
 		Artifacts:     artifacts,
 		Secrets:       fakeSecrets{},
+		Releases:      fakeReleases{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -408,6 +409,7 @@ func TestPages(t *testing.T) {
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
+		{path: "/app/release-notes", stream: "/app/events/release-notes"},
 	}
 
 	for _, testCase := range tests {

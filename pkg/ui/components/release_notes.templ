@@ -1,0 +1,77 @@
+package components
+
+import (
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// ReleaseScope is the scope of the commits that the release notes show.
+const ReleaseScope = "up"
+
+// ReleaseNotes shows a log of the features and bug fixes of releases, the
+// latest first.
+templ ReleaseNotes(releases []selfupdate.Release) {
+	@Panel("", nil) {
+		if len(releases) == 0 {
+			@Empty(atoms.IconScrollText, "No release notes", "No release has changed up yet.")
+		} else {
+			<ol class="release-log">
+				for _, release := range releases {
+					<li class="release-log-entry">
+						<div class="release-log-header">
+							if release.URL != "" {
+								<a class="release-log-tag" href={ templ.URL(release.URL) } target="_blank" rel="noopener noreferrer">{ release.Tag }</a>
+							} else {
+								<span class="release-log-tag">{ release.Tag }</span>
+							}
+							if !release.PublishedAt.IsZero() {
+								@atoms.Timestamp(release.PublishedAt)
+							}
+						</div>
+						<ul class="release-log-changes">
+							for _, change := range release.Notes.Features {
+								@releaseChange("feat", atoms.ToneInfo, change)
+							}
+							for _, change := range release.Notes.Fixes {
+								@releaseChange("fix", atoms.ToneAccent, change)
+							}
+						</ul>
+					</li>
+				}
+			</ol>
+		}
+	}
+}
+
+// releaseChange shows a change with a badge of its kind and a link to its
+// pull request.
+templ releaseChange(kind string, tone atoms.Tone, change selfupdate.Change) {
+	<li class="release-log-change">
+		@atoms.Badge(kind, tone)
+		<span class="release-log-description">
+			for i, part := range codeSpans(change.Description) {
+				if i%2 == 1 {
+					@atoms.Code(part)
+				} else {
+					{ part }
+				}
+			}
+			if change.PullRequest != "" {
+				@atoms.ExternalLink(templ.URL(change.PullRequestURL), change.PullRequest)
+			}
+		</span>
+	</li>
+}
+
+// codeSpans splits Markdown at its backticks, so that every odd part is an
+// inline code span. Text with unbalanced backticks is returned as is.
+func codeSpans(text string) []string {
+	parts := strings.Split(text, "`")
+	if len(parts)%2 == 0 {
+		return []string{text}
+	}
+
+	return parts
+}

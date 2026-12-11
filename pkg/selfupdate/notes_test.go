@@ -131,3 +131,22 @@ func TestNotesSince(t *testing.T) {
 		})
 	}
 }
+
+func TestScoped(t *testing.T) {
+	t.Parallel()
+
+	notes := selfupdate.ParseNotes(releaseNotes)
+
+	scoped := notes.Scoped("up")
+	if len(scoped.Features) != 1 || scoped.Features[0].Description != "add secrets" {
+		t.Fatalf("Scoped() features = %+v, want only the change of up", scoped.Features)
+	}
+
+	if len(scoped.Fixes) != 0 {
+		t.Fatalf("Scoped() fixes = %+v, want none", scoped.Fixes)
+	}
+
+	if len(notes.Features) != 2 {
+		t.Fatalf("Scoped() modified the notes: %+v", notes.Features)
+	}
+}

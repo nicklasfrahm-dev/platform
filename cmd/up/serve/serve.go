@@ -34,6 +34,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
@@ -183,6 +184,7 @@ func newMux(
 		Artifacts:     domains.artifacts,
 		Tasks:         taskService,
 		Secrets:       secretService,
+		Releases:      newReleases(),
 		Caches:        domains.refreshes,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
@@ -190,6 +192,17 @@ func newMux(
 	registerProbes(mux, configService)
 
 	return mux, uiRouter, nil
+}
+
+// newReleases returns the cached releases of the platform repository, whose
+// notes the web interface shows.
+func newReleases() *selfupdate.Cache {
+	return selfupdate.NewCache(selfupdate.NewClient(
+		selfupdate.DefaultAPIURL,
+		selfupdate.DefaultRepository,
+		"up/"+version.String(),
+		telemetry.NewHTTPClient(releasesTimeout),
+	), selfupdate.DefaultCacheTTL)
 }
 
 // clientConfiguration returns the configuration that clients pull with

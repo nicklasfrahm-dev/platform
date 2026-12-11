@@ -44,5 +44,15 @@ templ Nav(active string) {
 			@atoms.Icon(atoms.IconBook)
 			<span>API reference</span>
 		</a>
+		<a
+			class={ "nav-item", templ.KV("active", active == "release-notes") }
+			href="/app/release-notes"
+			if active == "release-notes" {
+				aria-current="page"
+			}
+		>
+			@atoms.Icon(atoms.IconScrollText)
+			<span>Release notes</span>
+		</a>
 	</nav>
 }

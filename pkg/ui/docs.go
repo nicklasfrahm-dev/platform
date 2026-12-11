@@ -3,10 +3,12 @@ package ui
 import (
 	"context"
 	"net/http"
+	"net/url"
 
 	"github.com/a-h/templ"
 	"github.com/nicklasfrahm-dev/platform/pkg/api"
 	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
 )
 
@@ -28,46 +30,101 @@ func registerDocs(mux *http.ServeMux) {
 		panic(err)
 	}
 
+	docs := docsHandlers{ref: ref}
+
 	mux.Handle("GET /docs", http.RedirectHandler("/docs/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /docs/{$}", page(func(req *http.Request) templ.Component {
 		return pages.DocsOverview(ref, baseURL(req))
 	}))
-
-	mux.HandleFunc("GET /docs/operations/{id}", func(writer http.ResponseWriter, req *http.Request) {
-		operation, ok := ref.Operation(req.PathValue("id"))
-		if !ok {
-			notFound(ref).ServeHTTP(writer, req)
-
-			return
-		}
-
-		var group apidocs.Group
-
-		for _, g := range ref.Groups {
-			if g.Tag == operation.Tag {
-				group = g
-			}
-		}
-
-		templ.Handler(pages.DocsOperation(ref, group, operation, baseURL(req))).ServeHTTP(writer, req)
-	})
-
-	mux.HandleFunc("GET /docs/schemas/{name}", func(writer http.ResponseWriter, req *http.Request) {
-		schema, ok := ref.Schema(req.PathValue("name"))
-		if !ok {
-			notFound(ref).ServeHTTP(writer, req)
-
-			return
-		}
-
-		templ.Handler(pages.DocsSchema(ref, schema)).ServeHTTP(writer, req)
-	})
-
+	mux.HandleFunc("GET /docs/operations/{id}", docs.operation)
+	// Try it posts the values that are entered, which may hold secrets, so
+	// they are not sent in the URL.
+	mux.Handle("POST /docs/operations/{id}/samples",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(docs.samples)))
+	mux.HandleFunc("GET /docs/schemas/{name}", docs.schema)
 	mux.HandleFunc("GET "+SpecPath, func(writer http.ResponseWriter, _ *http.Request) {
 		writer.Header().Set("Content-Type", "application/yaml")
 		writer.Header().Set("Cache-Control", cacheRevalidate)
 		_, _ = writer.Write(api.YAML())
 	})
+}
+
+// docsHandlers serve the pages of the API reference.
+type docsHandlers struct {
+	ref *apidocs.Reference
+}
+
+// operation documents an operation.
+func (d docsHandlers) operation(writer http.ResponseWriter, req *http.Request) {
+	operation, ok := d.ref.Operation(req.PathValue("id"))
+	if !ok {
+		notFound(d.ref).ServeHTTP(writer, req)
+
+		return
+	}
+
+	var group apidocs.Group
+
+	for _, g := range d.ref.Groups {
+		if g.Tag == operation.Tag {
+			group = g
+		}
+	}
+
+	templ.Handler(pages.DocsOperation(d.ref, group, operation, baseURL(req))).ServeHTTP(writer, req)
+}
+
+// samples renders the request samples of an operation with the values posted
+// by its Try it form.
+func (d docsHandlers) samples(writer http.ResponseWriter, req *http.Request) {
+	operation, ok := d.ref.Operation(req.PathValue("id"))
+	if !ok {
+		http.NotFound(writer, req)
+
+		return
+	}
+
+	err := req.ParseForm()
+	if err != nil {
+		http.Error(writer, "Invalid form", http.StatusBadRequest)
+
+		return
+	}
+
+	samples := operation.Samples(baseURL(req), formValues(operation, req.PostForm))
+	templ.Handler(components.RequestSamples(samples)).ServeHTTP(writer, req)
+}
+
+// schema documents a component schema.
+func (d docsHandlers) schema(writer http.ResponseWriter, req *http.Request) {
+	schema, ok := d.ref.Schema(req.PathValue("name"))
+	if !ok {
+		notFound(d.ref).ServeHTTP(writer, req)
+
+		return
+	}
+
+	templ.Handler(pages.DocsSchema(d.ref, schema)).ServeHTTP(writer, req)
+}
+
+// formValues reads the values that are entered in the Try it form of an
+// operation. Empty values leave placeholders in the samples.
+func formValues(operation apidocs.Operation, form url.Values) apidocs.Values {
+	values := apidocs.Values{Params: make(map[string]string, len(operation.Parameters))}
+
+	for _, param := range operation.Parameters {
+		key := apidocs.ParamKey(param)
+		if form.Has(key) {
+			values.Params[key] = form.Get(key)
+		}
+	}
+
+	if operation.Body != nil && form.Has("body") {
+		body := form.Get("body")
+		values.Body = &body
+	}
+
+	return values
 }
 
 func notFound(ref *apidocs.Reference) http.Handler {

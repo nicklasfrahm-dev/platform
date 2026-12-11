@@ -52,6 +52,16 @@ paths:
                 $ref: "#/components/schemas/Widget"
         default:
           description: A problem.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                missing:
+                  summary: The widget does not exist.
+                  value: {detail: widget not found, title: Not Found, status: 404}
+                denied:
+                  value: {status: 403, title: Forbidden}
   /widgets:
     post:
       tags: [widget]
@@ -102,6 +112,16 @@ components:
           description: The widget this widget is part of.
           allOf:
             - $ref: "#/components/schemas/Widget"
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
     Part:
       type: object
       properties:
@@ -110,8 +130,12 @@ components:
           format: date-time
 `
 
-// parentField nests the widget in itself.
-const parentField = "parent"
+const (
+	// parentField nests the widget in itself.
+	parentField = "parent"
+	// languageCurl selects the samples for cURL.
+	languageCurl = "curl"
+)
 
 func newReference(t *testing.T) *apidocs.Reference {
 	t.Helper()
@@ -267,19 +291,50 @@ func TestExample(t *testing.T) {
 type sampleTest struct {
 	name      string
 	operation apidocs.Operation
+	values    apidocs.Values
 	language  string
 	contains  []string
 	excludes  []string
 }
 
+// valueSampleTests checks samples with values entered by a user.
+func valueSampleTests(get, create apidocs.Operation) []sampleTest {
+	body := `{"name":"mine"}`
+	partial := `{"name":`
+
+	return []sampleTest{
+		{
+			name:      "values replace examples",
+			operation: get,
+			values:    apidocs.Values{Params: map[string]string{"path.name": "a/b", "query.verbose": "true"}},
+			language:  languageCurl,
+			contains:  []string{"/widgets/a%2Fb?verbose=true&view=<view>"},
+		},
+		{
+			name:      "bodies are indented",
+			operation: create,
+			values:    apidocs.Values{Body: &body},
+			language:  "go",
+			contains:  []string{"strings.NewReader(`{\n  \"name\": \"mine\"\n}`)"},
+		},
+		{
+			name:      "invalid bodies are kept",
+			operation: create,
+			values:    apidocs.Values{Body: &partial},
+			language:  languageCurl,
+			contains:  []string{`--data '{"name":'`},
+		},
+	}
+}
+
 // sampleTests checks the samples of a request with a JSON response and
 // parameters, and of one with a JSON body and a text response.
 func sampleTests(get, create apidocs.Operation) []sampleTest {
-	return []sampleTest{
+	return append(valueSampleTests(get, create), []sampleTest{
 		{
 			name:      "curl fills in parameters",
 			operation: get,
-			language:  "curl",
+			language:  languageCurl,
 			contains: []string{
 				"curl --request GET",
 				"--url 'https://up.example.com/widgets/my%20widget?view=<view>'",
@@ -290,7 +345,7 @@ func sampleTests(get, create apidocs.Operation) []sampleTest {
 		{
 			name:      "curl escapes quotes of the body",
 			operation: create,
-			language:  "curl",
+			language:  languageCurl,
 			contains:  []string{`"name": "it'\''s mine"`, "--header 'Content-Type: application/json'"},
 			excludes:  []string{"Authorization"},
 		},
@@ -330,7 +385,7 @@ func sampleTests(get, create apidocs.Operation) []sampleTest {
 			contains:  []string{`os.Getenv("UP_TOKEN")`, "http.MethodGet"},
 			excludes:  []string{`"strings"`},
 		},
-	}
+	}...)
 }
 
 func TestSamples(t *testing.T) {
@@ -346,7 +401,7 @@ func TestSamples(t *testing.T) {
 
 			var code string
 
-			for _, sample := range testCase.operation.Samples("https://up.example.com/") {
+			for _, sample := range testCase.operation.Samples("https://up.example.com/", testCase.values) {
 				if sample.Language.ID == testCase.language {
 					code = sample.Code
 				}
@@ -438,10 +493,45 @@ func TestAPI(t *testing.T) {
 
 		for _, operation := range group.Operations {
 			for _, response := range operation.Responses {
-				if response.Schema != nil && strings.HasSuffix(response.ContentType, "json") && response.Example == "" {
+				if response.Schema != nil && strings.HasSuffix(response.ContentType, "json") && len(response.Examples) == 0 {
 					t.Errorf("%s responds %s without an example", operation.ID, response.Status)
 				}
 			}
 		}
+	}
+}
+
+func TestResponseExamples(t *testing.T) {
+	t.Parallel()
+
+	ref := newReference(t)
+	get, _ := ref.Operation("getWidget")
+
+	var problem apidocs.Response
+
+	for _, response := range get.Responses {
+		if response.Status == "default" {
+			problem = response
+		}
+	}
+
+	labels := make([]string, 0, len(problem.Examples))
+	for _, example := range problem.Examples {
+		labels = append(labels, example.Label)
+	}
+
+	if want := []string{"403", "404"}; !slices.Equal(labels, want) {
+		t.Fatalf("labels = %v, want %v sorted by status", labels, want)
+	}
+
+	missing := problem.Examples[1]
+	if missing.Summary != "The widget does not exist." {
+		t.Errorf("Summary = %q, want the summary of the example", missing.Summary)
+	}
+
+	// The members follow the order of the properties of the schema.
+	want := "{\n  \"title\": \"Not Found\",\n  \"status\": 404,\n  \"detail\": \"widget not found\"\n}"
+	if missing.JSON != want {
+		t.Errorf("JSON =\n%s\nwant\n%s", missing.JSON, want)
 	}
 }

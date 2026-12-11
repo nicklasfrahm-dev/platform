@@ -20,11 +20,19 @@ const (
 	// LanguageSync is the sync key of the tabs that select the language of
 	// request samples.
 	LanguageSync = "language"
+	// SamplesID identifies the request samples, which Try it replaces.
+	SamplesID = "request-samples"
 )
 
 // OperationURL returns the API reference of an operation.
 func OperationURL(id string) templ.SafeURL {
 	return templ.URL("/docs/operations/" + url.PathEscape(id))
+}
+
+// SamplesURL renders the request samples of an operation with the values
+// posted by its Try it form.
+func SamplesURL(id string) templ.SafeURL {
+	return templ.URL("/docs/operations/" + url.PathEscape(id) + "/samples")
 }
 
 // SchemaURL returns the API reference of a component schema.
@@ -79,25 +87,32 @@ func sampleLabels(samples []apidocs.Sample) []string {
 	return labels
 }
 
-func responsesWithExamples(responses []apidocs.Response) []apidocs.Response {
-	result := make([]apidocs.Response, 0, len(responses))
-
+// responseExamples returns the examples of all responses.
+func responseExamples(responses []apidocs.Response) []apidocs.Example {
+	var examples []apidocs.Example
 	for _, response := range responses {
-		if response.Example != "" {
-			result = append(result, response)
-		}
+		examples = append(examples, response.Examples...)
 	}
 
-	return result
+	return examples
 }
 
-func responseIDs(responses []apidocs.Response) []string {
-	ids := make([]string, 0, len(responses))
-	for _, response := range responses {
-		ids = append(ids, response.Status)
+func exampleIDs(examples []apidocs.Example) []string {
+	ids := make([]string, 0, len(examples))
+	for _, example := range examples {
+		ids = append(ids, example.ID)
 	}
 
 	return ids
+}
+
+func exampleLabels(examples []apidocs.Example) []string {
+	labels := make([]string, 0, len(examples))
+	for _, example := range examples {
+		labels = append(labels, example.Label)
+	}
+
+	return labels
 }
 
 // JSON renders highlighted JSON. It is rendered in Go, as templ would not

@@ -27,7 +27,8 @@ templ DocsOverview(ref *apidocs.Reference, baseURL string) {
 					if ref.Secured {
 						@components.Field("Authentication") {
 							Bearer token in the <code class="code">Authorization</code> header. The request samples read it from
-							<code class="code">${ apidocs.TokenVariable }</code>.
+							<code class="code">${ apidocs.TokenVariable }</code>. Try it sends requests with your session, or
+							with the bearer token entered in the sidebar.
 						}
 					}
 					@components.Field("Specification") {
@@ -120,7 +121,8 @@ templ DocsOperation(ref *apidocs.Reference, group apidocs.Group, operation apido
 				}
 			</article>
 			<aside class="docs-aside">
-				@components.RequestSamples(operation.Samples(baseURL))
+				@components.TryIt(operation)
+				@components.RequestSamples(operation.Samples(baseURL, apidocs.Values{}))
 				@components.ResponseExamples(operation.Responses)
 			</aside>
 		</div>

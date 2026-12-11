@@ -226,7 +226,7 @@ func example(ref *openapi3.SchemaRef, seen []string) any {
 
 	switch {
 	case schema.Example != nil:
-		return schema.Example
+		return ordered(schema.Example, ref)
 	case schema.Default != nil:
 		return schema.Default
 	case len(schema.Enum) > 0:
@@ -236,6 +236,54 @@ func example(ref *openapi3.SchemaRef, seen []string) any {
 	default:
 		return typeExample(schema, seen)
 	}
+}
+
+// ordered orders the members of the objects of an example like the
+// properties of their schema, as the order of the specification is lost when
+// it is parsed. Members that are not properties follow in alphabetical order.
+func ordered(value any, ref *openapi3.SchemaRef) any {
+	if ref == nil || ref.Value == nil {
+		return value
+	}
+
+	schema := ref.Value
+	if len(schema.AllOf) == 1 && typeOf(schema) == "" {
+		return ordered(value, schema.AllOf[0])
+	}
+
+	switch typed := value.(type) {
+	case map[string]any:
+		return orderedObject(typed, schema)
+	case []any:
+		items := make([]any, 0, len(typed))
+		for _, item := range typed {
+			items = append(items, ordered(item, schema.Items))
+		}
+
+		return items
+	default:
+		return value
+	}
+}
+
+// orderedObject orders the members of an object like the properties of its
+// schema.
+func orderedObject(members map[string]any, schema *openapi3.Schema) object {
+	result := make(object, 0, len(members))
+
+	for _, name := range properties(schema) {
+		if value, ok := members[name]; ok {
+			result = append(result, member{key: name, value: ordered(value, schema.Properties[name])})
+		}
+	}
+
+	for _, name := range sortedKeys(members) {
+		if _, ok := schema.Properties[name]; !ok {
+			result = append(result, member{key: name, value: ordered(members[name], schema.AdditionalProperties.Schema)})
+		}
+	}
+
+	return result
 }
 
 // visit marks the component schema that ref refers to as seen. It

@@ -475,9 +475,11 @@ func newSecretService(
 }
 
 // authenticate requires users to sign in to everything but the probes, the
-// landing page, the static assets, the configuration of the clients and
-// the webhooks, which are authenticated by their signature. There is no way to turn it off, not even for local
-// development.
+// landing page, the static assets, the API reference, the configuration of
+// the clients and the webhooks, which are authenticated by their signature.
+// The API reference documents the public repository, and its requests are
+// authenticated by the API. There is no way to turn it off, not even for
+// local development.
 func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *http.ServeMux) (http.Handler, error) {
 	authenticator, err := auth.New(ctx, cfg.OIDC, logger)
 	if err != nil {
@@ -486,7 +488,7 @@ func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *ht
 
 	authenticator.Register(mux)
 
-	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/",
+	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/", "GET /docs", "/docs/",
 		"GET "+discovery.Path, "POST "+webhook.GitHubPath), nil
 }
 

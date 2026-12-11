@@ -1,13 +1,17 @@
 package layouts
 
 import (
+	"context"
+	"strconv"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
-// Docs is the frame of the API reference: a sidebar with its operations and
-// schemas next to the page content. Unlike Base, it has no event stream, as
+// Docs is the frame of the API reference: a sidebar with its operations,
+// schemas and the authentication of Try it next to the page content. Unlike Base, it has no event stream, as
 // the reference only changes with the server. Active is the ID of the
 // operation shown, or the name of the schema prefixed with
 // components.SchemaPrefix.
@@ -23,9 +27,10 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 			@fontPreloads()
 			<link rel="stylesheet" href="/app/static/app.css"/>
 			<link rel="icon" type="image/png" href="/app/static/favicon.png"/>
+			<script src="/app/static/vendor/htmx-2.0.4.min.js"></script>
 			<script src="/app/static/docs.js" defer></script>
 		</head>
-		<body>
+		<body data-docs-session={ session(ctx) }>
 			<div class="shell">
 				<aside class="sidebar docs-sidebar">
 					<a class="brand" href={ components.DocsURL }>
@@ -37,6 +42,7 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 					</a>
 					@components.DocsNav(ref, active)
 					<div class="sidebar-footer docs-sidebar-footer">
+						@components.DocsAuth()
 						<a class="nav-item" href="/docs/openapi.yaml" download>
 							@atoms.Icon(atoms.IconDownload)
 							<span>OpenAPI specification</span>
@@ -55,4 +61,12 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 			</div>
 		</body>
 	</html>
+}
+
+// session reports whether the user is signed in, which lets the API
+// reference send requests with the session instead of a bearer token.
+func session(ctx context.Context) string {
+	_, ok := auth.FromContext(ctx)
+
+	return strconv.FormatBool(ok)
 }

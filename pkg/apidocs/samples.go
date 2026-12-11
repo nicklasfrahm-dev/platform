@@ -1,6 +1,8 @@
 package apidocs
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"strings"
@@ -45,12 +47,26 @@ type request struct {
 	jsonResponse bool
 }
 
+// Values replace the examples in request samples, such as the values a user
+// entered.
+type Values struct {
+	// Params maps the keys of parameters, see ParamKey, to their values.
+	Params map[string]string
+	// Body replaces the example of the request body, if it is set.
+	Body *string
+}
+
+// ParamKey returns the key of a parameter in Values, such as path.name.
+func ParamKey(param Parameter) string {
+	return param.In + "." + param.Name
+}
+
 // Samples returns samples of a request to the operation in every language.
 // The URL is resolved against baseURL, such as https://up.example.com.
-func (o Operation) Samples(baseURL string) []Sample {
+func (o Operation) Samples(baseURL string, values Values) []Sample {
 	req := request{
 		method:       o.Method,
-		url:          strings.TrimSuffix(baseURL, "/") + o.target(),
+		url:          strings.TrimSuffix(baseURL, "/") + o.target(values),
 		secured:      o.Secured,
 		jsonResponse: o.jsonResponse(),
 	}
@@ -59,6 +75,13 @@ func (o Operation) Samples(baseURL string) []Sample {
 		req.contentType = o.Body.ContentType
 		req.body = o.Body.Example
 		req.json = isJSON(o.Body.ContentType)
+
+		if values.Body != nil {
+			req.body = *values.Body
+			if req.json {
+				req.body = indentJSON(req.body)
+			}
+		}
 	}
 
 	return []Sample{
@@ -70,19 +93,15 @@ func (o Operation) Samples(baseURL string) []Sample {
 }
 
 // target returns the path with the path parameters filled in and the query
-// with the required query parameters. Parameters without an example are
-// filled in with their name in angle brackets.
-func (o Operation) target() string {
+// with the required query parameters and the ones with a value. Parameters
+// without a value or an example are filled in with their name in angle
+// brackets.
+func (o Operation) target(values Values) string {
 	path := o.Path
 	query := make([]string, 0, len(o.Parameters))
 
 	for _, param := range o.Parameters {
-		value := param.Example
-		placeholder := value == ""
-
-		if placeholder {
-			value = "<" + param.Name + ">"
-		}
+		value, placeholder := paramValue(param, values)
 
 		switch param.In {
 		case "path":
@@ -92,7 +111,7 @@ func (o Operation) target() string {
 
 			path = strings.ReplaceAll(path, "{"+param.Name+"}", value)
 		case "query":
-			if !param.Required {
+			if !param.Required && placeholder {
 				continue
 			}
 
@@ -109,6 +128,22 @@ func (o Operation) target() string {
 	}
 
 	return path
+}
+
+// paramValue returns the value of a parameter in a sample: the value that is
+// set, or else its example. Without either, it returns its name in angle
+// brackets and reports that it is a placeholder.
+func paramValue(param Parameter, values Values) (string, bool) {
+	value, set := values.Params[ParamKey(param)]
+	if !set {
+		value = param.Example
+	}
+
+	if value == "" {
+		return "<" + param.Name + ">", true
+	}
+
+	return value, false
 }
 
 // jsonResponse reports whether the first successful response is JSON.
@@ -139,6 +174,19 @@ func curlSample(req request) string {
 	}
 
 	return strings.Join(lines, " \\\n  ")
+}
+
+// indentJSON indents valid JSON and returns anything else as it is, such
+// as JSON that a user is still typing.
+func indentJSON(src string) string {
+	var buf bytes.Buffer
+
+	err := json.Indent(&buf, []byte(strings.TrimSpace(src)), "", "  ")
+	if err != nil {
+		return src
+	}
+
+	return buf.String()
 }
 
 // shellQuote quotes a string for POSIX shells.

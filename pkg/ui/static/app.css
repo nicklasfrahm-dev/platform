@@ -2406,6 +2406,108 @@ a.page-crumb:hover {
   display: none;
 }
 
+.docs-example-summary {
+  padding: 10px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docs-example-summary + .docs-code {
+  border-top: none;
+}
+
+/* Try it sends requests from the browser with the values entered. */
+.docs-try {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+}
+
+.docs-try-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.docs-try-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.docs-input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+.docs-input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.docs-textarea {
+  resize: vertical;
+  line-height: 1.6;
+  tab-size: 2;
+}
+
+.docs-try-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.docs-try-auth,
+.docs-try-meta,
+.docs-auth-hint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.docs-try-response {
+  border-top: 1px solid var(--border);
+}
+
+.docs-try-response[hidden] {
+  display: none;
+}
+
+.docs-try-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 16px;
+}
+
+.docs-try-response .docs-code {
+  border-top: 1px solid var(--border);
+}
+
+/* The sidebar shows the account the requests of Try it are sent as, or an
+   input for a bearer token. */
+.docs-auth {
+  display: grid;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
 @media (max-width: 1024px) {
   .docs-page {
     grid-template-columns: minmax(0, 1fr);
@@ -2423,6 +2525,17 @@ a.page-crumb:hover {
 @media (max-width: 768px) {
   .docs-sidebar .docs-nav {
     display: none;
+  }
+
+  /* The sidebar keeps the authentication of Try it below the wordmark. */
+  .docs-sidebar {
+    position: static;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .docs-sidebar .sidebar-footer {
+    display: grid;
   }
 
   .docs-operation-link {

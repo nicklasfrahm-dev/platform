@@ -3,24 +3,24 @@ package ui_test
 import (
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
 
-func TestDocs(t *testing.T) {
-	t.Parallel()
+type docsPage struct {
+	path       string
+	wantStatus int
+	contains   []string
+}
 
-	server, _ := newTestServer(t)
-
-	tests := []struct {
-		path       string
-		wantStatus int
-		contains   []string
-	}{
+// docsPages checks the pages of the API reference served at serverURL.
+func docsPages(serverURL string) []docsPage {
+	return []docsPage{
 		{
 			path:       "/docs/",
 			wantStatus: http.StatusOK,
-			contains:   []string{"Up API", "Clusters", `href="/docs/operations/listClusters"`, server.URL},
+			contains:   []string{"Up API", "Clusters", `href="/docs/operations/listClusters"`, serverURL},
 		},
 		{
 			path:       "/docs/operations/createTask",
@@ -36,6 +36,17 @@ func TestDocs(t *testing.T) {
 			},
 		},
 		{
+			path:       "/docs/operations/getCluster",
+			wantStatus: http.StatusOK,
+			contains: []string{
+				`hx-post="/docs/operations/getCluster/samples"`,
+				`name="path.name"`,
+				`data-docs-token`,
+				`data-docs-tab="default-unauthorized">401</button>`,
+				"authentication required",
+			},
+		},
+		{
 			path:       "/docs/schemas/Cluster",
 			wantStatus: http.StatusOK,
 			contains:   []string{"ClusterSpec", "Example"},
@@ -44,12 +55,18 @@ func TestDocs(t *testing.T) {
 		{path: "/docs/schemas/Missing", wantStatus: http.StatusNotFound},
 		{path: "/docs/openapi.yaml", wantStatus: http.StatusOK, contains: []string{"openapi: 3.0.3", "x-displayName"}},
 	}
+}
 
-	for _, testCase := range tests {
+func TestDocs(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	for _, testCase := range docsPages(server.URL) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			status, body := fetch(t, server.URL+testCase.path)
+			status, body := send(t, http.MethodGet, server.URL+testCase.path, nil)
 			if status != testCase.wantStatus {
 				t.Errorf("status = %d, want %d", status, testCase.wantStatus)
 			}
@@ -63,27 +80,83 @@ func TestDocs(t *testing.T) {
 	}
 }
 
-// fetch returns the status and the body of a GET request, whatever the
-// status.
-func fetch(t *testing.T, url string) (int, string) {
+// send returns the status and the body of a request, whatever the status.
+// A form, if any, is sent as the body.
+func send(t *testing.T, method, url string, form url.Values) (int, string) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
 	}
 
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
-		t.Fatalf("GET %s error = %v", url, err)
+		t.Fatalf("%s %s error = %v", method, url, err)
 	}
 
 	defer func() { _ = res.Body.Close() }()
 
-	body, err := io.ReadAll(res.Body)
+	data, err := io.ReadAll(res.Body)
 	if err != nil {
 		t.Fatalf("failed to read body: %v", err)
 	}
 
-	return res.StatusCode, string(body)
+	return res.StatusCode, string(data)
+}
+
+func TestDocsSamples(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tests := []struct {
+		name       string
+		id         string
+		form       url.Values
+		wantStatus int
+		contains   []string
+	}{
+		{
+			name:       "parameters",
+			id:         "getFile",
+			form:       url.Values{"query.path": {"charts/dex/Chart.yaml"}},
+			wantStatus: http.StatusOK,
+			contains:   []string{"/api/v1/configuration/files?path=charts%2Fdex%2FChart.yaml", `id="request-samples"`},
+		},
+		{
+			name:       "body",
+			id:         "createTask",
+			form:       url.Values{"body": {`{"spec":{"type":"ChartUpgrade","target":"dex"}}`}},
+			wantStatus: http.StatusOK,
+			contains:   []string{`&#34;target&#34;: &#34;dex&#34;`},
+		},
+		{name: "unknown operation", id: "missing", form: url.Values{}, wantStatus: http.StatusNotFound},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			status, body := send(t, http.MethodPost, server.URL+"/docs/operations/"+testCase.id+"/samples", testCase.form)
+			if status != testCase.wantStatus {
+				t.Errorf("status = %d, want %d", status, testCase.wantStatus)
+			}
+
+			for _, want := range testCase.contains {
+				if !strings.Contains(body, want) {
+					t.Errorf("body does not contain %q:\n%s", want, body)
+				}
+			}
+		})
+	}
 }

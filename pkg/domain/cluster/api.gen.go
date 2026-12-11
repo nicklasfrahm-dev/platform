@@ -237,12 +237,21 @@ type OIDC struct {
 // ObjectMeta Metadata of a resource.
 type ObjectMeta = meta.ObjectMeta
 
-// Problem defines model for Problem.
+// Problem An RFC 9457 problem details object.
+//
+// Example: {"detail":"cluster not found","status":404,"title":"Not Found"}
 type Problem struct {
+	// Detail What went wrong.
 	Detail string `json:"detail,omitempty"`
-	Status int    `json:"status"`
-	Title  string `json:"title"`
-	Type   string `json:"type,omitempty"`
+
+	// Status Status code of the response.
+	Status int `json:"status"`
+
+	// Title Text of the status code.
+	Title string `json:"title"`
+
+	// Type URI of the type of the problem. Omitted, which means about:blank.
+	Type string `json:"type,omitempty"`
 }
 
 // TalosState upToDate: the latest stable release. updateAvailable: a later release

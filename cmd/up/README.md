@@ -177,7 +177,9 @@ status:
 ## Architecture
 
 The API is specified by a single OpenAPI specification in
-`pkg/api/openapi.yaml`, which is browsable at `/docs`. Every operation is
+`pkg/api/openapi.yaml`, which is browsable at `/docs`. Its Try it panels
+send requests with the session of a signed in user, or with a bearer token
+entered in the sidebar. Every operation is
 tagged with the domain that serves it. Each domain lives in
 `pkg/domain/<domain>` and follows the same layout:
 
@@ -488,10 +490,10 @@ to the root redirect to `/app/`.
   requested and only members of one of the groups are let in, such as
   `nicklasfrahm-dev:platform`.
 
-The probes, static assets, the [client configuration](#client-configuration)
-and the landing page at `/`, where users also end up after signing out, are
-public. Everything
-else requires a session or token; authentication cannot be turned off. up
+The probes, static assets, the [client configuration](#client-configuration),
+the API reference at `/docs` and the landing page at `/`, where users also end
+up after signing out, are public. Everything else requires a session or token;
+authentication cannot be turned off. up
 discovers the issuer on startup and fails to start if it cannot reach it.
 
 ## Configuration

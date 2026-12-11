@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/apidocs"
+	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
@@ -207,9 +208,10 @@ templ DocsTabPanel(id string, first bool) {
 	</div>
 }
 
-// RequestSamples shows a request to an operation in every language.
+// RequestSamples shows a request to an operation in every language. The Try
+// it form replaces it with samples of the values that are entered.
 templ RequestSamples(samples []apidocs.Sample) {
-	<section class="docs-card" data-docs-tabset>
+	<section id={ SamplesID } class="docs-card" data-docs-tabset>
 		<header class="docs-card-header">
 			<h2 class="docs-card-title">Request sample</h2>
 			@CopyButton()
@@ -223,21 +225,124 @@ templ RequestSamples(samples []apidocs.Sample) {
 	</section>
 }
 
-// ResponseExamples shows the examples of the responses of an operation.
+// ResponseExamples shows the examples of the responses of an operation, such
+// as one for every problem of the default response.
 templ ResponseExamples(responses []apidocs.Response) {
-	if examples := responsesWithExamples(responses); len(examples) > 0 {
+	if examples := responseExamples(responses); len(examples) > 0 {
 		<section class="docs-card" data-docs-tabset>
 			<header class="docs-card-header">
 				<h2 class="docs-card-title">Response example</h2>
 				@CopyButton()
 			</header>
-			@DocsTabs("", responseIDs(examples), responseIDs(examples))
-			for i, response := range examples {
-				@DocsTabPanel(response.Status, i == 0) {
-					@JSON(response.Example)
+			@DocsTabs("", exampleIDs(examples), exampleLabels(examples))
+			for i, example := range examples {
+				@DocsTabPanel(example.ID, i == 0) {
+					if example.Summary != "" {
+						<p class="docs-example-summary">{ example.Summary }</p>
+					}
+					@JSON(example.JSON)
 				}
 			}
 		</section>
+	}
+}
+
+// TryIt sends a request to the operation from the browser, with the
+// parameters and the body that are entered, and shows the response. The
+// request samples follow the entered values.
+templ TryIt(operation apidocs.Operation) {
+	<section class="docs-card">
+		<header class="docs-card-header">
+			<h2 class="docs-card-title">Try it</h2>
+		</header>
+		<form
+			class="docs-try"
+			data-docs-try
+			data-method={ operation.Method }
+			data-path={ operation.Path }
+			if operation.Body != nil {
+				data-content-type={ operation.Body.ContentType }
+			}
+			hx-post={ string(SamplesURL(operation.ID)) }
+			hx-trigger="input changed delay:300ms"
+			hx-target={ "#" + SamplesID }
+			hx-swap="outerHTML"
+		>
+			for _, param := range operation.Parameters {
+				<label class="docs-try-field">
+					<span class="docs-try-label">
+						<span class="schema-name">{ param.Name }</span>
+						<span class="schema-type">{ param.In }</span>
+						if param.Required {
+							<span class="schema-required">required</span>
+						}
+					</span>
+					<input
+						class="docs-input"
+						name={ apidocs.ParamKey(param) }
+						value={ param.Example }
+						placeholder={ param.Type }
+						autocomplete="off"
+						spellcheck="false"
+						data-in={ param.In }
+						data-name={ param.Name }
+						required?={ param.Required }
+					/>
+				</label>
+			}
+			if operation.Body != nil {
+				<label class="docs-try-field">
+					<span class="docs-try-label">
+						<span class="schema-name">body</span>
+						<span class="schema-type">{ operation.Body.ContentType }</span>
+					</span>
+					<textarea class="docs-input docs-textarea" name="body" rows="8" spellcheck="false" data-docs-body>{ operation.Body.Example }</textarea>
+				</label>
+			}
+			<div class="docs-try-actions">
+				<button class="button button-small" type="submit" data-docs-send>
+					@atoms.Icon(atoms.IconSend)
+					Send request
+				</button>
+				<span class="docs-try-auth" data-docs-try-auth></span>
+			</div>
+		</form>
+		<div class="docs-try-response" data-docs-response hidden>
+			<div class="docs-try-status">
+				<span class="badge" data-docs-response-status></span>
+				<span class="docs-try-meta" data-docs-response-meta></span>
+			</div>
+			<pre class="docs-code"><code data-docs-response-body></code></pre>
+		</div>
+	</section>
+}
+
+// DocsAuth shows how the requests of Try it authenticate: with the session
+// of the signed in user, or else with a bearer token that is entered, which
+// is kept in the browser tab.
+templ DocsAuth() {
+	if _, ok := auth.FromContext(ctx); ok {
+		<div class="docs-auth">
+			@Account()
+			<p class="docs-auth-hint">Try it sends requests with your session.</p>
+		</div>
+	} else {
+		<div class="docs-auth">
+			<label class="docs-try-label" for="docs-token">Bearer token</label>
+			<input
+				id="docs-token"
+				class="docs-input"
+				type="password"
+				placeholder="Paste an ID token"
+				autocomplete="off"
+				spellcheck="false"
+				data-docs-token
+			/>
+			<p class="docs-auth-hint">
+				Kept in this tab only. Or
+				<a class="link" href={ templ.URL(auth.LoginPath + "?" + auth.RedirectParam + "=/docs/") } data-docs-login>sign in</a>.
+			</p>
+		</div>
 	}
 }
 

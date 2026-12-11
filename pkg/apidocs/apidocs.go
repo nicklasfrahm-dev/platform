@@ -90,8 +90,21 @@ type Response struct {
 	Description string
 	ContentType string
 	// Schema is the content of the response, if it has any.
-	Schema  *Field
-	Example string
+	Schema *Field
+	// Examples are the named examples of JSON content, or one generated from
+	// its schema.
+	Examples []Example
+}
+
+// Example is an example of the content of a response.
+type Example struct {
+	// ID is unique among the examples of an operation.
+	ID string
+	// Label names the example by the status it is sent with, such as 401
+	// for a problem of the default response, or else by its name.
+	Label   string
+	Summary string
+	JSON    string
 }
 
 // Schema documents a component schema.
@@ -351,7 +364,7 @@ func responses(refs *openapi3.Responses) []Response {
 			}
 
 			if isJSON(contentType) {
-				response.Example = marshalExample(mediaExample(media))
+				response.Examples = responseExamples(status, media)
 			}
 		}
 
@@ -382,11 +395,60 @@ func firstContent(content openapi3.Content) (string, *openapi3.MediaType) {
 	return keys[0], content[keys[0]]
 }
 
+// responseExamples returns the named examples of the media type of a
+// response, sorted by their label, or one generated from its schema.
+func responseExamples(status string, media *openapi3.MediaType) []Example {
+	if len(media.Examples) == 0 {
+		value := mediaExample(media)
+		if value == nil {
+			return nil
+		}
+
+		return []Example{{ID: status, Label: status, JSON: marshalExample(value)}}
+	}
+
+	examples := make([]Example, 0, len(media.Examples))
+
+	for _, name := range sortedKeys(media.Examples) {
+		ref := media.Examples[name]
+		if ref == nil || ref.Value == nil {
+			continue
+		}
+
+		examples = append(examples, Example{
+			ID:      status + "-" + name,
+			Label:   exampleLabel(status, name, ref.Value.Value),
+			Summary: ref.Value.Summary,
+			JSON:    marshalExample(ordered(ref.Value.Value, media.Schema)),
+		})
+	}
+
+	slices.SortStableFunc(examples, func(a, b Example) int {
+		return cmp.Or(cmp.Compare(statusOrder(a.Label), statusOrder(b.Label)), strings.Compare(a.Label, b.Label))
+	})
+
+	return examples
+}
+
+// exampleLabel labels an example by the status in its value, as problem
+// details have, or by its name.
+func exampleLabel(status, name string, value any) string {
+	if members, ok := value.(map[string]any); ok && members["status"] != nil {
+		return fmt.Sprint(members["status"])
+	}
+
+	if status == "default" {
+		return name
+	}
+
+	return status + " " + name
+}
+
 // mediaExample returns the example of the media type or generates one from
 // its schema.
 func mediaExample(media *openapi3.MediaType) any {
 	if media.Example != nil {
-		return media.Example
+		return ordered(media.Example, media.Schema)
 	}
 
 	return example(media.Schema, nil)

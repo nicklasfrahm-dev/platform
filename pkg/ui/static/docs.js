@@ -1,31 +1,42 @@
 // Client-side conveniences for the API reference. The pages are rendered by
 // the server and work without this script, which switches tabs, such as the
-// language of request samples, and copies code.
+// language of request samples, copies code and sends the requests of Try it.
 (function () {
   "use strict";
 
   // The language of request samples is remembered across pages.
-  var storageKey = "up.docs.language";
+  var languageKey = "up.docs.language";
+  // The bearer token is only kept in the browser tab, as it grants access to
+  // the API.
+  var tokenKey = "up.docs.token";
 
-  function load(key) {
+  function load(storage, key) {
     try {
-      return window.localStorage.getItem(key);
+      return window[storage].getItem(key);
     } catch (err) {
       return null;
     }
   }
 
-  function store(key, value) {
+  function store(storage, key, value) {
     try {
-      window.localStorage.setItem(key, value);
+      if (value) {
+        window[storage].setItem(key, value);
+      } else {
+        window[storage].removeItem(key);
+      }
     } catch (err) {
-      // Storage may be disabled, then the choice lasts for the page.
+      // Storage may be disabled, then the value lasts for the page.
     }
   }
 
+  // The token entered in the sidebar, which outlives the storage if it is
+  // disabled.
+  var token = load("sessionStorage", tokenKey) || "";
+
   // The card or section that holds a tab bar and its panels.
-  function tabset(tabs) {
-    return tabs.closest("[data-docs-tabset]") || tabs.parentElement;
+  function tabset(element) {
+    return element.closest("[data-docs-tabset]") || element.parentElement;
   }
 
   // Activates the tab with the given ID and shows its panel, if the tab
@@ -54,10 +65,41 @@
   }
 
   // Tab bars with the same sync key switch together.
-  function selectSynced(sync, id) {
-    document.querySelectorAll('[data-docs-tabs="' + sync + '"]').forEach(function (tabs) {
+  function selectSynced(root, sync, id) {
+    root.querySelectorAll('[data-docs-tabs="' + sync + '"]').forEach(function (tabs) {
       select(tabs, id);
     });
+  }
+
+  // Describes how Try it authenticates its requests.
+  function describeAuth() {
+    var text = "Not signed in: enter a bearer token in the sidebar.";
+    if (token) {
+      text = "Sent with your bearer token.";
+    } else if (document.body.dataset.docsSession === "true") {
+      text = "Sent with your session.";
+    }
+
+    document.querySelectorAll("[data-docs-try-auth]").forEach(function (element) {
+      element.textContent = text;
+    });
+  }
+
+  // Enhances the page and content swapped into it, such as request samples
+  // rendered for the values entered in Try it.
+  function init(root) {
+    var language = load("localStorage", languageKey);
+    if (language) {
+      selectSynced(root, "language", language);
+    }
+
+    // Copying needs the clipboard API, which is only available on secure
+    // origins.
+    if (navigator.clipboard) {
+      root.querySelectorAll("[data-docs-copy]").forEach(function (copy) {
+        copy.hidden = false;
+      });
+    }
   }
 
   document.addEventListener("click", function (event) {
@@ -67,8 +109,8 @@
       var sync = tabs.dataset.docsTabs;
 
       if (sync) {
-        selectSynced(sync, button.dataset.docsTab);
-        store(storageKey, button.dataset.docsTab);
+        selectSynced(document, sync, button.dataset.docsTab);
+        store("localStorage", languageKey, button.dataset.docsTab);
       } else {
         select(tabs, button.dataset.docsTab);
       }
@@ -92,16 +134,179 @@
     }
   });
 
-  var language = load(storageKey);
-  if (language) {
-    selectSynced("language", language);
+  document.addEventListener("input", function (event) {
+    if (event.target.matches("[data-docs-token]")) {
+      token = event.target.value.trim();
+      store("sessionStorage", tokenKey, token);
+      describeAuth();
+    }
+  });
+
+  // The URL of a request, with the path and query parameters entered.
+  function requestURL(form) {
+    var query = new URLSearchParams();
+    var path = form.dataset.path;
+
+    form.querySelectorAll("[data-in]").forEach(function (input) {
+      var value = input.value;
+      if (input.dataset.in === "path") {
+        path = path.split("{" + input.dataset.name + "}").join(encodeURIComponent(value));
+      } else if (input.dataset.in === "query" && value !== "") {
+        query.append(input.dataset.name, value);
+      }
+    });
+
+    var search = query.toString();
+
+    return search ? path + "?" + search : path;
   }
 
-  // Copying needs the clipboard API, which is only available on secure
-  // origins.
-  if (navigator.clipboard) {
-    document.querySelectorAll("[data-docs-copy]").forEach(function (copy) {
-      copy.hidden = false;
+  // The headers of a request: the header parameters entered, the content
+  // type of the body and the bearer token, if any.
+  function requestHeaders(form) {
+    var headers = new Headers();
+
+    form.querySelectorAll('[data-in="header"]').forEach(function (input) {
+      if (input.value !== "") {
+        headers.set(input.dataset.name, input.value);
+      }
     });
+
+    if (form.dataset.contentType) {
+      headers.set("Content-Type", form.dataset.contentType);
+    }
+
+    if (token) {
+      headers.set("Authorization", "Bearer " + token);
+    }
+
+    return headers;
   }
+
+  // Appends text to an element as tokens of highlighted JSON. Text nodes
+  // are used, so that the response cannot inject markup.
+  var jsonToken = /("(?:\\.|[^"\\])*")(\s*:)?|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)|\b(true|false|null)\b/g;
+
+  function appendJSON(element, text) {
+    var last = 0;
+    var match;
+
+    jsonToken.lastIndex = 0;
+
+    while ((match = jsonToken.exec(text)) !== null) {
+      element.appendChild(document.createTextNode(text.slice(last, match.index)));
+
+      var span = document.createElement("span");
+      if (match[1]) {
+        span.className = match[2] ? "tok-key" : "tok-string";
+        span.textContent = match[1];
+        element.appendChild(span);
+        if (match[2]) {
+          element.appendChild(document.createTextNode(match[2]));
+        }
+      } else {
+        span.className = match[3] ? "tok-number" : "tok-literal";
+        span.textContent = match[0];
+        element.appendChild(span);
+      }
+
+      last = jsonToken.lastIndex;
+    }
+
+    element.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function showResponse(card, status, tone, meta, text, json) {
+    var view = card.querySelector("[data-docs-response]");
+    var badge = view.querySelector("[data-docs-response-status]");
+    var body = view.querySelector("[data-docs-response-body]");
+
+    badge.textContent = status;
+    badge.className = "badge badge-" + tone;
+    view.querySelector("[data-docs-response-meta]").textContent = meta;
+    body.textContent = "";
+
+    if (json) {
+      appendJSON(body, text);
+    } else {
+      body.textContent = text;
+    }
+
+    view.hidden = false;
+  }
+
+  // Sends the request of a Try it form from the browser. Without a bearer
+  // token, the session cookie of a signed in user authenticates it.
+  function send(form) {
+    if (!form.reportValidity()) {
+      return;
+    }
+
+    var card = form.closest(".docs-card");
+    var button = form.querySelector("[data-docs-send]");
+    var init = {
+      method: form.dataset.method,
+      headers: requestHeaders(form),
+      credentials: "same-origin",
+    };
+
+    var body = form.querySelector("[data-docs-body]");
+    if (body) {
+      init.body = body.value;
+    }
+
+    var started = performance.now();
+    button.disabled = true;
+
+    fetch(requestURL(form), init)
+      .then(function (response) {
+        return response.text().then(function (text) {
+          var type = response.headers.get("Content-Type") || "";
+          var json = type.indexOf("json") >= 0;
+
+          if (json) {
+            try {
+              text = JSON.stringify(JSON.parse(text), null, 2);
+            } catch (err) {
+              json = false;
+            }
+          }
+
+          var tone = response.ok ? "success" : "danger";
+          var meta = Math.round(performance.now() - started) + " ms" + (type ? " · " + type.split(";")[0] : "");
+          showResponse(card, response.status + " " + response.statusText, tone, meta, text, json);
+        });
+      })
+      .catch(function (err) {
+        showResponse(card, "Failed", "danger", "", String(err), false);
+      })
+      .finally(function () {
+        button.disabled = false;
+      });
+  }
+
+  document.addEventListener("submit", function (event) {
+    if (event.target.matches("[data-docs-try]")) {
+      event.preventDefault();
+      send(event.target);
+    }
+  });
+
+  // htmx loads the page and every swapped element, such as new request
+  // samples.
+  document.addEventListener("htmx:load", function (event) {
+    init(event.detail.elt);
+  });
+
+  document.querySelectorAll("[data-docs-token]").forEach(function (input) {
+    input.value = token;
+  });
+
+  // Signing in returns to the current page.
+  document.querySelectorAll("[data-docs-login]").forEach(function (link) {
+    link.search = "?redirect=" + encodeURIComponent(location.pathname);
+  });
+
+  init(document);
+  describeAuth();
 })();

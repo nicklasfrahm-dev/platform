@@ -563,6 +563,19 @@ components:
         application/problem+json:
           schema:
             $ref: "#/components/schemas/Problem"
+          examples:
+            unauthorized:
+              summary: The request has neither a valid bearer token nor a session.
+              value:
+                title: Unauthorized
+                status: 401
+                detail: authentication required
+            forbidden:
+              summary: The identity is not a member of an allowed group.
+              value:
+                title: Forbidden
+                status: 403
+                detail: not a member of an allowed group
   schemas:
     ObjectMeta:
       x-go-type: meta.ObjectMeta
@@ -595,16 +608,25 @@ components:
           description: Commit of the configuration the resources were read from.
     Problem:
       type: object
+      description: An RFC 9457 problem details object.
       required: [title, status]
       properties:
         type:
           type: string
+          description: URI of the type of the problem. Omitted, which means about:blank.
         title:
           type: string
+          description: Text of the status code.
         status:
           type: integer
+          description: Status code of the response.
         detail:
           type: string
+          description: What went wrong.
+      example:
+        title: Not Found
+        status: 404
+        detail: cluster not found
     Revision:
       x-go-name: RevisionResource
       type: object

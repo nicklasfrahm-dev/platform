@@ -16,6 +16,47 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// ClusterSecretBundle The Talos secret bundle of a cluster. Its name is the name of the cluster.
+type ClusterSecretBundle struct {
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string `json:"apiVersion"`
+
+	// Kind Example: ClusterSecretBundle
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a resource.
+	Metadata ObjectMeta                `json:"metadata"`
+	Spec     ClusterSecretBundleSpec   `json:"spec"`
+	Status   ClusterSecretBundleStatus `json:"status"`
+}
+
+// ClusterSecretBundleSpec defines model for ClusterSecretBundleSpec.
+type ClusterSecretBundleSpec struct {
+	// Value The secrets.yaml of the cluster, only set when the bundle is read.
+	Value string `json:"value,omitempty"`
+}
+
+// ClusterSecretBundleStatus defines model for ClusterSecretBundleStatus.
+type ClusterSecretBundleStatus struct {
+	// Environment Environment of the secret provider that stores the bundle, prd.
+	Environment string `json:"environment"`
+
+	// Key Key of the bundle in its folder, TALOS_SECRETS.
+	Key string `json:"key"`
+
+	// Path Folder of the bundle in the secret provider, /clusters/<cluster>.
+	Path string `json:"path"`
+
+	// Provider Secret provider that stores the bundle, such as infisical.
+	Provider string `json:"provider"`
+
+	// UpdatedAt When the bundle was last changed, if the secret provider reports it.
+	UpdatedAt time.Time `json:"updatedAt,omitempty"`
+
+	// Version Version of the bundle in the secret provider, if it tracks versions.
+	Version int `json:"version,omitempty"`
+}
+
 // ListMeta Metadata of a list of resources.
 type ListMeta = meta.ListMeta
 
@@ -99,11 +140,20 @@ type SecretValue struct {
 	Value string `json:"value"`
 }
 
+// SetClusterSecretBundleJSONRequestBody defines body for SetClusterSecretBundle for application/json ContentType.
+type SetClusterSecretBundleJSONRequestBody = SecretValue
+
 // SetSecretJSONRequestBody defines body for SetSecret for application/json ContentType.
 type SetSecretJSONRequestBody = SecretValue
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// GetClusterSecretBundle Get the Talos secret bundle of a cluster with its value.
+	// (GET /api/v1/clusters/{name}/secret-bundle)
+	GetClusterSecretBundle(w http.ResponseWriter, r *http.Request, name string)
+	// SetClusterSecretBundle Import the Talos secret bundle of a cluster.
+	// (PUT /api/v1/clusters/{name}/secret-bundle)
+	SetClusterSecretBundle(w http.ResponseWriter, r *http.Request, name string)
 	// ListSecrets List the secrets of a service in an environment, without their values.
 	// (GET /api/v1/services/{service}/environments/{environment}/secrets)
 	ListSecrets(w http.ResponseWriter, r *http.Request, service string, environment string)
@@ -126,6 +176,58 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// GetClusterSecretBundle operation middleware
+func (siw *ServerInterfaceWrapper) GetClusterSecretBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetClusterSecretBundle(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetClusterSecretBundle operation middleware
+func (siw *ServerInterfaceWrapper) SetClusterSecretBundle(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetClusterSecretBundle(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListSecrets operation middleware
 func (siw *ServerInterfaceWrapper) ListSecrets(w http.ResponseWriter, r *http.Request) {
@@ -418,11 +520,92 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/services/{service}/environments/{environment}/secrets/{key}", wrapper.DeleteSecret)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/services/{service}/environments/{environment}/secrets/{key}", wrapper.GetSecret)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/services/{service}/environments/{environment}/secrets/{key}", wrapper.SetSecret)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/clusters/{name}/secret-bundle", wrapper.GetClusterSecretBundle)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/clusters/{name}/secret-bundle", wrapper.SetClusterSecretBundle)
 
 	return m
 }
 
 type ProblemApplicationProblemPlusJSONResponse Problem
+
+type GetClusterSecretBundleRequestObject struct {
+	Name string `json:"name"`
+}
+
+type GetClusterSecretBundleResponseObject interface {
+	VisitGetClusterSecretBundleResponse(w http.ResponseWriter) error
+}
+
+type GetClusterSecretBundle200JSONResponse ClusterSecretBundle
+
+func (response GetClusterSecretBundle200JSONResponse) VisitGetClusterSecretBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetClusterSecretBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetClusterSecretBundledefaultApplicationProblemPlusJSONResponse) VisitGetClusterSecretBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClusterSecretBundleRequestObject struct {
+	Name string `json:"name"`
+	Body *SetClusterSecretBundleJSONRequestBody
+}
+
+type SetClusterSecretBundleResponseObject interface {
+	VisitSetClusterSecretBundleResponse(w http.ResponseWriter) error
+}
+
+type SetClusterSecretBundle200JSONResponse ClusterSecretBundle
+
+func (response SetClusterSecretBundle200JSONResponse) VisitSetClusterSecretBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClusterSecretBundledefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SetClusterSecretBundledefaultApplicationProblemPlusJSONResponse) VisitSetClusterSecretBundleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListSecretsRequestObject struct {
 	Service     string `json:"service"`
@@ -584,6 +767,12 @@ func (response SetSecretdefaultApplicationProblemPlusJSONResponse) VisitSetSecre
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// GetClusterSecretBundle Get the Talos secret bundle of a cluster with its value.
+	// (GET /api/v1/clusters/{name}/secret-bundle)
+	GetClusterSecretBundle(ctx context.Context, request GetClusterSecretBundleRequestObject) (GetClusterSecretBundleResponseObject, error)
+	// SetClusterSecretBundle Import the Talos secret bundle of a cluster.
+	// (PUT /api/v1/clusters/{name}/secret-bundle)
+	SetClusterSecretBundle(ctx context.Context, request SetClusterSecretBundleRequestObject) (SetClusterSecretBundleResponseObject, error)
 	// ListSecrets List the secrets of a service in an environment, without their values.
 	// (GET /api/v1/services/{service}/environments/{environment}/secrets)
 	ListSecrets(ctx context.Context, request ListSecretsRequestObject) (ListSecretsResponseObject, error)
@@ -638,6 +827,65 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// GetClusterSecretBundle operation middleware
+func (sh *strictHandler) GetClusterSecretBundle(w http.ResponseWriter, r *http.Request, name string) {
+	var request GetClusterSecretBundleRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetClusterSecretBundle(ctx, request.(GetClusterSecretBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetClusterSecretBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetClusterSecretBundleResponseObject); ok {
+		if err := validResponse.VisitGetClusterSecretBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetClusterSecretBundle operation middleware
+func (sh *strictHandler) SetClusterSecretBundle(w http.ResponseWriter, r *http.Request, name string) {
+	var request SetClusterSecretBundleRequestObject
+
+	request.Name = name
+
+	var body SetClusterSecretBundleJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetClusterSecretBundle(ctx, request.(SetClusterSecretBundleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetClusterSecretBundle")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetClusterSecretBundleResponseObject); ok {
+		if err := validResponse.VisitSetClusterSecretBundleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListSecrets operation middleware

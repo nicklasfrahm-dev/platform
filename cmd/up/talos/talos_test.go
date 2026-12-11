@@ -2,64 +2,22 @@ package talos
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
 	"github.com/nicklasfrahm-dev/platform/pkg/talos"
+	"github.com/nicklasfrahm-dev/platform/pkg/talos/talostest"
 )
 
-var errExit = errors.New("exit status 1")
-
-// fakeTalosctl acts like talosctl on files and rejects the configs of the
-// hosts in reject.
-type fakeTalosctl struct {
-	reject []string
-	calls  []string
-}
-
-func (f *fakeTalosctl) Run(_ context.Context, name string, args ...string) error {
-	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
-
-	return f.run(name, args)
-}
-
-// run acts like talosctl. Its errors are returned as is, like the ones of
-// talos.ExecRunner.
-//
-//nolint:gosec,wrapcheck // The paths are in temporary directories of the tests.
-func (f *fakeTalosctl) run(name string, args []string) error {
-	after := func(flag string) string { return args[slices.Index(args, flag)+1] }
-
-	switch {
-	case slices.Contains(args, "secrets"):
-		return os.WriteFile(after("--output-file"), []byte("secrets\n"), 0o600)
-	case slices.Contains(args, "config"):
-		for _, file := range []string{"talosconfig", "controlplane.yaml", "worker.yaml"} {
-			err := os.WriteFile(filepath.Join(after("--output"), file), []byte("version: v1alpha1\n"), 0o600)
-			if err != nil {
-				return err
-			}
-		}
-	case slices.Contains(args, "machineconfig"):
-		data, err := os.ReadFile(args[2])
-		if err != nil {
-			return err
-		}
-
-		return os.WriteFile(after("--output"), data, 0o600)
-	case slices.Contains(args, "apply") && slices.Contains(f.reject, after("--nodes")):
-		return &talos.CommandError{Name: name, Output: "error: connection refused", Err: errExit}
-	}
-
-	return nil
-}
+var errNoKubeconfig = errors.New("no kubeconfig")
 
 const talosMeta = `
 name: cph99
@@ -78,9 +36,20 @@ pools:
         host: 10.0.0.15
 `
 
+// readyNode returns a Kubernetes node called name that is ready.
+func readyNode(name string) *corev1.Node {
+	return &corev1.Node{
+		Name: name,
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{
+			{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+		}},
+	}
+}
+
 // newTestTalosSession returns a session for a cluster cph99 with talosMeta in
-// a temporary directory of clusters, which writes to out.
-func newTestTalosSession(t *testing.T, out *bytes.Buffer, runner talos.Runner) *talosSession {
+// a temporary directory of clusters, whose nodes are nodes and ready in
+// Kubernetes, which writes to out.
+func newTestTalosSession(t *testing.T, out *bytes.Buffer, nodes *talostest.Nodes) *talosSession {
 	t.Helper()
 
 	home := filepath.Join(t.TempDir(), "clusters")
@@ -95,7 +64,8 @@ func newTestTalosSession(t *testing.T, out *bytes.Buffer, runner talos.Runner) *
 		t.Fatal(err)
 	}
 
-	err = os.WriteFile(filepath.Join(home, "cph99", "patches", "00-dns.yaml"), []byte("{}\n"), 0o600)
+	err = os.WriteFile(filepath.Join(home, "cph99", "patches", "00-dns.yaml"),
+		[]byte("machine:\n  network:\n    nameservers:\n      - 9.9.9.9\n"), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,10 +73,12 @@ func newTestTalosSession(t *testing.T, out *bytes.Buffer, runner talos.Runner) *
 	return &talosSession{
 		out:          out,
 		style:        cli.NewStyler(out),
-		runner:       runner,
 		home:         home,
 		pollInterval: time.Millisecond,
-		lookPath:     func(...string) error { return nil },
+		dial:         nodes.Dialer,
+		kubernetes: func() (*talos.KubernetesNodes, error) {
+			return &talos.KubernetesNodes{Client: fake.NewClientset(readyNode("alpaca"), readyNode("elk"))}, nil
+		},
 	}
 }
 
@@ -115,17 +87,17 @@ func TestTalosGenerate(t *testing.T) {
 
 	var out bytes.Buffer
 
-	session := newTestTalosSession(t, &out, &fakeTalosctl{})
+	session := newTestTalosSession(t, &out, &talostest.Nodes{})
 	dir := filepath.Join(session.home, "cph99")
 
-	err := session.generate(t.Context(), "cph99")
+	err := session.generate("cph99")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	want := "Generating Talos configs for \"cph99\" (Talos v1.14.7)\n\n" +
 		"Generated secret bundle " + filepath.Join(dir, "secrets.yaml") + "\n" +
-		"Generated base configs with 1 patch\n" +
+		"Generated configs with 1 patch\n" +
 		"Installed " + filepath.Join(dir, "talosconfig") + "\n" +
 		"Generated " + filepath.Join(dir, "gen", "controlplane.yaml") + "  controlplane, 1 node\n" +
 		"Generated " + filepath.Join(dir, "gen", "pi5.yaml") + strings.Repeat(" ", 11) + "worker, 1 node\n" +
@@ -147,7 +119,7 @@ func TestTalosGenerate(t *testing.T) {
 // talosApplyTest is a test case of TestTalosApply.
 type talosApplyTest struct {
 	name     string
-	reject   []string
+	reject   map[string]bool
 	missing  string
 	reboot   bool
 	wantOut  string
@@ -179,12 +151,11 @@ func talosApplyTests() []talosApplyTest {
 		},
 		{
 			name:   "rejected",
-			reject: []string{"10.0.0.1"},
+			reject: map[string]bool{"10.0.0.1": true},
 			wantOut: "Applying Talos configs to \"cph99\"\n\n" +
 				"controlplane\n" +
 				"  alpaca  10.0.0.1   applying\n" +
-				"      Failed to apply config, also in maintenance mode: talosctl failed: exit status 1.\n" +
-				"      error: connection refused\n" +
+				"      Config rejected, also in maintenance mode: config rejected.\n" +
 				"pi5 worker\n" +
 				"  elk     10.0.0.15  applied\n\n",
 			wantErr: "1 of 2 nodes failed",
@@ -212,10 +183,9 @@ func TestTalosApply(t *testing.T) {
 
 			var out bytes.Buffer
 
-			runner := &fakeTalosctl{reject: test.reject}
-			session := newTestTalosSession(t, &out, runner)
+			session := newTestTalosSession(t, &out, &talostest.Nodes{Reject: test.reject})
 
-			err := session.generate(t.Context(), "cph99")
+			err := session.generate("cph99")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -261,7 +231,8 @@ func TestTalosErrors(t *testing.T) {
 	tests := []struct {
 		name     string
 		cluster  string
-		lookPath func(...string) error
+		generate bool
+		reboot   bool
 		wantErr  string
 		wantHint string
 	}{
@@ -272,11 +243,12 @@ func TestTalosErrors(t *testing.T) {
 			wantHint: "Run up in the root of the platform repository",
 		},
 		{
-			name:     "missing talosctl",
+			name:     "missing kubeconfig",
 			cluster:  "cph99",
-			lookPath: func(...string) error { return talos.LookPath("talosctl-missing") },
-			wantErr:  "talosctl-missing not found in PATH",
-			wantHint: "Install it",
+			generate: true,
+			reboot:   true,
+			wantErr:  errNoKubeconfig.Error(),
+			wantHint: "Add the kubeconfig of the cluster with `up cluster kubeconfig cph99`.",
 		},
 		{
 			name:     "missing talosconfig",
@@ -292,12 +264,17 @@ func TestTalosErrors(t *testing.T) {
 
 			var out bytes.Buffer
 
-			session := newTestTalosSession(t, &out, &fakeTalosctl{})
-			if test.lookPath != nil {
-				session.lookPath = test.lookPath
+			session := newTestTalosSession(t, &out, &talostest.Nodes{})
+			session.kubernetes = func() (*talos.KubernetesNodes, error) { return nil, errNoKubeconfig }
+
+			if test.generate {
+				err := session.generate(test.cluster)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
 
-			err := session.apply(t.Context(), test.cluster, false)
+			err := session.apply(t.Context(), test.cluster, test.reboot)
 			if err == nil || !strings.HasPrefix(err.Error(), test.wantErr) {
 				t.Fatalf("got error %v, want it to start with %q", err, test.wantErr)
 			}

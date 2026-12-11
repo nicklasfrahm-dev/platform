@@ -13,12 +13,15 @@ import (
 
 var _ StrictServerInterface = (*Router)(nil)
 
-// Store provides access to the secrets of services.
+// Store provides access to the secrets of services and the secret bundles
+// of clusters.
 type Store interface {
 	List(ctx context.Context, name, environment string) (SecretList, error)
 	Get(ctx context.Context, name, environment, key string) (Secret, error)
 	Set(ctx context.Context, name, environment, key, value string) (Secret, error)
 	Delete(ctx context.Context, name, environment, key string) error
+	GetClusterSecretBundle(ctx context.Context, name string) (ClusterSecretBundle, error)
+	SetClusterSecretBundle(ctx context.Context, name, value string) (ClusterSecretBundle, error)
 }
 
 // Router exposes the secret domain via HTTP.
@@ -109,6 +112,58 @@ func (r *Router) DeleteSecret(ctx context.Context, req DeleteSecretRequestObject
 	}
 
 	return DeleteSecret204Response{}, nil
+}
+
+// GetClusterSecretBundle implements StrictServerInterface.
+func (r *Router) GetClusterSecretBundle(
+	ctx context.Context,
+	req GetClusterSecretBundleRequestObject,
+) (GetClusterSecretBundleResponseObject, error) {
+	bundle, err := r.secrets.GetClusterSecretBundle(ctx, req.Name)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, fmt.Errorf("failed to get cluster secret bundle: %w", err)
+		}
+
+		return GetClusterSecretBundledefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	return GetClusterSecretBundle200JSONResponse(bundle), nil
+}
+
+// SetClusterSecretBundle implements StrictServerInterface.
+func (r *Router) SetClusterSecretBundle(
+	ctx context.Context,
+	req SetClusterSecretBundleRequestObject,
+) (SetClusterSecretBundleResponseObject, error) {
+	if req.Body == nil {
+		status := http.StatusBadRequest
+		err := fmt.Errorf("%w: missing value", ErrInvalid)
+
+		return SetClusterSecretBundledefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	bundle, err := r.secrets.SetClusterSecretBundle(ctx, req.Name, req.Body.Value)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, fmt.Errorf("failed to set cluster secret bundle: %w", err)
+		}
+
+		return SetClusterSecretBundledefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	return SetClusterSecretBundle200JSONResponse(bundle), nil
 }
 
 // ErrorStatus maps domain errors to HTTP status codes. Unknown errors are

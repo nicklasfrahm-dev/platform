@@ -66,6 +66,8 @@ env:
     # clusters, whose gateways only admit the projected token below
     # (charts/argocd, webhook).
     UP_ARGOCD_TOKEN_FILE: "/var/run/secrets/tokens/argocd"
+    # Roll out clusters whose secret bundle was imported with `up cluster import`.
+    UP_TALOS_ROLLOUT: "true"
   # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
   # the pull requests of tasks, is configured with the UP_GITHUB_* secrets of
   # the service in Infisical (prd, up), which the chart syncs into the Secret

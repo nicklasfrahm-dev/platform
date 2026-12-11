@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	envLogLevel   = "UP_LOG_LEVEL"
-	envMaxAge     = "UP_GIT_MAX_AGE"
-	envAppID      = "UP_GITHUB_APP_ID"
-	envPrivateKey = "UP_GITHUB_APP_PRIVATE_KEY"
+	envLogLevel     = "UP_LOG_LEVEL"
+	envTalosRollout = "UP_TALOS_ROLLOUT"
+	envMaxAge       = "UP_GIT_MAX_AGE"
+	envAppID        = "UP_GITHUB_APP_ID"
+	envPrivateKey   = "UP_GITHUB_APP_PRIVATE_KEY"
 	// envInstallationID is the variable of the GitHub App installation.
 	envInstallationID = "UP_GITHUB_APP_INSTALLATION_ID"
 	// testKey is the private key of the GitHub App in tests.
@@ -104,6 +105,37 @@ func TestLoadConfigWebhookSecret(t *testing.T) {
 	}
 }
 
+func TestLoadConfigTalosRollout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{name: "default", env: nil},
+		{name: "without webhooks", env: map[string]string{envTalosRollout: "true"}},
+		{name: "with webhooks", env: map[string]string{
+			envTalosRollout: "true", "UP_GITHUB_WEBHOOK_SECRET": "webhook",
+		}, want: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			cfg, err := loadConfig(lookup(test.env))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if rolloutEnabled(cfg) != test.want {
+				t.Fatalf("rolloutEnabled() = %t, want %t", rolloutEnabled(cfg), test.want)
+			}
+		})
+	}
+}
+
 func TestLoadConfigOIDC(t *testing.T) {
 	t.Parallel()
 
@@ -173,6 +205,7 @@ func TestLoadConfigErrors(t *testing.T) {
 	}{
 		{name: "invalid log level", env: map[string]string{envLogLevel: "loud"}},
 		{name: "invalid max age", env: map[string]string{envMaxAge: "soon"}},
+		{name: "invalid talos rollout", env: map[string]string{envTalosRollout: "sometimes"}},
 		{name: "incomplete github app", env: map[string]string{envAppID: "1"}},
 		{name: "github app without key", env: map[string]string{
 			envAppID: "1", envInstallationID: "2",

@@ -19,6 +19,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
+	"github.com/nicklasfrahm-dev/platform/pkg/rollout"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
 
@@ -57,6 +58,8 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //     refreshed them.
 //   - One replica forwards a push to the ArgoCD instances of the clusters it
 //     affects, if argoCD is not nil.
+//   - One replica rolls out the clusters a push changes, if rollouts is not
+//     nil.
 func subscribe(
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
@@ -66,6 +69,7 @@ func subscribe(
 	artifacts *registry.Cache,
 	refreshes *pubsub.Broker[struct{}],
 	argoCD *argocd.Notifier,
+	rollouts *rollout.Handler,
 ) error {
 	revisions := []string{configuration.EventRevisionUpdated}
 	sync := syncRevision(configService)
@@ -107,7 +111,8 @@ func subscribe(
 		},
 	}
 
-	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), argoCDSubscriptions(argoCD))
+	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), argoCDSubscriptions(argoCD),
+		rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
 		err := bus.Subscribe(sub)
@@ -131,6 +136,21 @@ func argoCDSubscriptions(argoCD *argocd.Notifier) []eventbus.Subscription {
 		Types:    []string{argocd.EventPushReceived},
 		Delivery: eventbus.Exclusive,
 		Handler:  argoCD.Handle,
+	}}
+}
+
+// rolloutSubscriptions roll out the clusters a push changes on one replica,
+// unless rollouts is nil.
+func rolloutSubscriptions(rollouts *rollout.Handler) []eventbus.Subscription {
+	if rollouts == nil {
+		return nil
+	}
+
+	return []eventbus.Subscription{{
+		Name:     "rollout-clusters",
+		Types:    []string{argocd.EventPushReceived},
+		Delivery: eventbus.Exclusive,
+		Handler:  rollouts.Handle,
 	}}
 }
 
@@ -293,9 +313,10 @@ func startBus(
 ) (func(), error) {
 	warmers := domains.warmers()
 	argoCD := newArgoCDNotifier(cfg, configService, logger)
+	rollouts := newRolloutHandler(cfg, configService, secretService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
-		domains.refreshes, argoCD)
+		domains.refreshes, argoCD, rollouts)
 	if err != nil {
 		return nil, err
 	}
@@ -377,24 +398,25 @@ func registerEvents(
 	cfg *config,
 	bus *eventbus.Postgres,
 	logger *slog.Logger,
-	notifyArgoCD bool,
+	publishPushes bool,
 ) error {
 	eventbus.NewRouter(bus, logger, eventbus.DefaultHeartbeat).Register(mux)
 
-	return registerWebhooks(mux, cfg, bus, logger, notifyArgoCD)
+	return registerWebhooks(mux, cfg, bus, logger, publishPushes)
 }
 
 // registerWebhooks receives the webhooks of the GitHub App if a secret is
 // configured: pushes to the served branch announce new commits, closed pull
 // requests of tasks complete, fail or cancel them and published packages
-// refresh the artifacts. If notifyArgoCD is set, pushes to the served
-// branch are also forwarded to the ArgoCD instances of the clusters.
+// refresh the artifacts. If publishPushes is set, pushes to the served
+// branch are also published with their changed files, which are forwarded to
+// the ArgoCD instances of the clusters and roll out the changed clusters.
 func registerWebhooks(
 	mux *http.ServeMux,
 	cfg *config,
 	publisher eventbus.Publisher,
 	logger *slog.Logger,
-	notifyArgoCD bool,
+	publishPushes bool,
 ) error {
 	if cfg.GitHubWebhookSecret == nil {
 		return nil
@@ -409,7 +431,7 @@ func registerWebhooks(
 	receiver.Handle("push", configuration.PushConverter(cfg.GitURL, cfg.GitBranch))
 	receiver.Handle("pull_request", pullRequests)
 
-	if notifyArgoCD {
+	if publishPushes {
 		receiver.Handle("push", argocd.PushConverter(cfg.GitURL, cfg.GitBranch))
 	}
 

@@ -2,10 +2,10 @@ package talos
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"strings"
 	"time"
@@ -16,29 +16,30 @@ import (
 const (
 	// ApplyTimeout bounds the application of a config to a node.
 	ApplyTimeout = time.Minute
-	// ReadyTimeout bounds how long a rebooted node may take to be ready.
+	// ReadyTimeout bounds how long a node may take to be ready again.
 	ReadyTimeout = 30 * time.Minute
-	// DefaultPollInterval is how often a rebooted node is checked.
+	// DefaultPollInterval is how often a node is checked until it is ready.
 	DefaultPollInterval = 5 * time.Second
-	// killDelay is how long kubectl may take to give up on its own before
-	// it is killed.
-	killDelay = time.Second
 )
 
 var (
 	// ErrTalosTimeout is returned if Talos does not come up in time.
 	ErrTalosTimeout = errors.New("timed out waiting for Talos")
-	// ErrKubernetesTimeout is returned if a node is not ready in time.
-	ErrKubernetesTimeout = errors.New("timed out waiting for the Kubernetes node")
+	// ErrNotReady is returned if Talos does not report a node as ready in
+	// time.
+	ErrNotReady = errors.New("node is not ready")
+
+	errStage = errors.New("stage is")
 )
 
-// Applier applies configs to the nodes of a cluster with talosctl.
+// stageRunning is the stage of a node that booted and runs its services.
+const stageRunning = "running"
+
+// Applier applies configs to the nodes of a cluster through their Talos API.
 type Applier struct {
-	Runner Runner
-	// Talosconfig is the path of the talosconfig of the cluster.
-	Talosconfig string
-	// PollInterval is how often a rebooted node is checked. It defaults to
-	// DefaultPollInterval.
+	Dialer Dialer
+	// PollInterval is how often a node is checked until it is ready. It
+	// defaults to DefaultPollInterval.
 	PollInterval time.Duration
 }
 
@@ -46,30 +47,16 @@ type Applier struct {
 // applied in maintenance mode, which is how new nodes are installed. It
 // reports whether the config was applied in maintenance mode.
 func (a *Applier) Apply(ctx context.Context, host string, config []byte) (bool, error) {
-	file, err := os.CreateTemp("", "up-talos-*.yaml")
-	if err != nil {
-		return false, fmt.Errorf("failed to create temporary file: %w", err)
-	}
+	apply := func(ctx context.Context, node Node) error { return node.ApplyConfiguration(ctx, config) }
 
-	defer func() { _ = os.Remove(file.Name()) }()
-
-	_, err = file.Write(config)
-
-	err = errors.Join(err, file.Close())
-	if err != nil {
-		return false, fmt.Errorf("failed to write config: %w", err)
-	}
-
-	args := append(a.nodeArgs(host), "apply", "--file", file.Name())
-
-	err = a.run(ctx, ApplyTimeout, args...)
+	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, apply)
 	if err == nil {
 		return false, nil
 	}
 
-	insecureErr := a.run(ctx, ApplyTimeout, append(args, "--insecure")...)
-	if insecureErr != nil {
-		return false, fmt.Errorf("failed to apply config, also in maintenance mode: %w", err)
+	maintenanceErr := a.call(ctx, ApplyTimeout, a.Dialer.DialMaintenance, host, apply)
+	if maintenanceErr != nil {
+		return false, fmt.Errorf("%w, also in maintenance mode: %w", err, maintenanceErr)
 	}
 
 	return true, nil
@@ -77,12 +64,9 @@ func (a *Applier) Apply(ctx context.Context, host string, config []byte) (bool, 
 
 // Reboot reboots the node at host.
 func (a *Applier) Reboot(ctx context.Context, host string) error {
-	err := a.Runner.Run(ctx, "talosctl", append(a.nodeArgs(host), "reboot")...)
-	if err != nil {
-		return fmt.Errorf("failed to reboot: %w", err)
-	}
-
-	return nil
+	return a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		return node.Reboot(ctx)
+	})
 }
 
 // WaitTalos waits until the Talos API of the node at host responds or ctx is
@@ -91,7 +75,9 @@ func (a *Applier) WaitTalos(ctx context.Context, host string) error {
 	interval := a.pollInterval()
 
 	err := poll(ctx, interval, func(ctx context.Context) error {
-		return a.run(ctx, interval, append(a.nodeArgs(host), "version")...)
+		return a.call(ctx, interval, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+			return node.Version(ctx)
+		})
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w on %s", ErrTalosTimeout, host)
@@ -100,28 +86,56 @@ func (a *Applier) WaitTalos(ctx context.Context, host string) error {
 	return err
 }
 
-// WaitKubernetes waits until the Kubernetes node called name is ready or ctx
-// is done. It uses the current context of kubectl.
-func (a *Applier) WaitKubernetes(ctx context.Context, name string) error {
+// WaitReady waits until Talos reports the node at host as running and
+// ready, which means that its services are healthy, or until ctx is done. It
+// waits one poll interval first, as the services that a config change
+// affects are restarted after the config was applied.
+func (a *Applier) WaitReady(ctx context.Context, host string) error {
 	interval := a.pollInterval()
+	timer := time.NewTimer(interval)
 
-	err := poll(ctx, interval, func(ctx context.Context) error {
-		// kubectl gives up on its own, but is killed if it does not.
-		ctx, cancel := context.WithTimeout(ctx, interval+killDelay)
-		defer cancel()
+	select {
+	case <-ctx.Done():
+		timer.Stop()
 
-		return a.Runner.Run(ctx, "kubectl", "wait", "node", name, "--for=condition=Ready",
-			fmt.Sprintf("--timeout=%ds", int(interval.Seconds())))
-	})
-	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w %s", ErrKubernetesTimeout, name)
+		return fmt.Errorf("%w: %s: %w", ErrNotReady, host, ctx.Err())
+	case <-timer.C:
 	}
 
-	return err
+	var last error
+
+	err := poll(ctx, interval, func(ctx context.Context) error {
+		last = a.call(ctx, interval, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+			status, err := node.MachineStatus(ctx)
+			if err != nil {
+				return err //nolint:wrapcheck // The node describes its errors.
+			}
+
+			return readiness(status)
+		})
+
+		return last
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrNotReady, host, cmp.Or(last, err))
+	}
+
+	return nil
 }
 
-func (a *Applier) nodeArgs(host string) []string {
-	return []string{"--talosconfig", a.Talosconfig, "--endpoints", host, "--nodes", host}
+// readiness returns nil if status reports a node as running and ready, or
+// why it is not.
+func readiness(status MachineStatus) error {
+	if status.Stage == stageRunning && status.Ready {
+		return nil
+	}
+
+	stage := cmp.Or(status.Stage, "unknown")
+	if len(status.UnmetConditions) == 0 {
+		return fmt.Errorf("%w %s", errStage, stage)
+	}
+
+	return fmt.Errorf("%w %s, unmet: %s", errStage, stage, strings.Join(status.UnmetConditions, ", "))
 }
 
 func (a *Applier) pollInterval() time.Duration {
@@ -132,13 +146,26 @@ func (a *Applier) pollInterval() time.Duration {
 	return a.PollInterval
 }
 
-// run runs talosctl with args for at most timeout.
-func (a *Applier) run(ctx context.Context, timeout time.Duration, args ...string) error {
+// call connects to the node at host with dial and sends it request for at
+// most timeout.
+func (a *Applier) call(
+	ctx context.Context,
+	timeout time.Duration,
+	dial func(context.Context, string) (Node, error),
+	host string,
+	request func(context.Context, Node) error,
+) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	//nolint:wrapcheck // The callers add the context.
-	return a.Runner.Run(ctx, "talosctl", args...)
+	node, err := dial(ctx, host)
+	if err != nil {
+		return err
+	}
+
+	defer func() { _ = node.Close() }()
+
+	return request(ctx, node)
 }
 
 // poll calls attempt every interval until it succeeds or ctx is done, in

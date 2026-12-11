@@ -8,44 +8,18 @@ import (
 	"reflect"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/talos"
+	"github.com/nicklasfrahm-dev/platform/pkg/talos/talostest"
 )
-
-var errFailed = errors.New("failed")
-
-const (
-	outputFlag = "--output"
-	patchFlag  = "--patch"
-)
-
-// fakeRunner records the commands it runs and fails the ones that fail
-// says should fail.
-type fakeRunner struct {
-	mu    sync.Mutex
-	calls [][]string
-	fail  func(args []string) bool
-}
-
-func (f *fakeRunner) Run(_ context.Context, name string, args ...string) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	call := append([]string{name}, args...)
-	f.calls = append(f.calls, call)
-
-	if f.fail != nil && f.fail(call) {
-		return errFailed
-	}
-
-	return nil
-}
 
 // writeCluster writes a cluster directory with meta and the patch files.
 func writeCluster(t *testing.T, meta string, patches ...string) string {
@@ -170,35 +144,10 @@ func TestClassifyPatch(t *testing.T) {
 		t.Run(test.path, func(t *testing.T) {
 			t.Parallel()
 
-			if got := talos.ClassifyPatch(test.path); got != test.want {
+			if got := talos.ClassifyPatch(test.path); !reflect.DeepEqual(got, test.want) {
 				t.Fatalf("ClassifyPatch(%q) = %+v, want %+v", test.path, got, test.want)
 			}
 		})
-	}
-}
-
-func TestGenConfigArgs(t *testing.T) {
-	t.Parallel()
-
-	cls, err := talos.Load(writeCluster(t, validMeta,
-		"00-dns.yaml", "10-role-cp-oidc.yaml", "10-role-worker-disk.yaml", "20-pool-pi5.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	patch := func(name string) string { return "@" + filepath.Join(cls.Dir, "patches", name) }
-
-	want := []string{
-		"gen", "config", "cph99", "https://cph99.example.com:6443",
-		"--with-secrets", "secrets.yaml", outputFlag, "out", "--force",
-		"--kubernetes-version", "v1.37.3", "--talos-version", "v1.14.7",
-		"--config-patch", patch("00-dns.yaml"),
-		"--config-patch-control-plane", patch("10-role-cp-oidc.yaml"),
-		"--config-patch-worker", patch("10-role-worker-disk.yaml"),
-	}
-
-	if got := talos.GenConfigArgs(cls, "secrets.yaml", "out"); !reflect.DeepEqual(got, want) {
-		t.Fatalf("GenConfigArgs() = %q, want %q", got, want)
 	}
 }
 
@@ -233,130 +182,28 @@ func TestPoolLabelPatch(t *testing.T) {
 	}
 }
 
-func TestPatchArgs(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		patchFiles []string
-		want       []string
-	}{
-		{
-			name:       "label patch only",
-			patchFiles: []string{"/tmp/pool-label-pi.yaml"},
-			want: []string{
-				"machineconfig", "patch", "/tmp/worker.yaml",
-				patchFlag, "@/tmp/pool-label-pi.yaml",
-				outputFlag, "gen/pi.yaml",
-			},
-		},
-		{
-			name:       "pool patch before label patch",
-			patchFiles: []string{"patches/20-pool-pi.yaml", "/tmp/pool-label-pi.yaml"},
-			want: []string{
-				"machineconfig", "patch", "/tmp/worker.yaml",
-				patchFlag, "@patches/20-pool-pi.yaml",
-				patchFlag, "@/tmp/pool-label-pi.yaml",
-				outputFlag, "gen/pi.yaml",
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := talos.PatchArgs("/tmp/worker.yaml", "gen/pi.yaml", test.patchFiles)
-			if !reflect.DeepEqual(got, test.want) {
-				t.Fatalf("PatchArgs() = %q, want %q", got, test.want)
-			}
-		})
-	}
-}
-
-func TestGenerator(t *testing.T) {
-	t.Parallel()
-
-	cls, err := talos.Load(writeCluster(t, validMeta, "20-pool-pi5.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// talosctl gen config writes the base configs and the talosconfig.
-	runner := &fakeRunner{fail: func(call []string) bool {
-		if slices.Contains(call, "config") {
-			out := call[slices.Index(call, outputFlag)+1]
-			_ = os.WriteFile(filepath.Join(out, talos.TalosconfigFile), []byte("context: cph99\n"), 0o600)
-		}
-
-		return false
-	}}
-	generator := &talos.Generator{Runner: runner}
-	base := generateBase(t, generator, cls)
-
-	path, err := generator.GeneratePool(t.Context(), cls, base, cls.Meta.Pools[1])
-	if err != nil || path != cls.ConfigPath("pi5") {
-		t.Fatalf("GeneratePool() = %q, %v, want %q", path, err, cls.ConfigPath("pi5"))
-	}
-
-	last := runner.calls[len(runner.calls)-1]
-	if !slices.Contains(last, "@"+filepath.Join(cls.Dir, "patches", "20-pool-pi5.yaml")) {
-		t.Fatalf("got %q, want the pool patch to be applied", last)
-	}
-}
-
-// generateBase generates the secret bundle and the base configs of cls and
-// installs its talosconfig.
-func generateBase(t *testing.T, generator *talos.Generator, cls *talos.Cluster) *talos.Base {
-	t.Helper()
-
-	secrets, created, err := generator.EnsureSecretBundle(t.Context(), cls)
-	if err != nil || !created || secrets != filepath.Join(cls.Dir, talos.SecretBundleFile) {
-		t.Fatalf("EnsureSecretBundle() = %q, %t, %v, want a new secret bundle", secrets, created, err)
-	}
-
-	base, err := generator.GenerateBase(t.Context(), cls, secrets)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _ = base.Close() })
-
-	err = generator.Install(cls, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	talosconfig, err := cls.Talosconfig()
-	if err != nil || talosconfig != filepath.Join(cls.Dir, talos.TalosconfigFile) {
-		t.Fatalf("Talosconfig() = %q, %v, want it in the cluster directory", talosconfig, err)
-	}
-
-	return base
-}
-
 func TestApply(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name            string
-		fail            func(call []string) bool
+		nodes           *talostest.Nodes
 		wantMaintenance bool
-		wantErr         bool
-		wantCalls       int
+		wantErr         error
+		wantCalls       []string
 	}{
-		{name: "applied", wantCalls: 1},
+		{name: "applied", nodes: &talostest.Nodes{}, wantCalls: []string{alpacaHost + " apply"}},
 		{
 			name:            "maintenance mode",
-			fail:            func(call []string) bool { return !slices.Contains(call, "--insecure") },
+			nodes:           &talostest.Nodes{Maintenance: map[string]bool{alpacaHost: true}},
 			wantMaintenance: true,
-			wantCalls:       2,
+			wantCalls:       []string{alpacaHost + " apply", alpacaHost + " apply in maintenance mode"},
 		},
 		{
 			name:      "rejected",
-			fail:      func([]string) bool { return true },
-			wantErr:   true,
-			wantCalls: 2,
+			nodes:     &talostest.Nodes{Reject: map[string]bool{alpacaHost: true}},
+			wantErr:   talostest.ErrRejected,
+			wantCalls: []string{alpacaHost + " apply", alpacaHost + " apply in maintenance mode"},
 		},
 	}
 
@@ -364,16 +211,16 @@ func TestApply(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			runner := &fakeRunner{fail: test.fail}
-			applier := &talos.Applier{Runner: runner, Talosconfig: "talosconfig"}
+			applier := &talos.Applier{Dialer: test.nodes}
 
-			maintenance, err := applier.Apply(t.Context(), "10.0.0.1", []byte("version: v1alpha1\n"))
-			if (err != nil) != test.wantErr || maintenance != test.wantMaintenance {
-				t.Fatalf("Apply() = %t, %v, want %t, error %t", maintenance, err, test.wantMaintenance, test.wantErr)
+			maintenance, err := applier.Apply(t.Context(), alpacaHost, []byte("version: v1alpha1\n"))
+			if !errors.Is(err, test.wantErr) || (test.wantErr == nil) != (err == nil) ||
+				maintenance != test.wantMaintenance {
+				t.Fatalf("Apply() = %t, %v, want %t, %v", maintenance, err, test.wantMaintenance, test.wantErr)
 			}
 
-			if len(runner.calls) != test.wantCalls {
-				t.Fatalf("got %d calls, want %d: %q", len(runner.calls), test.wantCalls, runner.calls)
+			if calls := test.nodes.Calls(); !slices.Equal(calls, test.wantCalls) {
+				t.Fatalf("got calls %q, want %q", calls, test.wantCalls)
 			}
 		})
 	}
@@ -382,27 +229,79 @@ func TestApply(t *testing.T) {
 func TestWaitTalos(t *testing.T) {
 	t.Parallel()
 
-	attempts := 0
-	runner := &fakeRunner{fail: func([]string) bool {
-		attempts++
+	nodes := &talostest.Nodes{Down: 2}
+	applier := &talos.Applier{Dialer: nodes, PollInterval: time.Millisecond}
 
-		return attempts < 3
-	}}
-	applier := &talos.Applier{Runner: runner, Talosconfig: "talosconfig", PollInterval: time.Millisecond}
-
-	err := applier.WaitTalos(t.Context(), "10.0.0.1")
-	if err != nil || attempts != 3 {
-		t.Fatalf("WaitTalos() = %v after %d attempts, want success after 3", err, attempts)
+	err := applier.WaitTalos(t.Context(), alpacaHost)
+	if calls := nodes.Calls(); err != nil || len(calls) != 3 {
+		t.Fatalf("WaitTalos() = %v after %q, want success after 3 attempts", err, calls)
 	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
 	defer cancel()
 
-	applier.Runner = &fakeRunner{fail: func([]string) bool { return true }}
+	applier.Dialer = &talostest.Nodes{Down: 1 << 30}
 
-	err = applier.WaitKubernetes(ctx, "alpaca")
-	if !errors.Is(err, talos.ErrKubernetesTimeout) {
-		t.Fatalf("WaitKubernetes() = %v, want %v", err, talos.ErrKubernetesTimeout)
+	err = applier.WaitTalos(ctx, alpacaHost)
+	if !errors.Is(err, talos.ErrTalosTimeout) {
+		t.Fatalf("WaitTalos() = %v, want %v", err, talos.ErrTalosTimeout)
+	}
+}
+
+func TestWaitReady(t *testing.T) {
+	t.Parallel()
+
+	applier := &talos.Applier{Dialer: &talostest.Nodes{}, PollInterval: time.Millisecond}
+
+	err := applier.WaitReady(t.Context(), alpacaHost)
+	if err != nil {
+		t.Fatalf("WaitReady() = %v, want the node to be ready", err)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+
+	applier.Dialer = &talostest.Nodes{Unready: map[string]bool{alpacaHost: true}}
+
+	err = applier.WaitReady(ctx, alpacaHost)
+	if !errors.Is(err, talos.ErrNotReady) ||
+		!strings.Contains(err.Error(), "stage is booting, unmet: "+talostest.UnmetCondition) {
+		t.Fatalf("WaitReady() = %v, want %v with the unmet conditions", err, talos.ErrNotReady)
+	}
+}
+
+func TestKubernetesNodes(t *testing.T) {
+	t.Parallel()
+
+	ready := &corev1.Node{
+		Name: "alpaca",
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{
+			{Type: corev1.NodeReady, Status: corev1.ConditionTrue},
+		}},
+	}
+	notReady := &corev1.Node{
+		Name: "bison",
+		Status: corev1.NodeStatus{Conditions: []corev1.NodeCondition{
+			{Type: corev1.NodeReady, Status: corev1.ConditionFalse},
+		}},
+	}
+	nodes := &talos.KubernetesNodes{Client: fake.NewClientset(ready, notReady), PollInterval: time.Millisecond}
+
+	err := nodes.WaitReady(t.Context(), "alpaca")
+	if err != nil {
+		t.Fatalf("WaitReady(alpaca) = %v, want it to be ready", err)
+	}
+
+	for _, name := range []string{"bison", "missing"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+
+		err = nodes.WaitReady(ctx, name)
+
+		cancel()
+
+		if !errors.Is(err, talos.ErrKubernetesTimeout) {
+			t.Fatalf("WaitReady(%s) = %v, want %v", name, err, talos.ErrKubernetesTimeout)
+		}
 	}
 }
 
@@ -449,7 +348,7 @@ func TestHostname(t *testing.T) {
 		t.Fatalf("Hostname() = %q, want alpaca.example.com", got)
 	}
 
-	if got := cls.Hostname(cluster.MetaNode{Host: "10.0.0.1"}); got != "" {
+	if got := cls.Hostname(cluster.MetaNode{Host: alpacaHost}); got != "" {
 		t.Fatalf("Hostname() = %q, want none for a node without a name", got)
 	}
 }

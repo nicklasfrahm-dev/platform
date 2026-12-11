@@ -69,6 +69,10 @@ type config struct {
 	// which up forwards the pushes of the GitHub App to. Without it or
 	// without webhooks, ArgoCD notices new commits by polling.
 	ArgoCDTokenFile string
+	// TalosRollout rolls out the clusters that the pushes of the GitHub App
+	// change, whose secret bundles were imported with `up cluster import`.
+	// It requires webhooks, a secret provider and talosctl.
+	TalosRollout bool
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
 	// DatabaseURL is the PostgreSQL database that caches the resources. It is
@@ -115,10 +119,6 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		ArgoCDTokenFile: getenv("UP_ARGOCD_TOKEN_FILE"),
 	}
 
-	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {
-		cfg.GitHubWebhookSecret = []byte(secret)
-	}
-
 	if cfg.DatabaseURL == "" {
 		return nil, errMissingDatabaseURL
 	}
@@ -133,6 +133,11 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid UP_GIT_MAX_AGE: %w", err)
 		}
+	}
+
+	err = loadPushConfig(cfg, getenv)
+	if err != nil {
+		return nil, err
 	}
 
 	cfg.GitHubApp, err = loadGitHubAppConfig(getenv)
@@ -153,6 +158,29 @@ func loadConfig(getenv func(string) string) (*config, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadPushConfig reads how up handles the pushes of the GitHub App: the
+// secret of its webhooks and whether the clusters they change are rolled
+// out.
+func loadPushConfig(cfg *config, getenv func(string) string) error {
+	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {
+		cfg.GitHubWebhookSecret = []byte(secret)
+	}
+
+	value := getenv("UP_TALOS_ROLLOUT")
+	if value == "" {
+		return nil
+	}
+
+	rollout, err := strconv.ParseBool(value)
+	if err != nil {
+		return fmt.Errorf("invalid UP_TALOS_ROLLOUT: %w", err)
+	}
+
+	cfg.TalosRollout = rollout
+
+	return nil
 }
 
 // loadClientAuthentication returns how clients authenticate. With OIDC, they sign in

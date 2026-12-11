@@ -37,6 +37,11 @@ tags:
       Keys are environment variable names in upper case: letters, digits and
       underscores, starting with a letter. Values are only returned for a
       single secret, never in lists.
+
+      The Talos secret bundle of a cluster is stored as the secret TALOS_SECRETS
+      in the folder /clusters/<cluster> of the environment prd. up generates
+      the machine configs of a cluster from it when its directory changes, and
+      applies them to its nodes.
   - name: chart
     x-displayName: Charts
     description: Helm charts maintained in the charts/ directory of the platform repository.
@@ -547,6 +552,52 @@ paths:
       responses:
         "204":
           description: The secret was deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/clusters/{name}/secret-bundle:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the cluster directory.
+        schema:
+          type: string
+    get:
+      tags:
+        - secret
+      operationId: getClusterSecretBundle
+      summary: Get the Talos secret bundle of a cluster with its value.
+      responses:
+        "200":
+          description: The secret bundle with its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterSecretBundle"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags:
+        - secret
+      operationId: setClusterSecretBundle
+      summary: Import the Talos secret bundle of a cluster.
+      description: |
+        Stores the secrets.yaml written by talosctl gen secrets. The bundle must
+        be complete, as the nodes of the cluster only accept configs generated
+        from the bundle they were installed with.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SecretValue"
+      responses:
+        "200":
+          description: The stored secret bundle, without its value.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClusterSecretBundle"
         default:
           $ref: "#/components/responses/Problem"
 components:
@@ -1626,3 +1677,50 @@ components:
         value:
           type: string
           description: The new value of the secret.
+    ClusterSecretBundle:
+      type: object
+      description: The Talos secret bundle of a cluster. Its name is the name of the cluster.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ClusterSecretBundle
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ClusterSecretBundleSpec"
+        status:
+          $ref: "#/components/schemas/ClusterSecretBundleStatus"
+    ClusterSecretBundleSpec:
+      type: object
+      properties:
+        value:
+          type: string
+          description: The secrets.yaml of the cluster, only set when the bundle is read.
+    ClusterSecretBundleStatus:
+      type: object
+      required: [environment, path, key, provider]
+      properties:
+        environment:
+          type: string
+          description: Environment of the secret provider that stores the bundle, prd.
+        path:
+          type: string
+          description: Folder of the bundle in the secret provider, /clusters/<cluster>.
+        key:
+          type: string
+          description: Key of the bundle in its folder, TALOS_SECRETS.
+        provider:
+          type: string
+          description: Secret provider that stores the bundle, such as infisical.
+        version:
+          type: integer
+          description: Version of the bundle in the secret provider, if it tracks versions.
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the bundle was last changed, if the secret provider reports it.

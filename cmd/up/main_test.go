@@ -14,6 +14,12 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
+const (
+	helpFlag = "--help"
+	bogus    = "bogus"
+	serveCmd = "serve"
+)
+
 func TestBanner(t *testing.T) {
 	t.Parallel()
 
@@ -30,7 +36,7 @@ func TestBanner(t *testing.T) {
 		t.Fatalf("got %q, want no colors without a terminal", out)
 	}
 
-	sub, err := run(t, "", "config", "--help")
+	sub, err := run(t, "", "config", helpFlag)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,9 +60,9 @@ func TestRootCommand(t *testing.T) {
 		wantErr string
 	}{
 		{name: "client mode by default", args: nil, wantOut: "Serve the API and the web interface"},
-		{name: "help of serve", args: []string{"serve", "--help"}, wantOut: "UP_* environment variables"},
-		{name: "unknown command", args: []string{"bogus"}, wantErr: `unknown command "bogus"`},
-		{name: "arguments to serve", args: []string{"serve", "bogus"}, wantErr: `unknown command "bogus"`},
+		{name: "help of serve", args: []string{serveCmd, helpFlag}, wantOut: "UP_* environment variables"},
+		{name: "unknown command", args: []string{bogus}, wantErr: `unknown command "bogus"`},
+		{name: "arguments to serve", args: []string{serveCmd, bogus}, wantErr: `unknown command "bogus"`},
 	}
 
 	for _, test := range tests {
@@ -65,7 +71,7 @@ func TestRootCommand(t *testing.T) {
 
 			var out bytes.Buffer
 
-			root := newRootCommand(unavailableUpdater(t))
+			root := newRootCommand()
 			root.SetOut(&out)
 			root.SetErr(&out)
 			root.SetArgs(test.args)
@@ -91,17 +97,24 @@ func TestRootCommand(t *testing.T) {
 	}
 }
 
-func TestRootCommandChecksVersion(t *testing.T) {
+func TestExecuteChecksVersion(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name       string
 		args       []string
 		wantChecks int64
+		wantErr    bool
 	}{
 		{name: "client", args: nil, wantChecks: 1},
-		// Help flags skip the hooks of a command.
-		{name: "help", args: []string{"--help"}, wantChecks: 0},
+		{name: "help", args: []string{helpFlag}, wantChecks: 1},
+		{name: "help of a subcommand", args: []string{"config", helpFlag}, wantChecks: 1},
+		{name: "subcommand", args: []string{"version"}, wantChecks: 1},
+		{name: "unknown command", args: []string{bogus}, wantChecks: 1, wantErr: true},
+		{name: "unknown flag", args: []string{"version", "--" + bogus}, wantChecks: 1, wantErr: true},
+		{name: "serve", args: []string{serveCmd, helpFlag}, wantChecks: 0},
+		{name: "upgrade", args: []string{"upgrade", helpFlag}, wantChecks: 0},
+		{name: "shell completion", args: []string{"__complete", ""}, wantChecks: 0},
 	}
 
 	for _, test := range tests {
@@ -116,14 +129,13 @@ func TestRootCommandChecksVersion(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			root := newRootCommand(selfupdate.NewClient(server.URL, "owner/repo", "test", server.Client()))
+			root := newRootCommand()
 			root.SetOut(io.Discard)
 			root.SetErr(io.Discard)
-			root.SetArgs(test.args)
 
-			err := root.Execute()
-			if err != nil {
-				t.Fatal(err)
+			code := execute(root, selfupdate.NewClient(server.URL, "owner/repo", "test", server.Client()), test.args)
+			if (code != 0) != test.wantErr {
+				t.Fatalf("got exit code %d, want error %t", code, test.wantErr)
 			}
 
 			if got := checks.Load(); got != test.wantChecks {
@@ -137,17 +149,5 @@ func TestRootCommandChecksVersion(t *testing.T) {
 func run(t *testing.T, stdin string, args ...string) (string, error) {
 	t.Helper()
 
-	return clienttest.Run(t, newRootCommand(unavailableUpdater(t)), stdin, args...)
-}
-
-// unavailableUpdater returns a client whose releases cannot be listed.
-func unavailableUpdater(t *testing.T) *selfupdate.Client {
-	t.Helper()
-
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		writer.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(server.Close)
-
-	return selfupdate.NewClient(server.URL, "owner/repo", "test", server.Client())
+	return clienttest.Run(t, newRootCommand(), stdin, args...)
 }

@@ -19,9 +19,15 @@ latest stable release with:
 up upgrade
 ```
 
-After every command, up checks for a newer stable release for at most a second
-and recommends `up upgrade` if there is one. The check is skipped silently if
-the release cannot be found in time, and not run by `up serve`.
+After the upgrade, up shows the features and bug fixes of every release since
+the replaced version. `up upgrade --dry-run` shows them without installing
+anything.
+
+While every command runs, up checks for a newer stable release in the
+background for at most a second and recommends `up upgrade` after the command
+if there is one, even if the command failed or only printed its help. The check
+is skipped silently if the release cannot be found in time, and not run by
+`up serve`, `up upgrade` or shell completions.
 
 Releases are cut for the whole repository, but only the ones that changed up
 carry its binaries, `up-<os>-<arch>` for `linux` and `darwin` on `amd64` and
@@ -51,6 +57,7 @@ the file given with `--config`.
 | --------------------------------- | ------------------------------------------------------- |
 | `up version`                      | Print the version of the client.                        |
 | `up upgrade`                      | Upgrade to the latest stable release.                   |
+| `up upgrade --dry-run`            | Show what changed in the latest release.                |
 | `up config add`                   | Add a server and pull its configuration.                |
 | `up config use <name>`            | Switch to another server.                               |
 | `up config list`                  | List the servers and mark the one in use.               |

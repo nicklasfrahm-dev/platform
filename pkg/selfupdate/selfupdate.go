@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -52,6 +53,8 @@ type Release struct {
 	// URL is the web page of the release with its notes. It is empty if
 	// GitHub does not report it.
 	URL string
+	// Notes are the changes of the release.
+	Notes Notes
 	// Asset is the binary for the requested OS and architecture.
 	Asset Asset
 }
@@ -72,6 +75,7 @@ type release struct {
 	HTMLURL    string  `json:"html_url"` //nolint:tagliatelle // The GitHub API defines the name.
 	Draft      bool    `json:"draft"`
 	Prerelease bool    `json:"prerelease"`
+	Body       string  `json:"body"`
 	Assets     []Asset `json:"assets"`
 }
 
@@ -103,11 +107,22 @@ func AssetName(binary, goos, goarch string) string {
 // Latest returns the stable release with the highest version that carries
 // the asset with the given name.
 func (c *Client) Latest(ctx context.Context, asset string) (Release, error) {
+	releases, err := c.Releases(ctx, asset)
+	if err != nil {
+		return Release{}, err
+	}
+
+	return releases[0], nil
+}
+
+// Releases returns the stable releases that carry the asset with the given
+// name, the highest version first. It returns ErrNoRelease if there are none.
+func (c *Client) Releases(ctx context.Context, asset string) ([]Release, error) {
 	url := fmt.Sprintf("%s/repos/%s/releases?per_page=%d", c.apiURL, c.repository, releasesPerPage)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return Release{}, fmt.Errorf("failed to create request: %w", err)
+		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -116,50 +131,55 @@ func (c *Client) Latest(ctx context.Context, asset string) (Release, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Release{}, fmt.Errorf("failed to list releases: %w", err)
+		return nil, fmt.Errorf("failed to list releases: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		return Release{}, fmt.Errorf("failed to list releases: %w: %s", errUnexpectedStatus, resp.Status)
+		return nil, fmt.Errorf("failed to list releases: %w: %s", errUnexpectedStatus, resp.Status)
 	}
 
 	var releases []release
 
 	err = json.NewDecoder(resp.Body).Decode(&releases)
 	if err != nil {
-		return Release{}, fmt.Errorf("failed to decode releases: %w", err)
+		return nil, fmt.Errorf("failed to decode releases: %w", err)
 	}
 
-	return latest(releases, asset)
+	return stableReleases(releases, asset)
 }
 
-// latest returns the stable release with the highest version that carries
-// the asset.
-func latest(releases []release, name string) (Release, error) {
-	var found Release
+// stableReleases returns the stable releases that carry the asset, the
+// highest version first.
+func stableReleases(releases []release, name string) ([]Release, error) {
+	var found []Release
 
 	for _, candidate := range releases {
 		if candidate.Draft || candidate.Prerelease || !isStable(candidate.TagName) {
 			continue
 		}
 
-		if found.Tag != "" && semver.Compare(candidate.TagName, found.Tag) <= 0 {
-			continue
-		}
-
 		for _, asset := range candidate.Assets {
 			if asset.Name == name {
-				found = Release{Tag: candidate.TagName, URL: candidate.HTMLURL, Asset: asset}
+				found = append(found, Release{
+					Tag:   candidate.TagName,
+					URL:   candidate.HTMLURL,
+					Notes: ParseNotes(candidate.Body),
+					Asset: asset,
+				})
 
 				break
 			}
 		}
 	}
 
-	if found.Tag == "" {
-		return Release{}, fmt.Errorf("%w for %s", ErrNoRelease, name)
+	if len(found) == 0 {
+		return nil, fmt.Errorf("%w for %s", ErrNoRelease, name)
 	}
+
+	slices.SortStableFunc(found, func(a, b Release) int {
+		return semver.Compare(b.Tag, a.Tag)
+	})
 
 	return found, nil
 }

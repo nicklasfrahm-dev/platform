@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nicklasfrahm-dev/platform/cmd/up/upgrade"
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
@@ -47,7 +48,7 @@ func RootCommand() *cobra.Command {
 		Args: cobra.NoArgs,
 		// The server is upgraded by rolling out a new image, so there is
 		// nobody to recommend `up upgrade` to.
-		PersistentPostRun: func(*cobra.Command, []string) {},
+		Annotations: map[string]string{upgrade.SkipVersionCheck: "true"},
 		RunE: func(_ *cobra.Command, _ []string) error {
 			return runServer()
 		},

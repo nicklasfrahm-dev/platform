@@ -36,4 +36,5 @@ k8s-monitoring:
 # Let the public-web-gateway's Envoy proxies send traces to the alloy-relay.
 relay:
   envoyProxyNamespaces:
-    - platform
+    platform:
+      enabled: true

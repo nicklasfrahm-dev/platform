@@ -1,4 +1,10 @@
-{{- with .Values.relay.envoyProxyNamespaces }}
+{{- $namespaces := list }}
+{{- range $namespace, $config := .Values.relay.envoyProxyNamespaces }}
+{{- if $config.enabled }}
+{{- $namespaces = append $namespaces $namespace }}
+{{- end }}
+{{- end }}
+{{- with $namespaces }}
 # Envoy Gateway requires a ReferenceGrant in this namespace before an
 # EnvoyProxy in another namespace may use the alloy-relay as its tracing
 # backend.

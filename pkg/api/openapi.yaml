@@ -1481,21 +1481,52 @@ components:
     TaskType:
       type: string
       description: |
-        What the task does. ChartUpgrade upgrades all dependencies of a chart
-        to their latest upstream version and bumps the chart's version.
-        ChartRelease deploys the version of a chart in charts/ to all of its
-        outdated instances, whose target is the name of the chart.
+        What the task does. ChartUpgrade upgrades the dependencies of charts
+        to their latest upstream version and bumps their versions.
+        ChartRelease deploys the version of a chart in charts/ to its
+        outdated instances.
       enum: [ChartUpgrade, ChartRelease]
     TaskSpec:
       type: object
-      required: [type, target]
+      required: [type]
+      description: |
+        What the task changes, in a single pull request. ChartUpgrade tasks
+        upgrade the dependencies of the charts their targets name. ChartRelease
+        tasks release the version in charts/ of the chart named by
+        application, to the instances of the services their targets name, or
+        to all instances that deploy it without targets.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
-        target:
+        application:
           type: string
-          description: Name of the object the task changes, such as the chart directory.
+          description: Chart that a ChartRelease task releases.
           example: cert-manager
+        targets:
+          type: array
+          description: |
+            Objects the task changes. Required for ChartUpgrade tasks and
+            optional for ChartRelease tasks.
+          items:
+            $ref: "#/components/schemas/TaskTarget"
+    TaskTarget:
+      type: object
+      required: [service]
+      properties:
+        service:
+          type: string
+          description: |
+            The chart directory for ChartUpgrade tasks, or the service whose
+            instances a ChartRelease task changes.
+          example: envoy-gateway
+        key:
+          type: string
+          description: |
+            For ChartUpgrade tasks, the only dependency to upgrade instead of
+            all. For ChartRelease tasks, the dotted path of the value in the
+            release files of the instances that holds the version of the
+            chart, chart.tag by default.
+          example: image.tag
     TaskPhase:
       type: string
       description: |

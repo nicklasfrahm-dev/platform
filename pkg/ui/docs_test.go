@@ -141,9 +141,9 @@ func TestDocsSamples(t *testing.T) {
 		{
 			name:       "body",
 			id:         "createTask",
-			form:       url.Values{"body": {`{"spec":{"type":"ChartUpgrade","target":"dex"}}`}},
+			form:       url.Values{"body": {`{"spec":{"type":"ChartUpgrade","targets":[{"service":"dex"}]}}`}},
 			wantStatus: http.StatusOK,
-			contains:   []string{`&#34;target&#34;: &#34;dex&#34;`},
+			contains:   []string{`&#34;service&#34;: &#34;dex&#34;`},
 		},
 		{name: "unknown operation", id: "missing", form: url.Values{}, wantStatus: http.StatusNotFound},
 	}

@@ -48,12 +48,12 @@ type switchDriver struct {
 	err error
 }
 
-func (d *switchDriver) Plan(ctx context.Context, target string) (task.Change, error) {
+func (d *switchDriver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, error) {
 	d.mu.Lock()
 	err := d.err
 	d.mu.Unlock()
 
-	return fakeDriver{err: err}.Plan(ctx, target)
+	return fakeDriver{err: err}.Plan(ctx, spec)
 }
 
 func (d *switchDriver) fail(err error) {
@@ -74,7 +74,7 @@ func newPublishingService(t *testing.T, store task.Store, driver task.Driver) (*
 func createRunning(t *testing.T, service *task.Service) task.Task {
 	t.Helper()
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestCreatePublishesFailure(t *testing.T) {
 
 	service, publisher := newPublishingService(t, &fakeStore{openErr: errBoom}, fakeDriver{})
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}

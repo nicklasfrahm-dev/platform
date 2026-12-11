@@ -132,7 +132,7 @@ func TestPlanUpgrade(t *testing.T) {
 
 			service := newUpgradeService(testCase.source, testCase.upstream)
 
-			upgrade, err := service.PlanUpgrade(t.Context(), "app")
+			upgrade, err := service.PlanUpgrade(t.Context(), "app", "")
 			if !errors.Is(err, testCase.err) {
 				t.Fatalf("got error %v, want %v", err, testCase.err)
 			}
@@ -159,7 +159,7 @@ func TestPlanUpgrade(t *testing.T) {
 func TestPlanUpgradeNotFound(t *testing.T) {
 	t.Parallel()
 
-	_, err := newTestService().PlanUpgrade(t.Context(), "missing")
+	_, err := newTestService().PlanUpgrade(t.Context(), "missing", "")
 	if !errors.Is(err, chart.ErrNotFound) {
 		t.Fatalf("got %v, want %v", err, chart.ErrNotFound)
 	}
@@ -168,7 +168,7 @@ func TestPlanUpgradeNotFound(t *testing.T) {
 func TestPlanUpgradeDependencies(t *testing.T) {
 	t.Parallel()
 
-	upgrade, err := newTestService().PlanUpgrade(t.Context(), dexName)
+	upgrade, err := newTestService().PlanUpgrade(t.Context(), dexName, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestPlanUpgradePrefixes(t *testing.T) {
 			t.Parallel()
 
 			upgrade, err := newUpgradeService(testCase.source, staticUpstream{"a": testCase.upstream}).
-				PlanUpgrade(t.Context(), "app")
+				PlanUpgrade(t.Context(), "app", "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -271,5 +271,44 @@ func TestSetValue(t *testing.T) {
 				t.Errorf("got %q, want %q", got, testCase.want)
 			}
 		})
+	}
+}
+
+func TestPlanUpgradeOnly(t *testing.T) {
+	t.Parallel()
+
+	service := newUpgradeService(multiChart, staticUpstream{"a": patchVersion, "b": "3.0.0", "c": "1.0.0"})
+
+	upgrade, err := service.PlanUpgrade(t.Context(), "app", "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(upgrade.Dependencies) != 1 || upgrade.Dependencies[0].Name != "a" || upgrade.Level != chart.Patch {
+		t.Fatalf("got %+v at level %v, want only a patch of a", upgrade.Dependencies, upgrade.Level)
+	}
+
+	_, err = service.PlanUpgrade(t.Context(), "app", "missing")
+	if !errors.Is(err, chart.ErrNotFound) {
+		t.Fatalf("got %v for a missing dependency, want %v", err, chart.ErrNotFound)
+	}
+}
+
+// tagKey is the key of the tags of release files.
+const tagKey = "tag"
+
+func TestValue(t *testing.T) {
+	t.Parallel()
+
+	source := []byte("chart:\n  name: dex\n  tag: \"1.2.0\"\n")
+
+	got, err := chart.Value(source, []string{"chart", tagKey})
+	if err != nil || got != "1.2.0" {
+		t.Fatalf("got %q, %v, want 1.2.0", got, err)
+	}
+
+	_, err = chart.Value(source, []string{"image", tagKey})
+	if !errors.Is(err, chart.ErrUnexpectedFormat) {
+		t.Fatalf("got %v for a missing value, want %v", err, chart.ErrUnexpectedFormat)
 	}
 }

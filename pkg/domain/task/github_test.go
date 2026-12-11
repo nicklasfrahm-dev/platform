@@ -22,7 +22,10 @@ const (
 	taskID        = "019af5d2-3c4e-7a1b-9c2d-3e4f5a6b7c8d"
 	mergedID      = "019af5d2-3c4e-7a1b-9c2d-000000000006"
 	closedID      = "019af5d2-3c4e-7a1b-9c2d-000000000005"
-	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
+	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","targets":[{"service":"cert-manager"}]} -->`
+	// legacyMarker is the marker of a task opened by an earlier release,
+	// which had a single target.
+	legacyMarker = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
 )
 
 type staticToken struct{}
@@ -47,7 +50,7 @@ type fakeGitHub struct {
 }
 
 func newFakeGitHub() *fakeGitHub {
-	other := func(id string) string { return quote(strings.ReplaceAll(marker, taskID, id)) }
+	other := func(id, mark string) string { return quote(strings.ReplaceAll(mark, taskID, id)) }
 
 	return &fakeGitHub{
 		bodies: make(map[string]map[string]any),
@@ -64,9 +67,9 @@ func newFakeGitHub() *fakeGitHub {
 			},
 			"GET " + repoPath + "issues": {body: `[
 				{"number":7,"state":"open","body":"x\n\n` + quote(marker) + `","pull_request":{"merged_at":null}},
-				{"number":6,"state":"closed","body":"` + other(mergedID) + `",
+				{"number":6,"state":"closed","body":"` + other(mergedID, legacyMarker) + `",
 					"pull_request":{"merged_at":"2026-01-01T00:00:00Z"}},
-				{"number":5,"state":"closed","body":"` + other(closedID) + `","pull_request":{"merged_at":null}},
+				{"number":5,"state":"closed","body":"` + other(closedID, marker) + `","pull_request":{"merged_at":null}},
 				{"number":4,"state":"open","body":"no marker","pull_request":{}},
 				{"number":3,"state":"open","body":"` + quote(marker) + `"}
 			]`},
@@ -133,7 +136,7 @@ func newGitHub(t *testing.T) (*task.GitHub, *fakeGitHub) {
 }
 
 func newTestTask() task.Task {
-	return task.Task{Spec: task.TaskSpec{Type: task.ChartUpgrade, Target: target}, Metadata: meta.ObjectMeta{Name: taskID}}
+	return task.Task{Spec: upgradeSpec(target), Metadata: meta.ObjectMeta{Name: taskID}}
 }
 
 // openChange is the change the tests open a pull request for.
@@ -321,7 +324,7 @@ func TestGitHubList(t *testing.T) {
 				got.Status.PullRequest.State, w.id, w.phase, w.state)
 		}
 
-		if got.Spec.Type != task.ChartUpgrade || got.Spec.Target != target {
+		if got.Spec.Type != task.ChartUpgrade || task.FormatTargets(got.Spec.Targets) != target {
 			t.Errorf("got spec %+v, want a ChartUpgrade of %s", got.Spec, target)
 		}
 	}

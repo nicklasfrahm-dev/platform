@@ -61,7 +61,8 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	trace.SpanFromContext(ctx).SetAttributes(
 		attribute.String("task.id", task.Metadata.Name),
 		attribute.String("task.type", string(task.Spec.Type)),
-		attribute.String("task.target", task.Spec.Target),
+		attribute.String("task.application", task.Spec.Application),
+		attribute.String("task.targets", FormatTargets(task.Spec.Targets)),
 	)
 
 	// A replica without a store may resume a task that another replica
@@ -125,7 +126,8 @@ func (s *Service) created(ctx workflow.Context, task Task) (runOutput, error) {
 	s.logger.InfoContext(ctx, "Created task",
 		slog.String("id", task.Metadata.Name),
 		slog.String("type", string(task.Spec.Type)),
-		slog.String("target", task.Spec.Target),
+		slog.String("application", task.Spec.Application),
+		slog.String("targets", FormatTargets(task.Spec.Targets)),
 		slog.String("pullRequest", task.Status.PullRequest.Url),
 	)
 
@@ -140,7 +142,7 @@ func (s *Service) plan(ctx context.Context, spec TaskSpec) (planned, error) {
 		return planned{Invalid: fmt.Sprintf("%s: unsupported type %q", ErrInvalid, spec.Type)}, nil
 	}
 
-	change, err := driver.Plan(ctx, spec.Target)
+	change, err := driver.Plan(ctx, spec)
 	if errors.Is(err, ErrInvalid) {
 		return planned{Invalid: err.Error()}, nil
 	}
@@ -325,5 +327,5 @@ func combine(stored, running []Task) []Task {
 // deduplicationID identifies the workflows of equal tasks, of which only one
 // may run at a time.
 func deduplicationID(spec TaskSpec) string {
-	return string(spec.Type) + "/" + spec.Target
+	return specID(spec)
 }

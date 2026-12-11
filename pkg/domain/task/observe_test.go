@@ -26,7 +26,7 @@ func reported(phase task.TaskPhase, title string) task.Task {
 		APIVersion: meta.APIVersion,
 		Kind:       task.KindTask,
 		Metadata:   meta.ObjectMeta{Name: reportedID},
-		Spec:       task.TaskSpec{Type: task.ChartUpgrade, Target: target},
+		Spec:       upgradeSpec(target),
 		Status: task.TaskStatus{
 			Phase:     phase,
 			CreatedAt: now,

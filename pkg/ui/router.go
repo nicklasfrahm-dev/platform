@@ -600,12 +600,15 @@ func (r *Router) chartTasks(
 		return upgrade, release
 	}
 
-	upgrades := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartUpgrade, Target: detail.Metadata.Name})
+	upgrades := task.InProgress(tasks.Items, task.TaskSpec{
+		Type:    task.ChartUpgrade,
+		Targets: []task.TaskTarget{{Service: detail.Metadata.Name}},
+	})
 	if len(upgrades) > 0 {
 		upgrade.Active = &upgrades[0]
 	}
 
-	releases := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartRelease, Target: detail.Spec.Name})
+	releases := task.InProgress(tasks.Items, task.TaskSpec{Type: task.ChartRelease, Application: detail.Spec.Name})
 	if len(releases) > 0 {
 		release.Active = &releases[0]
 	}
@@ -650,10 +653,7 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	created, err := r.tasks.Create(req.Context(), task.TaskSpec{
-		Type:   task.TaskType(req.PostForm.Get("type")),
-		Target: req.PostForm.Get("target"),
-	})
+	created, err := r.createTaskFromForm(req)
 	if err != nil {
 		r.logger.WarnContext(req.Context(), "Failed to create task", slog.Any("error", err))
 
@@ -680,7 +680,24 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	// The URL is a path of the web interface, which escapes the names in it.
+	//nolint:gosec // The redirect stays on the web interface.
 	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
+}
+
+// createTaskFromForm creates the task of a form: its type, its application
+// and its targets in their text form, such as cert-manager,dex:image.tag.
+func (r *Router) createTaskFromForm(req *http.Request) (task.Task, error) {
+	targets, err := task.ParseTargets(req.PostForm.Get("targets"))
+	if err != nil {
+		return task.Task{}, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return r.tasks.Create(req.Context(), task.TaskSpec{ //nolint:wrapcheck // Rendered for the user as is.
+		Type:        task.TaskType(req.PostForm.Get("type")),
+		Application: req.PostForm.Get("application"),
+		Targets:     targets,
+	})
 }
 
 // artifactChanges subscribes to published versions of artifacts.

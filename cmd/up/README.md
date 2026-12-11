@@ -65,6 +65,8 @@ the file given with `--config`.
 | `up logout [name]`                | Delete the stored credentials of a server.              |
 | `up whoami [name]`                | Show who a server authenticates you as.                 |
 | `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
+| `up task create ...`              | Create a [task](#architecture), such as a chart release. |
+| `up task status <id>`             | Show the phase and pull request of a task.              |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
@@ -224,22 +226,43 @@ The domains are:
   and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
-  a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
+  a UUID v7 that sorts by creation time, a `type`, `targets`, an
+  `application` for releases, and a phase:
 
   | Phase       | Meaning                                                        |
   | ----------- | -------------------------------------------------------------- |
   | `Open`      | Created, but not started yet.                                  |
   | `Running`   | Opening its pull request, or waiting for it to be merged.      |
   | `Completed` | Its pull request was merged.                                   |
-  | `Failed`    | It could not open its pull request, or it was closed unmerged. |
+  | `Failed`    | It could not be planned or open its pull request, or it was closed unmerged. |
   | `Canceled`  | The base branch already contains its change, so it was closed. |
 
-  The only type is `ChartUpgrade`, started from the page of a chart with
-  outdated dependencies. It upgrades all dependencies of the chart to their
-  latest upstream version in `Chart.yaml`, bumps the chart's version by the
-  largest change of any dependency (major, minor or patch) and moves
-  `appVersion` along if it was the version of an upgraded dependency. Only the
-  values are replaced, so comments and formatting are kept.
+  A task changes all of its targets in a single pull request. Each target
+  is a `service` with an optional `key`, whose meaning depends on the type:
+
+  - `ChartUpgrade` upgrades the dependencies of the charts its targets name
+    (their directories in `charts/`) to their latest upstream version in
+    `Chart.yaml`, only the dependency named by the `key` of a target if it
+    has one. It bumps each chart's version by the largest change of any of
+    its upgraded dependencies (major, minor or patch) and moves `appVersion`
+    along if it was the version of an upgraded dependency. Only the values are
+    replaced, so comments and formatting are kept. Charts that are up to date
+    are left out.
+  - `ChartRelease` releases the version in `charts/` of the chart named by
+    `application` to the outdated instances of the services its targets name,
+    or to all instances that deploy it without targets. The `key` of a target
+    is the dotted path of the value in the release files that holds the
+    version, `chart.tag` by default, such as `image.tag`.
+
+  The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
+  to all of its instances from the page of the chart. The CLI takes the
+  targets as a comma-separated list of `service[:key]`:
+
+  ```bash
+  up task create --type ChartUpgrade --targets cert-manager,dex
+  up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
+  up task status <id>
+  ```
 
   Tasks are backed by their pull requests, so all replicas see the same tasks
   and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
@@ -248,8 +271,9 @@ The domains are:
   labelled pull requests, cached for 30 seconds. Every task runs as a durable
   [workflow](#workflows) whose ID is the task's ID, so a task that has not
   opened its pull request yet, or failed before, is listed from its workflow
-  for 24 hours, by every replica. Only one task with the same type and target
-  runs at a time. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  for 24 hours, by every replica. Tasks that change the same files do not run
+  at once: tasks of the same type, and of the same application for releases,
+  that share a target, or releases of an application without targets. Creating a task (`POST /api/v1/tasks`) returns `201` with
   the `Open` task as soon as its workflow is queued; its progress, such as
   its pull request or why it failed, shows in its status subresource
   (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,

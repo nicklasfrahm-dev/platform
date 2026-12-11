@@ -1,0 +1,175 @@
+// Package talostest simulates the Talos API of nodes for tests.
+package talostest
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+
+	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/talos"
+)
+
+var (
+	// ErrRejected is returned by nodes that reject a config.
+	ErrRejected = errors.New("config rejected")
+	// ErrDown is returned while the Talos API of a node is down.
+	ErrDown = errors.New("node is down")
+)
+
+// UnmetCondition is why a node that is not ready is not ready.
+const UnmetCondition = "etcd: service not healthy"
+
+// Nodes simulates the Talos API of nodes by their host. Its fields script
+// the nodes and must be set before it is used.
+type Nodes struct {
+	// Reject are the hosts that reject every config, also in maintenance
+	// mode.
+	Reject map[string]bool
+	// Maintenance are the hosts in maintenance mode, which only accept
+	// configs in maintenance mode.
+	Maintenance map[string]bool
+	// Unready are the hosts that are never ready.
+	Unready map[string]bool
+	// Down is how many calls of Version fail before the nodes respond.
+	Down int
+
+	mu      sync.Mutex
+	applied map[string][]byte
+	order   []string
+	calls   []string
+}
+
+var _ talos.Dialer = (*Nodes)(nil)
+
+// Dialer returns the nodes for any talosconfig, for talos.Rollout.
+//
+//nolint:ireturn // Implements the Dial field of talos.Rollout.
+func (n *Nodes) Dialer(*clientconfig.Config) talos.Dialer {
+	return n
+}
+
+// Dial implements talos.Dialer.
+//
+//nolint:ireturn // Implements talos.Dialer.
+func (n *Nodes) Dial(_ context.Context, host string) (talos.Node, error) {
+	return &node{nodes: n, host: host}, nil
+}
+
+// DialMaintenance implements talos.Dialer.
+//
+//nolint:ireturn // Implements talos.Dialer.
+func (n *Nodes) DialMaintenance(_ context.Context, host string) (talos.Node, error) {
+	return &node{nodes: n, host: host, maintenance: true}, nil
+}
+
+// Applied returns the last config applied to the node at host.
+func (n *Nodes) Applied(host string) ([]byte, bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	config, ok := n.applied[host]
+
+	return config, ok
+}
+
+// AppliedHosts returns the hosts that configs were applied to, in order.
+func (n *Nodes) AppliedHosts() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return slices.Clone(n.order)
+}
+
+// Calls returns the calls to the nodes, such as "10.0.0.1 apply", in order.
+func (n *Nodes) Calls() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	return slices.Clone(n.calls)
+}
+
+func (n *Nodes) record(host, call string) {
+	n.calls = append(n.calls, host+" "+call)
+}
+
+// node is a connection to a simulated node.
+type node struct {
+	nodes       *Nodes
+	host        string
+	maintenance bool
+}
+
+func (c *node) ApplyConfiguration(_ context.Context, config []byte) error {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	call := "apply"
+	if c.maintenance {
+		call = "apply in maintenance mode"
+	}
+
+	nodes.record(c.host, call)
+
+	if nodes.Reject[c.host] || nodes.Maintenance[c.host] != c.maintenance {
+		return ErrRejected
+	}
+
+	if nodes.applied == nil {
+		nodes.applied = map[string][]byte{}
+	}
+
+	nodes.applied[c.host] = config
+	nodes.order = append(nodes.order, c.host)
+
+	return nil
+}
+
+func (c *node) MachineStatus(context.Context) (talos.MachineStatus, error) {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	nodes.record(c.host, "status")
+
+	if nodes.Unready[c.host] {
+		return talos.MachineStatus{Stage: "booting", UnmetConditions: []string{UnmetCondition}}, nil
+	}
+
+	return talos.MachineStatus{Stage: "running", Ready: true}, nil
+}
+
+func (c *node) Reboot(context.Context) error {
+	c.nodes.mu.Lock()
+	defer c.nodes.mu.Unlock()
+
+	c.nodes.record(c.host, "reboot")
+
+	return nil
+}
+
+func (c *node) Version(context.Context) error {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	nodes.record(c.host, "version")
+
+	if nodes.Down > 0 {
+		nodes.Down--
+
+		return ErrDown
+	}
+
+	return nil
+}
+
+func (*node) Close() error {
+	return nil
+}

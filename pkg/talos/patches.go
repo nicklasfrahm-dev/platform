@@ -2,6 +2,8 @@ package talos
 
 import (
 	"fmt"
+	"io/fs"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -32,6 +34,8 @@ type Patch struct {
 	Kind PatchKind
 	// Pool is the pool the patch applies to if it is a PatchPool.
 	Pool string
+	// Data is the content of the patch.
+	Data []byte
 }
 
 var poolPatchPattern = regexp.MustCompile(`^20-pool-(.+)\.yaml$`)
@@ -58,9 +62,10 @@ func ClassifyPatch(path string) Patch {
 	}
 }
 
-// loadPatches returns the patches of the cluster in dir, sorted by name.
-func loadPatches(dir string) ([]Patch, error) {
-	files, err := filepath.Glob(filepath.Join(dir, patchesDir, "*.yaml"))
+// loadPatches returns the patches of the cluster whose directory is fsys,
+// sorted by name, with their paths in dir.
+func loadPatches(fsys fs.FS, dir string) ([]Patch, error) {
+	files, err := fs.Glob(fsys, path.Join(patchesDir, "*.yaml"))
 	if err != nil {
 		return nil, fmt.Errorf("failed to find patches: %w", err)
 	}
@@ -68,8 +73,15 @@ func loadPatches(dir string) ([]Patch, error) {
 	sort.Strings(files)
 
 	patches := make([]Patch, len(files))
+
 	for index, file := range files {
-		patches[index] = ClassifyPatch(file)
+		data, err := fs.ReadFile(fsys, file)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read patch %s: %w", file, err)
+		}
+
+		patches[index] = ClassifyPatch(filepath.Join(dir, filepath.FromSlash(file)))
+		patches[index].Data = data
 	}
 
 	return patches, nil

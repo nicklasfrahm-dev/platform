@@ -1,6 +1,7 @@
 // Package talos generates the Talos machine configs of the clusters of the
-// platform and applies them to their nodes with talosctl. It reports no
-// progress itself, so that the client of up can present it.
+// platform with the Talos Go library and applies them to their nodes through
+// their Talos API, as talosctl would. It reports no progress itself, so that
+// the client of up can present it.
 //
 // A cluster is a directory, such as clusters/cph02, that contains:
 //
@@ -70,7 +71,14 @@ type Cluster struct {
 
 // Load reads and validates the cluster in dir.
 func Load(dir string) (*Cluster, error) {
-	data, err := os.ReadFile(filepath.Join(dir, MetaFile)) //nolint:gosec // The cluster directory is chosen by the user.
+	return LoadFS(os.DirFS(dir), dir)
+}
+
+// LoadFS reads and validates the cluster whose directory is fsys, such as
+// a directory of a snapshot of the repository. dir is the path of the
+// directory, which names the cluster and its files.
+func LoadFS(fsys fs.FS, dir string) (*Cluster, error) {
+	data, err := fs.ReadFile(fsys, MetaFile)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: no %s in %s", ErrNoCluster, MetaFile, dir)
 	}
@@ -93,7 +101,7 @@ func Load(dir string) (*Cluster, error) {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidMeta, err)
 	}
 
-	patches, err := loadPatches(dir)
+	patches, err := loadPatches(fsys, dir)
 	if err != nil {
 		return nil, err
 	}

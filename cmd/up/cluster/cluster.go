@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"time"
 
+	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -16,6 +18,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/client"
 	domain "github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/talos"
 )
 
 // allClusters is the cluster argument of `up cluster kubeconfig` that adds the
@@ -33,7 +36,7 @@ func RootCommand() *cobra.Command {
 
 	path := client.AddConfigFlag(cmd.PersistentFlags())
 
-	cmd.AddCommand(newClusterKubeconfigCommand(path))
+	cmd.AddCommand(newClusterKubeconfigCommand(path), newClusterImportCommand(path), newClusterRolloutCommand(path))
 
 	return cmd
 }
@@ -233,6 +236,16 @@ type session struct {
 
 	entry client.Server
 	token string
+
+	// dial connects to the nodes of a cluster with its talosconfig, or with
+	// the Talos client if nil.
+	dial func(talosconfig *clientconfig.Config) talos.Dialer
+	// pollInterval is how often a node is checked until it is ready, or the
+	// default of talos.Applier if zero.
+	pollInterval time.Duration
+	// readyTimeout bounds how long a node may take to be ready again, or
+	// the default of talos.Rollout if zero.
+	readyTimeout time.Duration
 }
 
 // newSession returns the session of cmd with the client configuration at

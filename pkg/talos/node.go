@@ -1,0 +1,154 @@
+package talos
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/cosi-project/runtime/pkg/safe"
+	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/client"
+	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
+	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+)
+
+// Node is the Talos API of a node.
+type Node interface {
+	// ApplyConfiguration applies config in the default mode of talosctl,
+	// which applies it without a reboot.
+	ApplyConfiguration(ctx context.Context, config []byte) error
+	// MachineStatus returns the status of the node.
+	MachineStatus(ctx context.Context) (MachineStatus, error)
+	// Reboot reboots the node.
+	Reboot(ctx context.Context) error
+	// Version returns an error unless the Talos API of the node responds.
+	Version(ctx context.Context) error
+	// Close closes the connection to the node.
+	Close() error
+}
+
+// MachineStatus is the status of a node, as Talos reports it.
+type MachineStatus struct {
+	// Stage is the stage of the node, such as booting or running.
+	Stage string
+	// Ready reports that the services of the node are healthy.
+	Ready bool
+	// UnmetConditions are why the node is not ready, such as
+	// "etcd: service not healthy".
+	UnmetConditions []string
+}
+
+// Dialer connects to the Talos API of the nodes of a cluster.
+type Dialer interface {
+	// Dial connects to the node at host with the credentials of the
+	// cluster.
+	Dial(ctx context.Context, host string) (Node, error)
+	// DialMaintenance connects to the node at host in maintenance mode,
+	// which is how new nodes are installed, without verifying it.
+	DialMaintenance(ctx context.Context, host string) (Node, error)
+}
+
+// ClientDialer connects to nodes with the Talos client and the talosconfig
+// of their cluster, as talosctl does.
+type ClientDialer struct {
+	Config *clientconfig.Config
+}
+
+var _ Dialer = ClientDialer{}
+
+// Dial implements Dialer.
+//
+//nolint:ireturn // Nodes are faked in tests.
+func (d ClientDialer) Dial(ctx context.Context, host string) (Node, error) {
+	talos, err := client.New(ctx,
+		client.WithConfig(d.Config), client.WithDefaultGRPCDialOptions(), client.WithEndpoints(host))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to %s: %w", host, err)
+	}
+
+	return &clientNode{client: talos, host: host}, nil
+}
+
+// DialMaintenance implements Dialer.
+//
+//nolint:ireturn // Nodes are faked in tests.
+func (ClientDialer) DialMaintenance(ctx context.Context, host string) (Node, error) {
+	talos, err := client.New(ctx, client.WithDefaultGRPCDialOptions(), client.WithMaintenanceMode(host, nil))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to %s in maintenance mode: %w", host, err)
+	}
+
+	return &clientNode{client: talos}, nil
+}
+
+// clientNode is a node reached with the Talos client. Requests are sent to
+// host, unless it is empty, as in maintenance mode, which serves only the
+// node itself.
+type clientNode struct {
+	client *client.Client
+	host   string
+}
+
+func (n *clientNode) ApplyConfiguration(ctx context.Context, config []byte) error {
+	_, err := n.client.ApplyConfiguration(n.target(ctx), &machineapi.ApplyConfigurationRequest{
+		Data: config,
+		Mode: machineapi.ApplyConfigurationRequest_AUTO,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to apply config: %w", err)
+	}
+
+	return nil
+}
+
+func (n *clientNode) MachineStatus(ctx context.Context) (MachineStatus, error) {
+	status, err := safe.StateGet[*runtime.MachineStatus](n.target(ctx), n.client.COSI,
+		runtime.NewMachineStatus().Metadata())
+	if err != nil {
+		return MachineStatus{}, fmt.Errorf("failed to get machine status: %w", err)
+	}
+
+	spec := status.TypedSpec()
+	unmet := make([]string, 0, len(spec.Status.UnmetConditions))
+
+	for _, condition := range spec.Status.UnmetConditions {
+		unmet = append(unmet, condition.Name+": "+condition.Reason)
+	}
+
+	return MachineStatus{Stage: spec.Stage.String(), Ready: spec.Status.Ready, UnmetConditions: unmet}, nil
+}
+
+func (n *clientNode) Reboot(ctx context.Context) error {
+	err := n.client.Reboot(n.target(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to reboot: %w", err)
+	}
+
+	return nil
+}
+
+func (n *clientNode) Version(ctx context.Context) error {
+	_, err := n.client.Version(n.target(ctx))
+	if err != nil {
+		return fmt.Errorf("failed to get version: %w", err)
+	}
+
+	return nil
+}
+
+func (n *clientNode) Close() error {
+	err := n.client.Close()
+	if err != nil {
+		return fmt.Errorf("failed to close connection: %w", err)
+	}
+
+	return nil
+}
+
+// target sends requests of ctx to host, unless it is empty.
+func (n *clientNode) target(ctx context.Context) context.Context {
+	if n.host == "" {
+		return ctx
+	}
+
+	return client.WithNode(ctx, n.host)
+}

@@ -68,6 +68,8 @@ the file given with `--config`.
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
+| `up cluster import <cluster>`     | Import the Talos secret bundle of a cluster, once.      |
+| `up cluster rollout <cluster>`    | Generate and apply the Talos configs of a cluster.      |
 
 `up config add` prompts for the URL of the server in a terminal UI, unless
 `--server` is given, and names the server after the host and port of its
@@ -117,8 +119,8 @@ be viewed and downloaded as `<cluster>.yaml` on the cluster page.
 ### Talos
 
 `up talos` manages the Talos clusters in [`clusters/`](../../clusters) with
-`talosctl`, run from the root of the repository or with `--cluster-home`
-pointing to the directory of the clusters. A cluster directory contains:
+the Talos Go library, without `talosctl`, run from the root of the repository
+or with `--cluster-home` pointing to the directory of the clusters. A cluster directory contains:
 
 - `meta.yaml`: The name, endpoint and domain of the cluster, the pinned
   `talosVersion` and `kubernetesVersion`, and its pools of nodes, each with a
@@ -131,12 +133,40 @@ pointing to the directory of the clusters. A cluster directory contains:
 
 `up talos gen <name>` generates the config of every pool to
 `gen/<pool>.yaml`, labelling its nodes with `platform.nicklasfrahm.dev/pool`,
-and the `talosconfig` to the cluster directory. `up talos apply <name>` sets
+and the `talosconfig` to the cluster directory. The configs are the same as
+those of `talosctl gen config` and `talosctl machineconfig patch` with their
+defaults, in the version of the Talos library in `go.mod`. `up talos apply <name>` sets
 the hostname of every node in the config of its pool and applies it, falling
 back to maintenance mode for new nodes. With `--reboot`, every node is
-rebooted and must be ready in Kubernetes, using the current context of
-`kubectl`, before the next one is applied. Failed nodes do not stop the
-others. The output of `talosctl` is only shown for the steps that fail.
+rebooted and must be ready in Kubernetes, using the current context of the
+kubeconfig, before the next one is applied. Failed nodes do not stop the
+others.
+
+### Rollout
+
+Once the secret bundle of a cluster is imported, the server
+[rolls it out](#cluster-rollouts) whenever a push changes its directory, so
+that its `secrets.yaml` does not have to exist on disk.
+
+`up cluster import <cluster>` imports the `secrets.yaml` of a cluster, or the
+file of `--file`, into the secret provider of the server, as `TALOS_SECRETS`
+in the folder `/clusters/<cluster>` of `prd`. This is done once per cluster
+and is not part of its lifecycle. The bundle must be complete and its
+Kubernetes certificate authority must be the `certificateAuthority` of the
+`meta.yaml`. A different bundle that was already imported is only replaced
+with `--force`, as the nodes only accept configs of the bundle they were
+installed with.
+
+`up cluster rollout <cluster>` does what the server does, from the cluster
+directory on disk: it fetches the imported bundle, generates the configs and
+applies them to one node after another. The bundle, the configs and the
+`talosconfig` only exist in memory and are never written to disk. After every
+node, the rollout waits until
+Talos reports it as running and ready again, which means that the services
+the change restarted are healthy, and it stops at the first node that fails
+or is not ready within 30 minutes, leaving the nodes after it alone. Talos
+applies configs without rebooting, so changes that need a reboot take effect
+with the next one, such as with `up talos apply --reboot`.
 
 ### Client configuration
 
@@ -404,6 +434,21 @@ admits only the projected token of up's service account for the audience
 (`webhook.auth` of `charts/argocd`). ArgoCD has no webhook secret and
 accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
 
+### Cluster rollouts
+
+With `UP_TALOS_ROLLOUT`, one replica rolls out every cluster whose directory
+in `clusters/` a push to `UP_GIT_BRANCH` changes, or every cluster if GitHub
+truncated the push, once the pushed commit is served. Clusters without an
+[imported](#rollout) secret bundle are skipped. The rollout generates the
+configs in memory from the served commit and the bundle and applies them to
+the nodes through their Talos API, one after another, each of which must be
+ready again before the next. A rollout stops at the first node that fails
+and is retried like any other event, which applies the configs to the nodes
+again; nodes ignore configs that they already run. The lease of an event
+bounds a rollout to 5 minutes, so a node that is not ready by then stops the
+rollout, too, until its retry. The rollout is disabled without
+webhooks or a secret provider.
+
 ### Secrets
 
 up proxies the secrets of services to a pluggable secret provider, selected
@@ -529,6 +574,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GITHUB_API_URL`                           | `https://api.github.com`                           | GitHub API, for GitHub Enterprise Server.                 |
 | `UP_GITHUB_WEBHOOK_SECRET`                    |                                                    | Secret of the GitHub App's webhooks. Omit to poll.        |
 | `UP_ARGOCD_TOKEN_FILE`                        |                                                    | Token for the webhooks of ArgoCD. Omit to not notify it.  |
+| `UP_TALOS_ROLLOUT`                            | `false`                                            | Roll out the clusters that pushes change.                 |
 | `UP_ENDOFLIFE_URL`                            | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.             |
 | `UP_DATABASE_URL`                             |                                                    | PostgreSQL database of the cache. Required.               |
 | `UP_OIDC_ISSUER_URL`                          | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                                    |

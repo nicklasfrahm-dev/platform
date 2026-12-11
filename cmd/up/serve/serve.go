@@ -170,7 +170,7 @@ func newMux(
 	mux := http.NewServeMux()
 	registerAPI(mux, configService, domains, taskService, secretService)
 
-	err := registerEvents(mux, cfg, bus, logger, argoCDEnabled(cfg))
+	err := registerEvents(mux, cfg, bus, logger, argoCDEnabled(cfg) || rolloutEnabled(cfg))
 	if err != nil {
 		return nil, nil, err
 	}

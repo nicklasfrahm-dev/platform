@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/spf13/cobra"
 
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
@@ -45,7 +46,7 @@ func RootCommand() *cobra.Command {
 		Use:   "talos",
 		Short: "Generate and apply the Talos configs of the clusters",
 		Long: "Generate the Talos machine configs of the clusters of the platform and apply them to their " +
-			"nodes with talosctl. A cluster is a directory, such as clusters/cph02, with a meta.yaml that " +
+			"nodes through the Talos API. A cluster is a directory, such as clusters/cph02, with a meta.yaml that " +
 			"describes its pools of nodes, the config patches in patches/ and the secret bundle secrets.yaml.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -71,10 +72,7 @@ func newTalosGenCommand(home *string) *cobra.Command {
 			"talosconfig to the cluster directory. The secret bundle is generated if it does not exist yet.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-
-			return newTalosSession(cmd, *home).generate(ctx, args[0])
+			return newTalosSession(cmd, *home).generate(args[0])
 		},
 	}
 }
@@ -88,7 +86,7 @@ func newTalosApplyCommand(home *string) *cobra.Command {
 		Long: "Apply the generated config of its pool to every node of CLUSTER, one after another. Nodes " +
 			"that reject the config are retried in maintenance mode, which is how new nodes are installed. " +
 			"With --reboot, every node is rebooted and must be ready in Kubernetes before the next one is " +
-			"applied, which uses the current context of kubectl.",
+			"applied, which uses the current context of the kubeconfig, $KUBECONFIG or ~/.kube/config.",
 		Args: cobra.ExactArgs(1),
 	}
 
@@ -106,45 +104,46 @@ func newTalosApplyCommand(home *string) *cobra.Command {
 
 // talosSession runs the commands of `up talos`.
 type talosSession struct {
-	out    io.Writer
-	style  cli.Styler
-	runner talos.Runner
+	out   io.Writer
+	style cli.Styler
 	// home is the directory of the clusters.
 	home string
 	// pollInterval is how often a rebooted node is checked, or the default
 	// of talos.Applier if zero.
 	pollInterval time.Duration
-	// lookPath returns an error if a command is not installed.
-	lookPath func(names ...string) error
+	// dial connects to the nodes of a cluster with its talosconfig.
+	dial func(talosconfig *clientconfig.Config) talos.Dialer
+	// kubernetes connects to the Kubernetes cluster of the current context.
+	kubernetes func() (*talos.KubernetesNodes, error)
 }
 
 func newTalosSession(cmd *cobra.Command, home string) *talosSession {
 	return &talosSession{
-		out:      cmd.OutOrStdout(),
-		style:    cli.NewStyler(cmd.OutOrStdout()),
-		runner:   talos.ExecRunner{},
-		home:     home,
-		lookPath: talos.LookPath,
+		out:   cmd.OutOrStdout(),
+		style: cli.NewStyler(cmd.OutOrStdout()),
+		home:  home,
+		dial: func(talosconfig *clientconfig.Config) talos.Dialer {
+			return talos.ClientDialer{Config: talosconfig}
+		},
+		kubernetes: talos.NewKubernetesNodes,
 	}
 }
 
 // generate generates the configs of the cluster called name.
-func (t *talosSession) generate(ctx context.Context, name string) error {
-	cls, err := t.prepare(name, "talosctl")
+func (t *talosSession) generate(name string) error {
+	cls, err := t.prepare(name)
 	if err != nil {
 		return err
 	}
 
 	t.printf("Generating Talos configs for %s%s\n\n", t.style.Name(cls.Meta.Name), t.style.Muted(versions(cls.Meta)))
 
-	generator := &talos.Generator{Runner: t.runner}
-
 	var secrets string
 
 	err = t.step("Preparing secret bundle", func(*cli.Spinner) (string, error) {
-		path, created, err := generator.EnsureSecretBundle(ctx, cls)
+		path, created, err := talos.EnsureSecretBundle(cls)
 		if err != nil {
-			return "", err //nolint:wrapcheck // The generator describes its errors.
+			return "", err //nolint:wrapcheck // The talos package describes its errors.
 		}
 
 		secrets = path
@@ -158,14 +157,12 @@ func (t *talosSession) generate(ctx context.Context, name string) error {
 		return err
 	}
 
-	base, err := t.generateBase(ctx, generator, cls, secrets)
+	configs, err := t.generateConfigs(cls, secrets)
 	if err != nil {
 		return err
 	}
 
-	defer func() { _ = base.Close() }()
-
-	err = t.generatePools(ctx, generator, cls, base)
+	err = t.writePools(cls, configs)
 	if err != nil {
 		return err
 	}
@@ -177,62 +174,45 @@ func (t *talosSession) generate(ctx context.Context, name string) error {
 	return nil
 }
 
-// generateBase generates the base configs of the cluster and installs its
-// talosconfig.
-func (t *talosSession) generateBase(ctx context.Context, generator *talos.Generator, cls *talos.Cluster,
-	secrets string,
-) (*talos.Base, error) {
-	var base *talos.Base
+// generateConfigs generates the configs of the cluster with the secret
+// bundle at secrets and installs its talosconfig.
+func (t *talosSession) generateConfigs(cls *talos.Cluster, secrets string) (*talos.Configs, error) {
+	var configs *talos.Configs
 
-	err := t.step("Generating base configs", func(*cli.Spinner) (string, error) {
-		generated, err := generator.GenerateBase(ctx, cls, secrets)
+	err := t.step("Generating configs", func(*cli.Spinner) (string, error) {
+		secretBundle, err := talos.ReadSecretBundle(secrets)
 		if err != nil {
-			return "", err //nolint:wrapcheck // The generator describes its errors.
+			return "", err //nolint:wrapcheck // The talos package describes its errors.
 		}
 
-		base = generated
+		configs, err = talos.Generate(cls, secretBundle)
+		if err != nil {
+			return "", err //nolint:wrapcheck // The talos package describes its errors.
+		}
 
-		return "Generated base configs" + t.style.Muted(" with "+count(basePatches(cls), "patch", "patches")), nil
+		return "Generated configs" + t.style.Muted(" with "+count(len(cls.Patches), "patch", "patches")), nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
 	err = t.step("Installing talosconfig", func(*cli.Spinner) (string, error) {
-		err := generator.Install(cls, base)
+		err := talos.Install(cls, configs)
 		if err != nil {
-			return "", err //nolint:wrapcheck // The generator describes its errors.
+			return "", err //nolint:wrapcheck // The talos package describes its errors.
 		}
 
 		return "Installed " + filepath.Join(cls.Dir, talos.TalosconfigFile), nil
 	})
 	if err != nil {
-		_ = base.Close()
-
 		return nil, err
 	}
 
-	return base, nil
+	return configs, nil
 }
 
-// basePatches returns the number of patches of the base configs, as the pool
-// patches are applied to the configs of the pools instead.
-func basePatches(cls *talos.Cluster) int {
-	patches := 0
-
-	for _, patch := range cls.Patches {
-		if patch.Kind != talos.PatchPool {
-			patches++
-		}
-	}
-
-	return patches
-}
-
-// generatePools generates the config of every pool of the cluster.
-func (t *talosSession) generatePools(ctx context.Context, generator *talos.Generator, cls *talos.Cluster,
-	base *talos.Base,
-) error {
+// writePools writes the config of every pool of the cluster.
+func (t *talosSession) writePools(cls *talos.Cluster, configs *talos.Configs) error {
 	width := 0
 	for _, pool := range cls.Meta.Pools {
 		width = max(width, len(cls.ConfigPath(pool.Name)))
@@ -241,10 +221,10 @@ func (t *talosSession) generatePools(ctx context.Context, generator *talos.Gener
 	for _, pool := range cls.Meta.Pools {
 		path := cls.ConfigPath(pool.Name)
 
-		err := t.step("Generating "+path, func(*cli.Spinner) (string, error) {
-			_, err := generator.GeneratePool(ctx, cls, base, pool)
+		err := t.step("Writing "+path, func(*cli.Spinner) (string, error) {
+			_, err := talos.WritePool(cls, configs, pool.Name)
 			if err != nil {
-				return "", err //nolint:wrapcheck // The generator describes its errors.
+				return "", err //nolint:wrapcheck // The talos package describes its errors.
 			}
 
 			// The path is padded before it is styled, as escape sequences
@@ -263,19 +243,14 @@ func (t *talosSession) generatePools(ctx context.Context, generator *talos.Gener
 // apply applies the configs of the cluster called name to its nodes and
 // reboots them if reboot is true.
 func (t *talosSession) apply(ctx context.Context, name string, reboot bool) error {
-	commands := []string{"talosctl"}
-	if reboot {
-		commands = append(commands, "kubectl")
-	}
-
-	cls, err := t.prepare(name, commands...)
+	cls, err := t.prepare(name)
 	if err != nil {
 		return err
 	}
 
-	talosconfig, err := cls.Talosconfig()
+	applier, kubernetes, err := t.connect(cls, reboot)
 	if err != nil {
-		return cli.NewError(err).WithHint("Generate it with `" + t.command("gen", cls.Meta.Dir) + "`.")
+		return err
 	}
 
 	action := "Applying Talos configs to %s\n\n"
@@ -286,11 +261,12 @@ func (t *talosSession) apply(ctx context.Context, name string, reboot bool) erro
 	t.printf(action, t.style.Name(cls.Meta.Name))
 
 	nodes := &nodeApplier{
-		session: t,
-		cluster: cls,
-		applier: &talos.Applier{Runner: t.runner, Talosconfig: talosconfig, PollInterval: t.pollInterval},
-		reboot:  reboot,
-		width:   labelWidths(cls.Meta.Pools),
+		session:    t,
+		cluster:    cls,
+		applier:    applier,
+		kubernetes: kubernetes,
+		reboot:     reboot,
+		width:      labelWidths(cls.Meta.Pools),
 	}
 
 	failed, missing := 0, false
@@ -320,12 +296,45 @@ func (t *talosSession) apply(ctx context.Context, name string, reboot bool) erro
 	return nil
 }
 
+// connect returns the applier of the nodes of the cluster with its
+// talosconfig and, if they are rebooted, the Kubernetes cluster of the
+// current context of the kubeconfig to wait for them.
+func (t *talosSession) connect(cls *talos.Cluster, reboot bool) (*talos.Applier, *talos.KubernetesNodes, error) {
+	path, err := cls.Talosconfig()
+	if err != nil {
+		return nil, nil, cli.NewError(err).WithHint("Generate it with `" + t.command("gen", cls.Meta.Dir) + "`.")
+	}
+
+	talosconfig, err := clientconfig.Open(path)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to read talosconfig: %w", err)
+	}
+
+	applier := &talos.Applier{Dialer: t.dial(talosconfig), PollInterval: t.pollInterval}
+
+	if !reboot {
+		return applier, nil, nil
+	}
+
+	kubernetes, err := t.kubernetes()
+	if err != nil {
+		return nil, nil, cli.NewError(err).WithHint("Add the kubeconfig of the cluster with `up cluster kubeconfig " +
+			cls.Meta.Name + "`.")
+	}
+
+	kubernetes.PollInterval = t.pollInterval
+
+	return applier, kubernetes, nil
+}
+
 // nodeApplier applies the configs of a cluster to its nodes.
 type nodeApplier struct {
 	session *talosSession
 	cluster *talos.Cluster
 	applier *talos.Applier
-	reboot  bool
+	// kubernetes waits for the nodes in Kubernetes if they are rebooted.
+	kubernetes *talos.KubernetesNodes
+	reboot     bool
 	// width are the widths of the names and hosts of the nodes, which are
 	// aligned.
 	width [2]int
@@ -408,7 +417,7 @@ func (n *nodeApplier) applyNode(ctx context.Context, config []byte, node cluster
 		if node.Name != "" {
 			spin.Update(status("waiting for Kubernetes"))
 
-			err = n.applier.WaitKubernetes(ctx, node.Name)
+			err = n.kubernetes.WaitReady(ctx, node.Name)
 			if err != nil {
 				return "", err //nolint:wrapcheck // The applier describes its errors.
 			}
@@ -457,14 +466,8 @@ func labelWidths(pools []cluster.MetaPool) [2]int {
 	return width
 }
 
-// prepare checks that the commands are installed and loads the cluster
-// called name.
-func (t *talosSession) prepare(name string, commands ...string) (*talos.Cluster, error) {
-	err := t.lookPath(commands...)
-	if err != nil {
-		return nil, cli.NewError(err).WithHint("Install it and make sure that it is in your PATH.")
-	}
-
+// prepare loads the cluster called name.
+func (t *talosSession) prepare(name string) (*talos.Cluster, error) {
 	cls, err := talos.Load(filepath.Join(t.home, name))
 	if errors.Is(err, talos.ErrNoCluster) {
 		return nil, cli.NewError(fmt.Errorf("%w %q", errUnknownCluster, name)).
@@ -483,8 +486,7 @@ var errUnknownCluster = errors.New("unknown cluster")
 
 // step shows text with a spinner while run runs. Afterwards, the line shows
 // the outcome that run returns or, if it fails, the last text of the spinner
-// as failed, followed by the output of the failed command. The error is
-// returned to be reported by the caller.
+// as failed. The error is returned to be reported by the caller.
 func (t *talosSession) step(text string, run func(*cli.Spinner) (string, error)) error {
 	return t.runStep("", text, false, run)
 }
@@ -509,11 +511,6 @@ func (t *talosSession) runStep(indent, text string, reason bool, run func(*cli.S
 
 	if reason {
 		t.printf("%s", t.style.Output(cli.Sentence(err.Error()), indent+detailsIndent))
-	}
-
-	cmdErr, ok := errors.AsType[*talos.CommandError](err)
-	if ok && cmdErr.Output != "" {
-		t.printf("%s", t.style.Output(cmdErr.Output, indent+detailsIndent))
 	}
 
 	return err

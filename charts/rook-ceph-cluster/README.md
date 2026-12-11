@@ -31,13 +31,14 @@ When enabled, two additional sub-features can be opted into under the same key:
 
 ### Cookie secret
 
-The oauth2-proxy requires a cookie secret that must be created manually before enabling:
+The oauth2-proxy requires a cookie secret, which must be stored with up before enabling:
 
 ```sh
-kubectl create secret generic ceph-dashboard-proxy \
-  --from-literal=cookie-secret=$(openssl rand -base64 32 | tr -d '\n') \
-  -n <namespace>
+openssl rand -base64 32 | tr -d '\n' | \
+  up secret set OAUTH2_PROXY_COOKIE_SECRET --env <environment> --svc <release name>
 ```
+
+An ExternalSecret syncs it from the secret store `platform.secretStore` into the Secret `<release name>-secrets` under the key `cookie-secret`. Set `oauth2-proxy.config.existingSecret` accordingly if the release isn't called `rook-ceph-cluster`.
 
 ### SSO setup job
 

@@ -44,12 +44,33 @@ rook-ceph-cluster:
       config:
         encryptedDevice: true
 
+# tenant and secretStore are automatically injected by the `argocd-apps` chart.
+platform:
+  tenant: "platform"
+  # The secret store of the cluster, from which secrets are synced.
+  secretStore:
+    kind: ClusterSecretStore
+    name: infisical
+
+# Secrets of the service in the secret store, which up manages with
+# `up secret set KEY --env <environment> --svc <release name>`, are synced into
+# the Secret <release name>-secrets while the oauth2-proxy is enabled.
+secrets:
+  enabled: true
+  # Folder of the secrets in the secret store. Defaults to
+  # /<tenant>/<release name>, where up stores them.
+  path: ""
+  # How often the Secret is synced from the secret store.
+  refreshInterval: 1m
+
 oauth2-proxy:
   enabled: false
   ingress:
     enabled: false
   config:
-    existingSecret: ceph-dashboard-proxy
+    # Must match {{ .Release.Name }}-secrets from the chart template, which
+    # holds the cookie secret OAUTH2_PROXY_COOKIE_SECRET of the secret store.
+    existingSecret: rook-ceph-cluster-secrets
     requiredSecretKeys:
       - cookie-secret
     emailDomains:

@@ -26,6 +26,9 @@ const (
 	// lockNamespace is the first key of up's advisory locks. The lock that
 	// serializes migrating the schema of DBOS is in it.
 	lockNamespace = 0x7570
+	// lockInterval is how often a replica tries to take the lock of the
+	// migrations while another replica holds it.
+	lockInterval = 500 * time.Millisecond
 )
 
 // DBOSConfig configures a DBOS engine.
@@ -98,9 +101,9 @@ func migrate(ctx context.Context, cfg DBOSConfig) error {
 	// Closing the session also releases the lock.
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 
-	_, err = conn.Exec(ctx, "SELECT pg_advisory_lock($1, hashtext('dbos'))", lockNamespace)
+	err = lockMigrations(ctx, conn)
 	if err != nil {
-		return fmt.Errorf("failed to lock workflow migrations: %w", err)
+		return err
 	}
 
 	var opts []dbos.MigrateOption
@@ -114,6 +117,32 @@ func migrate(ctx context.Context, cfg DBOSConfig) error {
 	}
 
 	return nil
+}
+
+// lockMigrations takes the lock of the migrations for the session of conn.
+// It tries again instead of waiting for the lock in a statement, because the
+// migrations create indexes concurrently, which waits for every running
+// statement, so a replica waiting for the lock would block the replica that
+// holds it forever.
+func lockMigrations(ctx context.Context, conn *pgx.Conn) error {
+	for {
+		var locked bool
+
+		err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, hashtext('dbos'))", lockNamespace).Scan(&locked)
+		if err != nil {
+			return fmt.Errorf("failed to lock workflow migrations: %w", err)
+		}
+
+		if locked {
+			return nil
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("failed to lock workflow migrations: %w", ctx.Err())
+		case <-time.After(lockInterval):
+		}
+	}
 }
 
 // Launch resumes the pending workflows and starts running queued ones.
@@ -200,7 +229,7 @@ func (d *DBOS) Start(ctx context.Context, name string, input json.RawMessage, op
 	}
 
 	// The workflow must outlive the request that started it.
-	handle, err := dbos.RunWorkflow(d.ctx, workflow.run, input, options...)
+	handle, err := dbos.RunWorkflow(d.ctx, workflow.run, dbosInput{Input: input, Trace: opts.Trace}, options...)
 	if errors.Is(err, dbos.ErrQueueDeduplicated) {
 		return nil, fmt.Errorf("%w: %s", ErrDuplicate, opts.DeduplicationID)
 	}
@@ -280,9 +309,18 @@ func toStatus(workflow dbos.WorkflowStatus) (Status, error) {
 
 	var err error
 
-	status.Input, err = listedJSON(workflow.Input)
+	input, err := listedJSON(workflow.Input)
 	if err != nil {
 		return Status{}, fmt.Errorf("failed to read input of workflow %s: %w", workflow.ID, err)
+	}
+
+	if input != nil {
+		envelope, err := Decode[dbosInput](input)
+		if err != nil {
+			return Status{}, fmt.Errorf("failed to read input of workflow %s: %w", workflow.ID, err)
+		}
+
+		status.Input = envelope.Input
 	}
 
 	status.Output, err = listedJSON(workflow.Output)
@@ -343,14 +381,28 @@ func (w *dbosWorkflow) ConfigName() string {
 	return w.name
 }
 
+// dbosInput is the input of a workflow as DBOS records it, together with the
+// trace context it continues.
+type dbosInput struct {
+	Input json.RawMessage   `json:"input"`
+	Trace map[string]string `json:"trace,omitempty"`
+}
+
 // run runs the workflow.
-func (w *dbosWorkflow) run(ctx dbos.Context, input json.RawMessage) (json.RawMessage, error) {
-	return w.fn(dbosContext{Context: ctx}, input)
+func (w *dbosWorkflow) run(ctx dbos.Context, input dbosInput) (json.RawMessage, error) {
+	return w.fn(dbosContext{Context: ctx, trace: input.Trace}, input.Input)
 }
 
 // dbosContext records the steps of a workflow with DBOS.
 type dbosContext struct {
 	dbos.Context
+
+	trace map[string]string
+}
+
+// Trace implements Context.
+func (c dbosContext) Trace() map[string]string {
+	return c.trace
 }
 
 // ID implements Context.

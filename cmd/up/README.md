@@ -346,8 +346,10 @@ step whose result is recorded.
 - **Changing workflows:** Workflows in flight resume with the code of the
   release that runs them, which replays the steps they recorded, so their
   steps must not change under them. Replicas only resume the workflows of
-  their application version, `workflowAppVersion` in
-  [`serve`](./serve/serve.go), which therefore never changes. Instead:
+  their application version, which is the major version of up, or `0` for
+  builds without a semantic version, such as `dev` (`workflowAppVersion` in
+  [`serve`](./serve/serve.go)). A major release therefore leaves the
+  workflows in flight of the previous one behind. Within a major version:
   - Small changes are patches: `if patched, _ := ctx.Patched("name"); patched`
     takes the new path in workflows that had not passed this point before
     the release, while the others keep the old one. Once none takes the old

@@ -11,9 +11,11 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/mod/semver"
 
 	"github.com/nicklasfrahm-dev/platform/cmd/up/upgrade"
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
@@ -42,12 +44,24 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
-// workflowAppVersion is the application version of up's workflows. Replicas
-// only resume the workflows of their own application version, so it never
-// changes: workflows change their steps with patches or new versions of
-// themselves instead, which resume the workflows in flight, see
-// pkg/workflow.
-const workflowAppVersion = "1"
+// defaultWorkflowAppVersion is the application version of the workflows of
+// a build whose version is not a semantic version, such as dev.
+const defaultWorkflowAppVersion = "0"
+
+// workflowAppVersion returns the application version of up's workflows for
+// the version of up: its major version, such as 0 for v0.176.1, or
+// defaultWorkflowAppVersion if it is not a semantic version. Replicas only
+// resume the workflows of their own application version, so it only
+// changes with major releases. Within one, workflows change their steps with
+// patches or new versions of themselves, which resume the workflows in
+// flight, see pkg/workflow.
+func workflowAppVersion(version string) string {
+	if !semver.IsValid(version) {
+		return defaultWorkflowAppVersion
+	}
+
+	return strings.TrimPrefix(semver.Major(version), "v")
+}
 
 // workflowApp is the name of up as the application of its workflows.
 const workflowApp = "up-server"
@@ -389,7 +403,7 @@ func newWorkflowEngine(ctx context.Context, cfg *config, logger *slog.Logger) (*
 	engine, err := workflow.NewDBOS(context.WithoutCancel(ctx), workflow.DBOSConfig{
 		AppName:     workflowApp,
 		DatabaseURL: cfg.DatabaseURL,
-		Version:     workflowAppVersion,
+		Version:     workflowAppVersion(version.String()),
 		Logger:      logger.With(slog.String("component", "workflow")),
 	})
 	if err != nil {

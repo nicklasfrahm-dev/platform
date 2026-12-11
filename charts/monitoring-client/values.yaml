@@ -72,6 +72,36 @@ k8s-monitoring:
   annotationAutodiscovery:
     enabled: true
     collector: alloy-metrics
+    # The Ceph mgr (scraped as job integrations/ceph, see the rook-ceph-cluster
+    # chart) exposes ~1k series, mostly per-pool PG states and mgr module
+    # internals. Keep only its health, capacity, pool I/O, OSD and PG/recovery
+    # metrics. The per-node ceph-exporters (job integrations/ceph-exporter)
+    # expose ~1.6k daemon perf counters; keep only per-OSD fill, ops, op
+    # latency and PG count, which the mgr no longer reports. Relabel regexes
+    # can't be negated, so allow-listed Ceph series are marked first and
+    # unmarked ones dropped; other jobs are untouched.
+    extraMetricProcessingRules: |
+      rule {
+        source_labels = ["job", "__name__"]
+        regex         = "integrations/ceph;(up|ceph_(health_status|health_detail|mon_quorum_status|mgr_status|cluster_total_(bytes|used_bytes|used_raw_bytes)|pool_(metadata|stored|stored_raw|max_avail|percent_used|bytes_used|rd|wr|rd_bytes|wr_bytes)|osd_(metadata|up|in|apply_latency_ms|commit_latency_ms|full_ratio|nearfull_ratio)|pg_(total|active|clean|degraded|undersized)|num_objects_(degraded|misplaced|unfound)))"
+        target_label  = "__tmp_ceph_keep"
+        replacement   = "true"
+      }
+      rule {
+        source_labels = ["job", "__name__"]
+        regex         = "integrations/ceph-exporter;(up|ceph_osd_(stat_bytes|stat_bytes_used|numpg|op_r|op_w|op_r_latency_(sum|count)|op_w_latency_(sum|count)))"
+        target_label  = "__tmp_ceph_keep"
+        replacement   = "true"
+      }
+      rule {
+        source_labels = ["job", "__tmp_ceph_keep"]
+        regex         = "integrations/ceph(-exporter)?;"
+        action        = "drop"
+      }
+      rule {
+        regex  = "__tmp_ceph_keep"
+        action = "labeldrop"
+      }
 
   # Cluster-internal OTLP relay for app traffic: workloads (e.g. the gateway
   # chart's Envoy proxies) push OTLP to the alloy-relay collector, which ships

@@ -219,7 +219,8 @@ telemetry:
   # Sets OTEL_EXPORTER_OTLP_ENDPOINT, which defaults to the Service that the
   # Alloy Operator creates for the alloy-relay of the monitoring-client
   # release.
-  endpoint: "http://monitoring-client-alloy-relay.monitoring-system.svc:4318"
-  # Sets OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf" for port 4318 or "grpc"
-  # for port 4317 of the relay.
-  protocol: "http/protobuf"
+  endpoint: "http://monitoring-client-alloy-relay.monitoring-system.svc:4317"
+  # Sets OTEL_EXPORTER_OTLP_PROTOCOL: "grpc" for port 4317 or "http/protobuf"
+  # for port 4318 of the relay. The "http" scheme of the endpoint disables TLS
+  # for both.
+  protocol: "grpc"

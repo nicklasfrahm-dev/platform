@@ -8,10 +8,10 @@ service:
   port: 9516
   containerPort: 9516
 
-# Resource configuration - override default resources
+# CPU p99 is 40m; memory peaks at ~31Mi.
 resources:
-  cpu: 100m
-  memory: 128Mi
+  cpu: 50m
+  memory: 64Mi
 
 # Probe configuration - override default probe paths
 probes:

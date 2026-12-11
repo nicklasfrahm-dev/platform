@@ -130,10 +130,11 @@ k8s-monitoring:
   # every namespace plus several resource kinds cluster-wide, which needs
   # more headroom than a typical sidecar controller: 64Mi was OOMKilling it
   # repeatedly, which also left the alloy-metrics StatefulSet half-reconciled.
+  # CPU p99 is 90m; memory peaks at ~84Mi.
   alloy-operator:
     resources:
       requests:
-        cpu: "50m"
+        cpu: "100m"
         memory: "128Mi"
       limits:
         memory: "128Mi"
@@ -146,12 +147,13 @@ k8s-monitoring:
       # (each replica computes the same full snapshot), so this needs no
       # autosharding: only one replica answers a given scrape.
       replicas: 2
+      # CPU p99 is 4m; memory peaks at ~42Mi.
       resources:
         requests:
-          cpu: "50m"
-          memory: "128Mi"
+          cpu: "10m"
+          memory: "64Mi"
         limits:
-          memory: "128Mi"
+          memory: "64Mi"
       deploy: true
     node-exporter:
       resources:
@@ -169,13 +171,22 @@ k8s-monitoring:
     # across replicas.
     alloy-metrics:
       presets: [clustered, statefulset]
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
-            memory: "256Mi"
+            cpu: "10m"
+            memory: "16Mi"
           limits:
-            memory: "256Mi"
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 58m; memory plateaus at ~250Mi and was OOMKilled at 256Mi.
+        resources:
+          requests:
+            cpu: "70m"
+            memory: "384Mi"
+          limits:
+            memory: "384Mi"
 
     # Reads pod logs from each node's filesystem.
     alloy-logs:
@@ -183,21 +194,31 @@ k8s-monitoring:
       alloy:
         # Required by the (public-preview) Pod Logs via OpenTelemetry feature.
         stabilityLevel: public-preview
+        # CPU p99 is 124m; memory plateaus at ~123Mi and peaks at ~127Mi.
         resources:
           requests:
-            cpu: "100m"
-            memory: "128Mi"
+            cpu: "130m"
+            memory: "192Mi"
           limits:
-            memory: "128Mi"
+            memory: "192Mi"
 
     # Watches Kubernetes events; must run as a single instance to avoid
     # duplicate events.
     alloy-singleton:
       presets: [singleton, deployment]
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
+            cpu: "10m"
+            memory: "16Mi"
+          limits:
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 5m; memory peaks at ~108Mi.
+        resources:
+          requests:
+            cpu: "20m"
             memory: "128Mi"
           limits:
             memory: "128Mi"
@@ -208,10 +229,19 @@ k8s-monitoring:
       presets: [deployment]
       controller:
         replicas: 2
-      alloy:
+      # Peaks at ~8Mi. The chart default sets no limit.
+      configReloader:
         resources:
           requests:
-            cpu: "100m"
+            cpu: "10m"
+            memory: "16Mi"
+          limits:
+            memory: "16Mi"
+      alloy:
+        # CPU p99 is 15m; memory peaks at ~91Mi.
+        resources:
+          requests:
+            cpu: "20m"
             memory: "128Mi"
           limits:
             memory: "128Mi"

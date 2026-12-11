@@ -30,4 +30,6 @@ jobs:
           service: ${{ inputs.service }}
           environment: ${{ inputs.environment }}
           tag: ${{ inputs.tag }}
+          # A manual deploy is deliberate, so it may roll back to an older tag.
+          allow-downgrade: "true"
           github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}

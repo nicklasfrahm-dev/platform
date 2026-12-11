@@ -207,3 +207,19 @@ metrics:
   # Defaults to the autodiscovery feature's own scrape interval/timeout when empty.
   scrapeInterval: ""
   scrapeTimeout: ""
+
+# OpenTelemetry SDK configuration through the standard OTEL_* environment
+# variables, which point the SDK of the application at the alloy-relay of the
+# monitoring-client chart. The relay adds the Kubernetes metadata of the pod
+# and ships the telemetry on to monitoring-server. Applications without an
+# OpenTelemetry SDK ignore the variables. A variable set through env takes
+# precedence.
+telemetry:
+  enabled: true
+  # Sets OTEL_EXPORTER_OTLP_ENDPOINT, which defaults to the Service that the
+  # Alloy Operator creates for the alloy-relay of the monitoring-client
+  # release.
+  endpoint: "http://monitoring-client-alloy-relay.monitoring-system.svc:4318"
+  # Sets OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf" for port 4318 or "grpc"
+  # for port 4317 of the relay.
+  protocol: "http/protobuf"

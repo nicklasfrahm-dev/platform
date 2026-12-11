@@ -327,9 +327,14 @@
     }
   }
 
-  // Shows the entries that contain every word of the query. Entries whose
-  // title starts with the first word come first, then the ones whose title
-  // contains it, each in the order of the reference.
+  // Ranks schemas below every operation, as people mostly look for
+  // endpoints. It exceeds the scores of the titles.
+  var schemaPenalty = 3;
+
+  // Shows the entries that contain every word of the query. Operations come
+  // before schemas. Within each, entries whose title starts with the first
+  // word come first, then the ones whose title contains it, each in the
+  // order of the reference.
   function filter(query) {
     var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
     var list = palette.querySelector("[data-docs-results]");
@@ -342,6 +347,10 @@
         score = 0;
       } else if (title.indexOf(terms[0]) > 0) {
         score = 1;
+      }
+
+      if (result.dataset.kind === "schema") {
+        score += schemaPenalty;
       }
 
       return {

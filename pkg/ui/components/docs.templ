@@ -400,6 +400,7 @@ templ DocsSearch(ref *apidocs.Reference) {
 							class="docs-palette-result"
 							href={ OperationURL(operation.ID) }
 							data-docs-result
+							data-kind="operation"
 							data-title={ strings.ToLower(OperationTitle(operation)) }
 							data-search={ strings.ToLower(strings.Join([]string{
 								operation.Method, operation.Path, operation.Summary, operation.ID, group.Name,
@@ -421,6 +422,7 @@ templ DocsSearch(ref *apidocs.Reference) {
 						class="docs-palette-result"
 						href={ SchemaURL(schema.Name) }
 						data-docs-result
+						data-kind="schema"
 						data-title={ strings.ToLower(schema.Name) }
 						data-search={ strings.ToLower(schema.Name + " schema " + schema.Schema.Description) }
 					>

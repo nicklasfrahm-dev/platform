@@ -52,6 +52,9 @@ spec:
                 location: {{ $location | quote }}
                 tenant: {{ $tenantName | quote }}
                 domain: {{ $.Values.domain | quote }}
+                secretStore:
+                  kind: {{ $.Values.secretStore.kind | quote }}
+                  name: {{ $.Values.secretStore.name | quote }}
         - repoURL: {{ $.Values.config.repository | quote }}
           targetRevision: main
           ref: values

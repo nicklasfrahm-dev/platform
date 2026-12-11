@@ -1,11 +1,16 @@
-# cluster, environment, location, tenant and domain are automatically
-# injected by the `argocd-apps` chart. No need to set them manually.
+# cluster, environment, location, tenant, domain and secretStore are
+# automatically injected by the `argocd-apps` chart. No need to set them
+# manually.
 platform:
   cluster: "dev-lab01"
   environment: "dev"
   location: "lab01"
   tenant: "platform"
   domain: "nicklasfrahm.dev"
+  # Only the name is used, as the store is always a ClusterSecretStore.
+  secretStore:
+    kind: ClusterSecretStore
+    name: infisical
 
 external-secrets:
   enabled: true
@@ -31,7 +36,7 @@ external-secrets:
       limits:
         memory: 128Mi
 
-# The ClusterSecretStore "infisical", from which the ExternalSecrets of the
+# The ClusterSecretStore platform.secretStore.name, from which the ExternalSecrets of the
 # service chart sync the secrets that up stores. Every environment of the
 # platform is an environment of the Infisical project with the same slug,
 # such as prd.

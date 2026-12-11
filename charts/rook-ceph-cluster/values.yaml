@@ -19,6 +19,22 @@ rook-ceph-cluster:
         - name: pg_autoscaler
           enabled: true
 
+    # Let monitoring-client's annotation autodiscovery scrape the mgr's
+    # Prometheus module and the per-node ceph-exporters (daemon perf counters,
+    # e.g. per-OSD fill). Rook doesn't annotate their Services, so the pods are
+    # scraped instead; a standby mgr serves an empty /metrics, so only the
+    # active one contributes series. monitoring-client's Ceph metric
+    # allow-lists key on these job names.
+    annotations:
+      mgr:
+        k8s.grafana.com/scrape: "true"
+        k8s.grafana.com/job: integrations/ceph
+        k8s.grafana.com/metrics.portName: http-metrics
+      exporter:
+        k8s.grafana.com/scrape: "true"
+        k8s.grafana.com/job: integrations/ceph-exporter
+        k8s.grafana.com/metrics.portName: http-metrics
+
     # enable the ceph dashboard for viewing cluster status
     dashboard:
       enabled: true

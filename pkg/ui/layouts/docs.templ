@@ -42,7 +42,6 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 					</a>
 					@components.DocsNav(ref, active)
 					<div class="sidebar-footer docs-sidebar-footer">
-						@components.DocsAuth()
 						<a class="nav-item" href="/docs/openapi.yaml" download>
 							@atoms.Icon(atoms.IconDownload)
 							<span>OpenAPI specification</span>
@@ -51,6 +50,7 @@ templ Docs(title string, ref *apidocs.Reference, active string) {
 							@atoms.Icon(atoms.IconGrid)
 							<span>Back to the app</span>
 						</a>
+						@components.DocsAuth()
 						@components.Account()
 					</div>
 				</aside>

@@ -2678,8 +2678,8 @@ a.page-crumb:hover {
 .docs-auth {
   display: grid;
   gap: 6px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 /* The search of the API reference stays at the top of the page. */

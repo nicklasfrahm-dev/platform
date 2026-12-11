@@ -3,7 +3,7 @@ type: application
 name: dex
 description: Deploy a Dex instance for single sign-on (SSO) and identity management.
 icon: https://dexidp.io/img/logos/dex-glyph-color.png
-version: 1.5.0
+version: 1.6.0
 appVersion: "0.26.0"
 dependencies:
   - name: dex

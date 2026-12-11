@@ -6,7 +6,7 @@ dex:
   # at startup, so nothing short of a pod restart ever picks them up.
   # Changing this annotation is what forces that restart.
   podAnnotations:
-    dex.nicklasfrahm.dev/chart-version: "1.5.0"
+    dex.nicklasfrahm.dev/chart-version: "1.6.0"
   # The upstream chart's latest release still defaults to v2.46.0; v2.46.1
   # only adds a CA trust fix to the image, so pin it until the chart catches up.
   image:
@@ -157,3 +157,25 @@ dex:
 
 httpRoute:
   enabled: false
+
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  tenant: "platform"
+
+# Secrets of dex, managed with
+#   up secret set KEY --env <environment> --svc <release name>
+# The External Secrets Operator syncs the secrets in the folder
+# /<tenant>/<release name> of the secret store into the Secret
+# <release name>-secrets, which dex.envVars can reference. Pods pick up
+# changed secrets when they restart.
+secrets:
+  enabled: true
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: infisical
+  # Folder of the secrets in the secret store. Defaults to
+  # /<tenant>/<release name>, where up stores them.
+  path: ""
+  # How often the Secret is synced from the secret store.
+  refreshInterval: 1m

@@ -1,9 +1,9 @@
 grafana:
   enabled: true
 
-  # Automatically provision the Loki log store and Mimir metrics store (both
-  # deployed by the monitoring-server release in the monitoring-system
-  # namespace) as datasources.
+  # Automatically provision the Tempo trace store, Loki log store and Mimir
+  # metrics store (all deployed by the monitoring-server release in the
+  # monitoring-system namespace) as datasources.
   datasources:
     datasources.yaml:
       apiVersion: 1
@@ -11,7 +11,7 @@ grafana:
         - name: Tempo
           type: tempo
           access: proxy
-          url: http://tempo.monitoring-system:3200
+          url: http://monitoring-server-tempo.monitoring-system:3200
           editable: false
         - name: Loki
           uid: loki

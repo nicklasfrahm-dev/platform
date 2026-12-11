@@ -44,13 +44,12 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `llm`                  | A large language model served by vLLM on KServe                                                          |
 | `metrics-server`       | Kubernetes Metrics Server                                                                                |
 | `monitoring-client`    | Ships cluster logs and metrics to the OTEL gateway via Grafana's `k8s-monitoring`                        |
-| `monitoring-server`    | Loki, Mimir and an Alloy OTEL gateway                                                                    |
+| `monitoring-server`    | Loki, Mimir, Tempo and an Alloy OTEL gateway                                                             |
 | `nvidia-device-plugin` | NVIDIA device plugin                                                                                     |
 | `oidc-discovery-proxy` | Exposes the cluster's OIDC discovery endpoints publicly                                                  |
 | `rook-ceph`            | Rook Ceph operator                                                                                       |
 | `rook-ceph-cluster`    | A Rook Ceph cluster                                                                                      |
 | `service`              | A generic service: Deployment, Service, HTTPRoute, HPA, PDB and secret env                               |
-| `tempo`                | Grafana Tempo for distributed tracing, with short retention                                              |
 
 ### Chart CI and publishing
 

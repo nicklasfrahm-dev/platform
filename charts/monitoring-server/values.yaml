@@ -44,9 +44,9 @@ otel-gateway:
     resources:
       requests:
         cpu: "40m"
-        memory: "320Mi"
+        memory: "256Mi"
       limits:
-        memory: "320Mi"
+        memory: "256Mi"
     configMap:
       content: |
         logging {
@@ -217,20 +217,17 @@ loki:
       enabled: true
       storageClass: ceph-block
       size: 10Gi
-    # CPU p99 is 96m; memory spikes to ~464Mi.
     resources:
       requests:
-        cpu: "110m"
-        memory: "640Mi"
+        cpu: "100m"
+        memory: "512Mi"
       limits:
-        memory: "640Mi"
+        memory: "512Mi"
 
-  # The rules sidecar on each instance. Peaks at ~98Mi. The chart default
-  # sets no resources.
+  # The rules sidecar on each instance. Peaks at ~98Mi.
   sidecar:
     resources:
       requests:
-        cpu: "10m"
         memory: "128Mi"
       limits:
         memory: "128Mi"
@@ -457,6 +454,13 @@ tempo:
         drop: ["ALL"]
       seccompProfile:
         type: RuntimeDefault
+
+    # Peaks at ~575Mi over its first few hours.
+    resources:
+      requests:
+        memory: "768Mi"
+      limits:
+        memory: "768Mi"
 
   # Jaeger-compatible query UI sidecar: not needed since Grafana queries
   # Tempo's HTTP API directly (see charts/grafana's Tempo datasource).

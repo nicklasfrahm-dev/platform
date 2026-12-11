@@ -25,10 +25,10 @@ k8s-monitoring:
   collectors:
     alloy-logs:
       configReloader:
-        # Typically ~40Mi with peaks of ~45Mi. The chart default sets no limit.
+        # Typically ~7Mi with peaks of ~40Mi. The chart default sets no limit.
         resources:
           requests:
             cpu: 10m
-            memory: 64Mi
+            memory: 48Mi
           limits:
-            memory: 64Mi
+            memory: 48Mi

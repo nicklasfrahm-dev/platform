@@ -1,0 +1,407 @@
+package components
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+const (
+	// ScanParam is the query parameter that selects the scan whose
+	// vulnerabilities are shown, by the digest of its platform image.
+	ScanParam = "scan"
+	// ContinueParam is the query parameter that selects a page of
+	// vulnerabilities.
+	ContinueParam = "continue"
+	// PageSize is the number of vulnerabilities on a page.
+	PageSize = 50
+	// defaultPlatform is the platform whose scan is shown first.
+	defaultPlatform = "linux/amd64"
+	// vulnerabilitiesTab is the tab of the vulnerabilities of an artifact.
+	vulnerabilitiesTab = "vulnerabilities"
+)
+
+// ArtifactQuery keeps the query parameters of the artifact page.
+func ArtifactQuery(query url.Values) url.Values {
+	kept := url.Values{}
+
+	for _, param := range []string{TabParam, ScanParam, ContinueParam} {
+		if value := query.Get(param); value != "" {
+			kept.Set(param, value)
+		}
+	}
+
+	return kept
+}
+
+// ArtifactScans are the vulnerability scans of an artifact and the shown page
+// of the vulnerabilities of the selected scan.
+type ArtifactScans struct {
+	// Enabled reports whether artifacts are scanned at all.
+	Enabled bool
+	// Name is the name of the artifact.
+	Name string
+	// Items are the scans of the platform images of all versions.
+	Items []vulnerability.Scan
+	// Selected is the scan whose vulnerabilities are shown, if any.
+	Selected *vulnerability.Scan
+	// Page is the shown page of the vulnerabilities of the selected scan.
+	Page vulnerability.VulnerabilityList
+	// Continue is the continue token of the shown page, which is empty for
+	// the first page.
+	Continue string
+	// Err is why the scans or vulnerabilities could not be loaded.
+	Err error
+}
+
+// NewArtifactScans groups the scans of an artifact and selects the scan with
+// the given digest. It selects the scan of the default platform of the newest
+// scanned version otherwise.
+func NewArtifactScans(
+	name string,
+	scans []vulnerability.Scan,
+	versions []registry.ArtifactVersion,
+	selected string,
+) ArtifactScans {
+	result := ArtifactScans{Enabled: true, Name: name, Items: scans}
+
+	for i := range scans {
+		if scans[i].Metadata.Name == selected {
+			result.Selected = &scans[i]
+
+			return result
+		}
+	}
+
+	for _, version := range versions {
+		candidates := result.version(version.Digest)
+		if len(candidates) == 0 {
+			continue
+		}
+
+		result.Selected = &candidates[0]
+
+		for i := range candidates {
+			if candidates[i].Spec.Platform == defaultPlatform {
+				result.Selected = &candidates[i]
+			}
+		}
+
+		return result
+	}
+
+	return result
+}
+
+// version returns the scans of the platform images of a version.
+func (s ArtifactScans) version(digest string) []vulnerability.Scan {
+	var scans []vulnerability.Scan
+
+	for _, scan := range s.Items {
+		if scan.Spec.Version == digest {
+			scans = append(scans, scan)
+		}
+	}
+
+	return scans
+}
+
+// selected reports whether a scan is the selected one.
+func (s ArtifactScans) selected(scan vulnerability.Scan) bool {
+	return s.Selected != nil && s.Selected.Metadata.Name == scan.Metadata.Name
+}
+
+// total returns the number of vulnerabilities of the selected scan.
+func (s ArtifactScans) total() int {
+	if s.Selected == nil {
+		return 0
+	}
+
+	summary := s.Selected.Status.Summary
+
+	return summary.Critical + summary.High + summary.Medium + summary.Low + summary.Unknown
+}
+
+// ArtifactTabs are the tabs of the artifact page. Tags is the default.
+func ArtifactTabs(versions int, scans ArtifactScans) []Tab {
+	return []Tab{
+		{ID: "tags", Label: "Tags", Icon: atoms.IconTag, Count: versions},
+		{ID: vulnerabilitiesTab, Label: "Vulnerabilities", Icon: atoms.IconAlert, Count: scans.total()},
+	}
+}
+
+// scanURL returns the artifact page with the vulnerabilities of a scan,
+// starting at the page of the continue token.
+func scanURL(digest, token string) templ.SafeURL {
+	query := url.Values{TabParam: {vulnerabilitiesTab}, ScanParam: {digest}}
+	if token != "" {
+		query.Set(ContinueParam, token)
+	}
+
+	return templ.URL("?" + query.Encode())
+}
+
+// SBOMURL returns the API endpoint of the SBOM of a scan of an artifact.
+func SBOMURL(name, digest string) templ.SafeURL {
+	return templ.URL("/api/v1/artifacts/" + url.PathEscape(name) + "/scans/" + url.PathEscape(digest) + "/sbom")
+}
+
+// severityTone returns the tone of a severity.
+func severityTone(severity vulnerability.Severity) atoms.Tone {
+	switch severity {
+	case vulnerability.Critical:
+		return atoms.ToneDanger
+	case vulnerability.High:
+		return atoms.ToneWarning
+	case vulnerability.Medium:
+		return atoms.ToneInfo
+	case vulnerability.Low, vulnerability.Unknown:
+		return atoms.ToneNeutral
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
+// scanSummary describes the vulnerabilities of a scan, such as 2 critical.
+func scanSummary(scan vulnerability.Scan) (string, atoms.Tone) {
+	switch {
+	case scan.Status.Skipped != "":
+		return "skipped", atoms.ToneNeutral
+	case scan.Status.ScannedAt == nil && scan.Status.Error != "":
+		return "failed", atoms.ToneWarning
+	case scan.Status.ScannedAt == nil:
+		return "pending", atoms.ToneNeutral
+	}
+
+	severity, count, ok := scan.Status.Summary.Worst()
+	if !ok {
+		return "clean", atoms.ToneSuccess
+	}
+
+	return fmt.Sprintf("%d %s", count, strings.ToLower(string(severity))), severityTone(severity)
+}
+
+// worstScan returns the scan of a version with the most severe
+// vulnerabilities, preferring scanned images over pending ones.
+func worstScan(scans []vulnerability.Scan) vulnerability.Scan {
+	worst := scans[0]
+
+	for _, scan := range scans[1:] {
+		if worse(scan, worst) {
+			worst = scan
+		}
+	}
+
+	return worst
+}
+
+// worse reports whether scan a found more severe vulnerabilities than b.
+func worse(a, b vulnerability.Scan) bool {
+	if (a.Status.ScannedAt == nil) != (b.Status.ScannedAt == nil) {
+		return a.Status.ScannedAt != nil
+	}
+
+	severityA, countA, okA := a.Status.Summary.Worst()
+	severityB, countB, okB := b.Status.Summary.Worst()
+
+	switch {
+	case okA != okB:
+		return okA
+	case severityA != severityB:
+		return severityA.Rank() < severityB.Rank()
+	default:
+		return countA > countB
+	}
+}
+
+// scanTitle describes the scans of the platforms of a version.
+func scanTitle(scans []vulnerability.Scan) string {
+	lines := make([]string, 0, len(scans))
+
+	for _, scan := range scans {
+		label, _ := scanSummary(scan)
+		lines = append(lines, scan.Spec.Platform+": "+label)
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+// versionLabel returns the first tag of a version, or its short digest.
+func versionLabel(version registry.ArtifactVersion) string {
+	if len(version.Tags) > 0 {
+		return version.Tags[0]
+	}
+
+	return shortDigest(version.Digest)
+}
+
+// scanBadge summarizes the scans of the platforms of a version by the most
+// severe one.
+templ scanBadge(scans []vulnerability.Scan) {
+	if len(scans) == 0 {
+		@atoms.Muted("not scanned")
+	} else {
+		{{ label, tone := scanSummary(worstScan(scans)) }}
+		<span title={ scanTitle(scans) }>
+			@atoms.Badge(label, tone)
+		</span>
+	}
+}
+
+// sbomDownload downloads the SBOM of the selected scan.
+templ sbomDownload(name string, scan *vulnerability.Scan) {
+	if scan != nil && scan.Status.ScannedAt != nil {
+		<a
+			class="button button-small"
+			href={ SBOMURL(name, scan.Metadata.Name) }
+			download={ vulnerability.SBOMFile(name, scan.Metadata.Name) }
+		>
+			@atoms.Icon(atoms.IconDownload)
+			SBOM
+		</a>
+	}
+}
+
+// artifactVulnerabilities shows the vulnerabilities of the selected scan of
+// an artifact and lets the user select another version or platform.
+templ artifactVulnerabilities(versions []registry.ArtifactVersion, scans ArtifactScans) {
+	if len(scans.Items) == 0 {
+		@Panel("", nil) {
+			if scans.Err != nil {
+				@Alert(scans.Err.Error())
+			} else {
+				@Empty(atoms.IconAlert, "Not scanned", "Images are scanned for vulnerabilities in the background. Other artifacts are not scanned.")
+			}
+		}
+	} else {
+		@IconPanel(atoms.IconAlert, "Vulnerabilities", sbomDownload(scans.Name, scans.Selected)) {
+			@scanPicker(versions, scans)
+			if scans.Selected != nil {
+				@scanFields(*scans.Selected)
+				@scanFindings(*scans.Selected, scans)
+			}
+		}
+	}
+}
+
+// scanPicker links the scans of the platforms of every version.
+templ scanPicker(versions []registry.ArtifactVersion, scans ArtifactScans) {
+	<div class="panel-body scan-picker">
+		for _, version := range versions {
+			{{ platforms := scans.version(version.Digest) }}
+			if len(platforms) > 0 {
+				<div class="scan-version">
+					<span class="mono" title={ version.Digest }>{ versionLabel(version) }</span>
+					<span class="chips">
+						for _, scan := range platforms {
+							<a
+								class={ "chip", "chip-link", templ.KV("active", scans.selected(scan)) }
+								href={ scanURL(scan.Metadata.Name, "") }
+								aria-current?={ scans.selected(scan) }
+							>{ scan.Spec.Platform }</a>
+						}
+					</span>
+				</div>
+			}
+		}
+	</div>
+}
+
+// scanFields describes a scan.
+templ scanFields(scan vulnerability.Scan) {
+	@Fields() {
+		@Field("Image") {
+			@atoms.Code(scan.Spec.Reference)
+		}
+		@Field("Scanned") {
+			if scan.Status.ScannedAt != nil {
+				@atoms.Timestamp(*scan.Status.ScannedAt)
+			} else {
+				@atoms.Muted("not yet")
+			}
+		}
+		if scan.Status.DatabaseUpdatedAt != nil {
+			@Field("Database") {
+				@atoms.Timestamp(*scan.Status.DatabaseUpdatedAt)
+			}
+		}
+		if scan.Status.Error != "" {
+			@Field("Last error") {
+				<span class="mono">{ scan.Status.Error }</span>
+			}
+		}
+	}
+}
+
+// scanFindings lists a page of the vulnerabilities of a scan.
+templ scanFindings(scan vulnerability.Scan, scans ArtifactScans) {
+	if scan.Status.Skipped != "" {
+		@Empty(atoms.IconInfo, "Not scanned", scan.Status.Skipped)
+	} else if scan.Status.ScannedAt == nil {
+		@Empty(atoms.IconInfo, "Not scanned yet", "This image is scanned in the background.")
+	} else if scans.Err != nil {
+		@Alert(scans.Err.Error())
+	} else if len(scans.Page.Items) == 0 && scans.Continue == "" {
+		@Empty(atoms.IconCheck, "No vulnerabilities", "The scan found no known vulnerabilities.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Severity</th>
+						<th>Vulnerability</th>
+						<th>Package</th>
+						<th>Installed</th>
+						<th>Fixed</th>
+						<th class="hide-sm">Target</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, finding := range scans.Page.Items {
+						<tr>
+							<td class="nowrap">
+								@atoms.Badge(strings.ToLower(string(finding.Severity)), severityTone(finding.Severity))
+							</td>
+							<td>
+								<span class="cell-stack">
+									if finding.URL != "" {
+										@atoms.ExternalLink(templ.URL(finding.URL), finding.ID)
+									} else {
+										<span class="mono">{ finding.ID }</span>
+									}
+									if finding.Title != "" {
+										<span class="cell-description">{ finding.Title }</span>
+									}
+								</span>
+							</td>
+							<td><span class="mono" title={ finding.PURL }>{ finding.Package }</span></td>
+							<td class="nowrap"><span class="mono">{ finding.InstalledVersion }</span></td>
+							<td>
+								if finding.FixedVersion != "" {
+									<span class="mono">{ finding.FixedVersion }</span>
+								} else {
+									@atoms.Muted("no fix")
+								}
+							</td>
+							<td class="hide-sm"><span class="mono muted">{ finding.Target }</span></td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if scans.Continue != "" || scans.Page.Metadata.Continue != "" {
+			<div class="panel-footnote scan-pager">
+				if scans.Continue != "" {
+					<a class="button button-small" href={ scanURL(scan.Metadata.Name, "") }>First page</a>
+				}
+				if scans.Page.Metadata.Continue != "" {
+					<a class="button button-small" href={ scanURL(scan.Metadata.Name, scans.Page.Metadata.Continue) }>Next page</a>
+				}
+			</div>
+		}
+	}
+}

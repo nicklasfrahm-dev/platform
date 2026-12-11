@@ -61,6 +61,8 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      scanCompleted:
+        $ref: "#/components/messages/ScanCompleted"
       cacheRefreshed:
         $ref: "#/components/messages/CacheRefreshed"
       secretSet:
@@ -96,6 +98,8 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      scanCompleted:
+        $ref: "#/components/messages/ScanCompleted"
       cacheRefreshed:
         $ref: "#/components/messages/CacheRefreshed"
       secretSet:
@@ -247,6 +251,14 @@ operations:
     messages:
       - $ref: "#/channels/replicas/messages/secretSet"
       - $ref: "#/channels/replicas/messages/secretDeleted"
+  invalidateScans:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Invalidate scans
+    summary: Broadcast. Every replica renders the vulnerabilities of the artifact again.
+    messages:
+      - $ref: "#/channels/replicas/messages/scanCompleted"
   renderCaches:
     action: receive
     channel:
@@ -433,6 +445,36 @@ components:
                 description: When the publication was received.
               data:
                 $ref: "../api/openapi.yaml#/components/schemas/ArtifactVersion"
+    ScanCompleted:
+      name: dev.nicklasfrahm.up.scan.completed.v1
+      title: Scan completed
+      summary: The vulnerability scans of the images of an artifact changed.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.scan.completed.v1
+              source:
+                const: /api/v1/artifacts/scans
+              id:
+                description: The artifact and when it was scanned, as <artifact>@<time>.
+                examples:
+                  - images/up@2026-12-12T08:00:00Z
+              subject:
+                description: The name of the artifact.
+                examples:
+                  - images/up
+              time:
+                description: When the artifact was scanned.
+              data:
+                type: object
+                required: [artifact]
+                properties:
+                  artifact:
+                    type: string
+                    description: The name of the artifact whose scans changed.
     SecretSet:
       name: dev.nicklasfrahm.up.secret.set.v1
       title: Secret set

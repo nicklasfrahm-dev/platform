@@ -29,6 +29,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
@@ -104,6 +105,12 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	}
 	defer bus.Close()
 
+	scanStore, err := openScanStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer scanStore.Close()
+
 	domains := newCaches(cfg, configService, app, cache.Options{
 		Store:     store,
 		Revision:  revisionOf(configService),
@@ -111,6 +118,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 		Logger:    logger,
 		Publisher: bus,
 	})
+	domains.scans = vulnerability.NewService(scanStore)
 
 	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
 	if err != nil {
@@ -182,6 +190,7 @@ func newMux(
 		Clusters:      domains.clusters,
 		Machines:      domains.machines,
 		Artifacts:     domains.artifacts,
+		Scans:         domains.scans,
 		Tasks:         taskService,
 		Secrets:       secretService,
 		Releases:      newReleases(),
@@ -231,6 +240,9 @@ type caches struct {
 	// refreshes announces the refreshes of the caches by any replica to the
 	// web interface.
 	refreshes *pubsub.Broker[struct{}]
+	// scans serves the vulnerability scans of the images, which are stored
+	// in the database instead of a cache.
+	scans *vulnerability.Service
 }
 
 // registerAPI registers the API routes of every domain on mux.
@@ -247,6 +259,7 @@ func registerAPI(
 	cluster.NewRouter(domains.clusters).Register(mux)
 	machine.NewRouter(domains.machines).Register(mux)
 	registry.NewRouter(domains.artifacts).Register(mux)
+	vulnerability.NewRouter(domains.scans).Register(mux)
 	task.NewRouter(taskService).Register(mux)
 	secret.NewRouter(secretService).Register(mux)
 	identity.NewRouter().Register(mux)
@@ -365,6 +378,20 @@ func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	store, err := cache.OpenPostgres(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open cache: %w", err)
+	}
+
+	return store, nil
+}
+
+// openScanStore connects to the database that stores the vulnerability scans
+// and migrates it.
+func openScanStore(ctx context.Context, cfg *config) (*vulnerability.Postgres, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+
+	store, err := vulnerability.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open scans: %w", err)
 	}
 
 	return store, nil

@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 var (
@@ -51,6 +53,8 @@ type Context interface {
 
 	// ID returns the ID of the workflow.
 	ID() string
+	// Trace returns the trace context the workflow was started in, if any.
+	Trace() map[string]string
 	// Step runs fn as the step called name and records its output. A
 	// resumed workflow gets the recorded output of the steps it completed
 	// before, which do not run again.
@@ -69,6 +73,9 @@ type StartOptions struct {
 	// DeduplicationID rejects the workflow with ErrDuplicate if another
 	// workflow with the same deduplication ID is queued or running on Queue.
 	DeduplicationID string
+	// Trace is the trace context that the workflow continues, which engines
+	// record with its input. Workflow.Start sets it.
+	Trace map[string]string
 }
 
 // Handle is a started workflow.
@@ -124,32 +131,62 @@ type Engine interface {
 // Workflow is a registered workflow with an input of type I and an output of
 // type O, which are encoded as JSON.
 type Workflow[I, O any] struct {
-	engine Engine
-	name   string
+	engine  Engine
+	name    string
+	tracing tracing
 }
 
-// Register registers run as the workflow called name with engine.
-func Register[I, O any](engine Engine, name string, run func(ctx Context, input I) (O, error)) (Workflow[I, O], error) {
+// Register registers run as the workflow called name with engine. A
+// workflow started in a trace continues it when it runs, with a span for the
+// workflow and for every step that runs.
+func Register[I, O any](
+	engine Engine,
+	name string,
+	run func(ctx Context, input I) (O, error),
+	opts ...Option,
+) (Workflow[I, O], error) {
+	tracing := newTracing(opts)
+
 	err := engine.Register(name, func(ctx Context, raw json.RawMessage) (json.RawMessage, error) {
-		var input I
+		ctx, span := tracing.startRunning(ctx, name)
+		defer span.End()
 
-		err := json.Unmarshal(raw, &input)
+		output, err := runDecoded(ctx, name, raw, run)
 		if err != nil {
-			return nil, fmt.Errorf("failed to decode input of workflow %s: %w", name, err)
-		}
+			recordError(span, err)
 
-		output, err := run(ctx, input)
-		if err != nil {
 			return nil, err
 		}
 
-		return encode(output)
+		return output, nil
 	})
 	if err != nil {
 		return Workflow[I, O]{}, fmt.Errorf("failed to register workflow %s: %w", name, err)
 	}
 
-	return Workflow[I, O]{engine: engine, name: name}, nil
+	return Workflow[I, O]{engine: engine, name: name, tracing: tracing}, nil
+}
+
+// runDecoded runs a workflow with its decoded input and encodes its output.
+func runDecoded[I, O any](
+	ctx Context,
+	name string,
+	raw json.RawMessage,
+	run func(ctx Context, input I) (O, error),
+) (json.RawMessage, error) {
+	var input I
+
+	err := json.Unmarshal(raw, &input)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode input of workflow %s: %w", name, err)
+	}
+
+	output, err := run(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+
+	return encode(output)
 }
 
 // Name returns the name the workflow is registered under.
@@ -157,16 +194,25 @@ func (w Workflow[I, O]) Name() string {
 	return w.name
 }
 
-// Start starts the workflow with input.
+// Start starts the workflow with input. If ctx belongs to a trace, starting
+// the workflow is traced and the workflow continues the trace.
 func (w Workflow[I, O]) Start(ctx context.Context, input I, opts StartOptions) (Run[O], error) {
 	raw, err := encode(input)
 	if err != nil {
 		return Run[O]{}, err
 	}
 
+	var span trace.Span
+
+	opts.Trace, span = w.tracing.startProducing(ctx, w.name)
+	defer span.End()
+
 	handle, err := w.engine.Start(ctx, w.name, raw, opts)
 	if err != nil {
-		return Run[O]{}, fmt.Errorf("failed to start workflow %s: %w", w.name, err)
+		err = fmt.Errorf("failed to start workflow %s: %w", w.name, err)
+		recordError(span, err)
+
+		return Run[O]{}, err
 	}
 
 	return Run[O]{handle: handle}, nil

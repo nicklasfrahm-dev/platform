@@ -11,6 +11,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
@@ -91,11 +96,28 @@ func block(ctx workflow.Context, key string) (string, error) {
 	return released, nil
 }
 
-// fixture is an engine with greet and block registered.
+// traceOf is a workflow whose step returns the ID of the trace its context
+// belongs to, which the requests and events of a step continue.
+func traceOf(ctx workflow.Context, _ struct{}) (string, error) {
+	traceID, err := workflow.Step(ctx, "trace", func(ctx context.Context) (string, error) {
+		return trace.SpanContextFromContext(ctx).TraceID().String(), nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("failed to read trace: %w", err)
+	}
+
+	return traceID, nil
+}
+
+// fixture is an engine with greet, block and traceOf registered, which
+// record their spans.
 type fixture struct {
-	engine  workflow.Engine
-	greeter workflow.Workflow[greeting, reply]
-	blocker workflow.Workflow[string, string]
+	engine   workflow.Engine
+	greeter  workflow.Workflow[greeting, reply]
+	blocker  workflow.Workflow[string, string]
+	tracer   workflow.Workflow[struct{}, string]
+	provider *sdktrace.TracerProvider
+	recorder *tracetest.SpanRecorder
 }
 
 // register registers greet and block with engine under names with suffix,
@@ -103,17 +125,36 @@ type fixture struct {
 func register(t *testing.T, engine workflow.Engine, suffix string) fixture {
 	t.Helper()
 
-	greeter, err := workflow.Register(engine, "greet"+suffix, greet)
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	tracing := []workflow.Option{
+		workflow.WithTracerProvider(provider),
+		workflow.WithPropagator(propagation.TraceContext{}),
+	}
+
+	greeter, err := workflow.Register(engine, "greet"+suffix, greet, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	blocker, err := workflow.Register(engine, "block"+suffix, block)
+	blocker, err := workflow.Register(engine, "block"+suffix, block, tracing...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return fixture{engine: engine, greeter: greeter, blocker: blocker}
+	tracer, err := workflow.Register(engine, "trace"+suffix, traceOf, tracing...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return fixture{
+		engine:   engine,
+		greeter:  greeter,
+		blocker:  blocker,
+		tracer:   tracer,
+		provider: provider,
+		recorder: recorder,
+	}
 }
 
 // engineTest runs a test against an engine.
@@ -127,7 +168,107 @@ func engineTests() map[string]engineTest {
 		"existing ID":      testExistingID,
 		"list":             testList,
 		"cancelled result": testCancelledResult,
+		"traced":           testTraced,
+		"traced steps":     testTracedSteps,
+		"untraced":         testUntraced,
 	}
+}
+
+func testTraced(t *testing.T, fix fixture) {
+	t.Helper()
+
+	ctx, request := fix.provider.Tracer("test").Start(t.Context(), "request")
+
+	run, err := fix.greeter.Start(ctx, greeting{Name: "traced"}, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	request.End()
+
+	_, err = run.Result(waitContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	spans := spansByName(fix.recorder, request.SpanContext().TraceID())
+	name := fix.greeter.Name()
+	start, running := spans["start workflow "+name], spans["workflow "+name]
+
+	if start == nil || start.Parent().SpanID() != request.SpanContext().SpanID() {
+		t.Fatalf("got spans %v, want the start of the workflow in the request", keys(spans))
+	}
+
+	if running == nil || running.Parent().SpanID() != start.SpanContext().SpanID() {
+		t.Fatalf("got spans %v, want the workflow to continue the trace of its start", keys(spans))
+	}
+
+	for _, step := range []string{"step greet", "step shout"} {
+		if spans[step] == nil || spans[step].Parent().SpanID() != running.SpanContext().SpanID() {
+			t.Fatalf("got spans %v, want %s in the workflow", keys(spans), step)
+		}
+	}
+}
+
+func testTracedSteps(t *testing.T, fix fixture) {
+	t.Helper()
+
+	ctx, request := fix.provider.Tracer("test").Start(t.Context(), "request")
+	defer request.End()
+
+	run, err := fix.tracer.Start(ctx, struct{}{}, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := run.Result(waitContext(t))
+	if want := request.SpanContext().TraceID().String(); err != nil || got != want {
+		t.Fatalf("got trace %s, %v in the step, want %s", got, err, want)
+	}
+}
+
+func testUntraced(t *testing.T, fix fixture) {
+	t.Helper()
+
+	run, err := fix.greeter.Start(t.Context(), greeting{Name: "untraced"}, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = run.Result(waitContext(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, span := range fix.recorder.Ended() {
+		for _, attr := range span.Attributes() {
+			if attr.Value.AsString() == run.ID() {
+				t.Fatalf("got span %s of the workflow, want none outside of a trace", span.Name())
+			}
+		}
+	}
+}
+
+// spansByName returns the ended spans of a trace by their name.
+func spansByName(recorder *tracetest.SpanRecorder, traceID trace.TraceID) map[string]sdktrace.ReadOnlySpan {
+	spans := make(map[string]sdktrace.ReadOnlySpan)
+
+	for _, span := range recorder.Ended() {
+		if span.SpanContext().TraceID() == traceID {
+			spans[span.Name()] = span
+		}
+	}
+
+	return spans
+}
+
+func keys(spans map[string]sdktrace.ReadOnlySpan) []string {
+	names := make([]string, 0, len(spans))
+	for name := range spans {
+		names = append(names, name)
+	}
+
+	return names
 }
 
 func testResult(t *testing.T, fix fixture) {

@@ -551,6 +551,9 @@ func newWorkflowServices(
 	}
 
 	// The workflows of the services must be registered before the launch.
+	// They run later, in contexts of the engine that continue the trace of
+	// the request that started them.
+	//nolint:contextcheck // Registering the workflows does not run them.
 	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, logger, publisher)
 	if err != nil {
 		return nil, nil, nil, err

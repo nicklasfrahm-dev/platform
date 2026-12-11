@@ -334,6 +334,11 @@ step whose result is recorded.
   idempotent: an existing branch or pull request of the task is reused.
 - **Deduplication:** Tasks are queued with the deduplication ID
   `<type>/<target>`, so that replicas never run two equal tasks at once.
+- **Tracing:** A workflow started while serving a traced request records the
+  trace context with its input and continues the trace when it runs, also on
+  another replica or after a restart: starting it, the workflow and every
+  step that runs get spans, and the GitHub requests and events of the steps
+  join the trace. Workflows started outside of a trace run without spans.
 - **Versions:** Replicas only resume the workflows of their own version,
   `workflowVersion` in [`serve`](./serve/serve.go). It stays the same across
   releases of up and only changes if the steps of a workflow change such

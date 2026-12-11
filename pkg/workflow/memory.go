@@ -37,6 +37,7 @@ type memoryWorkflow struct {
 	status Status
 	queue  string
 	dedup  string
+	trace  map[string]string
 	done   chan struct{}
 }
 
@@ -96,6 +97,7 @@ func (m *Memory) Start(ctx context.Context, name string, input json.RawMessage, 
 		},
 		queue: opts.Queue,
 		dedup: opts.DeduplicationID,
+		trace: opts.Trace,
 		done:  make(chan struct{}),
 	}
 	m.workflows[workflowID] = workflow
@@ -137,7 +139,7 @@ func (m *Memory) List(_ context.Context, filter Filter) ([]Status, error) {
 func (m *Memory) run(ctx context.Context, workflow *memoryWorkflow, fn Func) {
 	defer close(workflow.done)
 
-	output, err := fn(memoryContext{Context: ctx, id: workflow.status.ID}, workflow.status.Input)
+	output, err := fn(memoryContext{Context: ctx, id: workflow.status.ID, trace: workflow.trace}, workflow.status.Input)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -191,12 +193,18 @@ func (h memoryHandle) Result(ctx context.Context) (json.RawMessage, error) {
 type memoryContext struct {
 	context.Context
 
-	id string
+	id    string
+	trace map[string]string
 }
 
 // ID implements Context.
 func (c memoryContext) ID() string {
 	return c.id
+}
+
+// Trace implements Context.
+func (c memoryContext) Trace() map[string]string {
+	return c.trace
 }
 
 // Step implements Context.

@@ -7,6 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
@@ -57,6 +60,14 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 		CreatedAt: input.CreatedAt,
 		UpdatedAt: input.CreatedAt,
 	})
+
+	// The workflow continues the trace of the request that created the
+	// task, if any, which the attributes make searchable by task.
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.String("task.id", task.Metadata.Name),
+		attribute.String("task.type", string(task.Spec.Type)),
+		attribute.String("task.target", task.Spec.Target),
+	)
 
 	// A replica without a store may resume a task that another replica
 	// created.

@@ -61,6 +61,13 @@ tags:
       OCI artifacts in the GitHub Container Registry that belong to the
       configuration repository, such as the images of services and the
       published Helm charts. Their names are derived from the repository.
+  - name: vulnerability
+    x-displayName: Vulnerabilities
+    description: |
+      Scans of the images in the registry for known vulnerabilities. Every
+      platform of a tagged version is scanned on its own, and rescanned
+      whenever the vulnerability database is updated. Every scan also yields
+      a CycloneDX SBOM of the image.
   - name: task
     x-displayName: Tasks
     description: |
@@ -390,6 +397,111 @@ paths:
                 $ref: "#/components/schemas/ArtifactVersionList"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}/scans:
+    get:
+      tags:
+        - vulnerability
+      operationId: listArtifactScans
+      summary: List the vulnerability scans of an artifact.
+      description: |
+        One scan per platform of every scanned version. Versions that were
+        not scanned yet have no scans, and artifacts that are not images have
+        none at all.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as images%2Fup.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The scans, sorted by version and platform.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ScanList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}/scans/{digest}/vulnerabilities:
+    get:
+      tags:
+        - vulnerability
+      operationId: listScanVulnerabilities
+      summary: List the vulnerabilities a scan found.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as images%2Fup.
+          schema:
+            type: string
+        - name: digest
+          in: path
+          required: true
+          description: Digest of the scanned platform image.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: Maximum number of vulnerabilities to return.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: continue
+          in: query
+          description: The continue token of the previous page.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: |
+            The vulnerabilities, the most severe first. The metadata holds a
+            continue token if there are more.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VulnerabilityList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/artifacts/{name}/scans/{digest}/sbom:
+    get:
+      tags:
+        - vulnerability
+      operationId: getScanSBOM
+      summary: Download the SBOM of a scanned image.
+      description: |
+        A CycloneDX SBOM of the packages in the image, with the dependencies
+        between them where the image records them.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the package, with slashes escaped, such as images%2Fup.
+          schema:
+            type: string
+        - name: digest
+          in: path
+          required: true
+          description: Digest of the scanned platform image.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The SBOM, as an attachment named after the artifact and digest.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+          content:
+            application/vnd.cyclonedx+json:
+              schema:
+                type: string
+                format: binary
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/tasks:
     get:
       tags:
@@ -657,6 +769,11 @@ components:
         resourceVersion:
           type: string
           description: Commit of the configuration the resources were read from.
+        continue:
+          type: string
+          description: |
+            Token to request the next page of a paginated list with. Omitted
+            on the last page.
     Problem:
       type: object
       description: An RFC 9457 problem details object.
@@ -1460,6 +1577,150 @@ components:
           type: string
           format: date-time
           description: When the version was pushed.
+    ScanList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: ScanList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Scan"
+    Scan:
+      type: object
+      description: The vulnerability scan of one platform of a version of an image.
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: Scan
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/ScanSpec"
+        status:
+          $ref: "#/components/schemas/ScanStatus"
+    ScanSpec:
+      type: object
+      required: [reference, version, platform]
+      properties:
+        reference:
+          type: string
+          description: Reference of the scanned platform image by digest.
+          example: ghcr.io/nicklasfrahm-dev/images/up@sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+        version:
+          type: string
+          description: |
+            Digest of the tagged version, which is an image index for a
+            multi-platform image and the scanned image otherwise.
+        platform:
+          type: string
+          example: linux/amd64
+    ScanStatus:
+      type: object
+      required: [summary]
+      properties:
+        scannedAt:
+          type: string
+          format: date-time
+          description: When the image was last scanned. Omitted if it was not scanned yet.
+          x-go-type-skip-optional-pointer: false
+        databaseUpdatedAt:
+          type: string
+          format: date-time
+          description: When the vulnerability database of the last scan was updated.
+          x-go-type-skip-optional-pointer: false
+        summary:
+          $ref: "#/components/schemas/VulnerabilitySummary"
+        skipped:
+          type: string
+          description: Why the image is not scanned, such as because it is too large.
+        error:
+          type: string
+          description: Why the last scan failed. The previous findings are kept.
+    VulnerabilitySummary:
+      type: object
+      description: Number of distinct vulnerabilities by severity.
+      required: [critical, high, medium, low, unknown]
+      properties:
+        critical:
+          type: integer
+        high:
+          type: integer
+        medium:
+          type: integer
+        low:
+          type: integer
+        unknown:
+          type: integer
+    VulnerabilityList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: VulnerabilityList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Vulnerability"
+    Vulnerability:
+      type: object
+      description: A vulnerability of a package that was found in an image.
+      required: [id, severity, target, package, installedVersion]
+      properties:
+        id:
+          type: string
+          x-go-name: ID
+          example: CVE-2025-22871
+        severity:
+          $ref: "#/components/schemas/Severity"
+        target:
+          type: string
+          description: Where in the image the package was found, such as a binary or the OS.
+          example: up
+        package:
+          type: string
+          example: stdlib
+        purl:
+          type: string
+          x-go-name: PURL
+          description: Package URL of the package.
+          example: pkg:golang/stdlib@v1.24.1
+        installedVersion:
+          type: string
+          example: v1.24.1
+        fixedVersion:
+          type: string
+          description: Versions that fix the vulnerability. Omitted if there is no fix.
+          example: 1.23.8, 1.24.2
+        title:
+          type: string
+        url:
+          type: string
+          x-go-name: URL
+          description: Page that describes the vulnerability.
+    Severity:
+      type: string
+      enum: [Critical, High, Medium, Low, Unknown]
     CreateTaskRequest:
       type: object
       required: [spec]

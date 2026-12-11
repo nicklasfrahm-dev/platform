@@ -5,6 +5,10 @@ package meta
 
 // ListMeta Metadata of a list of resources.
 type ListMeta struct {
+	// Continue Token to request the next page of a paginated list with. Omitted
+	// on the last page.
+	Continue string `json:"continue,omitempty"`
+
 	// ResourceVersion Commit of the configuration the resources were read from.
 	ResourceVersion string `json:"resourceVersion,omitempty"`
 }

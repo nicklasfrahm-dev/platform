@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"net/url"
 	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
@@ -22,9 +23,10 @@ templ Registry() {
 	}
 }
 
-// Artifact shows all tagged versions of an artifact.
-templ Artifact(name string) {
-	@layouts.Base(name, streamURL(append([]string{"registry"}, strings.Split(name, "/")...)...), "registry") {
+// Artifact shows all tagged versions of an artifact and their
+// vulnerabilities. The query selects the tab, scan and page.
+templ Artifact(name string, query url.Values) {
+	@layouts.Base(name, withQuery(streamURL(append([]string{"registry"}, strings.Split(name, "/")...)...), components.ArtifactQuery(query)), "registry") {
 		@components.PageHeader(components.Trail("registry", name), components.ArtifactIcon(name), name, "")
 		<div sse-swap="artifact">
 			@atoms.Skeleton(6)

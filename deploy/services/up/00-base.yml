@@ -15,10 +15,8 @@ expose:
     request: "1h"
 
 resources:
-  cpu: 50m
-  # up settles at 120 to 170MiB after startup, mostly from parsing the
-  # index.yaml of Helm repositories to look up chart updates, which left no
-  # headroom at 128Mi. The chart derives GOMEMLIMIT from it.
+  # CPU p99 is 10m; memory spikes to ~195MiB.
+  cpu: 20m
   memory: 256Mi
 
 # A fixed pair of replicas: up serves a few long-lived event streams, which

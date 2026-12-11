@@ -957,8 +957,9 @@ a.page-crumb:hover {
   font-weight: 600;
 }
 
-.release-log-link {
-  margin-left: auto;
+a.release-log-tag:hover {
+  color: var(--accent);
+  text-decoration: underline;
 }
 
 .release-log-changes {

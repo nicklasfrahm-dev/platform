@@ -21,14 +21,13 @@ templ ReleaseNotes(releases []selfupdate.Release) {
 				for _, release := range releases {
 					<li class="release-log-entry">
 						<div class="release-log-header">
-							<span class="release-log-tag">{ release.Tag }</span>
+							if release.URL != "" {
+								<a class="release-log-tag" href={ templ.URL(release.URL) } target="_blank" rel="noopener noreferrer">{ release.Tag }</a>
+							} else {
+								<span class="release-log-tag">{ release.Tag }</span>
+							}
 							if !release.PublishedAt.IsZero() {
 								@atoms.Timestamp(release.PublishedAt)
-							}
-							if release.URL != "" {
-								<span class="release-log-link">
-									@atoms.ExternalLink(templ.URL(release.URL), "GitHub")
-								</span>
 							}
 						</div>
 						<ul class="release-log-changes">

@@ -1,7 +1,6 @@
 {{- if .Values.webhook.enabled }}
 # Only admits projected tokens of the allowed service accounts for the
-# audience of the webhooks, which have no secret in ArgoCD. The network
-# policies keep pods from bypassing the gateway.
+# audience of the webhooks, which have no secret in ArgoCD.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata:

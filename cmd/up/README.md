@@ -402,9 +402,7 @@ One replica sends the push to `/api/webhook` (argocd-server) and
 admits only the projected token of up's service account for the audience
 `argocd-webhook`, which it verifies with the keys of the issuer of cph02
 (`webhook.auth` of `charts/argocd`). ArgoCD has no webhook secret and
-accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`, while network
-policies only let the gateway reach argocd-server and the webhook of the
-applicationset-controller, so that pods cannot bypass it.
+accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
 
 ### Secrets
 

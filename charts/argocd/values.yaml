@@ -36,22 +36,8 @@ argocd:
         g, nicklasfrahm-dev:platform, role:platform
     params:
       server.insecure: true
-  # The upstream policies of argocd-server and the applicationset-controller
-  # admit all ingress, which networkPolicy below replaces. The others only
-  # admit the components of ArgoCD.
-  global:
-    networkPolicy:
-      create: false
-  controller:
-    networkPolicy:
-      create: true
-  repoServer:
-    networkPolicy:
-      create: true
   redis:
     enabled: true
-    networkPolicy:
-      create: true
   dex:
     enabled: false
   notifications:
@@ -90,9 +76,3 @@ webhook:
     audience: "argocd-webhook"
     subjects:
       - "system:serviceaccount:platform:up"
-
-# Only the gateway of httpRoute may reach argocd-server and the webhook of
-# the applicationset-controller, so that pods cannot call the webhooks
-# without the token that the gateway verifies. Metrics stay reachable.
-networkPolicy:
-  enabled: true

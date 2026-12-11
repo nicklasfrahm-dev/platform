@@ -272,8 +272,7 @@ operations:
       deploy/clusters or a value file of one of its releases; a push of which
       GitHub did not list all commits affects all clusters. Every request
       carries a projected token of up's service account, which the gateway
-      verifies. A network policy keeps pods from reaching the webhooks
-      without passing the gateway.
+      verifies.
     messages:
       - $ref: "#/channels/replicas/messages/pushReceived"
   receiveGitHubWebhook:

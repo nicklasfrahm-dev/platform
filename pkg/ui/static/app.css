@@ -891,30 +891,96 @@ a.page-crumb:hover {
   padding: 18px;
 }
 
-/* Release notes list one panel per release. */
-.releases,
-.release-body {
-  display: grid;
-  gap: 20px;
+/* Release notes are a log of releases on a timeline, the latest first. */
+.release-log {
+  margin: 0;
+  padding: 6px 18px;
+  list-style: none;
 }
 
-.release-meta {
+.release-log-entry {
+  position: relative;
+  display: grid;
+  gap: 10px;
+  padding: 14px 0 14px 26px;
+}
+
+/* The line of the timeline runs from the first dot to the last one. */
+.release-log-entry::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  background: var(--border);
+}
+
+.release-log-entry:first-child::before {
+  top: 22px;
+}
+
+.release-log-entry:last-child::before {
+  bottom: auto;
+  height: 22px;
+}
+
+.release-log-entry:only-child::before {
+  display: none;
+}
+
+.release-log-entry::after {
+  content: "";
+  position: absolute;
+  top: 17px;
+  left: 0;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.release-log-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 4px 12px;
   color: var(--muted);
   font-size: 12px;
 }
 
-.release-changes {
+.release-log-tag {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.release-log-link {
+  margin-left: auto;
+}
+
+.release-log-changes {
   display: grid;
   gap: 8px;
   margin: 0;
-  padding-left: 18px;
-  list-style: disc;
+  padding: 0;
+  list-style: none;
 }
 
-.release-changes .link-external {
+.release-log-change {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+}
+
+.release-log-change .badge {
+  justify-self: start;
+}
+
+.release-log-description .link-external {
   margin-left: 6px;
 }
 

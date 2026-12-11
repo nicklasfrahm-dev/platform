@@ -45,9 +45,9 @@ templ Nav(active string) {
 			<span>API reference</span>
 		</a>
 		<a
-			class={ "nav-item", templ.KV("active", active == "releases") }
-			href="/app/releases"
-			if active == "releases" {
+			class={ "nav-item", templ.KV("active", active == "release-notes") }
+			href="/app/release-notes"
+			if active == "release-notes" {
 				aria-current="page"
 			}
 		>

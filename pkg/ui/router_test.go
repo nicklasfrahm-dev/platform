@@ -409,7 +409,7 @@ func TestPages(t *testing.T) {
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
-		{path: "/app/releases", stream: "/app/events/releases"},
+		{path: "/app/release-notes", stream: "/app/events/release-notes"},
 	}
 
 	for _, testCase := range tests {

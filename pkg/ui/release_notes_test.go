@@ -34,7 +34,7 @@ func TestReleaseNotes(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	_, data := openStream(t, server.URL+"/app/events/releases").next(t, 1)
+	_, data := openStream(t, server.URL+"/app/events/release-notes").next(t, 1)
 
 	for _, want := range []string{"v0.210.0", `<code class="code">release notes</code>`, "#572"} {
 		if !strings.Contains(data, want) {

@@ -1,0 +1,78 @@
+package components
+
+import (
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// ReleaseScope is the scope of the commits that the release notes show.
+const ReleaseScope = "up"
+
+// ReleaseNotes shows a log of the features and bug fixes of releases, the
+// latest first.
+templ ReleaseNotes(releases []selfupdate.Release) {
+	@Panel("", nil) {
+		if len(releases) == 0 {
+			@Empty(atoms.IconRocket, "No release notes", "No release has changed up yet.")
+		} else {
+			<ol class="release-log">
+				for _, release := range releases {
+					<li class="release-log-entry">
+						<div class="release-log-header">
+							<span class="release-log-tag">{ release.Tag }</span>
+							if !release.PublishedAt.IsZero() {
+								@atoms.Timestamp(release.PublishedAt)
+							}
+							if release.URL != "" {
+								<span class="release-log-link">
+									@atoms.ExternalLink(templ.URL(release.URL), "GitHub")
+								</span>
+							}
+						</div>
+						<ul class="release-log-changes">
+							for _, change := range release.Notes.Features {
+								@releaseChange("feat", atoms.ToneAccent, change)
+							}
+							for _, change := range release.Notes.Fixes {
+								@releaseChange("fix", atoms.ToneInfo, change)
+							}
+						</ul>
+					</li>
+				}
+			</ol>
+		}
+	}
+}
+
+// releaseChange shows a change with a badge of its kind and a link to its
+// pull request.
+templ releaseChange(kind string, tone atoms.Tone, change selfupdate.Change) {
+	<li class="release-log-change">
+		@atoms.Badge(kind, tone)
+		<span class="release-log-description">
+			for i, part := range codeSpans(change.Description) {
+				if i%2 == 1 {
+					@atoms.Code(part)
+				} else {
+					{ part }
+				}
+			}
+			if change.PullRequest != "" {
+				@atoms.ExternalLink(templ.URL(change.PullRequestURL), change.PullRequest)
+			}
+		</span>
+	</li>
+}
+
+// codeSpans splits Markdown at its backticks, so that every odd part is an
+// inline code span. Text with unbalanced backticks is returned as is.
+func codeSpans(text string) []string {
+	parts := strings.Split(text, "`")
+	if len(parts)%2 == 0 {
+		return []string{text}
+	}
+
+	return parts
+}

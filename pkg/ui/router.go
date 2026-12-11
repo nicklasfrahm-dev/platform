@@ -226,8 +226,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 	registerDocs(mux)
 
-	mux.HandleFunc("GET /app/releases", page(func(*http.Request) templ.Component { return pages.Releases() }))
-	mux.HandleFunc("GET /app/events/releases", r.stream(r.releaseNotes))
+	mux.HandleFunc("GET /app/release-notes", page(func(*http.Request) templ.Component { return pages.ReleaseNotes() }))
+	mux.HandleFunc("GET /app/events/release-notes", r.stream(r.releaseNotes))
 
 	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
 	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
@@ -337,7 +337,7 @@ func (r *Router) releaseNotes(ctx context.Context, _ *http.Request) ([]fragment,
 		}
 	}
 
-	return []fragment{{event: "releases", component: components.ReleaseNotes(notes)}}, nil
+	return []fragment{{event: "release-notes", component: components.ReleaseNotes(notes)}}, nil
 }
 
 func (r *Router) serviceList(ctx context.Context, _ *http.Request) ([]fragment, error) {

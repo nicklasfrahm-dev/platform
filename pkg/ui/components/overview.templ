@@ -28,7 +28,7 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 	{{ clusters := clusterSummaries(services) }}
 	<div class="stats">
 		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
-		@Stat(atoms.IconGlobe, "Instances", instanceCount(services), "across clusters", templ.URL("/app/services"))
+		@Stat(atoms.IconScanBox, "Instances", instanceCount(services), "across clusters", templ.URL("/app/services"))
 		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/"))
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>

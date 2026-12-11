@@ -28,6 +28,9 @@ This chart is a general purpose chart to deploy a service to Kubernetes. It can 
 - **Workload identity 🪪**  
   Every service runs as a ServiceAccount of its own, named after the release. Projected tokens of it for other audiences are mounted at `/var/run/secrets/tokens/<name>` via the `serviceAccountTokens` value, so that the service can sign in to systems that verify them with the public keys of the cluster's issuer, such as Infisical, without a password.
 
+- **Scratch space 🗂️**  
+  Services that need writable disk space, such as for caches or temporary files, get an `emptyDir` mounted at `scratch.mountPath`, which is limited to `scratch.sizeLimit` if set. Its content is lost when the pod is replaced.
+
 - **Liveness, Readiness and Startup probes 🩺**  
   The chart expects your application to expose `/ready`, `/live` and `/startup` endpoints for health checks. You can customize the probe settings or disable them entirely via the `probes` value.
 

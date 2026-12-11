@@ -34,8 +34,9 @@ spec:
       {{- if .Values.serviceAccount.create }}
       serviceAccountName: {{ .Release.Name | quote }}
       {{- end }}
-      {{- if .Values.serviceAccountTokens }}
+      {{- if or .Values.serviceAccountTokens .Values.scratch.mountPath }}
       volumes:
+        {{- if .Values.serviceAccountTokens }}
         # Tokens of the service account for other audiences than Kubernetes,
         # which the kubelet renews before they expire.
         - name: service-account-tokens
@@ -47,6 +48,16 @@ spec:
                   audience: {{ required (printf "serviceAccountTokens.%s.audience is required" $name) $token.audience | quote }}
                   expirationSeconds: {{ $token.expirationSeconds | default 3600 }}
               {{- end }}
+        {{- end }}
+        {{- if .Values.scratch.mountPath }}
+        - name: scratch
+          {{- if .Values.scratch.sizeLimit }}
+          emptyDir:
+            sizeLimit: {{ .Values.scratch.sizeLimit | quote }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        {{- end }}
       {{- end }}
       containers:
         - name: {{ .Release.Name | quote }}
@@ -141,11 +152,17 @@ spec:
               sleep:
                 seconds: {{ $lbDelay }}
           {{- end }}
-          {{- if .Values.serviceAccountTokens }}
+          {{- if or .Values.serviceAccountTokens .Values.scratch.mountPath }}
           volumeMounts:
+            {{- if .Values.serviceAccountTokens }}
             - name: service-account-tokens
               mountPath: /var/run/secrets/tokens
               readOnly: true
+            {{- end }}
+            {{- if .Values.scratch.mountPath }}
+            - name: scratch
+              mountPath: {{ .Values.scratch.mountPath | quote }}
+            {{- end }}
           {{- end }}
           resources:
             requests:

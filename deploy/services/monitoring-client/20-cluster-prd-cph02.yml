@@ -1,4 +1,4 @@
-# Ship this cluster's logs and metrics to monitoring-server's public OTEL
+# Ship this cluster's logs, metrics and traces to monitoring-server's public OTEL
 # gateway, identifying as "cph02" (see monitoring-server's
 # auth.clusters.cph02 admission and its otel.nicklasfrahm.dev route).
 k8s-monitoring:
@@ -32,3 +32,8 @@ k8s-monitoring:
             memory: 48Mi
           limits:
             memory: 48Mi
+
+# Let the public-web-gateway's Envoy proxies send traces to the alloy-relay.
+relay:
+  envoyProxyNamespaces:
+    - platform

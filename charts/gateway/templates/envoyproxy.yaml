@@ -43,3 +43,17 @@ spec:
             - type: File
               file:
                 path: /dev/stdout
+    {{- with .Values.gateway.proxy.tracing }}
+    {{- if .enabled }}
+    tracing:
+      samplingRate: {{ .samplingRate }}
+      provider:
+        type: OpenTelemetry
+        backendRefs:
+          - name: {{ required "gateway.proxy.tracing.backendRef.name is required" .backendRef.name | quote }}
+            {{- with .backendRef.namespace }}
+            namespace: {{ . | quote }}
+            {{- end }}
+            port: {{ .backendRef.port }}
+    {{- end }}
+    {{- end }}

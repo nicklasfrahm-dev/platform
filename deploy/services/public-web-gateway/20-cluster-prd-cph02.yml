@@ -6,6 +6,13 @@ gateway:
       # LoadBalancerIP BGP advertisement does not announce.
       annotations:
         lbipam.cilium.io/ips: "172.29.0.1"
+    # Forward traces to monitoring-client's cluster-internal OTLP relay, which
+    # ships them on to monitoring-server's OTEL gateway.
+    tracing:
+      enabled: true
+      backendRef:
+        name: monitoring-client-alloy-relay
+        namespace: monitoring-system
   hostnames:
     - argocd.cph02.nicklasfrahm.dev
     - ceph.cph02.nicklasfrahm.dev

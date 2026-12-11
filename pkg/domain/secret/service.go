@@ -1,7 +1,8 @@
 // Package secret implements the secret domain: the secrets of services in
 // their environments. up proxies them to a pluggable secret provider, such as
 // Infisical, from which the External Secrets Operator syncs them into the
-// clusters.
+// clusters. The provider is the source of truth: up keeps no secrets and
+// announces changes made through up and in the provider itself alike.
 package secret
 
 import (
@@ -11,6 +12,7 @@ import (
 	"log/slog"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
@@ -62,9 +64,10 @@ func ValidateKey(key string) error {
 	return nil
 }
 
-// InstanceLister lists the instances of a service.
+// InstanceLister lists the instances of services.
 type InstanceLister interface {
 	Instances(ctx context.Context, name string) (service.InstanceList, error)
+	AllInstances(ctx context.Context) (service.InstanceList, error)
 }
 
 // Option configures a Service.
@@ -87,6 +90,12 @@ type Service struct {
 	now       func() time.Time
 	// changes notifies subscribers whenever secrets may have changed.
 	changes *pubsub.Broker[struct{}]
+
+	// syncMu guards the secrets as last read from the provider, which Sync
+	// compares with the provider to notice changes.
+	syncMu   sync.Mutex
+	synced   map[secretRef]syncedSecret
+	syncedAt time.Time
 }
 
 // NewService creates a service that stores secrets with provider. The
@@ -196,7 +205,9 @@ func (s *Service) Set(ctx context.Context, name, environment, key, value string)
 	}
 
 	s.audit(ctx, "Set secret", name, environment, key)
-	s.changed(ctx, EventSet, name, environment, key)
+
+	entry.Key = key
+	s.changed(ctx, EventSet, name, environment, entry)
 
 	entry.Value = ""
 
@@ -215,13 +226,15 @@ func (s *Service) Delete(ctx context.Context, name, environment, key string) err
 		return err
 	}
 
-	err = s.provider.Delete(ctx, scope, key)
+	entry, err := s.provider.Delete(ctx, scope, key)
 	if err != nil {
 		return err //nolint:wrapcheck // Providers wrap their errors.
 	}
 
 	s.audit(ctx, "Deleted secret", name, environment, key)
-	s.changed(ctx, EventDeleted, name, environment, key)
+
+	entry.Key = key
+	s.changed(ctx, EventDeleted, name, environment, entry)
 
 	return nil
 }
@@ -277,21 +290,24 @@ func (s *Service) audit(ctx context.Context, msg, name, environment, key string)
 }
 
 // changed notifies the subscribers of this replica and publishes the change
-// to the other replicas on a best-effort basis: the change was already
-// stored, so a failed event only delays the pages of other replicas.
-func (s *Service) changed(ctx context.Context, eventType, name, environment, key string) {
+// of the secret entry to the other replicas on a best-effort basis: the
+// change was already stored, so a failed event only delays the pages of
+// other replicas.
+func (s *Service) changed(ctx context.Context, eventType, name, environment string, entry Entry) {
 	s.Invalidate()
 
 	if s.publisher == nil {
 		return
 	}
 
-	data := EventData{Service: name, Environment: environment, Key: key}
+	key := entry.Key
+
+	data := EventData{Service: name, Environment: environment, Key: key, Version: entry.Version}
 	if user, ok := auth.FromContext(ctx); ok {
 		data.Actor = user.Subject
 	}
 
-	evt, err := NewEvent(eventType, data, s.now())
+	evt, err := NewEvent(eventType, data, entry, s.now())
 	if err == nil {
 		err = s.publisher.Publish(context.WithoutCancel(ctx), evt)
 	}

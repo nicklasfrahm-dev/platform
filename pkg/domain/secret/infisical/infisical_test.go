@@ -48,6 +48,8 @@ type fakeInfisical struct {
 	secrets map[string]map[string]fakeSecret
 	tokens  map[string]bool
 	logins  int
+	// omitFolders leaves out the folders of secrets in recursive lists.
+	omitFolders bool
 }
 
 type fakeSecret struct {
@@ -181,13 +183,27 @@ func (f *fakeInfisical) list(writer http.ResponseWriter, params map[string]strin
 
 	secrets := []map[string]any{}
 
-	for name, stored := range f.secrets[params["secretPath"]] {
-		value := stored.value
-		if params["viewSecretValue"] == "false" {
-			value = "<hidden-by-infisical>"
+	base := strings.TrimSuffix(params["secretPath"], "/") + "/"
+
+	for folderPath, stored := range f.secrets {
+		nested := params["recursive"] == "true" && strings.HasPrefix(folderPath, base)
+		if folderPath != params["secretPath"] && !nested {
+			continue
 		}
 
-		secrets = append(secrets, apiSecret(name, value, stored.version))
+		for name, secret := range stored {
+			value := secret.value
+			if params["viewSecretValue"] == "false" {
+				value = "<hidden-by-infisical>"
+			}
+
+			listed := apiSecret(folderPath, name, value, secret.version)
+			if f.omitFolders {
+				delete(listed, "secretPath")
+			}
+
+			secrets = append(secrets, listed)
+		}
 	}
 
 	respond(writer, map[string]any{"secrets": secrets})
@@ -223,11 +239,18 @@ func (f *fakeInfisical) secret(writer http.ResponseWriter, method, name string, 
 		delete(f.secrets[folderPath], name)
 	}
 
-	respond(writer, map[string]any{"secret": apiSecret(name, stored.value, stored.version)})
+	respond(writer, map[string]any{"secret": apiSecret(folderPath, name, stored.value, stored.version)})
 }
 
-func apiSecret(name, value string, version int) map[string]any {
-	return map[string]any{"secretKey": name, "secretValue": value, "version": version, "updatedAt": updatedAt}
+func apiSecret(folderPath, name, value string, version int) map[string]any {
+	return map[string]any{
+		"id":          folderPath + "/" + name,
+		"secretKey":   name,
+		"secretValue": value,
+		"version":     version,
+		"updatedAt":   updatedAt,
+		"secretPath":  folderPath,
+	}
 }
 
 func respond(writer http.ResponseWriter, body map[string]any) {
@@ -288,6 +311,43 @@ func mustSet(t *testing.T, provider *infisical.Provider, name, value string) sec
 	}
 
 	return entry
+}
+
+func TestListAll(t *testing.T) {
+	t.Parallel()
+
+	provider, _ := newProvider(t)
+	created := mustSet(t, provider, key, "value")
+
+	folders, err := provider.ListAll(context.Background(), environment)
+	if err != nil {
+		t.Fatalf("failed to list all: %v", err)
+	}
+
+	entries := folders[folder]
+	if len(folders) != 1 || len(entries) != 1 {
+		t.Fatalf("got %+v, want %s in %s", folders, key, folder)
+	}
+
+	if got := entries[0]; got.Key != key || got.Value != "" || got.ID != created.ID || got.Version != created.Version {
+		t.Fatalf("got %+v, want %s at version %d without its value", got, key, created.Version)
+	}
+}
+
+func TestListAllRequiresFolders(t *testing.T) {
+	t.Parallel()
+
+	provider, fake := newProvider(t)
+	mustSet(t, provider, key, "value")
+
+	fake.mu.Lock()
+	fake.omitFolders = true
+	fake.mu.Unlock()
+
+	_, err := provider.ListAll(context.Background(), environment)
+	if !errors.Is(err, secret.ErrProvider) {
+		t.Fatalf("got %v, want %v", err, secret.ErrProvider)
+	}
 }
 
 func TestListMissingFolder(t *testing.T) {
@@ -382,16 +442,20 @@ func TestDelete(t *testing.T) {
 
 	mustSet(t, provider, key, "value")
 
-	err := provider.Delete(context.Background(), testScope(), key)
+	deleted, err := provider.Delete(context.Background(), testScope(), key)
 	if err != nil {
 		t.Fatalf("failed to delete secret: %v", err)
+	}
+
+	if deleted.Key != key || deleted.Value != "" {
+		t.Fatalf("got deleted secret %+v, want %s without its value", deleted, key)
 	}
 
 	if _, secrets, _ := fake.state(); len(secrets) != 0 {
 		t.Fatalf("secret %s was not deleted", key)
 	}
 
-	err = provider.Delete(context.Background(), testScope(), key)
+	_, err = provider.Delete(context.Background(), testScope(), key)
 	if !errors.Is(err, secret.ErrNotFound) {
 		t.Fatalf("got %v deleting a missing secret, want %v", err, secret.ErrNotFound)
 	}

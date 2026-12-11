@@ -59,6 +59,12 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      cacheRefreshed:
+        $ref: "#/components/messages/CacheRefreshed"
+      secretSet:
+        $ref: "#/components/messages/SecretSet"
+      secretDeleted:
+        $ref: "#/components/messages/SecretDeleted"
   replicas:
     address: up_events
     title: Replicas
@@ -86,6 +92,12 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      cacheRefreshed:
+        $ref: "#/components/messages/CacheRefreshed"
+      secretSet:
+        $ref: "#/components/messages/SecretSet"
+      secretDeleted:
+        $ref: "#/components/messages/SecretDeleted"
   githubWebhook:
     address: /webhooks/github
     title: GitHub webhook
@@ -140,6 +152,9 @@ operations:
       - $ref: "#/channels/events/messages/taskFailed"
       - $ref: "#/channels/events/messages/taskCanceled"
       - $ref: "#/channels/events/messages/artifactPublished"
+      - $ref: "#/channels/events/messages/cacheRefreshed"
+      - $ref: "#/channels/events/messages/secretSet"
+      - $ref: "#/channels/events/messages/secretDeleted"
   publishEvent:
     action: send
     channel:
@@ -148,7 +163,9 @@ operations:
     summary: |
       Stores and announces an event. Revisions are published by the replica
       that loads a new commit and by the push webhook, tasks by the replica
-      that changes them and by the pull request webhook.
+      that changes them and by the pull request webhook, refreshes by the
+      replica that refreshes a cache, secrets by the replica that changes them
+      and by every replica that notices a change in the secret provider.
   syncConfiguration:
     action: receive
     channel:
@@ -185,7 +202,10 @@ operations:
     channel:
       $ref: "#/channels/replicas"
     title: Invalidate tasks
-    summary: Broadcast. Every replica reloads the tasks and renders them again.
+    summary: |
+      Broadcast. Every replica shows the task as the event reports it until
+      the GitHub API lists the change, which may take a moment, reloads the
+      tasks and renders them again.
     messages:
       - $ref: "#/channels/replicas/messages/taskCreated"
       - $ref: "#/channels/replicas/messages/taskUpdated"
@@ -213,6 +233,25 @@ operations:
       the publication and renders the pages of the registry again.
     messages:
       - $ref: "#/channels/replicas/messages/artifactPublished"
+  invalidateSecrets:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Invalidate secrets
+    summary: Broadcast. Every replica renders the secrets of the service again.
+    messages:
+      - $ref: "#/channels/replicas/messages/secretSet"
+      - $ref: "#/channels/replicas/messages/secretDeleted"
+  renderCaches:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Render caches
+    summary: |
+      Broadcast. Every replica renders the pages showing cached resources
+      again, as the cache that all replicas share was refreshed.
+    messages:
+      - $ref: "#/channels/replicas/messages/cacheRefreshed"
   receiveGitHubWebhook:
     action: receive
     channel:
@@ -340,6 +379,65 @@ components:
                 description: When the publication was received.
               data:
                 $ref: "../api/openapi.yaml#/components/schemas/ArtifactVersion"
+    SecretSet:
+      name: dev.nicklasfrahm.up.secret.set.v1
+      title: Secret set
+      summary: |
+        A secret was created or updated, through up or in the secret provider
+        itself, which replicas notice within 30 seconds.
+      payload:
+        $ref: "#/components/schemas/SecretEvent"
+    SecretDeleted:
+      name: dev.nicklasfrahm.up.secret.deleted.v1
+      title: Secret deleted
+      summary: |
+        A secret was deleted, through up or in the secret provider itself,
+        which replicas notice within 30 seconds.
+      payload:
+        $ref: "#/components/schemas/SecretEvent"
+    CacheRefreshed:
+      name: dev.nicklasfrahm.up.cache.refreshed.v1
+      title: Cache refreshed
+      summary: |
+        A replica rebuilt the cached resources of a kind, because they
+        expired, the configuration changed or an artifact was published.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.cache.refreshed.v1
+              source:
+                const: /cache
+              id:
+                description: |
+                  The table and the time of the refresh, as
+                  <table>:<refreshedAt>. A refresh whose rows were superseded
+                  by those of a newer commit yields the event of the refresh
+                  that wrote them, which is only delivered once.
+                examples:
+                  - charts:2026-12-11T09:30:00.123456789Z
+              subject:
+                description: The name of the refreshed table.
+                examples:
+                  - charts
+              time:
+                description: When the refresh started.
+              data:
+                type: object
+                required: [table, commit, refreshedAt]
+                properties:
+                  table:
+                    type: string
+                    description: The name of the refreshed table.
+                  commit:
+                    type: string
+                    description: The commit the resources were built from.
+                  refreshedAt:
+                    type: string
+                    format: date-time
+                    description: When the refresh started.
     GitHubPush:
       name: push
       title: GitHub push
@@ -528,6 +626,47 @@ components:
               description: When the task was updated.
             data:
               $ref: "../api/openapi.yaml#/components/schemas/Task"
+    SecretEvent:
+      allOf:
+        - $ref: "#/components/schemas/CloudEvent"
+        - type: object
+          properties:
+            source:
+              const: /api/v1/secrets
+            id:
+              description: |
+                The ID of the secret in the provider, its key and its version,
+                as <id>/<key>@<version>, or <id>/<key>:deleted for deletions.
+                up and every replica that notices the change in the provider
+                publish the same event, which is only delivered once. It is
+                random for providers that do not assign IDs.
+              examples:
+                - 6f1c2b8e-4d2a-4f7e-9a51-3c0d2e7b9a10/DATABASE_URL@3
+            subject:
+              description: The secret, as <service>/<environment>/<key>.
+              examples:
+                - up/prd/DATABASE_URL
+            data:
+              description: The changed secret. Events never carry its value.
+              type: object
+              required: [service, environment, key]
+              properties:
+                service:
+                  type: string
+                environment:
+                  type: string
+                key:
+                  type: string
+                version:
+                  type: integer
+                  description: |
+                    The version after the secret was set, or before it was
+                    deleted.
+                actor:
+                  type: string
+                  description: |
+                    The subject of the user who changed the secret through up,
+                    absent for changes in the secret provider itself.
     GitHubHeaders:
       type: object
       properties:

@@ -1,7 +1,8 @@
 // Package task implements the task domain: changes to the platform repository
 // that are proposed as pull requests. Every task is backed by its pull
 // request, so tasks are shared by all replicas and survive restarts. Only
-// tasks that have not opened their pull request yet live in memory.
+// tasks that have not opened their pull request yet, or whose change the
+// store does not list yet, live in memory.
 package task
 
 import (
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -32,6 +34,11 @@ const (
 	listTTL = 30 * time.Second
 	// retention is how long tasks without a pull request are kept in memory.
 	retention = 24 * time.Hour
+	// eventTTL is how long a task as an event reported it is shown instead
+	// of the store listing it differently. The GitHub API lists changes a
+	// moment later, while later changes that no event reports, such as an
+	// edited title, show up once it expired.
+	eventTTL = 2 * time.Minute
 )
 
 var (
@@ -105,9 +112,10 @@ type Service struct {
 	// changes notifies subscribers whenever tasks may have changed.
 	changes *pubsub.Broker[struct{}]
 
-	// local holds tasks until their pull request is listed by the store.
+	// local holds tasks until the store lists them as they are: those
+	// created by this replica and those reported by events.
 	mu    sync.Mutex
-	local map[string]Task
+	local map[string]localTask
 
 	cacheMu  sync.Mutex
 	cached   []Task
@@ -123,7 +131,7 @@ func NewService(store Store, drivers Drivers, logger *slog.Logger, opts ...Optio
 		logger:  logger,
 		now:     time.Now,
 		changes: pubsub.NewBroker[struct{}](),
-		local:   make(map[string]Task),
+		local:   make(map[string]localTask),
 	}
 
 	for _, opt := range opts {
@@ -153,6 +161,24 @@ func (s *Service) Invalidate() {
 	s.cacheMu.Unlock()
 
 	s.changes.Publish(struct{}{})
+}
+
+// Observe records a task as an event reported it, such as one that another
+// replica created, and notifies the subscribers. The store may not list the
+// change right away, so the reported task is shown until the store lists it
+// as reported, or for eventTTL.
+func (s *Service) Observe(task Task) {
+	s.track(task)
+	s.Invalidate()
+}
+
+// Sync reads the store once the cached tasks expired. It publishes the tasks
+// that ended and notifies the subscribers if the tasks changed, so that
+// changes that no event reported, such as without a webhook, show up, too.
+func (s *Service) Sync(ctx context.Context) error {
+	_, err := s.List(ctx)
+
+	return err
 }
 
 // List returns all tasks, newest first.
@@ -351,14 +377,14 @@ func (s *Service) start(task Task) error {
 
 	local := make([]Task, 0, len(s.local))
 	for _, t := range s.local {
-		local = append(local, t)
+		local = append(local, t.task)
 	}
 
 	if active, ok := Active(local, task.Spec); ok {
 		return fmt.Errorf("%w: %s", ErrConflict, active.Metadata.Name)
 	}
 
-	s.local[task.Metadata.Name] = task
+	s.local[task.Metadata.Name] = localTask{task: task, recordedAt: s.now()}
 
 	return nil
 }
@@ -372,13 +398,24 @@ func (s *Service) update(task Task, phase TaskPhase, pullRequest *PullRequest) T
 		task.Status.PullRequest = pullRequest
 	}
 
-	s.mu.Lock()
-	s.local[task.Metadata.Name] = task
-	s.mu.Unlock()
-
+	s.track(task)
 	s.changes.Publish(struct{}{})
 
 	return task
+}
+
+// localTask is a task that the store may not list as it is yet.
+type localTask struct {
+	task Task
+	// recordedAt is when the task was recorded.
+	recordedAt time.Time
+}
+
+// track records a task until the store lists it as it is.
+func (s *Service) track(task Task) {
+	s.mu.Lock()
+	s.local[task.Metadata.Name] = localTask{task: task, recordedAt: s.now()}
+	s.mu.Unlock()
 }
 
 // fail marks a tracked task as failed and returns err.
@@ -401,27 +438,39 @@ func (s *Service) forget(id string) {
 	s.mu.Unlock()
 }
 
-// merge combines the stored and the local tasks, newest first. Local tasks
-// are dropped once the store lists them or their retention expired.
+// merge combines the stored and the local tasks, newest first. A local task
+// replaces the stored one until the store lists it as it is, such as shortly
+// after its pull request was opened, rebased, merged or reopened, or for
+// eventTTL. Tasks that the store does not list are kept for their retention.
+// The subscribers are notified if an expired local task differed from the
+// stored one, which is shown from now on.
 func (s *Service) merge(stored []Task) []Task {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	items := slices.Clone(stored)
-	ids := make(map[string]bool, len(stored))
+	index := make(map[string]int, len(stored))
 
-	for _, task := range stored {
-		ids[task.Metadata.Name] = true
+	for i, task := range stored {
+		index[task.Metadata.Name] = i
 	}
 
-	for id, task := range s.local {
-		if ids[id] || s.now().Sub(task.Status.UpdatedAt) > retention {
-			delete(s.local, id)
+	for name, local := range s.local {
+		position, listed := index[name]
 
-			continue
+		switch {
+		case listed && sameStatus(items[position].Status, local.task.Status):
+			delete(s.local, name)
+		case listed && s.now().Sub(local.recordedAt) > eventTTL:
+			delete(s.local, name)
+			s.changes.Publish(struct{}{})
+		case listed:
+			items[position] = local.task
+		case s.now().Sub(local.task.Status.UpdatedAt) > retention:
+			delete(s.local, name)
+		default:
+			items = append(items, local.task)
 		}
-
-		items = append(items, task)
 	}
 
 	slices.SortFunc(items, func(a, b Task) int {
@@ -431,9 +480,21 @@ func (s *Service) merge(stored []Task) []Task {
 	return items
 }
 
+// sameStatus reports whether two statuses of a task show the same phase and
+// pull request. Timestamps are ignored, as replicas and GitHub record them
+// with different clocks.
+func sameStatus(a, b TaskStatus) bool {
+	if a.Phase != b.Phase || (a.PullRequest == nil) != (b.PullRequest == nil) {
+		return false
+	}
+
+	return a.PullRequest == nil || *a.PullRequest == *b.PullRequest
+}
+
 // stored returns the tasks of the store, cached for listTTL. Tasks that
 // ended since the previous list are published, which reports merged and
-// closed pull requests if no webhook does.
+// closed pull requests if no webhook does, and the subscribers are notified
+// if the tasks changed.
 func (s *Service) stored(ctx context.Context) ([]Task, error) {
 	if s.store == nil {
 		return nil, nil
@@ -459,6 +520,10 @@ func (s *Service) stored(ctx context.Context) ([]Task, error) {
 	s.cacheMu.Unlock()
 
 	s.publishEnded(ctx, previous, tasks)
+
+	if !reflect.DeepEqual(previous, tasks) {
+		s.changes.Publish(struct{}{})
+	}
 
 	return tasks, nil
 }

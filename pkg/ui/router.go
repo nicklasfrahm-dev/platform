@@ -1,6 +1,7 @@
 // Package ui serves the web interface at /app/. Pages are rendered with templ
 // and contain no data: htmx connects every page to an event stream that
-// pushes rendered fragments whenever the configuration changes.
+// pushes rendered fragments whenever the data the page shows changes, as
+// announced by the event bus.
 package ui
 
 import (
@@ -93,6 +94,13 @@ type SecretService interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
+// CacheService announces refreshes of the cached resources.
+type CacheService interface {
+	// Subscribe notifies the subscriber whenever cached resources were
+	// refreshed by any replica.
+	Subscribe() (<-chan struct{}, func())
+}
+
 // Services are the domain services the web interface renders.
 type Services struct {
 	Configuration ConfigurationService
@@ -103,6 +111,9 @@ type Services struct {
 	Tasks         TaskService
 	Artifacts     ArtifactService
 	Secrets       SecretService
+	// Caches is optional; without it, pages only show refreshed resources
+	// once the configuration changes.
+	Caches CacheService
 }
 
 // Router serves the web interface.
@@ -115,6 +126,7 @@ type Router struct {
 	tasks     TaskService
 	artifacts ArtifactService
 	secrets   SecretService
+	caches    CacheService
 	logger    *slog.Logger
 	heartbeat time.Duration
 	closed    chan struct{}
@@ -132,6 +144,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		tasks:     services.Tasks,
 		artifacts: services.Artifacts,
 		secrets:   services.Secrets,
+		caches:    services.Caches,
 		logger:    logger,
 		heartbeat: heartbeat,
 		closed:    make(chan struct{}),
@@ -165,37 +178,37 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
-	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview))
+	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
-	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList))
+	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList, r.cacheChanges))
 
 	r.registerService(mux)
 
 	mux.HandleFunc("GET /app/clusters", page(func(*http.Request) templ.Component { return pages.Clusters() }))
-	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList))
+	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
 	}))
-	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail))
+	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
-	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList))
+	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Machine(req.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail))
+	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
-	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList))
+	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList, r.cacheChanges))
 
 	mux.HandleFunc("GET /app/charts/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Chart(req.PathValue("name"))
 	}))
-	// Charts link the task upgrading them, whose state changes on GitHub.
-	mux.HandleFunc("GET /app/events/charts/{name}", r.poll(r.chartDetail))
+	// Charts link the tasks upgrading and releasing them.
+	mux.HandleFunc("GET /app/events/charts/{name}", r.stream(r.chartDetail, r.cacheChanges, r.taskChanges))
 
 	r.registerTasks(mux)
 
@@ -218,7 +231,7 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Service(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
 	}))
-	mux.HandleFunc("GET /app/events/services/{name}", r.watch(r.serviceDetail, r.secretChanges))
+	mux.HandleFunc("GET /app/events/services/{name}", r.stream(r.serviceDetail, r.cacheChanges, r.secretChanges))
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/reveal",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealSecret)))
 	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
@@ -227,28 +240,29 @@ func (r *Router) registerService(mux *http.ServeMux) {
 }
 
 // registerTasks registers the task pages. Tasks change when their pull
-// requests do, not only with the repository, so their streams poll.
+// requests do, not only with the repository, so their streams also render
+// them again whenever they changed.
 func (r *Router) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/tasks", page(func(*http.Request) templ.Component { return pages.Tasks() }))
-	mux.HandleFunc("GET /app/events/tasks", r.poll(r.taskList))
+	mux.HandleFunc("GET /app/events/tasks", r.stream(r.taskList, r.taskChanges))
 	mux.Handle("POST /app/tasks", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.createTask)))
 
 	mux.HandleFunc("GET /app/tasks/{id}", page(func(req *http.Request) templ.Component {
 		return pages.Task(req.PathValue("id"))
 	}))
-	mux.HandleFunc("GET /app/events/tasks/{id}", r.poll(r.taskDetail))
+	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges))
 }
 
 // registerRegistry registers the pages and event streams of the registry. The
 // names of artifacts keep their slashes, such as /app/registry/images/up.
 func (r *Router) registerRegistry(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
-	mux.HandleFunc("GET /app/events/registry", r.watch(r.artifactList, r.artifactChanges))
+	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList, r.cacheChanges, r.artifactChanges))
 
 	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
 		return pages.Artifact(req.PathValue("name"))
 	}))
-	mux.HandleFunc("GET /app/events/registry/{name...}", r.watch(r.artifactDetail, r.artifactChanges))
+	mux.HandleFunc("GET /app/events/registry/{name...}", r.stream(r.artifactDetail, r.cacheChanges, r.artifactChanges))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -367,6 +381,20 @@ func (r *Router) serviceSecrets(
 	}
 
 	return secrets
+}
+
+// cacheChanges subscribes to refreshes of the cached resources.
+func (r *Router) cacheChanges() (<-chan struct{}, func()) {
+	if r.caches == nil {
+		return nil, func() {}
+	}
+
+	return r.caches.Subscribe()
+}
+
+// taskChanges subscribes to changes of tasks.
+func (r *Router) taskChanges() (<-chan struct{}, func()) {
+	return r.tasks.Subscribe()
 }
 
 // secretChanges subscribes to changes of secrets.

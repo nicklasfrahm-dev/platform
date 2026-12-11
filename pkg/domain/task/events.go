@@ -67,6 +67,22 @@ func NewEvent(eventType string, task Task, occurrence string) (event.Event, erro
 	return evt, nil
 }
 
+// FromEvent returns the task an event reports, as it was after the change.
+func FromEvent(evt event.Event) (Task, error) {
+	var task Task
+
+	err := evt.DataAs(&task)
+	if err != nil {
+		return Task{}, fmt.Errorf("failed to decode task event %s: %w", evt.ID(), err)
+	}
+
+	if !validID(task.Metadata.Name) {
+		return Task{}, fmt.Errorf("%w: event %s reports task %q", ErrInvalid, evt.ID(), task.Metadata.Name)
+	}
+
+	return task, nil
+}
+
 // terminalEvent returns the event type of a task that ended in phase, or
 // false if the phase is not terminal.
 func terminalEvent(phase TaskPhase) (string, bool) {

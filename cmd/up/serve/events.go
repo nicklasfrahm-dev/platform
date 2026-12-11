@@ -6,16 +6,24 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/cloudevents/sdk-go/v2/event"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/cache"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
+
+// resyncInterval is how often a replica checks whether the sources that may
+// change without an event expired. Each source is only read again once its
+// own cache expired.
+const resyncInterval = 15 * time.Second
 
 // openBus connects to the database that carries the events between the
 // replicas and migrates it. up does not start without it.
@@ -40,8 +48,11 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //     request does not have to wait for them.
 //   - One replica rebases the pull requests of running tasks onto the new
 //     commit, or cancels the tasks it supersedes.
-//   - Every replica reloads the tasks when one changed.
+//   - Every replica shows a task as the event reports it when one changed,
+//     even before the GitHub API lists the change, and reloads the tasks.
 //   - Every replica renders the secrets again when one changed.
+//   - Every replica renders the cached resources again when any replica
+//     refreshed them.
 func subscribe(
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
@@ -49,6 +60,7 @@ func subscribe(
 	taskService *task.Service,
 	secretService *secret.Service,
 	artifacts *registry.Cache,
+	refreshes *pubsub.Broker[struct{}],
 ) error {
 	revisions := []string{configuration.EventRevisionUpdated}
 	sync := syncRevision(configService)
@@ -67,22 +79,23 @@ func subscribe(
 		},
 		{Name: "warm-caches", Types: revisions, Delivery: eventbus.Exclusive, Handler: warmCaches(sync, warmers)},
 		{Name: "rebase-tasks", Types: revisions, Delivery: eventbus.Exclusive, Handler: rebaseTasks(sync, taskService)},
-		{
-			Name:     "invalidate-tasks",
-			Types:    task.EventTypes,
-			Delivery: eventbus.Broadcast,
-			Handler: func(context.Context, event.Event) error {
-				taskService.Invalidate()
-
-				return nil
-			},
-		},
+		{Name: "invalidate-tasks", Types: task.EventTypes, Delivery: eventbus.Broadcast, Handler: observeTasks(taskService)},
 		{
 			Name:     "invalidate-secrets",
 			Types:    secret.EventTypes,
 			Delivery: eventbus.Broadcast,
 			Handler: func(context.Context, event.Event) error {
 				secretService.Invalidate()
+
+				return nil
+			},
+		},
+		{
+			Name:     "render-caches",
+			Types:    cache.EventTypes,
+			Delivery: eventbus.Broadcast,
+			Handler: func(context.Context, event.Event) error {
+				refreshes.Publish(struct{}{})
 
 				return nil
 			},
@@ -138,6 +151,23 @@ func artifactSubscriptions(artifacts *registry.Cache) []eventbus.Subscription {
 				return nil
 			},
 		},
+	}
+}
+
+// observeTasks returns a handler that shows the task an event reports. An
+// event that cannot be decoded still reloads the tasks.
+func observeTasks(taskService *task.Service) eventbus.Handler {
+	return func(_ context.Context, evt event.Event) error {
+		changed, err := task.FromEvent(evt)
+		if err != nil {
+			taskService.Invalidate()
+
+			return fmt.Errorf("failed to observe task: %w", err)
+		}
+
+		taskService.Observe(changed)
+
+		return nil
 	}
 }
 
@@ -226,19 +256,22 @@ func announceRevisions(
 }
 
 // startBus subscribes the handlers of the events, announces the commits this
-// replica loads and runs the bus. The returned function stops the bus and
-// waits until it stopped.
+// replica loads, resyncs the sources that may change without an event and
+// runs the bus. The returned function stops the bus and waits until it
+// stopped.
 func startBus(
 	ctx context.Context,
 	logger *slog.Logger,
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
-	warmers []warmer,
+	domains caches,
 	taskService *task.Service,
 	secretService *secret.Service,
-	artifacts *registry.Cache,
 ) (func(), error) {
-	err := subscribe(bus, configService, warmers, taskService, secretService, artifacts)
+	warmers := domains.warmers()
+
+	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
+		domains.refreshes)
 	if err != nil {
 		return nil, err
 	}
@@ -254,6 +287,8 @@ func startBus(
 		announceRevisions(ctx, logger, revisions, bus)
 	}()
 
+	go resync(ctx, logger, resyncInterval, configService, taskService, secretService, warmers)
+
 	go func() {
 		defer close(done)
 
@@ -267,6 +302,49 @@ func startBus(
 		cancel()
 		<-done
 	}, nil
+}
+
+// resync checks the sources that may change without an event whenever their
+// cached state expired: the repository and the pull requests of tasks, which
+// webhooks may not report, the secret provider, whose own interface changes
+// secrets, too, and the upstream data of the cached resources.
+// Their changes are announced on the event bus, which renders them in the
+// web interface, so that its event streams never poll.
+func resync(
+	ctx context.Context,
+	logger *slog.Logger,
+	interval time.Duration,
+	configService *configuration.Service,
+	taskService *task.Service,
+	secretService *secret.Service,
+	warmers []warmer,
+) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		// A stale snapshot is revalidated in the background, which
+		// announces a new commit once it has been loaded.
+		_, _ = configService.Snapshot(ctx)
+
+		// Stale caches are refreshed in the background, which announces
+		// the refresh.
+		errs := []error{taskService.Sync(ctx), secretService.Sync(ctx)}
+		for _, stale := range warmers {
+			errs = append(errs, stale.Warm(ctx))
+		}
+
+		err := errors.Join(errs...)
+		if err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "Failed to resync", slog.Any("error", err))
+		}
+	}
 }
 
 // registerEvents registers the event stream and the webhooks.

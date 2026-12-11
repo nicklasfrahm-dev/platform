@@ -51,8 +51,8 @@ var (
 )
 
 // SecretKey is the key of the secret of the ArgoCD service in every
-// environment that signs the webhooks, which ArgoCD reads from
-// webhook.github.secret.
+// environment that signs the webhooks, which webhook.github.secret of ArgoCD
+// references in the Secret <release name>-secrets.
 const SecretKey = "WEBHOOK_GITHUB_SECRET" //nolint:gosec // The key of the secret, not its value.
 
 // TokenSource provides the token that authenticates up to the gateway in

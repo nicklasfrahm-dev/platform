@@ -49,14 +49,21 @@ argocd:
         g, nicklasfrahm-dev:platform, role:platform
     params:
       server.insecure: true
+    secret:
+      # ArgoCD verifies the signature of every push to its webhooks with the
+      # secret WEBHOOK_GITHUB_SECRET of the release, synced into
+      # argocd-secrets, which up signs them with. It is shared by all
+      # clusters of an environment and set with
+      #   up secret set WEBHOOK_GITHUB_SECRET --env <environment> --svc argocd
+      # The applicationset-controller only reads it at startup, so restart it
+      # after setting or rotating the secret.
+      githubSecret: "$argocd-secrets:WEBHOOK_GITHUB_SECRET"
   redis:
     enabled: true
   dex:
     enabled: false
   notifications:
     enabled: false
-  # The applicationset-controller only reads webhook.github.secret at startup.
-  # Restart it after setting or rotating the secret of the webhooks.
 
 httpRoute:
   enabled: true
@@ -71,13 +78,6 @@ httpRoute:
 # httpRoute.hostname at /api/webhook and /api/webhook/applicationset.
 webhook:
   enabled: true
-  # ArgoCD verifies the signature of every push with the secret of this key
-  # in the folder /<tenant>/<release name> of the secret store, which up signs
-  # them with. It is shared by all clusters of an environment and set with
-  #   up secret set WEBHOOK_GITHUB_SECRET --env <environment> --svc <release name>
-  secret:
-    key: WEBHOOK_GITHUB_SECRET
-    refreshInterval: 1m
   # The gateway only admits projected tokens of these service accounts,
   # which the issuer of their cluster signs. Its keys are fetched from
   # jwksURI, as the discovery document of the issuer advertises an internal
@@ -88,3 +88,16 @@ webhook:
     audience: "argocd-webhook"
     subjects:
       - "system:serviceaccount:platform:up"
+
+# Secrets of the release, managed with
+#   up secret set KEY --env <environment> --svc <release name>
+# The External Secrets Operator syncs the secrets in the folder
+# /<tenant>/<release name> of the secret store into the Secret
+# <release name>-secrets, which ArgoCD reads with $<release name>-secrets:KEY.
+secrets:
+  enabled: true
+  # Folder of the secrets in the secret store. Defaults to
+  # /<tenant>/<release name>, where up stores them.
+  path: ""
+  # How often the Secret is synced from the secret store.
+  refreshInterval: 1m

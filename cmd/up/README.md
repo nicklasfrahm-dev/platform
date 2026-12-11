@@ -404,9 +404,11 @@ twice:
 - The gateway admits only the projected token of up's service account for
   the audience `argocd-webhook`, which it verifies with the keys of the
   issuer of cph02 (`webhook.auth` of `charts/argocd`).
-- ArgoCD verifies the signature with `webhook.github.secret`, synced from the
-  secret `WEBHOOK_GITHUB_SECRET` of the service `argocd` in the cluster's
-  environment, which up signs with. It is set once per environment:
+- ArgoCD verifies the signature with the secret `WEBHOOK_GITHUB_SECRET` of
+  the service `argocd` in the cluster's environment, which up signs with.
+  Like the secrets of every service, it is synced into the Secret
+  `argocd-secrets`, which `webhook.github.secret` references as
+  `$argocd-secrets:WEBHOOK_GITHUB_SECRET`. It is set once per environment:
 
 ```shell
 up secret set WEBHOOK_GITHUB_SECRET --env prd --svc argocd

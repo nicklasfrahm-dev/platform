@@ -32,6 +32,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
@@ -79,18 +80,19 @@ func runServer() error {
 	}
 	defer store.Close()
 
-	domains := newCaches(cfg, configService, app, cache.Options{
-		Store:    store,
-		Revision: revisionOf(configService),
-		TTL:      cache.DefaultTTL,
-		Logger:   logger,
-	})
-
 	bus, err := openBus(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
 	defer bus.Close()
+
+	domains := newCaches(cfg, configService, app, cache.Options{
+		Store:     store,
+		Revision:  revisionOf(configService),
+		TTL:       cache.DefaultTTL,
+		Logger:    logger,
+		Publisher: bus,
+	})
 
 	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
 	if err != nil {
@@ -98,8 +100,7 @@ func runServer() error {
 	}
 
 	// The bus starts before pre-warming to announce the first commit, too.
-	stopBus, err := startBus(ctx, logger, bus, configService, domains.warmers(), taskService, secretService,
-		domains.cachedArtifacts())
+	stopBus, err := startBus(ctx, logger, bus, configService, domains, taskService, secretService)
 	if err != nil {
 		return err
 	}
@@ -150,6 +151,7 @@ func newMux(
 		Artifacts:     domains.artifacts,
 		Tasks:         taskService,
 		Secrets:       secretService,
+		Caches:        domains.refreshes,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	discovery.Register(mux, clientConfiguration(cfg))
@@ -181,6 +183,9 @@ type caches struct {
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
 	artifacts registry.Watcher
+	// refreshes announces the refreshes of the caches by any replica to the
+	// web interface.
+	refreshes *pubsub.Broker[struct{}]
 }
 
 // registerAPI registers the API routes of every domain on mux.
@@ -258,6 +263,7 @@ func newCaches(
 		), opts),
 		machines:  machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
 		artifacts: artifacts,
+		refreshes: pubsub.NewBroker[struct{}](),
 	}
 }
 

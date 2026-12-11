@@ -1,7 +1,8 @@
 // Package task implements the task domain: changes to the platform repository
 // that are proposed as pull requests. Every task is backed by its pull
 // request, so tasks are shared by all replicas and survive restarts. Only
-// tasks that have not opened their pull request yet live in memory.
+// tasks that have not opened their pull request yet, or whose change the
+// store does not list yet, live in memory.
 package task
 
 import (
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -105,7 +107,8 @@ type Service struct {
 	// changes notifies subscribers whenever tasks may have changed.
 	changes *pubsub.Broker[struct{}]
 
-	// local holds tasks until their pull request is listed by the store.
+	// local holds tasks until the store lists them at least as far along:
+	// those created by this replica and those reported by events.
 	mu    sync.Mutex
 	local map[string]Task
 
@@ -153,6 +156,27 @@ func (s *Service) Invalidate() {
 	s.cacheMu.Unlock()
 
 	s.changes.Publish(struct{}{})
+}
+
+// Observe records a task as an event reported it, such as one that another
+// replica created, and notifies the subscribers. The store may not list the
+// change right away, so the reported task is shown until the store lists it
+// at least as far along.
+func (s *Service) Observe(task Task) {
+	s.mu.Lock()
+	s.local[task.Metadata.Name] = task
+	s.mu.Unlock()
+
+	s.Invalidate()
+}
+
+// Sync reads the store once the cached tasks expired. It publishes the tasks
+// that ended and notifies the subscribers if the tasks changed, so that
+// changes that no event reported, such as without a webhook, show up, too.
+func (s *Service) Sync(ctx context.Context) error {
+	_, err := s.stored(ctx)
+
+	return err
 }
 
 // List returns all tasks, newest first.
@@ -401,22 +425,32 @@ func (s *Service) forget(id string) {
 	s.mu.Unlock()
 }
 
-// merge combines the stored and the local tasks, newest first. Local tasks
-// are dropped once the store lists them or their retention expired.
+// merge combines the stored and the local tasks, newest first. A local task
+// replaces the stored one while the store lists it less far along, such as
+// shortly after its pull request was opened or merged. Local tasks are
+// dropped once the store caught up or their retention expired.
 func (s *Service) merge(stored []Task) []Task {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	items := slices.Clone(stored)
-	ids := make(map[string]bool, len(stored))
+	index := make(map[string]int, len(stored))
 
-	for _, task := range stored {
-		ids[task.Metadata.Name] = true
+	for i, task := range stored {
+		index[task.Metadata.Name] = i
 	}
 
 	for id, task := range s.local {
-		if ids[id] || s.now().Sub(task.Status.UpdatedAt) > retention {
+		position, listed := index[id]
+		if listed && progress(items[position].Status.Phase) >= progress(task.Status.Phase) ||
+			s.now().Sub(task.Status.UpdatedAt) > retention {
 			delete(s.local, id)
+
+			continue
+		}
+
+		if listed {
+			items[position] = task
 
 			continue
 		}
@@ -431,9 +465,31 @@ func (s *Service) merge(stored []Task) []Task {
 	return items
 }
 
+// The progress of a task, in the order of its phases.
+const (
+	progressOpen = iota
+	progressRunning
+	progressEnded
+)
+
+// progress orders the phases of a task: open, running and ended.
+func progress(phase TaskPhase) int {
+	switch phase {
+	case TaskPhaseRunning:
+		return progressRunning
+	case TaskPhaseCompleted, TaskPhaseFailed, TaskPhaseCanceled:
+		return progressEnded
+	case TaskPhaseOpen:
+		return progressOpen
+	default:
+		return progressOpen
+	}
+}
+
 // stored returns the tasks of the store, cached for listTTL. Tasks that
 // ended since the previous list are published, which reports merged and
-// closed pull requests if no webhook does.
+// closed pull requests if no webhook does, and the subscribers are notified
+// if the tasks changed.
 func (s *Service) stored(ctx context.Context) ([]Task, error) {
 	if s.store == nil {
 		return nil, nil
@@ -459,6 +515,10 @@ func (s *Service) stored(ctx context.Context) ([]Task, error) {
 	s.cacheMu.Unlock()
 
 	s.publishEnded(ctx, previous, tasks)
+
+	if !reflect.DeepEqual(previous, tasks) {
+		s.changes.Publish(struct{}{})
+	}
 
 	return tasks, nil
 }

@@ -59,6 +59,8 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      cacheRefreshed:
+        $ref: "#/components/messages/CacheRefreshed"
   replicas:
     address: up_events
     title: Replicas
@@ -86,6 +88,8 @@ channels:
         $ref: "#/components/messages/TaskCanceled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
+      cacheRefreshed:
+        $ref: "#/components/messages/CacheRefreshed"
   githubWebhook:
     address: /webhooks/github
     title: GitHub webhook
@@ -140,6 +144,7 @@ operations:
       - $ref: "#/channels/events/messages/taskFailed"
       - $ref: "#/channels/events/messages/taskCanceled"
       - $ref: "#/channels/events/messages/artifactPublished"
+      - $ref: "#/channels/events/messages/cacheRefreshed"
   publishEvent:
     action: send
     channel:
@@ -148,7 +153,8 @@ operations:
     summary: |
       Stores and announces an event. Revisions are published by the replica
       that loads a new commit and by the push webhook, tasks by the replica
-      that changes them and by the pull request webhook.
+      that changes them and by the pull request webhook, refreshes by the
+      replica that refreshes a cache.
   syncConfiguration:
     action: receive
     channel:
@@ -185,7 +191,10 @@ operations:
     channel:
       $ref: "#/channels/replicas"
     title: Invalidate tasks
-    summary: Broadcast. Every replica reloads the tasks and renders them again.
+    summary: |
+      Broadcast. Every replica shows the task as the event reports it until
+      the GitHub API lists the change, which may take a moment, reloads the
+      tasks and renders them again.
     messages:
       - $ref: "#/channels/replicas/messages/taskCreated"
       - $ref: "#/channels/replicas/messages/taskUpdated"
@@ -213,6 +222,16 @@ operations:
       the publication and renders the pages of the registry again.
     messages:
       - $ref: "#/channels/replicas/messages/artifactPublished"
+  renderCaches:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Render caches
+    summary: |
+      Broadcast. Every replica renders the pages showing cached resources
+      again, as the cache that all replicas share was refreshed.
+    messages:
+      - $ref: "#/channels/replicas/messages/cacheRefreshed"
   receiveGitHubWebhook:
     action: receive
     channel:
@@ -340,6 +359,49 @@ components:
                 description: When the publication was received.
               data:
                 $ref: "../api/openapi.yaml#/components/schemas/ArtifactVersion"
+    CacheRefreshed:
+      name: dev.nicklasfrahm.up.cache.refreshed.v1
+      title: Cache refreshed
+      summary: |
+        A replica rebuilt the cached resources of a kind, because they
+        expired, the configuration changed or an artifact was published.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.cache.refreshed.v1
+              source:
+                const: /cache
+              id:
+                description: |
+                  The table and the time of the refresh, as
+                  <table>:<refreshedAt>. A refresh whose rows were superseded
+                  by those of a newer commit yields the event of the refresh
+                  that wrote them, which is only delivered once.
+                examples:
+                  - charts:2026-12-11T09:30:00.123456789Z
+              subject:
+                description: The name of the refreshed table.
+                examples:
+                  - charts
+              time:
+                description: When the refresh started.
+              data:
+                type: object
+                required: [table, commit, refreshedAt]
+                properties:
+                  table:
+                    type: string
+                    description: The name of the refreshed table.
+                  commit:
+                    type: string
+                    description: The commit the resources were built from.
+                  refreshedAt:
+                    type: string
+                    format: date-time
+                    description: When the refresh started.
     GitHubPush:
       name: push
       title: GitHub push

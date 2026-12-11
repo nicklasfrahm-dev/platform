@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -45,6 +46,9 @@ type Options struct {
 	// TTL is the age after which resources are revalidated.
 	TTL    time.Duration
 	Logger *slog.Logger
+	// Publisher, if set, announces every refresh, so that all replicas
+	// show the refreshed resources.
+	Publisher eventbus.Publisher
 }
 
 // Collection caches all resources of one kind with stale-while-revalidate
@@ -280,6 +284,8 @@ func (c *Collection[T]) start(ctx context.Context) <-chan singleflight.Result {
 
 			return nil, err
 		}
+
+		c.publishRefreshed(ctx, state)
 
 		return state, nil
 	})

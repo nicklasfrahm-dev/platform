@@ -13,7 +13,7 @@ metadata:
 spec:
   targetRefs:
     - group: gateway.networking.k8s.io
-      kind: HTTPRoute
+      kind: GRPCRoute
       name: {{ include "monitoring-server.gateway" $ }}-{{ $cluster }}
   jwt:
     providers:

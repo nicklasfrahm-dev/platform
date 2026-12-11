@@ -3,9 +3,11 @@
 {{- if $enabled }}
 ---
 # Header-based route: telemetry tagged "X-Cluster: {{ $cluster }}" is admitted
-# for this cluster and authorized by the matching SecurityPolicy.
+# for this cluster and authorized by the matching SecurityPolicy. A GRPCRoute
+# makes Envoy talk HTTP/2 to the backend regardless of the Service's
+# appProtocol.
 apiVersion: gateway.networking.k8s.io/v1
-kind: HTTPRoute
+kind: GRPCRoute
 metadata:
   name: {{ include "monitoring-server.gateway" $ }}-{{ $cluster }}
   namespace: {{ $.Release.Namespace }}
@@ -23,9 +25,9 @@ spec:
             - name: X-Cluster
               value: {{ $cluster | quote }}
       backendRefs:
-        # Alloy OTLP/HTTP receiver (see otel-gateway.alloy.extraPorts).
+        # Alloy OTLP/gRPC receiver (see otel-gateway.alloy.extraPorts).
         - name: {{ include "monitoring-server.gateway" $ }}
-          port: 4318
+          port: 4317
 {{- end }}
 {{- end }}
 {{- end }}

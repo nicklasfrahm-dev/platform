@@ -10,8 +10,12 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
-// reportedID is the ID of the task that events report.
-const reportedID = "019af5d2-3c4e-7a1b-9c2d-000000000001"
+const (
+	// reportedID is the ID of the task that events report.
+	reportedID = "019af5d2-3c4e-7a1b-9c2d-000000000001"
+	// observedTitle is the title of the pull request that events report.
+	observedTitle = "observed"
+)
 
 // reported returns the task with reportedID in phase, whose pull request is
 // titled title.
@@ -38,9 +42,11 @@ func reported(phase task.TaskPhase, title string) task.Task {
 }
 
 type observeTest struct {
-	name      string
-	stored    []task.Task
-	observed  task.Task
+	name     string
+	stored   []task.Task
+	observed task.Task
+	// elapsed is the time that passed since the event was observed.
+	elapsed   time.Duration
 	wantPhase task.TaskPhase
 	wantTitle string
 }
@@ -49,29 +55,37 @@ func observeTests() []observeTest {
 	return []observeTest{
 		{
 			name:      "store does not list the task yet",
-			observed:  reported(task.TaskPhaseRunning, "observed"),
+			observed:  reported(task.TaskPhaseRunning, observedTitle),
 			wantPhase: task.TaskPhaseRunning,
-			wantTitle: "observed",
+			wantTitle: observedTitle,
 		},
 		{
-			name:      "store lists the task less far along",
-			stored:    []task.Task{reported(task.TaskPhaseRunning, "stored")},
-			observed:  reported(task.TaskPhaseCompleted, "observed"),
+			name:      "store does not list the merge yet",
+			stored:    []task.Task{reported(task.TaskPhaseRunning, observedTitle)},
+			observed:  reported(task.TaskPhaseCompleted, observedTitle),
 			wantPhase: task.TaskPhaseCompleted,
-			wantTitle: "observed",
+			wantTitle: observedTitle,
 		},
 		{
-			name:      "store caught up",
+			name:      "store does not list the rebase yet",
 			stored:    []task.Task{reported(task.TaskPhaseRunning, "stored")},
-			observed:  reported(task.TaskPhaseRunning, "observed"),
+			observed:  reported(task.TaskPhaseRunning, observedTitle),
 			wantPhase: task.TaskPhaseRunning,
-			wantTitle: "stored",
+			wantTitle: observedTitle,
 		},
 		{
-			name:      "store lists the task further along",
-			stored:    []task.Task{reported(task.TaskPhaseCompleted, "stored")},
-			observed:  reported(task.TaskPhaseRunning, "observed"),
-			wantPhase: task.TaskPhaseCompleted,
+			name:      "store does not list the reopening yet",
+			stored:    []task.Task{reported(task.TaskPhaseFailed, observedTitle)},
+			observed:  reported(task.TaskPhaseRunning, observedTitle),
+			wantPhase: task.TaskPhaseRunning,
+			wantTitle: observedTitle,
+		},
+		{
+			name:      "event expired",
+			stored:    []task.Task{reported(task.TaskPhaseRunning, "stored")},
+			observed:  reported(task.TaskPhaseRunning, observedTitle),
+			elapsed:   time.Hour,
+			wantPhase: task.TaskPhaseRunning,
 			wantTitle: "stored",
 		},
 	}
@@ -96,22 +110,52 @@ func TestObserve(t *testing.T) {
 				t.Fatal("got no change, want the subscribers notified")
 			}
 
-			list, err := service.List(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
+			service.SetClock(func() time.Time { return time.Now().Add(testCase.elapsed) })
 
-			if len(list.Items) != 1 {
-				t.Fatalf("got %d tasks, want 1", len(list.Items))
-			}
-
-			got := list.Items[0]
+			got := onlyTask(t, service)
 			if got.Status.Phase != testCase.wantPhase || got.Status.PullRequest.Title != testCase.wantTitle {
 				t.Fatalf("got %s task titled %q, want %s task titled %q",
 					got.Status.Phase, got.Status.PullRequest.Title, testCase.wantPhase, testCase.wantTitle)
 			}
 		})
 	}
+}
+
+func TestObserveUntilStoreCaughtUp(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{tasks: []task.Task{reported(task.TaskPhaseRunning, observedTitle)}}
+	service := newService(store, fakeDriver{})
+
+	service.Observe(reported(task.TaskPhaseRunning, observedTitle))
+	onlyTask(t, service)
+
+	// The store listed the task as reported, so later changes of the store
+	// show up right away, such as an edited title.
+	store.mu.Lock()
+	store.tasks[0].Status.PullRequest = &task.PullRequest{Number: 1, Title: "edited"}
+	store.mu.Unlock()
+	service.Invalidate()
+
+	if got := onlyTask(t, service); got.Status.PullRequest.Title != "edited" {
+		t.Fatalf("got task titled %q, want %q", got.Status.PullRequest.Title, "edited")
+	}
+}
+
+// onlyTask lists the tasks of service and returns the only one.
+func onlyTask(t *testing.T, service *task.Service) task.Task {
+	t.Helper()
+
+	list, err := service.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(list.Items) != 1 {
+		t.Fatalf("got %d tasks, want 1", len(list.Items))
+	}
+
+	return list.Items[0]
 }
 
 type syncTest struct {
@@ -187,7 +231,7 @@ func TestSyncNotifiesChanges(t *testing.T) {
 func TestFromEvent(t *testing.T) {
 	t.Parallel()
 
-	want := reported(task.TaskPhaseRunning, "observed")
+	want := reported(task.TaskPhaseRunning, observedTitle)
 
 	evt, err := task.NewEvent(task.EventCreated, want, "")
 	if err != nil {

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -201,14 +200,7 @@ func newResource(name string, state *State, releases []Release) Resource {
 // and compares its chart with the version in charts/.
 func newInstance(release Release, valueFiles []string, charts map[string]string, revision string) Instance {
 	environment, location := splitCluster(release.Cluster)
-	dir := path.Join(servicesDir, release.Service)
-
-	layers := []string{
-		path.Join(dir, "00-base.yml"),
-		path.Join(dir, "10-env-"+environment+".yml"),
-		path.Join(dir, "20-cluster-"+release.Cluster+".yml"),
-		path.Join(dir, "30-tenant-"+release.Tenant+".yml"),
-	}
+	layers := release.Layers()
 
 	applied := make([]string, 0, len(layers)+1)
 

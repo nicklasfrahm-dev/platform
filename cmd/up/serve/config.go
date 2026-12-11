@@ -62,6 +62,13 @@ type config struct {
 	// it, webhooks are not received and new commits are only noticed by
 	// polling.
 	GitHubWebhookSecret []byte
+	// ArgoCDTokenFile is the projected service account token that
+	// authenticates up to the gateways in front of the webhooks of ArgoCD,
+	// which up forwards the pushes of the GitHub App to, signed with the
+	// secret of the ArgoCD service in each environment. Without it, or
+	// without webhooks or a secret provider, ArgoCD notices new commits by
+	// polling.
+	ArgoCDTokenFile string
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string
 	// DatabaseURL is the PostgreSQL database that caches the resources. It is
@@ -98,13 +105,14 @@ func loadConfig(getenv func(string) string) (*config, error) {
 	}
 
 	cfg := &config{
-		Addr:           envOr("UP_ADDR", defaultAddr),
-		GitURL:         envOr("UP_GIT_URL", defaultGitURL),
-		GitBranch:      envOr("UP_GIT_BRANCH", defaultBranch),
-		GitMaxAge:      defaultMaxAge,
-		EndOfLifeURL:   envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
-		DatabaseURL:    getenv("UP_DATABASE_URL"),
-		SecretProvider: getenv("UP_SECRET_MANAGER_PROVIDER"),
+		Addr:            envOr("UP_ADDR", defaultAddr),
+		GitURL:          envOr("UP_GIT_URL", defaultGitURL),
+		GitBranch:       envOr("UP_GIT_BRANCH", defaultBranch),
+		GitMaxAge:       defaultMaxAge,
+		EndOfLifeURL:    envOr("UP_ENDOFLIFE_URL", endoflife.DefaultURL),
+		DatabaseURL:     getenv("UP_DATABASE_URL"),
+		SecretProvider:  getenv("UP_SECRET_MANAGER_PROVIDER"),
+		ArgoCDTokenFile: getenv("UP_ARGOCD_TOKEN_FILE"),
 	}
 
 	if secret := getenv("UP_GITHUB_WEBHOOK_SECRET"); secret != "" {

@@ -100,7 +100,7 @@ func runServer() error {
 	}
 
 	// The bus starts before pre-warming to announce the first commit, too.
-	stopBus, err := startBus(ctx, logger, bus, configService, domains, taskService, secretService)
+	stopBus, err := startBus(ctx, cfg, logger, bus, configService, domains, taskService, secretService)
 	if err != nil {
 		return err
 	}
@@ -137,7 +137,7 @@ func newMux(
 	mux := http.NewServeMux()
 	registerAPI(mux, configService, domains, taskService, secretService)
 
-	err := registerEvents(mux, cfg, bus, logger)
+	err := registerEvents(mux, cfg, bus, logger, argoCDEnabled(cfg, secretService))
 	if err != nil {
 		return nil, nil, err
 	}

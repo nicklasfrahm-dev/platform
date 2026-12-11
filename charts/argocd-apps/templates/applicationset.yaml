@@ -27,6 +27,14 @@ spec:
       name: '{{ $tenantName }}-{{`{{ .values.release }}`}}'
       annotations:
         argocd.argoproj.io/compare-options: ServerSideDiff=true,IncludeMutationWebhook=true
+        # A push webhook only refreshes the application if it changed one of
+        # its value files below, which are relative to the repository root.
+        argocd.argoproj.io/manifest-generate-paths: >-
+          /deploy/services/{{`{{ .values.release }}`}}/00-base.yml;
+          /deploy/services/{{`{{ .values.release }}`}}/10-env-{{ $environment }}.yml;
+          /deploy/services/{{`{{ .values.release }}`}}/20-cluster-{{ $cluster }}.yml;
+          /deploy/services/{{`{{ .values.release }}`}}/30-tenant-{{ $tenantName }}.yml;
+          /deploy/clusters/{{ $cluster }}/{{ $tenantName }}/{{`{{ .values.release }}`}}.yml
     spec:
       project: default
       destination:

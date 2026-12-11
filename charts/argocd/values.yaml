@@ -1,3 +1,16 @@
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  cluster: "dev-lab01"
+  environment: "dev"
+  location: "lab01"
+  tenant: "argocd"
+  domain: "nicklasfrahm.dev"
+  # The secret store of the cluster, from which secrets are synced.
+  secretStore:
+    kind: ClusterSecretStore
+    name: infisical
+
 argocd:
   enabled: true
   configs:
@@ -42,6 +55,8 @@ argocd:
     enabled: false
   notifications:
     enabled: false
+  # The applicationset-controller only reads webhook.github.secret at startup.
+  # Restart it after setting or rotating the secret of the webhooks.
 
 httpRoute:
   enabled: true
@@ -49,3 +64,27 @@ httpRoute:
     namespace: platform
     name: public-web-gateway
   hostname: "REPLACE_ME.argocd.example.com"
+
+# The webhooks of argocd-server and the applicationset-controller, which up
+# (cmd/up) forwards the pushes of the GitHub App to, so that the clusters
+# sync right away instead of with their next poll. They are served on
+# httpRoute.hostname at /api/webhook and /api/webhook/applicationset.
+webhook:
+  enabled: true
+  # ArgoCD verifies the signature of every push with the secret of this key
+  # in the folder /<tenant>/<release name> of the secret store, which up signs
+  # them with. It is shared by all clusters of an environment and set with
+  #   up secret set WEBHOOK_GITHUB_SECRET --env <environment> --svc <release name>
+  secret:
+    key: WEBHOOK_GITHUB_SECRET
+    refreshInterval: 1m
+  # The gateway only admits projected tokens of these service accounts,
+  # which the issuer of their cluster signs. Its keys are fetched from
+  # jwksURI, as the discovery document of the issuer advertises an internal
+  # address.
+  auth:
+    issuer: "https://cph02.nicklasfrahm.dev:6443"
+    jwksURI: "https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks"
+    audience: "argocd-webhook"
+    subjects:
+      - "system:serviceaccount:platform:up"

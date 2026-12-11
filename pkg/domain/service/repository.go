@@ -38,6 +38,21 @@ type Release struct {
 	Source []byte
 }
 
+// Layers returns the value files that may configure the release, in the
+// same order as the ArgoCD ApplicationSet in charts/argocd-apps, before its
+// release file. ArgoCD skips the files that do not exist.
+func (r Release) Layers() []string {
+	environment, _ := splitCluster(r.Cluster)
+	dir := path.Join(servicesDir, r.Service)
+
+	return []string{
+		path.Join(dir, "00-base.yml"),
+		path.Join(dir, "10-env-"+environment+".yml"),
+		path.Join(dir, "20-cluster-"+r.Cluster+".yml"),
+		path.Join(dir, "30-tenant-"+r.Tenant+".yml"),
+	}
+}
+
 // State is the raw service configuration at a single revision.
 type State struct {
 	Revision configuration.Revision
@@ -70,7 +85,7 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, err
 	}
 
-	releases, err := readReleases(snapshot.FS)
+	releases, err := ReadReleases(snapshot.FS)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +146,8 @@ type releaseFile struct {
 	} `yaml:"chart"`
 }
 
-func readReleases(fsys fs.FS) ([]Release, error) {
+// ReadReleases reads the release files of all clusters in fsys.
+func ReadReleases(fsys fs.FS) ([]Release, error) {
 	matches, err := fs.Glob(fsys, clustersDir+"/*/*/*"+releaseExt)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find release files: %w", err)

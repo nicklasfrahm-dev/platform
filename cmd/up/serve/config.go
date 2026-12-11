@@ -31,6 +31,8 @@ const (
 	writeTimeout          = 30 * time.Second
 	idleTimeout           = 2 * time.Minute
 	databaseTimeout       = 30 * time.Second
+	// releasesTimeout bounds listing the releases for the release notes.
+	releasesTimeout = 10 * time.Second
 )
 
 var (

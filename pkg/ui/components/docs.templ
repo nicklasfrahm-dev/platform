@@ -323,7 +323,6 @@ templ TryIt(operation apidocs.Operation) {
 templ DocsAuth() {
 	if _, ok := auth.FromContext(ctx); ok {
 		<div class="docs-auth">
-			@Account()
 			<p class="docs-auth-hint">Try it sends requests with your session.</p>
 		</div>
 	} else {

@@ -891,6 +891,33 @@ a.page-crumb:hover {
   padding: 18px;
 }
 
+/* Release notes list one panel per release. */
+.releases,
+.release-body {
+  display: grid;
+  gap: 20px;
+}
+
+.release-meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.release-changes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+
+.release-changes .link-external {
+  margin-left: 6px;
+}
+
 .section {
   display: grid;
   gap: 12px;

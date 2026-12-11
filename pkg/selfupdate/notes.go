@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -19,6 +20,16 @@ type Notes struct {
 // Empty reports whether the notes contain no changes.
 func (n Notes) Empty() bool {
 	return len(n.Features) == 0 && len(n.Fixes) == 0
+}
+
+// Scoped returns the changes of the notes with the given scope, such as up.
+func (n Notes) Scoped(scope string) Notes {
+	outOfScope := func(change Change) bool { return change.Scope != scope }
+
+	return Notes{
+		Features: slices.DeleteFunc(slices.Clone(n.Features), outOfScope),
+		Fixes:    slices.DeleteFunc(slices.Clone(n.Fixes), outOfScope),
+	}
 }
 
 // Change is an entry of the release notes, which is a commit.

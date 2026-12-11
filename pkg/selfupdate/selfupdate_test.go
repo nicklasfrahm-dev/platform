@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 )
@@ -267,5 +268,39 @@ func assertNoTemporaryFiles(t *testing.T, dir string) {
 		if entry.Name() != "up" {
 			t.Fatalf("found leftover file %s", entry.Name())
 		}
+	}
+}
+
+func TestStable(t *testing.T) {
+	t.Parallel()
+
+	releases, err := releasesServer(t, `[
+		{"tag_name": "v0.178.0", "published_at": "2026-12-01T10:00:00Z"},
+		{"tag_name": "v0.180.0-rc.1"},
+		{"tag_name": "v0.179.0", "body": "### Bug Fixes\n\n* **up:** fix notes\n", "assets": [{"name": "up-linux-amd64"}]}
+	]`).Stable(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tags := make([]string, 0, len(releases))
+	for _, release := range releases {
+		tags = append(tags, release.Tag)
+	}
+
+	if got, want := strings.Join(tags, ","), "v0.179.0,v0.178.0"; got != want {
+		t.Fatalf("Stable() tags = %s, want %s", got, want)
+	}
+
+	if releases[0].Asset.Name != "" {
+		t.Fatalf("Stable() asset = %q, want none", releases[0].Asset.Name)
+	}
+
+	if fixes := releases[0].Notes.Fixes; len(fixes) != 1 || fixes[0].Description != "fix notes" {
+		t.Fatalf("Stable() fixes = %+v, want the parsed notes", fixes)
+	}
+
+	if got, want := releases[1].PublishedAt.Format(time.RFC3339), "2026-12-01T10:00:00Z"; got != want {
+		t.Fatalf("Stable() published at = %s, want %s", got, want)
 	}
 }

@@ -57,14 +57,17 @@ func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 // traceRequests starts a span for every request but the probes, which
 // continues the trace of the gateway if the request carries its context. The
 // span is named after the route matched by the mux wrapped in traceRoutes.
-// Without tracing, the global tracer provider makes the spans no-ops.
-func traceRequests(next http.Handler) http.Handler {
-	return otelhttp.NewHandler(next, "up",
+// Without tracing, the global tracer provider makes the spans no-ops. opts
+// are applied last, such as a tracer provider in tests.
+func traceRequests(next http.Handler, opts ...otelhttp.Option) http.Handler {
+	opts = append([]otelhttp.Option{
 		otelhttp.WithRouteTracking(),
 		otelhttp.WithFilter(func(req *http.Request) bool {
 			return req.URL.Path != "/healthz" && req.URL.Path != "/readyz"
 		}),
-	)
+	}, opts...)
+
+	return otelhttp.NewHandler(next, "up", opts...)
 }
 
 // traceRoutes records the route that mux matched on the span of

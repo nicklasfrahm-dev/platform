@@ -47,8 +47,9 @@ func TracingEnabled(getenv func(string) string) bool {
 	return cmp.Or(getenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"), getenv("OTEL_EXPORTER_OTLP_ENDPOINT")) != ""
 }
 
-// Setup installs a global tracer provider, which exports spans over OTLP, and
-// the W3C trace context and baggage propagators, if getenv enables tracing.
+// Setup installs a global tracer provider, which exports spans over OTLP, by
+// default over gRPC, and the W3C trace context and baggage propagators, if
+// getenv enables tracing.
 // Otherwise, the global tracer provider stays a no-op and so does the
 // returned Shutdown.
 //
@@ -68,7 +69,7 @@ func Setup(
 	}
 
 	protocol := cmp.Or(getenv("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"), getenv("OTEL_EXPORTER_OTLP_PROTOCOL"),
-		ProtocolHTTPProtobuf)
+		ProtocolGRPC)
 
 	exporter, err := newExporter(ctx, protocol)
 	if err != nil {

@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -90,7 +92,7 @@ func NewGitHub(apiURL, repositoryURL, base string, tokens TokenSource) (*GitHub,
 		repo:   repo,
 		base:   base,
 		tokens: tokens,
-		client: &http.Client{Timeout: requestTimeout},
+		client: telemetry.NewHTTPClient(requestTimeout),
 	}, nil
 }
 

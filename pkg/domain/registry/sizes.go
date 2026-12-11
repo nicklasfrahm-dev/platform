@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -65,7 +67,7 @@ type Sizes struct {
 func NewSizes(baseURL string) *Sizes {
 	return &Sizes{
 		baseURL: strings.TrimSuffix(baseURL, "/"),
-		client:  &http.Client{Timeout: requestTimeout},
+		client:  telemetry.NewHTTPClient(requestTimeout),
 		blobs:   make(map[string][]Blob),
 		tokens:  make(map[string]string),
 	}

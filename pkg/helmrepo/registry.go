@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -15,6 +14,8 @@ import (
 
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/singleflight"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 )
 
 const (
@@ -74,7 +75,7 @@ func NewRegistry(ttl time.Duration) *Registry {
 // NewDefaultRegistry creates a registry for classic Helm repositories served
 // via HTTP(S) and for OCI registries.
 func NewDefaultRegistry(ttl time.Duration) *Registry {
-	client := &http.Client{Timeout: requestTimeout}
+	client := telemetry.NewHTTPClient(requestTimeout)
 	index := NewIndexDriver(client)
 
 	registry := NewRegistry(ttl)

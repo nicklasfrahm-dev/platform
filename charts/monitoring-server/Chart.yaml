@@ -3,7 +3,7 @@ type: application
 name: monitoring-server
 description: A monolithic Loki log store, a Mimir metrics store, and an Alloy OTEL gateway.
 icon: https://grafana.com/static/assets/img/blog/loki_logo.png
-version: 1.0.0
+version: 1.0.1
 appVersion: "3.7.11"
 dependencies:
   # grafana/loki (the repository below) stopped publishing OSS releases
@@ -13,7 +13,7 @@ dependencies:
   # See https://grafana.com/docs/loki/latest/setup/upgrade/upgrade-to-community/
   - repository: oci://ghcr.io/grafana-community/helm-charts
     name: loki
-    version: 22.0.0
+    version: 22.0.1
     condition: loki.enabled
     tags:
       - observability

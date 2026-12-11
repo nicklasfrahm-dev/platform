@@ -245,9 +245,11 @@ The domains are:
   and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
   task in a hidden marker in its description. Tasks are listed from the
-  labelled pull requests, cached for 30 seconds. A task only lives in the
-  memory of the replica that runs it until its pull request is open, and if
-  it fails before that. Tasks require the GitHub App, which needs read and
+  labelled pull requests, cached for 30 seconds. Every task runs as a durable
+  [workflow](#workflows) whose ID is the task's ID, so a task that has not
+  opened its pull request yet, or failed before, is listed from its workflow
+  for 24 hours, by every replica. Only one task with the same type and target
+  runs at a time. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled.
@@ -314,6 +316,28 @@ starts warm. Every kind has its own table, holding its resources as JSON, and
 The schema is migrated on startup with [goose](https://github.com/pressly/goose)
 from the migrations in [`pkg/cache/migrations`](../../pkg/cache/migrations).
 up does not start without the database.
+
+### Workflows
+
+Tasks run as durable workflows (`pkg/workflow`) with
+[DBOS Transact](https://github.com/dbos-inc/dbos-transact-golang), which
+records them in the same database, in the `dbos` schema that DBOS migrates
+on startup. A task plans its change, checks for an equal task, commits the
+change, creates its branch, opens its pull request and labels it, each in a
+step whose result is recorded.
+
+- **Resuming:** Every replica resumes the workflows that are in flight when
+  it starts, after their last completed step, so that a restart neither
+  loses a task nor leaves a branch without a pull request or a pull request
+  without its label. Steps are retried and may run twice, such as when a
+  replica resumes a workflow during a rolling restart, so they are
+  idempotent: an existing branch or pull request of the task is reused.
+- **Deduplication:** Tasks are queued with the deduplication ID
+  `<type>/<target>`, so that replicas never run two equal tasks at once.
+- **Versions:** Replicas only resume the workflows of their own version,
+  `workflowVersion` in [`serve`](./serve/serve.go). It stays the same across
+  releases of up and only changes if the steps of a workflow change such
+  that workflows in flight could not be resumed.
 
 ### Events
 

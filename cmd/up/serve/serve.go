@@ -39,7 +39,17 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
+
+// workflowVersion is the version of up's workflows. Replicas only resume
+// the workflows of their own version, so it stays the same across releases
+// of up and only changes if the steps of a workflow change such that the
+// workflows that are in flight could not be resumed.
+const workflowVersion = "1"
+
+// workflowApp is the name of up as the application of its workflows.
+const workflowApp = "up-server"
 
 // RootCommand returns the command that runs the control plane.
 func RootCommand() *cobra.Command {
@@ -112,7 +122,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 		Publisher: bus,
 	})
 
-	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
+	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, domains, logger, bus)
 	if err != nil {
 		return err
 	}
@@ -122,8 +132,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	if err != nil {
 		return err
 	}
-	// Stop the event bus before closing it, also if serving fails.
-	defer stopBus()
+	// Stop the workflows, which publish events, and then the event bus before
+	// closing it, also if serving fails.
+	defer func() { stopWorkflows(); stopBus() }()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -370,6 +381,39 @@ func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	return store, nil
 }
 
+// newWorkflowEngine creates the engine that runs the workflows of tasks
+// durably in the database. The workflows outlive ctx, so that they are
+// stopped by a shutdown and resumed on the next start instead of failing.
+func newWorkflowEngine(ctx context.Context, cfg *config, logger *slog.Logger) (*workflow.DBOS, error) {
+	engine, err := workflow.NewDBOS(context.WithoutCancel(ctx), workflow.DBOSConfig{
+		AppName:     workflowApp,
+		DatabaseURL: cfg.DatabaseURL,
+		Version:     workflowVersion,
+		Logger:      logger.With(slog.String("component", "workflow")),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to open workflows: %w", err)
+	}
+
+	return engine, nil
+}
+
+// launchWorkflows resumes the workflows that are in flight and runs new ones.
+// The returned function stops them, so that the next start resumes them.
+func launchWorkflows(ctx context.Context, logger *slog.Logger, engine *workflow.DBOS) (func(), error) {
+	err := engine.Launch()
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The engine describes the error.
+	}
+
+	return func() {
+		err := engine.Shutdown(shutdownTimeout)
+		if err != nil {
+			logger.WarnContext(ctx, "Failed to stop workflows", slog.Any("error", err))
+		}
+	}, nil
+}
+
 // revisionOf returns the revision of the configuration served by
 // configService, which the cache compares the cached resources with.
 func revisionOf(configService *configuration.Service) cache.RevisionFunc {
@@ -449,13 +493,15 @@ func newGitHubApp(cfg *config) (*configuration.GitHubApp, error) {
 	return app, nil
 }
 
-// newTaskService creates the task service. Tasks open pull requests as the
-// GitHub App, so without one they can only be listed, which shows none.
+// newTaskService creates the task service, which opens the pull requests of
+// tasks in workflows run by engine. Tasks open pull requests as the GitHub
+// App, so without one they can only be listed, which shows none.
 func newTaskService(
 	cfg *config,
 	app *configuration.GitHubApp,
 	chartService *chart.Service,
 	serviceService *service.Service,
+	engine workflow.Engine,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
 ) (*task.Service, error) {
@@ -464,39 +510,58 @@ func newTaskService(
 		task.ChartRelease: task.NewChartReleaseDriver(serviceService),
 	}
 
-	if app == nil {
-		return task.NewService(nil, drivers, logger, task.WithPublisher(publisher)), nil
+	var store task.Store
+
+	if app != nil {
+		apiURL := cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)
+
+		github, err := task.NewGitHub(apiURL, cfg.GitURL, cfg.GitBranch, app)
+		if err != nil {
+			return nil, fmt.Errorf("failed to configure tasks: %w", err)
+		}
+
+		store = github
 	}
 
-	apiURL := cfg.GitHubApp.APIURL
-	if apiURL == "" {
-		apiURL = configuration.DefaultGitHubAPIURL
-	}
-
-	store, err := task.NewGitHub(apiURL, cfg.GitURL, cfg.GitBranch, app)
+	taskService, err := task.NewService(store, drivers, engine, logger, task.WithPublisher(publisher))
 	if err != nil {
-		return nil, fmt.Errorf("failed to configure tasks: %w", err)
+		return nil, fmt.Errorf("failed to create task service: %w", err)
 	}
 
-	return task.NewService(store, drivers, logger, task.WithPublisher(publisher)), nil
+	return taskService, nil
 }
 
 // newWorkflowServices creates the services that change the platform on
-// behalf of users: the tasks, which open pull requests, and the secrets,
-// which are stored by the secret provider. Both publish their changes.
+// behalf of users: the tasks, which open pull requests in durable workflows,
+// and the secrets, which are stored by the secret provider. Both publish
+// their changes. It launches the workflows, which resumes those in flight,
+// and returns the function that stops them. The workflows publish events, so
+// they must be stopped before the event bus is closed.
 func newWorkflowServices(
+	ctx context.Context,
 	cfg *config,
 	app *configuration.GitHubApp,
 	domains caches,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
-) (*task.Service, *secret.Service, error) {
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, logger, publisher)
+) (*task.Service, *secret.Service, func(), error) {
+	engine, err := newWorkflowEngine(ctx, cfg, logger)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 
-	return taskService, newSecretService(cfg, domains.services, logger, publisher), nil
+	// The workflows of the services must be registered before the launch.
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, logger, publisher)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	stop, err := launchWorkflows(ctx, logger, engine)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	return taskService, newSecretService(cfg, domains.services, logger, publisher), stop, nil
 }
 
 // secretProviders registers the drivers of the secret providers that

@@ -145,7 +145,9 @@ func TestWorkflowAppVersion(t *testing.T) {
 		{version: "v0.176.2-0.20261210120000-0123456789ab+dirty", want: "0"},
 		// Test binaries have no version, so they report dev.
 		{version: version.String(), want: "0"},
-		{version: "1.2.3", want: "0"},
+		{version: "1.2.3", want: "1"},
+		{version: "2.0.0-rc.1+build", want: "2"},
+		{version: "vv1.2.3", want: "0"},
 		{version: "", want: "0"},
 	}
 

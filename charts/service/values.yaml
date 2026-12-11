@@ -6,6 +6,10 @@ platform:
   location: "lab01"
   tenant: "demo"
   domain: "nicklasfrahm.dev"
+  # The secret store of the cluster, from which secrets are synced.
+  secretStore:
+    kind: ClusterSecretStore
+    name: infisical
   # target selects which infrastructure deploys this service. "Kubernetes"
   # (the default) is deployed by ArgoCD via this chart. Set to
   # "GoogleCloudRunService" to instead have modules/cloudrun-service deploy
@@ -126,12 +130,9 @@ serviceAccountTokens: {}
 # variables. They take precedence over env.fromLiterals, while env.fromSecrets
 # takes precedence over them. The Secret only exists while the folder holds
 # secrets, so services without secrets start without it. Pods pick up
-# changed secrets when they restart.
+# changed secrets when they restart. The secret store is platform.secretStore.
 secrets:
   enabled: true
-  secretStoreRef:
-    kind: ClusterSecretStore
-    name: infisical
   # Folder of the secrets in the secret store. Defaults to
   # /<tenant>/<release name>, where up stores them.
   path: ""

@@ -2,6 +2,12 @@ cluster: dev-lab01
 
 domain: nicklasfrahm.dev
 
+# The secret store of the cluster, from which ExternalSecrets sync their
+# secrets. It is injected into every release as platform.secretStore.
+secretStore:
+  kind: ClusterSecretStore
+  name: infisical
+
 config:
   repository: https://github.com/nicklasfrahm-dev/platform
 

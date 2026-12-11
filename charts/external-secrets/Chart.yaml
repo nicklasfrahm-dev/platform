@@ -3,7 +3,7 @@ type: application
 name: external-secrets
 description: Deploy the External Secrets Operator with a ClusterSecretStore for Infisical.
 icon: https://raw.githubusercontent.com/external-secrets/external-secrets/main/assets/eso-logo-large.png
-version: 0.1.0
+version: 0.2.0
 appVersion: "v2.15.0"
 dependencies:
   - repository: https://charts.external-secrets.io

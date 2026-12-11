@@ -5,6 +5,7 @@ package ui
 
 import (
 	"context"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -212,7 +213,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 // registerService registers the page of a service. Its secrets change
 // outside of the configuration, so its stream also renders them again
 // whenever they changed. Their values are revealed one at a time and masked
-// again on request.
+// again on request, and copied without being revealed.
 func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Service(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
@@ -221,6 +222,8 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/reveal",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealSecret)))
 	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
+	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/value",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.secretValue)))
 }
 
 // registerTasks registers the task pages. Tasks change when their pull
@@ -388,6 +391,31 @@ func (r *Router) revealSecret(writer http.ResponseWriter, req *http.Request) {
 
 	templ.Handler(components.RevealedSecret(req.PathValue("name"), req.PathValue("environment"),
 		req.PathValue("key"), revealed.Spec.Value)).ServeHTTP(writer, req)
+}
+
+// secretValue responds with the value of a secret as plain text, so that a
+// masked value is copied without adding it to the page.
+func (r *Router) secretValue(writer http.ResponseWriter, req *http.Request) {
+	// The value must not be kept by the browser or any proxy.
+	writer.Header().Set("Cache-Control", "no-store")
+
+	value, err := r.secrets.Get(req.Context(),
+		req.PathValue("name"), req.PathValue("environment"), req.PathValue("key"))
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to copy secret", slog.Any("error", err))
+
+		status, ok := secret.ErrorStatus(err)
+		if !ok {
+			status = http.StatusInternalServerError
+		}
+
+		http.Error(writer, err.Error(), status)
+
+		return
+	}
+
+	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(writer, value.Spec.Value)
 }
 
 // maskSecret renders the mask of a secret in place of its revealed value, so

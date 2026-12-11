@@ -167,7 +167,7 @@ func createTaskTests() []createTaskTest {
 		{
 			name:   "cross-origin",
 			form:   upgradeDex,
-			header: http.Header{"Sec-Fetch-Site": {"cross-site"}},
+			header: crossSite(),
 			status: http.StatusForbidden,
 		},
 	}

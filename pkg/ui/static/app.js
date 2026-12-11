@@ -287,13 +287,43 @@
     });
   }
 
+  // Buttons with a data-copy-url attribute copy a value that is not part of
+  // the page, such as a masked secret, which is requested when clicked. The
+  // clipboard is handed the pending value, as some browsers only allow
+  // writing to it right after the click.
+  function requestText(url) {
+    return fetch(url, { method: "POST", credentials: "same-origin" }).then(function (response) {
+      if (!response.ok) {
+        throw new Error("request failed");
+      }
+
+      return response.text();
+    });
+  }
+
+  function copyURL(url) {
+    var text = requestText(url);
+    if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write && window.isSecureContext) {
+      var blob = text.then(function (value) {
+        return new Blob([value], { type: "text/plain" });
+      });
+
+      return navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]).catch(function () {
+        return text.then(copyText);
+      });
+    }
+
+    return text.then(copyText);
+  }
+
   document.addEventListener("click", function (event) {
-    var button = event.target.closest("[data-copy]");
+    var button = event.target.closest("[data-copy], [data-copy-url]");
     if (!button) {
       return;
     }
 
-    copyText(button.dataset.copy).then(function () {
+    var copied = button.dataset.copyUrl ? copyURL(button.dataset.copyUrl) : copyText(button.dataset.copy);
+    copied.then(function () {
       var status = button.querySelector("[data-copy-status]");
       if (status) {
         status.textContent = "Copied";

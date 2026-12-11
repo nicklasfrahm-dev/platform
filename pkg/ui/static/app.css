@@ -1502,19 +1502,70 @@ a.page-crumb:hover {
   color: var(--success-fg);
 }
 
-/* Secrets are masked until revealed one at a time. Revealed values keep
-   their line breaks, such as those of private keys, and wrap above their
-   buttons when they are long. */
-.secret-mask {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px;
+/* Secrets are masked until revealed one at a time. Values are read-only
+   fields of inline code that span the value column, which takes the
+   remaining width and wraps, so that revealing and masking a value never
+   resizes the columns. Revealed values keep their line breaks, such as those
+   of private keys. */
+.secret-value {
+  width: 100%;
 }
 
-.secret-revealed {
-  color: var(--text);
+/* The buttons are inset by 4px, which is a whole number of device pixels at
+   common scales such as 1.25, so that their hover backgrounds are rounded
+   to the same gaps above, below and right of them. */
+.secret-field {
+  display: flex;
+  align-items: flex-start;
+  padding: 4px 4px 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+/* JetBrains Mono ascends further than it descends, so evenly padded text
+   sits high. Shifting it by half a pixel centers capitals and dots. */
+.secret-field-text {
+  flex: 1;
+  min-width: 0;
+  padding: 3.5px 0 2.5px;
+  line-height: 18px;
   white-space: pre-wrap;
+}
+
+.secret-toggle {
+  display: flex;
+  flex: none;
+}
+
+/* The buttons at the end of the field stay in place whatever the length of
+   the value. They are drawn small but hit like 44px targets without
+   overlapping each other. */
+.secret-field-button {
+  position: relative;
+  flex: none;
+  width: 28px;
+  height: 24px;
+}
+
+.secret-field-button::before {
+  content: "";
+  position: absolute;
+  inset: -10px 0;
+}
+
+.secret-field-button:disabled {
+  cursor: progress;
+}
+
+.secret-field-button .code-copy-icon {
+  color: inherit;
+}
+
+.secret-field-button .icon,
+.secret-field-button .code-copy-icon .icon {
+  width: 14px;
+  height: 14px;
 }
 
 /* Files shown in full, such as kubeconfigs. Long lines scroll instead of

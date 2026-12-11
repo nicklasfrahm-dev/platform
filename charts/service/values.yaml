@@ -122,6 +122,13 @@ serviceAccount:
 #     expirationSeconds: 3600
 serviceAccountTokens: {}
 
+# Scratch space backed by an emptyDir, such as for caches or temporary files.
+# The format is:
+#   mountPath: /var/lib/scratch
+#   # Optional, unlimited by default.
+#   sizeLimit: 1Gi
+scratch: {}
+
 # Secrets of the service, managed with
 #   up secret set KEY --env <environment> --svc <release name>
 # The External Secrets Operator syncs the secrets in the folder

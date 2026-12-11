@@ -64,10 +64,8 @@ type config struct {
 	GitHubWebhookSecret []byte
 	// ArgoCDTokenFile is the projected service account token that
 	// authenticates up to the gateways in front of the webhooks of ArgoCD,
-	// which up forwards the pushes of the GitHub App to, signed with the
-	// secret of the ArgoCD service in each environment. Without it, or
-	// without webhooks or a secret provider, ArgoCD notices new commits by
-	// polling.
+	// which up forwards the pushes of the GitHub App to. Without it or
+	// without webhooks, ArgoCD notices new commits by polling.
 	ArgoCDTokenFile string
 	// EndOfLifeURL is the base URL of the endoflife.date API.
 	EndOfLifeURL string

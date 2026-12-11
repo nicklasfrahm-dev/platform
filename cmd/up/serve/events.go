@@ -292,7 +292,7 @@ func startBus(
 	secretService *secret.Service,
 ) (func(), error) {
 	warmers := domains.warmers()
-	argoCD := newArgoCDNotifier(cfg, configService, secretService, logger)
+	argoCD := newArgoCDNotifier(cfg, configService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
 		domains.refreshes, argoCD)

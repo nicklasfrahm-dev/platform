@@ -1,0 +1,34 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $gateway := dict
+  "namespaceSelector" (dict "matchLabels" (dict "kubernetes.io/metadata.name" .Values.httpRoute.gateway.namespace))
+  "podSelector" (dict "matchLabels" (dict "gateway.networking.k8s.io/gateway-name" .Values.httpRoute.gateway.name))
+}}
+{{- range $component, $port := dict "server" "server" "applicationset-controller" "webhook" }}
+{{- $name := printf "%s-%s" $.Release.Name $component }}
+---
+# Only the proxies of the gateway may reach {{ $name }}, which
+# authenticate its webhooks. Metrics may be scraped from any namespace.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "argocd.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name | quote }}
+      app.kubernetes.io/instance: {{ $.Release.Name | quote }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - {{- toYaml $gateway | nindent 10 }}
+      ports:
+        - port: {{ $port }}
+    - from:
+        - namespaceSelector: {}
+      ports:
+        - port: metrics
+{{- end }}
+{{- end }}

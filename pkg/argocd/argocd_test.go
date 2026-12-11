@@ -24,11 +24,7 @@ const (
 	branch  = "main"
 	before  = "1111111111111111111111111111111111111111"
 	after   = "2222222222222222222222222222222222222222"
-	// prdSecret signs the webhooks of the environment prd.
-	prdSecret = "prd-secret"
 )
-
-var errNotFound = errors.New("not found")
 
 type pushConverterCase struct {
 	name    string
@@ -161,12 +157,8 @@ func repository() fstest.MapFS {
 func TestTargets(t *testing.T) {
 	t.Parallel()
 
-	cph02 := argocd.Target{
-		Cluster: "prd-cph02", Environment: "prd", Service: "argocd", URL: "https://argocd.cph02.example.com",
-	}
-	hel01 := argocd.Target{
-		Cluster: "stg-hel01", Environment: "stg", Service: "argocd", URL: "https://argocd.hel01.example.org",
-	}
+	cph02 := argocd.Target{Cluster: "prd-cph02", URL: "https://argocd.cph02.example.com"}
+	hel01 := argocd.Target{Cluster: "stg-hel01", URL: "https://argocd.hel01.example.org"}
 	both, onlyCph02, onlyHel01 := []argocd.Target{cph02, hel01}, []argocd.Target{cph02}, []argocd.Target{hel01}
 
 	tests := []struct {
@@ -238,17 +230,6 @@ type staticToken string
 
 func (s staticToken) Token(context.Context) (string, error) { return string(s), nil }
 
-type fakeSecrets map[string]string
-
-func (s fakeSecrets) Secret(_ context.Context, service, environment, key string) (string, error) {
-	secret, ok := s[service+"/"+environment+"/"+key]
-	if !ok {
-		return "", errNotFound
-	}
-
-	return secret, nil
-}
-
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
@@ -256,12 +237,10 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { re
 // request is a webhook request the notifier sent.
 type request struct {
 	url, authorization, event string
-	verified                  bool
 	payload                   map[string]any
 }
 
-// recorder returns a client that records the requests and verifies their
-// signature with prdSecret.
+// recorder returns a client that records the requests.
 func recorder(requests *[]request) *http.Client {
 	return &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		body, err := io.ReadAll(req.Body)
@@ -273,7 +252,6 @@ func recorder(requests *[]request) *http.Client {
 			url:           req.URL.String(),
 			authorization: req.Header.Get("Authorization"),
 			event:         req.Header.Get("X-Github-Event"),
-			verified:      req.Header.Get("X-Hub-Signature-256") == webhook.Sign([]byte(prdSecret), body),
 		}
 
 		err = json.Unmarshal(body, &sent.payload)
@@ -287,13 +265,12 @@ func recorder(requests *[]request) *http.Client {
 	})}
 }
 
-func newNotifier(source argocd.ConfigurationSource, secrets fakeSecrets, client *http.Client) *argocd.Notifier {
+func newNotifier(source argocd.ConfigurationSource, client *http.Client) *argocd.Notifier {
 	return argocd.NewNotifier(argocd.Options{
-		Source:  source,
-		Tokens:  staticToken("jwt"),
-		Secrets: secrets,
-		Client:  client,
-		Logger:  slog.New(slog.DiscardHandler),
+		Source: source,
+		Tokens: staticToken("jwt"),
+		Client: client,
+		Logger: slog.New(slog.DiscardHandler),
 	})
 }
 
@@ -303,7 +280,7 @@ func TestNotifierHandle(t *testing.T) {
 	var requests []request
 
 	source := &fakeSource{fsys: repository()}
-	notifier := newNotifier(source, fakeSecrets{"argocd/prd/" + argocd.SecretKey: prdSecret}, recorder(&requests))
+	notifier := newNotifier(source, recorder(&requests))
 
 	push := *wantPush(false, "deploy/services/dex/20-cluster-prd-cph02.yml")
 
@@ -340,9 +317,8 @@ func checkRequests(t *testing.T, requests []request, urls []string) {
 			t.Errorf("request %d: url = %q, want %q", index, sent.url, urls[index])
 		}
 
-		if sent.authorization != "Bearer jwt" || sent.event != "push" || !sent.verified {
-			t.Errorf("request %d: authorization = %q, event = %q, verified = %v",
-				index, sent.authorization, sent.event, sent.verified)
+		if sent.authorization != "Bearer jwt" || sent.event != "push" {
+			t.Errorf("request %d: authorization = %q, event = %q", index, sent.authorization, sent.event)
 		}
 
 		if sent.payload["ref"] != "refs/heads/main" || sent.payload["after"] != after {
@@ -351,49 +327,22 @@ func checkRequests(t *testing.T, requests []request, urls []string) {
 	}
 }
 
-func TestNotifierHandleErrors(t *testing.T) {
+func TestNotifierHandleRejected(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name    string
-		secrets fakeSecrets
-		status  int
-		wantErr error
-	}{
-		{name: "missing secret", secrets: fakeSecrets{}, status: http.StatusOK, wantErr: errNotFound},
-		{
-			name:    "empty secret",
-			secrets: fakeSecrets{"argocd/prd/" + argocd.SecretKey: ""},
-			status:  http.StatusOK,
-			wantErr: argocd.ErrEmptySecret,
-		},
-		{
-			name:    "rejected",
-			secrets: fakeSecrets{"argocd/prd/" + argocd.SecretKey: prdSecret},
-			status:  http.StatusBadRequest,
-			wantErr: argocd.ErrRejected,
-		},
+	client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusUnauthorized, Status: "401 Unauthorized", Body: http.NoBody}, nil
+	})}
+
+	notifier := newNotifier(&fakeSource{fsys: repository()}, client)
+
+	evt, err := argocd.PushEvent(*wantPush(false, "deploy/clusters/prd-cph02/platform/dex.yml"))
+	if err != nil {
+		t.Fatalf("event: %v", err)
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			client := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: test.status, Status: http.StatusText(test.status), Body: http.NoBody}, nil
-			})}
-
-			notifier := newNotifier(&fakeSource{fsys: repository()}, test.secrets, client)
-
-			evt, err := argocd.PushEvent(*wantPush(false, "deploy/clusters/prd-cph02/platform/dex.yml"))
-			if err != nil {
-				t.Fatalf("event: %v", err)
-			}
-
-			err = notifier.Handle(t.Context(), evt)
-			if !errors.Is(err, test.wantErr) {
-				t.Errorf("err = %v, want %v", err, test.wantErr)
-			}
-		})
+	err = notifier.Handle(t.Context(), evt)
+	if !errors.Is(err, argocd.ErrRejected) {
+		t.Errorf("err = %v, want %v", err, argocd.ErrRejected)
 	}
 }

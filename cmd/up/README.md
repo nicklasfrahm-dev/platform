@@ -391,31 +391,20 @@ Without a webhook, published artifacts show up when the cache expires after
 
 ### ArgoCD webhooks
 
-With `UP_ARGOCD_TOKEN_FILE` and a secret provider, up forwards every push to
+With `UP_ARGOCD_TOKEN_FILE`, up forwards every push to
 `UP_GIT_BRANCH` to the ArgoCD instances of the clusters it affects, so that
 they sync right away instead of with their next poll. A cluster has an
 instance if it deploys the `argocd` chart, served at
 `https://argocd.<location>.<domain>`, and a push affects it if it changed a
 file in `deploy/clusters/<cluster>` or a value file of one of its releases.
 One replica sends the push to `/api/webhook` (argocd-server) and
-`/api/webhook/applicationset` (applicationset-controller), authenticated
-twice:
-
-- The gateway admits only the projected token of up's service account for
-  the audience `argocd-webhook`, which it verifies with the keys of the
-  issuer of cph02 (`webhook.auth` of `charts/argocd`).
-- ArgoCD verifies the signature with the secret `WEBHOOK_GITHUB_SECRET` of
-  the service `argocd` in the cluster's environment, which up signs with.
-  Like the secrets of every service, it is synced into the Secret
-  `argocd-secrets`, which `webhook.github.secret` references as
-  `$argocd-secrets:WEBHOOK_GITHUB_SECRET`. It is set once per environment:
-
-```shell
-up secret set WEBHOOK_GITHUB_SECRET --env prd --svc argocd
-```
-
-The applicationset-controller only reads the secret at startup, so restart
-it after setting or rotating the secret.
+`/api/webhook/applicationset` (applicationset-controller). The gateway
+admits only the projected token of up's service account for the audience
+`argocd-webhook`, which it verifies with the keys of the issuer of cph02
+(`webhook.auth` of `charts/argocd`). ArgoCD has no webhook secret and
+accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`, while network
+policies only let the gateway reach argocd-server and the webhook of the
+applicationset-controller, so that pods cannot bypass it.
 
 ### Secrets
 

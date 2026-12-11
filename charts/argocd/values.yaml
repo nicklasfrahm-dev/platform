@@ -1,16 +1,3 @@
-# cluster, environment, location, tenant and domain are automatically
-# injected by the `argocd-apps` chart. No need to set them manually.
-platform:
-  cluster: "dev-lab01"
-  environment: "dev"
-  location: "lab01"
-  tenant: "argocd"
-  domain: "nicklasfrahm.dev"
-  # The secret store of the cluster, from which secrets are synced.
-  secretStore:
-    kind: ClusterSecretStore
-    name: infisical
-
 argocd:
   enabled: true
   configs:
@@ -49,21 +36,36 @@ argocd:
         g, nicklasfrahm-dev:platform, role:platform
     params:
       server.insecure: true
-    secret:
-      # ArgoCD verifies the signature of every push to its webhooks with the
-      # secret WEBHOOK_GITHUB_SECRET of the release, synced into
-      # argocd-secrets, which up signs them with. It is shared by all
-      # clusters of an environment and set with
-      #   up secret set WEBHOOK_GITHUB_SECRET --env <environment> --svc argocd
-      # The applicationset-controller only reads it at startup, so restart it
-      # after setting or rotating the secret.
-      githubSecret: "$argocd-secrets:WEBHOOK_GITHUB_SECRET"
+  # The upstream policies of argocd-server and the applicationset-controller
+  # admit all ingress, which networkPolicy below replaces. The others only
+  # admit the components of ArgoCD.
+  global:
+    networkPolicy:
+      create: false
+  controller:
+    networkPolicy:
+      create: true
+  repoServer:
+    networkPolicy:
+      create: true
   redis:
     enabled: true
+    networkPolicy:
+      create: true
   dex:
     enabled: false
   notifications:
     enabled: false
+  # The webhooks have no secret, as the gateway authenticates them (webhook).
+  # Versions of ArgoCD newer than v3.6 only accept them with this variable.
+  server:
+    env:
+      - name: ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED
+        value: "true"
+  applicationSet:
+    extraEnv:
+      - name: ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED
+        value: "true"
 
 httpRoute:
   enabled: true
@@ -89,15 +91,8 @@ webhook:
     subjects:
       - "system:serviceaccount:platform:up"
 
-# Secrets of the release, managed with
-#   up secret set KEY --env <environment> --svc <release name>
-# The External Secrets Operator syncs the secrets in the folder
-# /<tenant>/<release name> of the secret store into the Secret
-# <release name>-secrets, which ArgoCD reads with $<release name>-secrets:KEY.
-secrets:
+# Only the gateway of httpRoute may reach argocd-server and the webhook of
+# the applicationset-controller, so that pods cannot call the webhooks
+# without the token that the gateway verifies. Metrics stay reachable.
+networkPolicy:
   enabled: true
-  # Folder of the secrets in the secret store. Defaults to
-  # /<tenant>/<release name>, where up stores them.
-  path: ""
-  # How often the Secret is synced from the secret store.
-  refreshInterval: 1m

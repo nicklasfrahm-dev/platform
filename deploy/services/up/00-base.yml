@@ -65,9 +65,8 @@ env:
     UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID: "ab93a921-9458-42b0-9c8e-9f5110551bd4"
     UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
     # up forwards the pushes of the GitHub App to the ArgoCD instances of the
-    # clusters, whose gateways admit the projected token below, and signs
-    # them with the secret WEBHOOK_GITHUB_SECRET of the service argocd in
-    # each environment (charts/argocd, webhook).
+    # clusters, whose gateways only admit the projected token below
+    # (charts/argocd, webhook).
     UP_ARGOCD_TOKEN_FILE: "/var/run/secrets/tokens/argocd"
   # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
   # the pull requests of tasks, is configured with the UP_GITHUB_* secrets of

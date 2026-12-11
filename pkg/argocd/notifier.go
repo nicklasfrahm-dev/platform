@@ -18,7 +18,6 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
-	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
 
 const (
@@ -45,26 +44,12 @@ var (
 	// ErrNoDomain is returned if a cluster with an ArgoCD instance has no
 	// meta.yaml with a domain, which its URL is derived from.
 	ErrNoDomain = errors.New("cluster has no domain")
-	// ErrEmptySecret is returned if the secret that signs the webhooks of an
-	// environment is empty, as ArgoCD would not verify the signature.
-	ErrEmptySecret = errors.New("webhook secret is empty")
 )
 
-// SecretKey is the key of the secret of the ArgoCD service in every
-// environment that signs the webhooks, which webhook.github.secret of ArgoCD
-// references in the Secret <release name>-secrets.
-const SecretKey = "WEBHOOK_GITHUB_SECRET" //nolint:gosec // The key of the secret, not its value.
-
 // TokenSource provides the token that authenticates up to the gateway in
-// front of the webhooks.
+// front of the webhooks, which only admits up's service account.
 type TokenSource interface {
 	Token(ctx context.Context) (string, error)
-}
-
-// SecretSource provides the secrets of services, such as the secret that
-// signs the webhooks of the ArgoCD service in an environment.
-type SecretSource interface {
-	Secret(ctx context.Context, service, environment, key string) (string, error)
 }
 
 // ConfigurationSource serves the configuration repository at a revision.
@@ -77,11 +62,6 @@ type ConfigurationSource interface {
 type Target struct {
 	// Cluster is the name of the cluster, such as prd-cph02.
 	Cluster string
-	// Environment is the environment of the cluster, such as prd.
-	Environment string
-	// Service is the name of the release that deploys ArgoCD, whose
-	// secrets hold the secret that signs the webhooks.
-	Service string
 	// URL is the URL of ArgoCD, https://argocd.<location>.<domain>.
 	URL string
 }
@@ -121,13 +101,12 @@ func Targets(fsys fs.FS, push Push) ([]Target, error) {
 	)
 
 	for name, clusterReleases := range byCluster {
-		argocd := slices.IndexFunc(clusterReleases, deploysArgoCD)
-		if argocd < 0 || !push.Truncated && !affects(name, clusterReleases, push.Files) {
+		if !slices.ContainsFunc(clusterReleases, deploysArgoCD) ||
+			!push.Truncated && !affects(name, clusterReleases, push.Files) {
 			continue
 		}
 
 		// Cluster names have the form <environment>-<location>.
-		environment, _, _ := strings.Cut(name, "-")
 		location := name[strings.LastIndex(name, "-")+1:]
 
 		domain := domains[location]
@@ -137,12 +116,7 @@ func Targets(fsys fs.FS, push Push) ([]Target, error) {
 			continue
 		}
 
-		targets = append(targets, Target{
-			Cluster:     name,
-			Environment: environment,
-			Service:     clusterReleases[argocd].Service,
-			URL:         "https://argocd." + location + "." + domain,
-		})
+		targets = append(targets, Target{Cluster: name, URL: "https://argocd." + location + "." + domain})
 	}
 
 	slices.SortFunc(targets, func(a, b Target) int { return strings.Compare(a.Cluster, b.Cluster) })
@@ -184,9 +158,6 @@ type Options struct {
 	Source ConfigurationSource
 	// Tokens authenticate up to the gateway in front of the webhooks.
 	Tokens TokenSource
-	// Secrets provide the secrets that sign the webhooks, which ArgoCD
-	// verifies.
-	Secrets SecretSource
 	// Client sends the webhooks.
 	Client *http.Client
 	Logger *slog.Logger
@@ -204,8 +175,7 @@ func NewNotifier(opts Options) *Notifier {
 
 // Handle implements eventbus.Handler. Once the pushed commit is served, it
 // sends the push to the webhooks of argocd-server and the
-// applicationset-controller of every cluster the push affects, signed with
-// the secret of the cluster's environment.
+// applicationset-controller of every cluster the push affects.
 func (n *Notifier) Handle(ctx context.Context, evt event.Event) error {
 	push, err := PushFromEvent(evt)
 	if err != nil {
@@ -245,7 +215,10 @@ func (n *Notifier) Handle(ctx context.Context, evt event.Event) error {
 	errs := []error{targetErr}
 
 	for _, target := range targets {
-		err := n.notify(ctx, target, token, body)
+		err := errors.Join(
+			n.post(ctx, target.URL+ServerPath, token, body),
+			n.post(ctx, target.URL+ApplicationSetPath, token, body),
+		)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("failed to notify ArgoCD of %s: %w", target.Cluster, err))
 
@@ -261,29 +234,9 @@ func (n *Notifier) Handle(ctx context.Context, evt event.Event) error {
 	return errors.Join(errs...)
 }
 
-// notify sends the push to both webhooks of a target, signed with the secret
-// of its environment.
-func (n *Notifier) notify(ctx context.Context, target Target, token string, body []byte) error {
-	secret, err := n.opts.Secrets.Secret(ctx, target.Service, target.Environment, SecretKey)
-	if err != nil {
-		return fmt.Errorf("failed to get webhook secret of %s in %s: %w", target.Service, target.Environment, err)
-	}
-
-	if secret == "" {
-		return fmt.Errorf("%w: %s in %s", ErrEmptySecret, target.Service, target.Environment)
-	}
-
-	signature := webhook.Sign([]byte(secret), body)
-
-	return errors.Join(
-		n.post(ctx, target.URL+ServerPath, token, signature, body),
-		n.post(ctx, target.URL+ApplicationSetPath, token, signature, body),
-	)
-}
-
 // post sends the push to a webhook as GitHub would, with the token for the
 // gateway.
-func (n *Notifier) post(ctx context.Context, url, token, signature string, body []byte) error {
+func (n *Notifier) post(ctx context.Context, url, token string, body []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
@@ -292,7 +245,6 @@ func (n *Notifier) post(ctx context.Context, url, token, signature string, body 
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Github-Event", "push")
-	req.Header.Set("X-Hub-Signature-256", signature)
 
 	resp, err := n.opts.Client.Do(req)
 	if err != nil {

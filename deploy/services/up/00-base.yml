@@ -15,12 +15,8 @@ expose:
     request: "1h"
 
 resources:
-  # up idles at a few millicores, with a p99 of 10m over a week. Without a CPU
-  # limit, it still bursts to the 110m it peaks at.
+  # CPU p99 is 10m; memory spikes to ~195MiB.
   cpu: 20m
-  # up idles at 20 to 30MiB, but spikes to 160 to 195MiB while parsing the
-  # index.yaml of Helm repositories to look up chart updates, which got it
-  # OOM killed at 128Mi. The chart derives GOMEMLIMIT from it.
   memory: 256Mi
 
 # A fixed pair of replicas: up serves a few long-lived event streams, which

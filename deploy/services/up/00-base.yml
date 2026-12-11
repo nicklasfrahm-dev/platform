@@ -64,18 +64,10 @@ env:
     UP_SECRET_MANAGER_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
     UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID: "ab93a921-9458-42b0-9c8e-9f5110551bd4"
     UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
-  fromSecrets:
-    # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
-    # the pull requests of tasks. The Secret up-github-app is created manually
-    # from the values in Infisical (prd, /platform/up).
-    UP_GITHUB_APP_ID:
-      up-github-app: UP_GITHUB_APP_ID
-    UP_GITHUB_APP_INSTALLATION_ID:
-      up-github-app: UP_GITHUB_APP_INSTALLATION_ID
-    UP_GITHUB_APP_PRIVATE_KEY:
-      up-github-app: UP_GITHUB_APP_PRIVATE_KEY
-    UP_GITHUB_WEBHOOK_SECRET:
-      up-github-app: UP_GITHUB_WEBHOOK_SECRET
+  # The GitHub App nicklasfrahm-dev-up, which reads the repository and opens
+  # the pull requests of tasks, is configured with the UP_GITHUB_* secrets of
+  # the service in Infisical (prd, up), which the chart syncs into the Secret
+  # up-secrets and loads as environment variables.
 
 # The token of system:serviceaccount:platform:up that up signs in to
 # Infisical with.

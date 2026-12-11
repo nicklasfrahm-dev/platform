@@ -72,17 +72,23 @@ func (p *mapProvider) Set(_ context.Context, _ domain.Scope, key, value string) 
 	return domain.Entry{Key: key, Value: value, Version: 1}, nil
 }
 
-func (p *mapProvider) Delete(_ context.Context, _ domain.Scope, key string) error {
+func (p *mapProvider) ListAll(ctx context.Context, _ string) (map[string][]domain.Entry, error) {
+	entries, err := p.List(ctx, domain.Scope{})
+
+	return map[string][]domain.Entry{"/platform/" + secretSvc: entries}, err
+}
+
+func (p *mapProvider) Delete(_ context.Context, _ domain.Scope, key string) (domain.Entry, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if _, ok := p.secrets[key]; !ok {
-		return domain.ErrNotFound
+		return domain.Entry{}, domain.ErrNotFound
 	}
 
 	delete(p.secrets, key)
 
-	return nil
+	return domain.Entry{Key: key}, nil
 }
 
 // upInstances deploys up to the tenant platform of prd.
@@ -95,6 +101,13 @@ func (upInstances) Instances(_ context.Context, name string) (service.InstanceLi
 
 	return service.InstanceList{Items: []service.Instance{{
 		Spec:   service.InstanceSpec{Tenant: "platform"},
+		Status: service.InstanceStatus{Environment: secretEnv},
+	}}}, nil
+}
+
+func (upInstances) AllInstances(context.Context) (service.InstanceList, error) {
+	return service.InstanceList{Items: []service.Instance{{
+		Spec:   service.InstanceSpec{Tenant: "platform", Service: secretSvc},
 		Status: service.InstanceStatus{Environment: secretEnv},
 	}}}, nil
 }

@@ -15,6 +15,10 @@ func (noInstances) Instances(context.Context, string) (service.InstanceList, err
 	return service.InstanceList{}, nil
 }
 
+func (noInstances) AllInstances(context.Context) (service.InstanceList, error) {
+	return service.InstanceList{}, nil
+}
+
 func TestNewSecretServiceDisablesMisconfiguredProvider(t *testing.T) {
 	t.Parallel()
 

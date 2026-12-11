@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/a-h/templ"
@@ -24,39 +25,22 @@ type fragment struct {
 // renderFunc renders the data fragments of a page.
 type renderFunc func(ctx context.Context, req *http.Request) ([]fragment, error)
 
-// stream serves the event stream of a page. It sends all fragments on
-// connect and again whenever a new configuration revision is loaded.
-// Heartbeats keep the connection alive and drive the revalidation of the
-// configuration, which in turn publishes new revisions.
-func (r *Router) stream(render renderFunc) http.HandlerFunc {
-	return r.events(render, false, nil)
-}
-
-// poll serves the event stream of a page that also shows data changing
-// outside of the configuration, such as pull requests. It sends all fragments
-// whenever tasks change and on every heartbeat, too.
-func (r *Router) poll(render renderFunc) http.HandlerFunc {
-	// The subscription is deferred to the stream, as tasks may be missing.
-	return r.events(render, true, func() (<-chan struct{}, func()) { return r.tasks.Subscribe() })
-}
-
-// watch serves the event stream of a page that also shows data changing
-// outside of the configuration, which subscribe announces, such as published
-// artifacts. It sends all fragments whenever the data changes, too.
-func (r *Router) watch(render renderFunc, subscribe subscribeFunc) http.HandlerFunc {
-	return r.events(render, false, subscribe)
-}
-
-// subscribeFunc subscribes to changes of data outside of the configuration.
+// subscribeFunc subscribes to changes of data that a page shows. The
+// returned function cancels the subscription.
 type subscribeFunc func() (<-chan struct{}, func())
 
-func (r *Router) events(render renderFunc, poll bool, subscribe subscribeFunc) http.HandlerFunc {
+// stream serves the event stream of a page. It sends all fragments on
+// connect and again whenever a new configuration revision is served or one
+// of sources announces a change of the data the page shows, which the
+// replicas learn about through the event bus. Nothing is rendered without a
+// change; heartbeats only keep the connection alive.
+func (r *Router) stream(render renderFunc, sources ...subscribeFunc) http.HandlerFunc {
 	return func(response http.ResponseWriter, req *http.Request) {
-		// Subscribe before the first render to not miss a revision.
+		// Subscribe before the first render to not miss a change.
 		revisions, unsubscribe := r.config.Subscribe()
 		defer unsubscribe()
 
-		changes, unsubscribeChanges := subscribeChanges(subscribe)
+		changes, unsubscribeChanges := subscribeAll(sources)
 		defer unsubscribeChanges()
 
 		writer, err := sse.NewWriter(response)
@@ -66,19 +50,54 @@ func (r *Router) events(render renderFunc, poll bool, subscribe subscribeFunc) h
 			return
 		}
 
-		r.serve(writer, req, render, poll, revisions, changes)
+		r.serve(writer, req, render, revisions, changes)
 	}
 }
 
-// subscribeChanges subscribes to the changes of data outside of the
-// configuration. Without subscribe, it returns a nil channel, which never
-// fires.
-func subscribeChanges(subscribe subscribeFunc) (<-chan struct{}, func()) {
-	if subscribe == nil {
-		return nil, func() {}
+// subscribeAll subscribes to all sources and merges their changes into one
+// channel, which, like each source, holds at most one pending change.
+func subscribeAll(sources []subscribeFunc) (<-chan struct{}, func()) {
+	merged := make(chan struct{}, 1)
+	done := make(chan struct{})
+	unsubscribes := make([]func(), 0, len(sources))
+
+	var forwarders sync.WaitGroup
+
+	for _, source := range sources {
+		changes, unsubscribe := source()
+		unsubscribes = append(unsubscribes, unsubscribe)
+
+		forwarders.Go(func() { forward(changes, merged, done) })
 	}
 
-	return subscribe()
+	return merged, func() {
+		close(done)
+		forwarders.Wait()
+
+		for _, unsubscribe := range unsubscribes {
+			unsubscribe()
+		}
+	}
+}
+
+// forward announces every change of changes on merged until done is closed.
+func forward(changes <-chan struct{}, merged chan<- struct{}, done <-chan struct{}) {
+	for {
+		select {
+		case <-done:
+			return
+		case _, ok := <-changes:
+			if !ok {
+				return
+			}
+
+			// A change that is already pending covers this one.
+			select {
+			case merged <- struct{}{}:
+			default:
+			}
+		}
+	}
 }
 
 // serve sends the fragments of a page whenever they may have changed, until
@@ -87,7 +106,6 @@ func (r *Router) serve(
 	writer *sse.Writer,
 	req *http.Request,
 	render renderFunc,
-	poll bool,
 	revisions <-chan configuration.Revision,
 	changes <-chan struct{},
 ) {
@@ -96,34 +114,42 @@ func (r *Router) serve(
 	heartbeat := time.NewTicker(r.heartbeat)
 	defer heartbeat.Stop()
 
-	for dirty := true; ; {
-		if dirty {
-			err := r.push(ctx, writer, req, render)
-			if err != nil {
-				// The client disconnected.
-				return
-			}
+	for {
+		err := r.push(ctx, writer, req, render)
+		if err != nil {
+			// The client disconnected.
+			return
 		}
 
+		if !r.await(ctx, writer, heartbeat.C, revisions, changes) {
+			return
+		}
+	}
+}
+
+// await waits for the next change of the page and reports whether it
+// happened before the stream ended. It keeps the connection alive meanwhile.
+func (r *Router) await(
+	ctx context.Context,
+	writer *sse.Writer,
+	heartbeat <-chan time.Time,
+	revisions <-chan configuration.Revision,
+	changes <-chan struct{},
+) bool {
+	for {
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-r.closed:
-			return
+			return false
 		case <-revisions:
-			dirty = true
+			return true
 		case <-changes:
-			dirty = true
-		case <-heartbeat.C:
-			dirty = poll
-
-			// The result is irrelevant: a new revision arrives via the
-			// subscription once it has been loaded.
-			_, _ = r.config.Snapshot(ctx)
-
+			return true
+		case <-heartbeat:
 			err := writer.Comment("heartbeat")
 			if err != nil {
-				return
+				return false
 			}
 		}
 	}

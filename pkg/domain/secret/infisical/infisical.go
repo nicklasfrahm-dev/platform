@@ -54,6 +54,7 @@ var (
 	errAmbiguousTokenSource = errors.New("only one of " + envPrefix + "TOKEN_FILE and " + envPrefix +
 		"KUBE_CONTEXT may be set")
 	errApproval = errors.New("the change requires an approval in Infisical")
+	errNoFolder = errors.New("the recursive list of Infisical lacks the folder of a secret")
 )
 
 // Config configures the Infisical provider.
@@ -185,14 +186,17 @@ func (p *Provider) Name() string {
 
 // apiSecret is a secret as returned by the Infisical API.
 type apiSecret struct {
+	ID          string    `json:"id"`
 	SecretKey   string    `json:"secretKey"`
 	SecretValue string    `json:"secretValue"`
 	Version     int       `json:"version"`
 	UpdatedAt   time.Time `json:"updatedAt"`
+	// SecretPath is the folder of the secret, which recursive lists set.
+	SecretPath string `json:"secretPath"`
 }
 
 func (s apiSecret) entry() secret.Entry {
-	return secret.Entry{Key: s.SecretKey, Value: s.SecretValue, Version: s.Version, UpdatedAt: s.UpdatedAt}
+	return secret.Entry{ID: s.ID, Key: s.SecretKey, Value: s.SecretValue, Version: s.Version, UpdatedAt: s.UpdatedAt}
 }
 
 // mutation is the response of a change, which is either applied or awaits an
@@ -228,6 +232,43 @@ func (p *Provider) List(ctx context.Context, scope secret.Scope) ([]secret.Entry
 	}
 
 	return entries, nil
+}
+
+// ListAll implements secret.Provider. It lists the folders of the
+// environment recursively with a single request.
+func (p *Provider) ListAll(ctx context.Context, environment string) (map[string][]secret.Entry, error) {
+	query := p.query(secret.Scope{Environment: environment, Path: "/"})
+	query.Set("viewSecretValue", "false")
+	query.Set("recursive", "true")
+
+	var resp struct {
+		Secrets []apiSecret `json:"secrets"`
+	}
+
+	err := p.do(ctx, http.MethodGet, "/api/v4/secrets?"+query.Encode(), nil, &resp)
+	if err != nil {
+		if isStatus(err, http.StatusNotFound) {
+			return map[string][]secret.Entry{}, nil
+		}
+
+		return nil, err
+	}
+
+	folders := make(map[string][]secret.Entry)
+
+	for _, listed := range resp.Secrets {
+		// Secrets cannot be attributed to a service without their folder.
+		if listed.SecretPath == "" {
+			return nil, fmt.Errorf("%w: %w: %s", secret.ErrProvider, errNoFolder, listed.SecretKey)
+		}
+
+		entry := listed.entry()
+		entry.Value = ""
+		folder := path.Clean("/" + listed.SecretPath)
+		folders[folder] = append(folders[folder], entry)
+	}
+
+	return folders, nil
 }
 
 // Get implements secret.Provider. The value is returned as stored, without
@@ -280,19 +321,22 @@ func (p *Provider) Set(ctx context.Context, scope secret.Scope, key, value strin
 }
 
 // Delete implements secret.Provider.
-func (p *Provider) Delete(ctx context.Context, scope secret.Scope, key string) error {
+func (p *Provider) Delete(ctx context.Context, scope secret.Scope, key string) (secret.Entry, error) {
 	var resp mutation
 
 	err := p.do(ctx, http.MethodDelete, secretPath(key), p.body(scope), &resp)
 	if err != nil {
-		return notFound(err, key)
+		return secret.Entry{}, notFound(err, key)
 	}
 
 	if resp.Secret == nil {
-		return fmt.Errorf("%w: %w", secret.ErrProvider, errApproval)
+		return secret.Entry{}, fmt.Errorf("%w: %w", secret.ErrProvider, errApproval)
 	}
 
-	return nil
+	entry := resp.Secret.entry()
+	entry.Value = ""
+
+	return entry, nil
 }
 
 // ensureFolder creates the folder of the scope. Infisical creates missing

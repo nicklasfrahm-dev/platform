@@ -724,6 +724,46 @@ func TestRegistryStreamRendersPublishedArtifacts(t *testing.T) {
 	}
 }
 
+func TestStreamRendersOnlyChanges(t *testing.T) {
+	t.Parallel()
+
+	caches := pubsub.NewBroker[struct{}]()
+	router := ui.NewRouter(ui.Services{
+		Configuration: fakeConfiguration{events: pubsub.NewBroker[configuration.Revision]()},
+		Services:      fakeServices{},
+		Charts:        fakeCharts{},
+		Clusters:      fakeClusters{},
+		Machines:      fakeMachines{},
+		Tasks:         newFakeTasks(),
+		Artifacts:     fakeArtifacts{},
+		Secrets:       fakeSecrets{},
+		Caches:        caches,
+	}, slog.New(slog.DiscardHandler), time.Millisecond)
+
+	mux := http.NewServeMux()
+	router.Register(mux)
+
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	// Tasks change on GitHub, yet heartbeats only keep the connection alive
+	// instead of rendering them again.
+	tasks := openStream(t, server.URL+"/app/events/tasks")
+	tasks.next(t, 3)
+	tasks.heartbeats(t, 3)
+
+	stream := openStream(t, server.URL+"/app/events/charts")
+	stream.next(t, 3)
+	stream.heartbeats(t, 3)
+
+	caches.Publish(struct{}{})
+
+	names, _ := stream.next(t, 3)
+	if names[0] != charts {
+		t.Fatalf("got events %v after a refresh, want charts first", names)
+	}
+}
+
 func TestStreamEndsOnClose(t *testing.T) {
 	t.Parallel()
 
@@ -830,6 +870,28 @@ func (s *eventStream) next(t *testing.T, count int) ([]string, string) {
 	}
 
 	return names, data.String()
+}
+
+// heartbeats reads count heartbeats and fails if an event arrives first.
+func (s *eventStream) heartbeats(t *testing.T, count int) {
+	t.Helper()
+
+	read := 0
+
+	for read < count && s.scanner.Scan() {
+		line := s.scanner.Text()
+
+		switch {
+		case strings.HasPrefix(line, "event: "):
+			t.Fatalf("got %q, want only heartbeats", line)
+		case strings.HasPrefix(line, ":"):
+			read++
+		}
+	}
+
+	if read < count {
+		t.Fatalf("got %d heartbeats, want %d: %v", read, count, s.scanner.Err())
+	}
 }
 
 func TestBreadcrumbs(t *testing.T) {

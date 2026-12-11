@@ -13,7 +13,7 @@ dependencies:
   # See https://grafana.com/docs/loki/latest/setup/upgrade/upgrade-to-community/
   - repository: oci://ghcr.io/grafana-community/helm-charts
     name: loki
-    version: 22.0.0
+    version: 22.0.1
     condition: loki.enabled
     tags:
       - observability
@@ -31,7 +31,7 @@ dependencies:
       - metrics
   - repository: oci://ghcr.io/grafana-community/helm-charts
     name: tempo
-    version: 3.2.1
+    version: 3.2.2
     condition: tempo.enabled
     tags:
       - observability

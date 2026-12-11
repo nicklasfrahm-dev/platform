@@ -23,9 +23,15 @@ const (
 	dexSecretValue = "s3cr3t-value"
 	revealPath     = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/reveal"
 	maskPath       = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/mask"
+	valuePath      = "/app/services/dex/secrets/" + dexEnvironment + "/" + dexSecretKey + "/value"
 	dexEnvironment = "prd"
 	dexTenant      = "platform"
 )
+
+// crossSite are the headers of a request from another site.
+func crossSite() http.Header {
+	return http.Header{"Sec-Fetch-Site": {"cross-site"}}
+}
 
 // fakeSecrets serves one secret of dex in prd.
 type fakeSecrets struct {
@@ -148,10 +154,11 @@ func TestRevealSecret(t *testing.T) {
 		{name: "reveals", path: revealPath, status: http.StatusOK, want: dexSecretValue},
 		{name: "copies", path: revealPath, status: http.StatusOK, want: `data-copy="` + dexSecretValue + `"`},
 		{name: "hides", path: revealPath, status: http.StatusOK, want: `hx-get="` + maskPath + `"`},
+		{name: "keeps the toggle in place", path: revealPath, status: http.StatusOK, want: `hx-swap="outerHTML"`},
 		{name: "missing secret", path: strings.Replace(revealPath, dexSecretKey, "MISSING", 1),
 			status: http.StatusOK, want: secret.ErrNotFound.Error()},
 		{name: "cross-site request", path: revealPath,
-			header: http.Header{"Sec-Fetch-Site": {"cross-site"}}, status: http.StatusForbidden},
+			header: crossSite(), status: http.StatusForbidden},
 	}
 
 	for _, test := range tests {
@@ -212,11 +219,72 @@ func TestMaskSecret(t *testing.T) {
 		t.Fatalf("got %d, want %d: %s", resp.StatusCode, http.StatusOK, body)
 	}
 
-	if !strings.Contains(string(body), revealPath) {
-		t.Fatalf("response does not contain %q:\n%s", revealPath, body)
+	// The placeholder is the same as before the value was revealed.
+	for _, want := range []string{revealPath, `data-copy-url="` + valuePath + `"`, ">••••••••<"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("response does not contain %q:\n%s", want, body)
+		}
 	}
 
 	if strings.Contains(string(body), dexSecretValue) {
 		t.Fatalf("mask reveals the value of the secret:\n%s", body)
+	}
+}
+
+func TestSecretValue(t *testing.T) {
+	t.Parallel()
+
+	server := newSecretsServer(t, fakeSecrets{})
+
+	tests := []struct {
+		name   string
+		path   string
+		header http.Header
+		status int
+		want   string
+	}{
+		{name: "copies", path: valuePath, status: http.StatusOK, want: dexSecretValue},
+		{name: "missing secret", path: strings.Replace(valuePath, dexSecretKey, "MISSING", 1),
+			status: http.StatusNotFound, want: secret.ErrNotFound.Error()},
+		{name: "cross-site request", path: valuePath,
+			header: crossSite(), status: http.StatusForbidden},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+test.path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			maps.Copy(req.Header, test.header)
+
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			defer func() { _ = resp.Body.Close() }()
+
+			body, _ := io.ReadAll(resp.Body)
+
+			if resp.StatusCode != test.status {
+				t.Fatalf("got %d, want %d: %s", resp.StatusCode, test.status, body)
+			}
+
+			if test.status == http.StatusOK && string(body) != test.want {
+				t.Fatalf("got %q, want %q", body, test.want)
+			}
+
+			if !strings.Contains(string(body), test.want) {
+				t.Fatalf("response does not contain %q:\n%s", test.want, body)
+			}
+
+			if test.status != http.StatusForbidden && resp.Header.Get("Cache-Control") != "no-store" {
+				t.Fatalf("got Cache-Control %q, want no-store", resp.Header.Get("Cache-Control"))
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package secret
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/cloudevents/sdk-go/v2/event"
@@ -30,16 +31,32 @@ type EventData struct {
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
 	Key         string `json:"key"`
-	// Actor is the subject of the user who changed the secret.
+	// Version is the version of the secret after it was set, or before it
+	// was deleted, or 0 if the provider does not track versions.
+	Version int `json:"version,omitempty"`
+	// Actor is the subject of the user who changed the secret through up.
+	// It is empty for changes made in the secret provider itself.
 	Actor string `json:"actor,omitempty"`
 }
 
-// NewEvent creates an event of a change of a secret. Every change is a new
-// fact, so its ID is random.
-func NewEvent(eventType string, data EventData, occurredAt time.Time) (event.Event, error) {
+// NewEvent creates the event of a change of a secret: entry is the secret
+// after it was set or before it was deleted. The secret provider is the
+// source of truth, so the ID is derived from the identity and version that
+// the provider reports: up and every replica that notices the change in the
+// provider publish the same event, which is only delivered once. Without an
+// ID from the provider, the ID is random.
+func NewEvent(eventType string, data EventData, entry Entry, occurredAt time.Time) (event.Event, error) {
 	subject := data.Service + "/" + data.Environment + "/" + data.Key
 
-	evt, err := eventbus.New(eventType, EventSource, uuid.NewString(), subject, occurredAt, data)
+	eventID := uuid.NewString()
+	if entry.ID != "" {
+		eventID = entry.ID + "/" + entry.Key + "@" + strconv.Itoa(entry.Version)
+		if eventType == EventDeleted {
+			eventID = entry.ID + "/" + entry.Key + ":deleted"
+		}
+	}
+
+	evt, err := eventbus.New(eventType, EventSource, eventID, subject, occurredAt, data)
 	if err != nil {
 		return event.Event{}, fmt.Errorf("failed to create secret event: %w", err)
 	}

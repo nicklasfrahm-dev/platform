@@ -34,6 +34,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui"
 	"github.com/nicklasfrahm-dev/platform/pkg/version"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
@@ -69,6 +70,22 @@ func runServer() error {
 	ctx, stop := signalContext(logger)
 	defer stop()
 
+	// Tracing is enabled by the OTEL_* variables, such as those of the
+	// service chart.
+	shutdownTracing, err := telemetry.Setup(ctx, os.Getenv, logger, "up", version.String())
+	if err != nil {
+		return fmt.Errorf("failed to configure tracing: %w", err)
+	}
+	// Runs once the control plane has stopped, so that the spans of the
+	// requests drained on shutdown are flushed, too.
+	defer flushTraces(ctx, logger, shutdownTracing)
+
+	return runControlPlane(ctx, cfg, logger)
+}
+
+// runControlPlane connects the control plane to its dependencies and serves
+// it until ctx is cancelled.
+func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) error {
 	configService, app, err := newConfigService(cfg, logger)
 	if err != nil {
 		return err
@@ -109,6 +126,7 @@ func runServer() error {
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
+	//nolint:contextcheck // The API reference parses its embedded specification without a request.
 	mux, uiRouter, err := newMux(cfg, logger, configService, domains, taskService, secretService, bus)
 	if err != nil {
 		return err
@@ -119,7 +137,21 @@ func runServer() error {
 		return err
 	}
 
-	return serve(ctx, logger, newServer(cfg.Addr, logRequests(logger, handler), uiRouter.Close, bus.Shutdown))
+	handler = traceRequests(logRequests(logger, handler))
+
+	return serve(ctx, logger, newServer(cfg.Addr, handler, uiRouter.Close, bus.Shutdown))
+}
+
+// flushTraces exports the spans that have not been exported yet and stops
+// tracing.
+func flushTraces(ctx context.Context, logger *slog.Logger, shutdown telemetry.Shutdown) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	defer cancel()
+
+	err := shutdown(ctx)
+	if err != nil {
+		logger.WarnContext(ctx, "Failed to flush traces", slog.Any("error", err))
+	}
 }
 
 // newMux registers the API, the event stream, the webhooks, the web
@@ -370,6 +402,9 @@ func newConfigService(cfg *config, logger *slog.Logger) (*configuration.Service,
 		return nil, nil, err
 	}
 
+	// Before the first fetch, as the HTTP client of Git is process-wide.
+	configuration.TraceGitRequests()
+
 	var auth configuration.Authenticator = configuration.Anonymous{}
 	if app != nil {
 		auth = app
@@ -494,7 +529,7 @@ func authenticate(ctx context.Context, cfg *config, logger *slog.Logger, mux *ht
 
 	authenticator.Register(mux)
 
-	return authenticator.Require(mux, "/healthz", "/readyz", "/{$}", "/app/static/", "GET /docs", "/docs/",
+	return authenticator.Require(traceRoutes(mux), "/healthz", "/readyz", "/{$}", "/app/static/", "GET /docs", "/docs/",
 		"GET "+discovery.Path, "POST "+webhook.GitHubPath), nil
 }
 

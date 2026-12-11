@@ -71,6 +71,21 @@ spec:
             - name: GOMEMLIMIT
               value: {{ . | quote }}
             {{- end }}
+            {{- if .Values.telemetry.enabled }}
+            {{- $telemetry := dict
+              "OTEL_SERVICE_NAME" .Release.Name
+              "OTEL_EXPORTER_OTLP_ENDPOINT" .Values.telemetry.endpoint
+              "OTEL_EXPORTER_OTLP_PROTOCOL" .Values.telemetry.protocol
+              "OTEL_RESOURCE_ATTRIBUTES" (printf "service.namespace=%s,service.version=%s,deployment.environment.name=%s" .Values.platform.tenant .Values.image.tag .Values.platform.environment)
+            }}
+            {{- range $name, $value := $telemetry }}
+            {{- /* Variables in env are set via envFrom, which env would override. */}}
+            {{- if not (or (hasKey $.Values.env.fromLiterals $name) (hasKey $.Values.env.fromSecrets $name)) }}
+            - name: {{ $name | quote }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- range $key, $value :=  .Values.env.fromSecrets }}
             - name: {{ $key | quote }}
               valueFrom:

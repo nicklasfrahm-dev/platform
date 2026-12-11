@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
+	"github.com/nicklasfrahm-dev/platform/pkg/telemetry"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -131,7 +132,7 @@ func NewRepository(source ConfigurationSource, tokens TokenSource, baseURL strin
 		source:  source,
 		tokens:  tokens,
 		baseURL: strings.TrimSuffix(baseURL, "/"),
-		client:  &http.Client{Timeout: requestTimeout},
+		client:  telemetry.NewHTTPClient(requestTimeout),
 	}
 }
 

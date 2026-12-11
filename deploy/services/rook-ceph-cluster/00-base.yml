@@ -1,0 +1,57 @@
+rook-ceph-cluster:
+  cephClusterSpec:
+    resources:
+      # CPU p99 is 131m.
+      mgr:
+        limits:
+          memory: "1000Mi"
+        requests:
+          cpu: "150m"
+          memory: "1000Mi"
+      # CPU p99 is 52m.
+      mon:
+        limits:
+          memory: "500Mi"
+        requests:
+          cpu: "60m"
+          memory: "500Mi"
+      # CPU p99 is 62m; memory peaks at ~1570MiB.
+      osd:
+        limits:
+          memory: "2000Mi"
+        requests:
+          cpu: "70m"
+          memory: "2000Mi"
+      prepareosd:
+        requests:
+          cpu: "100m"
+          memory: "50Mi"
+      # CPU p99 is 62m.
+      mgr-sidecar:
+        limits:
+          memory: "128Mi"
+        requests:
+          cpu: "70m"
+          memory: "128Mi"
+      cleanup:
+        limits:
+          memory: "100Mi"
+        requests:
+          cpu: "100m"
+          memory: "100Mi"
+      # CPU p99 is 10m; memory peaks at ~30MiB.
+      exporter:
+        limits:
+          memory: "50Mi"
+        requests:
+          cpu: "20m"
+          memory: "50Mi"
+
+oauth2-proxy:
+  # CPU p99 is 1m.
+  resources:
+    limits:
+      memory: "128Mi"
+    requests:
+      cpu: "10m"
+      memory: "128Mi"

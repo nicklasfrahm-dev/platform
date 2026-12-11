@@ -11,10 +11,10 @@ import (
 
 // ChartReleasePlanner plans the releases of charts to their instances.
 type ChartReleasePlanner interface {
-	PlanChartRelease(ctx context.Context, name string) (service.ChartRelease, error)
+	PlanChartRelease(ctx context.Context, name string, targets []service.ReleaseTarget) (service.ChartRelease, error)
 }
 
-// ChartReleaseDriver deploys the version of a chart in charts/ to all of its
+// ChartReleaseDriver deploys the version of a chart in charts/ to its
 // outdated instances in a single pull request. It implements ChartRelease
 // tasks.
 type ChartReleaseDriver struct {
@@ -26,32 +26,52 @@ func NewChartReleaseDriver(releases ChartReleasePlanner) *ChartReleaseDriver {
 	return &ChartReleaseDriver{releases: releases}
 }
 
-// Plan implements Driver. The target is the name of the chart.
-func (d *ChartReleaseDriver) Plan(ctx context.Context, target string) (Change, error) {
-	release, err := d.releases.PlanChartRelease(ctx, target)
-	if errors.Is(err, service.ErrInstanceNotFound) || errors.Is(err, service.ErrUpToDate) {
+// Plan implements Driver. The application is the name of the chart. The
+// targets select the services whose instances deploy it, all of them without
+// targets, and their keys the value of the release files that holds the
+// version of the chart, service.DefaultReleaseKey by default.
+func (d *ChartReleaseDriver) Plan(ctx context.Context, spec TaskSpec) (Change, error) {
+	targets := make([]service.ReleaseTarget, 0, len(spec.Targets))
+	for _, target := range spec.Targets {
+		targets = append(targets, service.ReleaseTarget{Service: target.Service, Key: target.Key})
+	}
+
+	release, err := d.releases.PlanChartRelease(ctx, spec.Application, targets)
+	if errors.Is(err, service.ErrInstanceNotFound) || errors.Is(err, service.ErrUpToDate) ||
+		errors.Is(err, service.ErrMissingValue) {
 		return Change{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
 
 	if err != nil {
-		return Change{}, fmt.Errorf("failed to plan release of %s: %w", target, err)
+		return Change{}, fmt.Errorf("failed to plan release of %s: %w", spec.Application, err)
+	}
+
+	scope := "all instances"
+
+	if len(spec.Targets) > 0 {
+		services := make([]string, 0, len(spec.Targets))
+		for _, target := range spec.Targets {
+			services = append(services, target.Service)
+		}
+
+		scope = enumerate(services)
 	}
 
 	var body strings.Builder
 
-	fmt.Fprintf(&body, "Deploys version %s of the `%s` chart to all instances that deploy an older version.\n\n",
-		release.Version, release.Chart)
-	body.WriteString("| Instance | From | To |\n| --- | --- | --- |\n")
+	fmt.Fprintf(&body, "Deploys version %s of the `%s` chart to the instances of %s that deploy an older version.\n\n",
+		release.Version, release.Chart, scope)
+	body.WriteString("| Instance | Value | From | To |\n| --- | --- | --- | --- |\n")
 
 	files := make(map[string][]byte, len(release.Upgrades))
 
 	for _, upgrade := range release.Upgrades {
-		fmt.Fprintf(&body, "| %s | %s | %s |\n", upgrade.Target, upgrade.Version, upgrade.NewVersion)
+		fmt.Fprintf(&body, "| %s | `%s` | %s | %s |\n", upgrade.Target, upgrade.Key, upgrade.Version, upgrade.NewVersion)
 		files[upgrade.File] = upgrade.Content
 	}
 
 	return Change{
-		Title:       fmt.Sprintf("feat(charts): release %s %s to all instances", release.Chart, release.Version),
+		Title:       fmt.Sprintf("feat(charts): release %s %s to %s", release.Chart, release.Version, scope),
 		Description: body.String(),
 		Base:        release.Revision,
 		Files:       files,

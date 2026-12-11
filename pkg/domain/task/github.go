@@ -115,9 +115,28 @@ func parseRepository(repositoryURL string) (string, string, error) {
 
 // marker identifies the task of a pull request.
 type marker struct {
-	ID     string   `json:"id"`
-	Type   TaskType `json:"type"`
-	Target string   `json:"target"`
+	ID          string       `json:"id"`
+	Type        TaskType     `json:"type"`
+	Application string       `json:"application,omitempty"`
+	Targets     []TaskTarget `json:"targets,omitempty"`
+	// Target is the only target of the markers of earlier releases: the
+	// chart of upgrades and the application of releases.
+	Target string `json:"target,omitempty"`
+}
+
+// spec returns the spec of the task of the marker.
+func (m marker) spec() TaskSpec {
+	spec := TaskSpec{Type: m.Type, Application: m.Application, Targets: m.Targets}
+
+	switch {
+	case m.Target == "":
+	case m.Type == ChartRelease && spec.Application == "":
+		spec.Application = m.Target
+	case len(spec.Targets) == 0:
+		spec.Targets = []TaskTarget{{Service: m.Target}}
+	}
+
+	return spec
 }
 
 // pullRequest holds the fields shared by GitHub's issue and pull request
@@ -499,7 +518,12 @@ func (g *GitHub) deleteBranch(ctx context.Context, branch string) error {
 
 // description appends the marker of the task to the change's description.
 func description(task Task, change Change) (string, error) {
-	data, err := json.Marshal(marker{ID: task.Metadata.Name, Type: task.Spec.Type, Target: task.Spec.Target})
+	data, err := json.Marshal(marker{
+		ID:          task.Metadata.Name,
+		Type:        task.Spec.Type,
+		Application: task.Spec.Application,
+		Targets:     task.Spec.Targets,
+	})
 	if err != nil {
 		return "", fmt.Errorf("failed to encode task marker: %w", err)
 	}
@@ -546,7 +570,7 @@ func toTask(pull pullRequest) (Task, bool) {
 		status.Message = "The pull request was closed without merging."
 	}
 
-	return newTask(mark.ID, TaskSpec{Type: mark.Type, Target: mark.Target}, status), true
+	return newTask(mark.ID, mark.spec(), status), true
 }
 
 // repoPath returns the API path of a resource of the repository.

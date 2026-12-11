@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
@@ -18,7 +19,24 @@ var (
 	// ErrUpToDate is returned if all instances of a chart deploy its version
 	// in charts/.
 	ErrUpToDate = errors.New("instances are up to date")
+	// ErrMissingValue is returned if a release file lacks the value that
+	// holds the version of its chart.
+	ErrMissingValue = errors.New("missing value")
 )
+
+// DefaultReleaseKey is the value of a release file that holds the version of
+// its chart.
+const DefaultReleaseKey = "chart.tag"
+
+// ReleaseTarget selects the instances of a service that a chart release
+// changes.
+type ReleaseTarget struct {
+	// Service is the name of the service.
+	Service string
+	// Key is the dotted path of the value of the release files that holds
+	// the version of the chart, DefaultReleaseKey if empty.
+	Key string
+}
 
 // InstanceTarget identifies an instance as <cluster>/<tenant>/<service>,
 // which is its release file relative to deploy/clusters without the extension.
@@ -36,6 +54,8 @@ type Upgrade struct {
 	Revision string
 	// Chart is the name of the deployed chart.
 	Chart string
+	// Key is the dotted path of the value that holds the version.
+	Key string
 	// Version and NewVersion are the deployed chart versions.
 	Version, NewVersion string
 	// Content is the upgraded release file.
@@ -56,37 +76,38 @@ type ChartRelease struct {
 }
 
 // PlanChartRelease plans deploying the version of the chart with the given
-// name in charts/ to all of its outdated instances.
-func (s *Service) PlanChartRelease(ctx context.Context, name string) (ChartRelease, error) {
+// name in charts/ to its outdated instances: to those of the services that
+// targets select, or to all of them without targets.
+func (s *Service) PlanChartRelease(ctx context.Context, name string, targets []ReleaseTarget) (ChartRelease, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
 		return ChartRelease{}, err
 	}
 
 	release := ChartRelease{Chart: name, Version: state.Charts[name], Revision: state.Revision.Commit}
-	deployed := false
+	deployed := make(map[string]bool)
 
 	for _, instance := range state.Releases {
-		if instance.Chart.Name != name {
+		key, selected := releaseKey(targets, instance.Service)
+		if instance.Chart.Name != name || !selected {
 			continue
 		}
 
-		deployed = true
+		deployed[instance.Service] = true
 
-		if !helmrepo.Newer(release.Version, instance.Chart.Tag) {
-			continue
-		}
-
-		upgrade, err := planUpgrade(instance, release.Version, release.Revision)
+		upgrade, outdated, err := planUpgrade(instance, key, release.Version, release.Revision)
 		if err != nil {
 			return ChartRelease{}, err
 		}
 
-		release.Upgrades = append(release.Upgrades, upgrade)
+		if outdated {
+			release.Upgrades = append(release.Upgrades, upgrade)
+		}
 	}
 
-	if !deployed {
-		return ChartRelease{}, fmt.Errorf("%w: no instance deploys %s", ErrInstanceNotFound, name)
+	err = checkDeployed(name, targets, deployed)
+	if err != nil {
+		return ChartRelease{}, err
 	}
 
 	if release.Version == "" {
@@ -102,11 +123,60 @@ func (s *Service) PlanChartRelease(ctx context.Context, name string) (ChartRelea
 	return release, nil
 }
 
-// planUpgrade sets the chart tag of the release file of an instance to latest.
-func planUpgrade(release Release, latest, revision string) (Upgrade, error) {
-	content, err := chart.SetValue(release.Source, []string{"chart", "tag"}, latest)
+// releaseKey returns the key of the release files of the instances of
+// service, and whether targets select them. Without targets, all instances
+// are selected with DefaultReleaseKey.
+func releaseKey(targets []ReleaseTarget, service string) (string, bool) {
+	if len(targets) == 0 {
+		return DefaultReleaseKey, true
+	}
+
+	for _, target := range targets {
+		if target.Service == service {
+			return cmp.Or(target.Key, DefaultReleaseKey), true
+		}
+	}
+
+	return "", false
+}
+
+// checkDeployed checks that the chart is deployed by an instance, and by one
+// of every targeted service.
+func checkDeployed(name string, targets []ReleaseTarget, deployed map[string]bool) error {
+	if len(deployed) == 0 {
+		return fmt.Errorf("%w: no instance deploys %s", ErrInstanceNotFound, name)
+	}
+
+	for _, target := range targets {
+		if !deployed[target.Service] {
+			return fmt.Errorf("%w: no instance of %s deploys %s", ErrInstanceNotFound, target.Service, name)
+		}
+	}
+
+	return nil
+}
+
+// planUpgrade sets the value at key of the release file of an instance to
+// latest, if the version it holds is older.
+func planUpgrade(release Release, key, latest, revision string) (Upgrade, bool, error) {
+	path := strings.Split(key, ".")
+
+	current, err := chart.Value(release.Source, path)
+	if errors.Is(err, chart.ErrUnexpectedFormat) {
+		return Upgrade{}, false, fmt.Errorf("%w: %s has no %s: %w", ErrMissingValue, release.Path, key, err)
+	}
+
 	if err != nil {
-		return Upgrade{}, fmt.Errorf("failed to edit %s: %w", release.Path, err)
+		return Upgrade{}, false, fmt.Errorf("failed to read %s: %w", release.Path, err)
+	}
+
+	if !helmrepo.Newer(latest, current) {
+		return Upgrade{}, false, nil
+	}
+
+	content, err := chart.SetValue(release.Source, path, latest)
+	if err != nil {
+		return Upgrade{}, false, fmt.Errorf("failed to edit %s: %w", release.Path, err)
 	}
 
 	return Upgrade{
@@ -114,8 +184,9 @@ func planUpgrade(release Release, latest, revision string) (Upgrade, error) {
 		File:       release.Path,
 		Revision:   revision,
 		Chart:      release.Chart.Name,
-		Version:    release.Chart.Tag,
+		Key:        key,
+		Version:    current,
 		NewVersion: latest,
 		Content:    content,
-	}, nil
+	}, true, nil
 }

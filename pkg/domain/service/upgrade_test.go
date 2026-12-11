@@ -2,7 +2,9 @@ package service_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
+	"testing/fstest"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 )
@@ -10,7 +12,7 @@ import (
 func TestPlanChartRelease(t *testing.T) {
 	t.Parallel()
 
-	got, err := newTestService().PlanChartRelease(t.Context(), dex)
+	got, err := newTestService().PlanChartRelease(t.Context(), dex, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +44,118 @@ func TestPlanChartReleaseErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newTestService().PlanChartRelease(t.Context(), testCase.chart)
+			_, err := newTestService().PlanChartRelease(t.Context(), testCase.chart, nil)
+			if !errors.Is(err, testCase.want) {
+				t.Errorf("got error %v, want %v", err, testCase.want)
+			}
+		})
+	}
+}
+
+const (
+	imageTag    = "image.tag"
+	gateway     = "envoy-gateway"
+	gatewayFile = "deploy/clusters/prd-cph02/platform/gateway.yml"
+	edgeFile    = "deploy/clusters/prd-cph02/platform/edge.yml"
+)
+
+// newTargetService serves two services that deploy the envoy-gateway chart,
+// of which only gateway sets image.tag.
+func newTargetService() *service.Service {
+	chartRelease := "chart:\n  name: " + gateway + "\n  tag: 1.0.0\n"
+
+	return service.NewService(service.NewRepository(staticSource{files: fstest.MapFS{
+		gatewayFile:                       {Data: []byte(chartRelease + "image:\n  tag: 1.0.0\n")},
+		edgeFile:                          {Data: []byte(chartRelease)},
+		"charts/envoy-gateway/Chart.yaml": {Data: []byte("name: " + gateway + "\nversion: 1.1.0\n")},
+	}}))
+}
+
+func TestPlanChartReleaseTargets(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		targets []service.ReleaseTarget
+		files   []string
+		keys    []string
+	}{
+		{
+			name:  "all instances",
+			files: []string{edgeFile, gatewayFile},
+			keys:  []string{service.DefaultReleaseKey, service.DefaultReleaseKey},
+		},
+		{
+			name:    "key of a service",
+			targets: []service.ReleaseTarget{{Service: "gateway", Key: imageTag}},
+			files:   []string{gatewayFile},
+			keys:    []string{imageTag},
+		},
+		{
+			name:    "default key of a service",
+			targets: []service.ReleaseTarget{{Service: "edge"}},
+			files:   []string{edgeFile},
+			keys:    []string{service.DefaultReleaseKey},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			files, keys := make([]string, 0, len(got.Upgrades)), make([]string, 0, len(got.Upgrades))
+			for _, upgrade := range got.Upgrades {
+				files, keys = append(files, upgrade.File), append(keys, upgrade.Key)
+			}
+
+			if !slices.Equal(files, testCase.files) || !slices.Equal(keys, testCase.keys) {
+				t.Fatalf("got upgrades of %v at %v, want %v at %v", files, keys, testCase.files, testCase.keys)
+			}
+		})
+	}
+}
+
+func TestPlanChartReleaseSetsKey(t *testing.T) {
+	t.Parallel()
+
+	got, err := newTargetService().PlanChartRelease(t.Context(), gateway,
+		[]service.ReleaseTarget{{Service: "gateway", Key: imageTag}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := "chart:\n  name: " + gateway + "\n  tag: 1.0.0\nimage:\n  tag: 1.1.0\n"
+	if content := string(got.Upgrades[0].Content); content != want {
+		t.Fatalf("got release file\n%s\nwant\n%s", content, want)
+	}
+}
+
+func TestPlanChartReleaseTargetErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		targets []service.ReleaseTarget
+		want    error
+	}{
+		{name: "unknown service", targets: []service.ReleaseTarget{{Service: "unknown"}}, want: service.ErrInstanceNotFound},
+		{
+			name:    "missing key",
+			targets: []service.ReleaseTarget{{Service: "edge", Key: imageTag}},
+			want:    service.ErrMissingValue,
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets)
 			if !errors.Is(err, testCase.want) {
 				t.Errorf("got error %v, want %v", err, testCase.want)
 			}

@@ -43,7 +43,7 @@ func TestRouterCreateTask(t *testing.T) {
 	var created task.Task
 
 	code := serve(t, service, http.MethodPost, "/api/v1/tasks",
-		`{"spec":{"type":"ChartUpgrade","target":"`+target+`"}}`, &created)
+		`{"spec":{"type":"ChartUpgrade","targets":[{"service":"`+target+`"}]}}`, &created)
 	if code != http.StatusCreated || created.Status.Phase != task.TaskPhaseOpen {
 		t.Fatalf("got status %d with %+v, want 201 with an open task", code, created.Status)
 	}

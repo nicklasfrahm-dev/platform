@@ -16,8 +16,67 @@ type fakePlanner struct {
 	err     error
 }
 
-func (p fakePlanner) PlanUpgrade(context.Context, string) (chart.Upgrade, error) {
+func (p fakePlanner) PlanUpgrade(context.Context, string, string) (chart.Upgrade, error) {
 	return p.upgrade, p.err
+}
+
+// chartsPlanner upgrades charts by their name and records the dependencies
+// it was asked to upgrade only.
+type chartsPlanner struct {
+	upgrades map[string]chart.Upgrade
+	only     map[string]string
+}
+
+func (p *chartsPlanner) PlanUpgrade(_ context.Context, name, only string) (chart.Upgrade, error) {
+	p.only[name] = only
+
+	upgrade, ok := p.upgrades[name]
+	if !ok {
+		return chart.Upgrade{}, chart.ErrUpToDate
+	}
+
+	return upgrade, nil
+}
+
+// upgradeSpec returns the spec of a task upgrading the charts.
+func upgradeSpec(charts ...string) task.TaskSpec {
+	targets := make([]task.TaskTarget, 0, len(charts))
+	for _, name := range charts {
+		targets = append(targets, task.TaskTarget{Service: name})
+	}
+
+	return task.TaskSpec{Type: task.ChartUpgrade, Targets: targets}
+}
+
+func TestChartUpgradeDriverTargets(t *testing.T) {
+	t.Parallel()
+
+	upgrade := func(name string) chart.Upgrade {
+		return chart.Upgrade{
+			Chart: name, File: "charts/" + name + "/Chart.yaml", Revision: baseCommit, Content: []byte(name),
+		}
+	}
+	planner := &chartsPlanner{
+		upgrades: map[string]chart.Upgrade{target: upgrade(target), dexChart: upgrade(dexChart)},
+		only:     make(map[string]string),
+	}
+
+	spec := task.TaskSpec{Type: task.ChartUpgrade, Targets: []task.TaskTarget{
+		{Service: dexChart, Key: postgres}, {Service: target}, {Service: "envoy-gateway"},
+	}}
+
+	change, err := task.NewChartUpgradeDriver(planner).Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if change.Title != "feat(charts): upgrade dependencies of cert-manager and dex" || len(change.Files) != 2 {
+		t.Fatalf("got %q with %d files, want both outdated charts in one change", change.Title, len(change.Files))
+	}
+
+	if planner.only[dexChart] != postgres || planner.only[target] != "" {
+		t.Fatalf("got dependencies %v, want only postgres of dex", planner.only)
+	}
 }
 
 func TestChartUpgradeDriver(t *testing.T) {
@@ -36,7 +95,7 @@ func TestChartUpgradeDriver(t *testing.T) {
 		Content:       []byte("version: 1.1.0\n"),
 	}
 
-	change, err := task.NewChartUpgradeDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), target)
+	change, err := task.NewChartUpgradeDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +129,7 @@ func TestChartUpgradeDriverErrors(t *testing.T) {
 	}
 
 	for _, testCase := range tests {
-		_, err := task.NewChartUpgradeDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), target)
+		_, err := task.NewChartUpgradeDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), upgradeSpec(target))
 		if !errors.Is(err, testCase.want) {
 			t.Errorf("got %v for %v, want %v", err, testCase.err, testCase.want)
 		}

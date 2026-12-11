@@ -82,20 +82,29 @@ type Upgrade struct {
 	Content []byte
 }
 
-// PlanUpgrade plans upgrading all dependencies of the chart in the directory
-// with the given name to their latest upstream version.
-func (s *Service) PlanUpgrade(ctx context.Context, name string) (Upgrade, error) {
+// PlanUpgrade plans upgrading the dependencies of the chart in the directory
+// with the given name to their latest upstream version: all of them, or only
+// the one called only, unless it is empty.
+func (s *Service) PlanUpgrade(ctx context.Context, name, only string) (Upgrade, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
 		return Upgrade{}, err
 	}
 
 	for _, definition := range state.Charts {
-		if path.Base(definition.Path) == name {
-			upstream := s.resolve(ctx, []Definition{definition})
-
-			return s.planUpgrade(definition, state.Revision.Commit, upstream)
+		if path.Base(definition.Path) != name {
+			continue
 		}
+
+		if only != "" && !slices.ContainsFunc(definition.Dependencies, func(dep dependency) bool {
+			return dep.Name == only
+		}) {
+			return Upgrade{}, fmt.Errorf("%w: %s has no dependency %s", ErrNotFound, name, only)
+		}
+
+		upstream := s.resolve(ctx, []Definition{definition})
+
+		return s.planUpgrade(definition, state.Revision.Commit, upstream, only)
 	}
 
 	return Upgrade{}, fmt.Errorf("%w: %s", ErrNotFound, name)
@@ -105,6 +114,7 @@ func (s *Service) planUpgrade(
 	definition Definition,
 	revision string,
 	upstream map[dependencyKey]upstreamVersion,
+	only string,
 ) (Upgrade, error) {
 	upgrade := Upgrade{
 		Chart:         path.Base(definition.Path),
@@ -119,8 +129,8 @@ func (s *Service) planUpgrade(
 	targets := make(map[int]string)
 
 	for index, dep := range definition.Dependencies {
-		latest := upstream[dependencyKey{repository: dep.Repository, chart: dep.Name}]
-		if latest.err != nil || !s.newer(latest.version, dep.Version) {
+		latest, ok := s.outdated(dep, upstream, only)
+		if !ok {
 			continue
 		}
 
@@ -163,6 +173,22 @@ func (s *Service) planUpgrade(
 	}
 
 	return upgrade, nil
+}
+
+// outdated returns the latest upstream version of a dependency, if it is
+// newer and the dependency is the only one to upgrade or only is empty.
+func (s *Service) outdated(
+	dep dependency,
+	upstream map[dependencyKey]upstreamVersion,
+	only string,
+) (upstreamVersion, bool) {
+	if only != "" && dep.Name != only {
+		return upstreamVersion{}, false
+	}
+
+	latest := upstream[dependencyKey{repository: dep.Repository, chart: dep.Name}]
+
+	return latest, latest.err == nil && s.newer(latest.version, dep.Version)
 }
 
 // withPrefixOf spells version like current: with a "v" prefix if and only if
@@ -301,6 +327,28 @@ func rewrite(source []byte, version, appVersion string, dependencies map[int]str
 // document, such as chart.tag in a release file. Only the value itself is
 // replaced, so that comments, quotes and indentation are kept.
 func SetValue(source []byte, keys []string, value string) ([]byte, error) {
+	node, err := scalar(source, keys)
+	if err != nil {
+		return nil, err
+	}
+
+	return replaceScalars(source, []replacement{{node: node, value: value}})
+}
+
+// Value returns the scalar at the given path of mapping keys in a YAML
+// document, such as chart.tag in a release file.
+func Value(source []byte, keys []string) (string, error) {
+	node, err := scalar(source, keys)
+	if err != nil {
+		return "", err
+	}
+
+	return node.Value, nil
+}
+
+// scalar returns the scalar node at the given path of mapping keys in a YAML
+// document.
+func scalar(source []byte, keys []string) (*yaml.Node, error) {
 	var document yaml.Node
 
 	err := yaml.Unmarshal(source, &document)
@@ -324,7 +372,7 @@ func SetValue(source []byte, keys []string, value string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s is not a scalar", ErrUnexpectedFormat, strings.Join(keys, "."))
 	}
 
-	return replaceScalars(source, []replacement{{node: node, value: value}})
+	return node, nil
 }
 
 // dependencyVersions replaces the versions of the dependencies at the given

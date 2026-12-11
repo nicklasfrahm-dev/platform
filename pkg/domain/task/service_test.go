@@ -22,6 +22,10 @@ const (
 	baseCommit = "abc"
 	// newCommit is the commit that changes are committed as.
 	newCommit = "commit1"
+	// dexChart is a second chart that tasks change.
+	dexChart = "dex"
+	// imageTag is a key of the release files of instances.
+	imageTag = "image.tag"
 )
 
 var errBoom = errors.New("boom")
@@ -146,19 +150,24 @@ type fakeDriver struct {
 	err error
 }
 
-func (d fakeDriver) Plan(_ context.Context, target string) (task.Change, error) {
+func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, error) {
 	if d.err != nil {
 		return task.Change{}, d.err
 	}
 
-	return task.Change{Title: "upgrade " + target, Base: baseCommit, Files: map[string][]byte{"a": []byte("b")}}, nil
+	return task.Change{
+		Title: "upgrade " + task.FormatTargets(spec.Targets),
+		Base:  baseCommit,
+		Files: map[string][]byte{"a": []byte("b")},
+	}, nil
 }
 
 func newService(t *testing.T, store task.Store, driver task.Driver, opts ...task.Option) *task.Service {
 	t.Helper()
 
-	service, err := task.NewService(store, task.Drivers{task.ChartUpgrade: driver}, workflow.NewMemory(),
-		slog.New(slog.DiscardHandler), opts...)
+	drivers := task.Drivers{task.ChartUpgrade: driver, task.ChartRelease: driver}
+
+	service, err := task.NewService(store, drivers, workflow.NewMemory(), slog.New(slog.DiscardHandler), opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +215,7 @@ func TestCreate(t *testing.T) {
 	store := &fakeStore{}
 	service := newService(t, store, fakeDriver{})
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +242,7 @@ func TestCreateID(t *testing.T) {
 	t.Parallel()
 
 	created, err := newService(t, &fakeStore{}, fakeDriver{}).Create(t.Context(),
-		task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+		upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +257,7 @@ func TestCreateConflict(t *testing.T) {
 	t.Parallel()
 
 	service := newService(t, &fakeStore{}, fakeDriver{})
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	spec := upgradeSpec(target)
 
 	_, err := service.Create(t.Context(), spec)
 	if err != nil {
@@ -275,14 +284,27 @@ type createErrorTest struct {
 
 func createErrorTests() []createErrorTest {
 	return []createErrorTest{
-		{name: "disabled", spec: task.TaskSpec{Type: task.ChartUpgrade, Target: target}, err: task.ErrDisabled},
+		{name: "disabled", spec: upgradeSpec(target), err: task.ErrDisabled},
 		{
 			name:  "unsupported type",
 			store: &fakeStore{},
-			spec:  task.TaskSpec{Type: "Unknown", Target: target},
+			spec:  task.TaskSpec{Type: "Unknown", Targets: []task.TaskTarget{{Service: target}}},
 			err:   task.ErrInvalid,
 		},
 		{name: "missing target", store: &fakeStore{}, spec: task.TaskSpec{Type: task.ChartUpgrade}, err: task.ErrInvalid},
+		{
+			name:  "upgrade with application",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartUpgrade, Application: target, Targets: upgradeSpec(target).Targets},
+			err:   task.ErrInvalid,
+		},
+		{
+			name:  "release without application",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartRelease},
+			err:   task.ErrInvalid,
+		},
+		{name: "duplicate target", store: &fakeStore{}, spec: upgradeSpec(target, target), err: task.ErrInvalid},
 	}
 }
 
@@ -344,7 +366,7 @@ func createFailureTests() []createFailureTest {
 func storedOpenTask(id string) *task.Task {
 	return &task.Task{
 		Metadata: meta.ObjectMeta{Name: id},
-		Spec:     task.TaskSpec{Type: task.ChartUpgrade, Target: target},
+		Spec:     upgradeSpec(target),
 		Status: task.TaskStatus{
 			Phase:       task.TaskPhaseRunning,
 			PullRequest: &task.PullRequest{Number: 1, State: task.PullRequestStateOpen},
@@ -374,7 +396,7 @@ func TestCreateFailures(t *testing.T) {
 				testCase.store.mu.Unlock()
 			}
 
-			created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+			created, err := service.Create(t.Context(), upgradeSpec(target))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -412,7 +434,7 @@ func TestGetNotFound(t *testing.T) {
 func TestActive(t *testing.T) {
 	t.Parallel()
 
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	spec := upgradeSpec(target)
 
 	tests := []struct {
 		phase task.TaskPhase
@@ -435,8 +457,8 @@ func TestActive(t *testing.T) {
 func TestInProgress(t *testing.T) {
 	t.Parallel()
 
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
-	other := task.TaskSpec{Type: task.ChartUpgrade, Target: "dex"}
+	spec := upgradeSpec(target)
+	other := upgradeSpec(dexChart)
 	newTask := func(name string, spec task.TaskSpec, phase task.TaskPhase) task.Task {
 		return task.Task{Metadata: meta.ObjectMeta{Name: name}, Spec: spec, Status: task.TaskStatus{Phase: phase}}
 	}
@@ -467,12 +489,12 @@ type blockingDriver struct {
 	release  chan struct{}
 }
 
-func (d blockingDriver) Plan(ctx context.Context, target string) (task.Change, error) {
+func (d blockingDriver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, error) {
 	d.planning <- struct{}{}
 
 	<-d.release
 
-	return fakeDriver{}.Plan(ctx, target)
+	return fakeDriver{}.Plan(ctx, spec)
 }
 
 func TestCreateListsRunningTask(t *testing.T) {
@@ -480,7 +502,7 @@ func TestCreateListsRunningTask(t *testing.T) {
 
 	driver := blockingDriver{planning: make(chan struct{}), release: make(chan struct{})}
 	service := newService(t, &fakeStore{}, driver)
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	spec := upgradeSpec(target)
 
 	created, err := service.Create(t.Context(), spec)
 	if err != nil {
@@ -510,7 +532,7 @@ func TestCreateDeletesBranchOnFailure(t *testing.T) {
 	store := &fakeStore{openErr: errBoom}
 	service := newService(t, store, fakeDriver{})
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}

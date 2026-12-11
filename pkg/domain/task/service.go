@@ -64,11 +64,11 @@ type Change struct {
 	Files map[string][]byte
 }
 
-// Driver plans the change of a type of task. Errors wrapping ErrInvalid
-// mean that the target cannot be changed, such as a chart that is already up
-// to date.
+// Driver plans the change of a type of task, which changes all of its
+// targets in a single pull request. Errors wrapping ErrInvalid mean that the
+// task cannot change its targets, such as charts that are already up to date.
 type Driver interface {
-	Plan(ctx context.Context, target string) (Change, error)
+	Plan(ctx context.Context, spec TaskSpec) (Change, error)
 }
 
 // Drivers registers the driver of every supported task type.
@@ -303,7 +303,8 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	s.logger.InfoContext(ctx, "Queued task",
 		slog.String("id", name),
 		slog.String("type", string(spec.Type)),
-		slog.String("target", spec.Target),
+		slog.String("application", spec.Application),
+		slog.String("targets", FormatTargets(spec.Targets)),
 	)
 
 	return newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now}), nil
@@ -344,9 +345,9 @@ func (s *Service) Rebase(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// validate checks that a task can be created as specified and that no equal
-// task is in progress. The workflow checks again, as the listed tasks may be
-// cached.
+// validate checks that a task can be created as specified and that no task
+// that overlaps it is in progress. The workflow checks again, as the listed
+// tasks may be cached.
 func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 	if s.store == nil {
 		return ErrDisabled
@@ -356,8 +357,9 @@ func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
-	if spec.Target == "" {
-		return fmt.Errorf("%w: missing target", ErrInvalid)
+	err := validateSpec(spec)
+	if err != nil {
+		return err
 	}
 
 	existing, err := s.List(ctx)
@@ -372,7 +374,7 @@ func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 	return nil
 }
 
-// Active returns the first open or running task with the given spec, if any.
+// Active returns the first open or running task that overlaps spec, if any.
 func Active(tasks []Task, spec TaskSpec) (Task, bool) {
 	inProgress := InProgress(tasks, spec)
 	if len(inProgress) == 0 {
@@ -382,14 +384,14 @@ func Active(tasks []Task, spec TaskSpec) (Task, bool) {
 	return inProgress[0], true
 }
 
-// InProgress returns the open and running tasks with the given spec, in
-// their order in tasks.
+// InProgress returns the open and running tasks that overlap spec, in their
+// order in tasks. See Overlaps.
 func InProgress(tasks []Task, spec TaskSpec) []Task {
 	var inProgress []Task
 
 	for _, task := range tasks {
 		phase := task.Status.Phase
-		if task.Spec == spec && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
+		if Overlaps(task.Spec, spec) && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
 			inProgress = append(inProgress, task)
 		}
 	}
@@ -551,7 +553,7 @@ func (s *Service) rebase(ctx context.Context, task Task) error {
 		return nil
 	}
 
-	change, err := driver.Plan(ctx, task.Spec.Target)
+	change, err := driver.Plan(ctx, task.Spec)
 	if errors.Is(err, ErrInvalid) {
 		return s.cancel(ctx, task, err)
 	}

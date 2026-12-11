@@ -84,8 +84,8 @@ type Upgrade struct {
 
 // PlanUpgrade plans upgrading the dependencies of the chart in the directory
 // with the given name to their latest upstream version: all of them, or only
-// the one called only, unless it is empty.
-func (s *Service) PlanUpgrade(ctx context.Context, name, only string) (Upgrade, error) {
+// those named by only, unless it is empty.
+func (s *Service) PlanUpgrade(ctx context.Context, name string, only []string) (Upgrade, error) {
 	state, err := s.repo.Load(ctx)
 	if err != nil {
 		return Upgrade{}, err
@@ -96,10 +96,10 @@ func (s *Service) PlanUpgrade(ctx context.Context, name, only string) (Upgrade, 
 			continue
 		}
 
-		if only != "" && !slices.ContainsFunc(definition.Dependencies, func(dep dependency) bool {
-			return dep.Name == only
-		}) {
-			return Upgrade{}, fmt.Errorf("%w: %s has no dependency %s", ErrNotFound, name, only)
+		for _, wanted := range only {
+			if !slices.ContainsFunc(definition.Dependencies, func(dep dependency) bool { return dep.Name == wanted }) {
+				return Upgrade{}, fmt.Errorf("%w: %s has no dependency %s", ErrNotFound, name, wanted)
+			}
 		}
 
 		upstream := s.resolve(ctx, []Definition{definition})
@@ -114,7 +114,7 @@ func (s *Service) planUpgrade(
 	definition Definition,
 	revision string,
 	upstream map[dependencyKey]upstreamVersion,
-	only string,
+	only []string,
 ) (Upgrade, error) {
 	upgrade := Upgrade{
 		Chart:         path.Base(definition.Path),
@@ -176,13 +176,13 @@ func (s *Service) planUpgrade(
 }
 
 // outdated returns the latest upstream version of a dependency, if it is
-// newer and the dependency is the only one to upgrade or only is empty.
+// newer and only names the dependency or is empty.
 func (s *Service) outdated(
 	dep dependency,
 	upstream map[dependencyKey]upstreamVersion,
-	only string,
+	only []string,
 ) (upstreamVersion, bool) {
-	if only != "" && dep.Name != only {
+	if len(only) > 0 && !slices.Contains(only, dep.Name) {
 		return upstreamVersion{}, false
 	}
 

@@ -156,7 +156,7 @@ func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, er
 	}
 
 	return task.Change{
-		Title: "upgrade " + task.FormatTargets(spec.Targets),
+		Title: "upgrade " + spec.Application,
 		Base:  baseCommit,
 		Files: map[string][]byte{"a": []byte("b")},
 	}, nil
@@ -291,12 +291,19 @@ func createErrorTests() []createErrorTest {
 			spec:  task.TaskSpec{Type: "Unknown", Targets: []task.TaskTarget{{Service: target}}},
 			err:   task.ErrInvalid,
 		},
-		{name: "missing target", store: &fakeStore{}, spec: task.TaskSpec{Type: task.ChartUpgrade}, err: task.ErrInvalid},
 		{
-			name:  "upgrade with application",
+			name:  "missing application",
 			store: &fakeStore{},
-			spec:  task.TaskSpec{Type: task.ChartUpgrade, Application: target, Targets: upgradeSpec(target).Targets},
+			spec:  task.TaskSpec{Type: task.ChartUpgrade},
 			err:   task.ErrInvalid,
+		},
+		{
+			name:  "upgrade with key",
+			store: &fakeStore{},
+			spec: task.TaskSpec{
+				Type: task.ChartUpgrade, Application: target, Targets: []task.TaskTarget{{Service: target, Key: imageTag}},
+			},
+			err: task.ErrInvalid,
 		},
 		{
 			name:  "release without application",
@@ -304,7 +311,7 @@ func createErrorTests() []createErrorTest {
 			spec:  task.TaskSpec{Type: task.ChartRelease},
 			err:   task.ErrInvalid,
 		},
-		{name: "duplicate target", store: &fakeStore{}, spec: upgradeSpec(target, target), err: task.ErrInvalid},
+		{name: "duplicate target", store: &fakeStore{}, spec: upgradeSpec(target, dexChart, dexChart), err: task.ErrInvalid},
 	}
 }
 

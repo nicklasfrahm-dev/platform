@@ -57,27 +57,27 @@ func TestOverlaps(t *testing.T) {
 	t.Parallel()
 
 	release := func(application string, services ...string) task.TaskSpec {
-		spec := upgradeSpec(services...)
-		spec.Type, spec.Application = task.ChartRelease, application
+		spec := upgradeSpec(application, services...)
+		spec.Type = task.ChartRelease
 
 		return spec
 	}
 
 	tests := []struct {
-		name string
-		a, b task.TaskSpec
-		want bool
+		name  string
+		spec  task.TaskSpec
+		other task.TaskSpec
+		want  bool
 	}{
-		{name: "shared chart", a: upgradeSpec(dexChart, target), b: upgradeSpec(target), want: true},
-		{name: "other charts", a: upgradeSpec(dexChart), b: upgradeSpec(target), want: false},
-		{name: "other type", a: upgradeSpec(target), b: release(target, target), want: false},
-		{name: "release to all", a: release(target), b: release(target, "edge"), want: true},
-		{name: "release to other services", a: release(target, "gateway"), b: release(target, "edge"), want: false},
-		{name: "other application", a: release(target), b: release(dexChart), want: false},
+		{name: "same chart", spec: upgradeSpec(dexChart, postgres), other: upgradeSpec(dexChart, "redis"), want: true},
+		{name: "other chart", spec: upgradeSpec(dexChart), other: upgradeSpec(target), want: false},
+		{name: "other type", spec: upgradeSpec(target), other: release(target), want: false},
+		{name: "release to other services", spec: release(target, "gateway"), other: release(target, "edge"), want: true},
+		{name: "other application", spec: release(target), other: release(dexChart), want: false},
 	}
 
 	for _, testCase := range tests {
-		if got := task.Overlaps(testCase.a, testCase.b); got != testCase.want {
+		if got := task.Overlaps(testCase.spec, testCase.other); got != testCase.want {
 			t.Errorf("%s: got %v, want %v", testCase.name, got, testCase.want)
 		}
 	}

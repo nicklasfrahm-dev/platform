@@ -55,14 +55,16 @@ func newCreateCommand(configPath *string) *cobra.Command {
 		Use:   "create",
 		Short: "Create a task",
 		Long: "Create a task, which plans its change and opens its pull request in the background. " +
+			"Only one task of a type and application is in progress at a time. " +
 			"Targets are separated by commas, each a service with an optional key after a colon.\n\n" +
-			"ChartUpgrade tasks upgrade the dependencies of the charts their targets name, " +
-			"only the dependency named by the key of a target if it has one.\n\n" +
+			"ChartUpgrade tasks upgrade the dependencies of the chart named by --application, " +
+			"those its targets name or all of them without targets.\n\n" +
 			"ChartRelease tasks release the version in charts/ of the chart named by --application " +
 			"to the instances of the services their targets name, or to all of its instances " +
 			"without targets. The key of a target is the value of the release files that holds " +
 			"the version, chart.tag by default.",
-		Example: "  up task create --type ChartUpgrade --targets cert-manager,dex\n" +
+		Example: "  up task create --type ChartUpgrade --application dex\n" +
+			"  up task create --type ChartUpgrade --application dex --targets postgresql\n" +
 			"  up task create --type ChartRelease --application envoy-gateway\n" +
 			"  up task create --type ChartRelease --application cert-manager " +
 			"--targets cert-manager,envoy-gateway:image.tag",
@@ -86,10 +88,11 @@ func newCreateCommand(configPath *string) *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.taskType, "type", "t", "", "type of the task, ChartUpgrade or ChartRelease (required)")
-	flags.StringVarP(&opts.application, "application", "a", "", "chart that a ChartRelease task releases")
+	flags.StringVarP(&opts.application, "application", "a", "", "chart that the task upgrades or releases (required)")
 	flags.StringVar(&opts.targets, "targets", "", "targets, such as cert-manager,envoy-gateway:image.tag")
 
 	_ = cmd.MarkFlagRequired("type")
+	_ = cmd.MarkFlagRequired("application")
 
 	return cmd
 }

@@ -132,7 +132,7 @@ func TestPlanUpgrade(t *testing.T) {
 
 			service := newUpgradeService(testCase.source, testCase.upstream)
 
-			upgrade, err := service.PlanUpgrade(t.Context(), "app", "")
+			upgrade, err := service.PlanUpgrade(t.Context(), "app", nil)
 			if !errors.Is(err, testCase.err) {
 				t.Fatalf("got error %v, want %v", err, testCase.err)
 			}
@@ -159,7 +159,7 @@ func TestPlanUpgrade(t *testing.T) {
 func TestPlanUpgradeNotFound(t *testing.T) {
 	t.Parallel()
 
-	_, err := newTestService().PlanUpgrade(t.Context(), "missing", "")
+	_, err := newTestService().PlanUpgrade(t.Context(), "missing", nil)
 	if !errors.Is(err, chart.ErrNotFound) {
 		t.Fatalf("got %v, want %v", err, chart.ErrNotFound)
 	}
@@ -168,7 +168,7 @@ func TestPlanUpgradeNotFound(t *testing.T) {
 func TestPlanUpgradeDependencies(t *testing.T) {
 	t.Parallel()
 
-	upgrade, err := newTestService().PlanUpgrade(t.Context(), dexName, "")
+	upgrade, err := newTestService().PlanUpgrade(t.Context(), dexName, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestPlanUpgradePrefixes(t *testing.T) {
 			t.Parallel()
 
 			upgrade, err := newUpgradeService(testCase.source, staticUpstream{"a": testCase.upstream}).
-				PlanUpgrade(t.Context(), "app", "")
+				PlanUpgrade(t.Context(), "app", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -279,7 +279,7 @@ func TestPlanUpgradeOnly(t *testing.T) {
 
 	service := newUpgradeService(multiChart, staticUpstream{"a": patchVersion, "b": "3.0.0", "c": "1.0.0"})
 
-	upgrade, err := service.PlanUpgrade(t.Context(), "app", "a")
+	upgrade, err := service.PlanUpgrade(t.Context(), "app", []string{"a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestPlanUpgradeOnly(t *testing.T) {
 		t.Fatalf("got %+v at level %v, want only a patch of a", upgrade.Dependencies, upgrade.Level)
 	}
 
-	_, err = service.PlanUpgrade(t.Context(), "app", "missing")
+	_, err = service.PlanUpgrade(t.Context(), "app", []string{"a", "missing"})
 	if !errors.Is(err, chart.ErrNotFound) {
 		t.Fatalf("got %v for a missing dependency, want %v", err, chart.ErrNotFound)
 	}

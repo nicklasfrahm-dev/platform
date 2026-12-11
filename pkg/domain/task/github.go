@@ -37,11 +37,13 @@ const (
 	errorBodyLimit = 4096
 	// stateClosed is the state of closed issues and pull requests.
 	stateClosed = "closed"
-	// keyLabels, keyState and keyBody are fields and parameters of the
-	// GitHub API.
+	// keyLabels, keyState, keyBody, keyHead and keySHA are fields and
+	// parameters of the GitHub API.
 	keyLabels = "labels"
 	keyState  = "state"
 	keyBody   = "body"
+	keyHead   = "head"
+	keySHA    = "sha"
 )
 
 var (
@@ -188,7 +190,7 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 // Get implements Store. It looks up the pull request of the task's branch.
 func (g *GitHub) Get(ctx context.Context, name string) (Task, error) {
 	query := url.Values{
-		"head":   {g.owner + ":" + BranchPrefix + name},
+		keyHead:  {g.owner + ":" + BranchPrefix + name},
 		keyState: {"all"},
 	}
 
@@ -208,24 +210,40 @@ func (g *GitHub) Get(ctx context.Context, name string) (Task, error) {
 	return Task{}, fmt.Errorf("%w: %s", ErrNotFound, name)
 }
 
-// Open implements Store. It commits the change on top of its base commit to
-// the task's branch, opens a pull request and labels it. The branch is
-// deleted again if the pull request cannot be opened.
-func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullRequest, error) {
+// Commit implements Store.
+func (g *GitHub) Commit(ctx context.Context, change Change) (string, error) {
+	return g.commit(ctx, change)
+}
+
+// Branch implements Store. A branch that already exists, such as one created
+// before the workflow was interrupted, is forced to commit, as only its task
+// commits to it before it has a pull request.
+func (g *GitHub) Branch(ctx context.Context, task Task, commit string) error {
 	branch := BranchPrefix + task.Metadata.Name
 
-	commit, err := g.commit(ctx, change)
-	if err != nil {
-		return PullRequest{}, err
+	err := g.do(ctx, http.MethodPost, g.repoPath("git/refs"), map[string]string{
+		"ref":  "refs/heads/" + branch,
+		keySHA: commit,
+	}, nil)
+	if statusOf(err) == http.StatusUnprocessableEntity {
+		err = g.do(ctx, http.MethodPatch, g.repoPath("git/refs/heads/"+branch), map[string]any{
+			keySHA:  commit,
+			"force": true,
+		}, nil)
 	}
 
-	err = g.do(ctx, http.MethodPost, g.repoPath("git/refs"), map[string]string{
-		"ref": "refs/heads/" + branch,
-		"sha": commit,
-	}, nil)
 	if err != nil {
-		return PullRequest{}, fmt.Errorf("failed to create branch %s: %w", branch, err)
+		return fmt.Errorf("failed to create branch %s: %w", branch, err)
 	}
+
+	return nil
+}
+
+// OpenPullRequest implements Store. If a pull request of the task's branch
+// is already open, such as one opened before the workflow was interrupted,
+// it is returned instead.
+func (g *GitHub) OpenPullRequest(ctx context.Context, task Task, change Change) (PullRequest, error) {
+	branch := BranchPrefix + task.Metadata.Name
 
 	body, err := description(task, change)
 	if err != nil {
@@ -236,31 +254,67 @@ func (g *GitHub) Open(ctx context.Context, task Task, change Change) (PullReques
 
 	err = g.do(ctx, http.MethodPost, g.repoPath("pulls"), map[string]string{
 		"title": change.Title,
-		"head":  branch,
+		keyHead: branch,
 		"base":  g.base,
 		keyBody: body,
 	}, &created)
-	if err != nil {
-		g.deleteBranch(ctx, branch)
+	if statusOf(err) == http.StatusUnprocessableEntity {
+		existing, found, findErr := g.openPullRequest(ctx, branch)
+		if findErr != nil {
+			return PullRequest{}, errors.Join(err, findErr)
+		}
 
+		if found {
+			return toPullRequest(existing, branch), nil
+		}
+	}
+
+	if err != nil {
 		// Callers already wrap this as opening the pull request.
 		return PullRequest{}, err
 	}
 
-	err = g.do(ctx, http.MethodPost, g.repoPath("issues", strconv.Itoa(created.Number), keyLabels), map[string][]string{
+	return toPullRequest(created, branch), nil
+}
+
+// Label implements Store.
+func (g *GitHub) Label(ctx context.Context, pull PullRequest) error {
+	err := g.do(ctx, http.MethodPost, g.repoPath("issues", strconv.Itoa(pull.Number), keyLabels), map[string][]string{
 		keyLabels: {Label},
 	}, nil)
 	if err != nil {
-		return PullRequest{}, fmt.Errorf("failed to label pull request %s: %w", created.HTMLURL, err)
+		return fmt.Errorf("failed to label pull request %s: %w", pull.Url, err)
 	}
 
+	return nil
+}
+
+// DeleteBranch implements Store. A branch that does not exist is not an
+// error.
+func (g *GitHub) DeleteBranch(ctx context.Context, task Task) error {
+	branch := BranchPrefix + task.Metadata.Name
+
+	err := g.deleteBranch(ctx, branch)
+	if status := statusOf(err); status == http.StatusNotFound || status == http.StatusUnprocessableEntity {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("failed to delete branch %s: %w", branch, err)
+	}
+
+	return nil
+}
+
+// toPullRequest converts an open pull request of a task's branch.
+func toPullRequest(pull pullRequest, branch string) PullRequest {
 	return PullRequest{
-		Number: created.Number,
-		Url:    created.HTMLURL,
-		Title:  created.Title,
+		Number: pull.Number,
+		Url:    pull.HTMLURL,
+		Title:  pull.Title,
 		Branch: branch,
 		State:  PullRequestStateOpen,
-	}, nil
+	}
 }
 
 // Rebase implements Store. It replaces the commit of the task's branch with
@@ -301,7 +355,7 @@ func (g *GitHub) Rebase(ctx context.Context, task Task, change Change) (bool, er
 	}
 
 	err = g.do(ctx, http.MethodPatch, g.repoPath("git/refs/heads/"+pull.Branch), map[string]any{
-		"sha":   commit,
+		keySHA:  commit,
 		"force": true,
 	}, nil)
 	if err != nil {
@@ -355,9 +409,31 @@ func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
 		return fmt.Errorf("failed to close pull request %s: %w", pull.Url, err)
 	}
 
-	g.deleteBranch(ctx, pull.Branch)
+	// GitHub can restore the branch, so failing to delete it is ignored.
+	_ = g.deleteBranch(ctx, pull.Branch)
 
 	return nil
+}
+
+// openPullRequest returns the open pull request of a branch, if any.
+func (g *GitHub) openPullRequest(ctx context.Context, branch string) (pullRequest, bool, error) {
+	query := url.Values{
+		keyHead:  {g.owner + ":" + branch},
+		keyState: {"open"},
+	}
+
+	var pulls []pullRequest
+
+	err := g.do(ctx, http.MethodGet, g.repoPath("pulls")+"?"+query.Encode(), nil, &pulls)
+	if err != nil {
+		return pullRequest{}, false, fmt.Errorf("failed to find pull request of %s: %w", branch, err)
+	}
+
+	if len(pulls) == 0 {
+		return pullRequest{}, false, nil
+	}
+
+	return pulls[0], true, nil
 }
 
 // commit creates a commit with the change on top of its base and returns
@@ -416,9 +492,9 @@ func (g *GitHub) commit(ctx context.Context, change Change) (string, error) {
 	return commit.SHA, nil
 }
 
-// deleteBranch deletes a branch on a best-effort basis.
-func (g *GitHub) deleteBranch(ctx context.Context, branch string) {
-	_ = g.do(ctx, http.MethodDelete, g.repoPath("git/refs/heads/"+branch), nil, nil)
+// deleteBranch deletes a branch.
+func (g *GitHub) deleteBranch(ctx context.Context, branch string) error {
+	return g.do(ctx, http.MethodDelete, g.repoPath("git/refs/heads/"+branch), nil, nil)
 }
 
 // description appends the marker of the task to the change's description.
@@ -500,7 +576,10 @@ func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) 
 		_ = json.NewDecoder(io.LimitReader(resp.Body, errorBodyLimit)).Decode(&problem)
 		endpoint, _, _ := strings.Cut(path, "?")
 
-		return fmt.Errorf("%w: %s %s: %s: %s", ErrGitHub, method, endpoint, resp.Status, problem.Message)
+		return &apiError{
+			status:  resp.StatusCode,
+			message: fmt.Sprintf("%s: %s %s: %s: %s", ErrGitHub, method, endpoint, resp.Status, problem.Message),
+		}
 	}
 
 	if out == nil {
@@ -513,6 +592,30 @@ func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) 
 	}
 
 	return nil
+}
+
+// apiError is an error response of the GitHub API. It matches ErrGitHub.
+type apiError struct {
+	status  int
+	message string
+}
+
+func (e *apiError) Error() string {
+	return e.message
+}
+
+func (e *apiError) Is(target error) bool {
+	return target == ErrGitHub
+}
+
+// statusOf returns the status code of an error response of the GitHub API,
+// or 0 for other errors.
+func statusOf(err error) int {
+	if apiErr, ok := errors.AsType[*apiError](err); ok {
+		return apiErr.status
+	}
+
+	return 0
 }
 
 // newRequest creates an authenticated request to the GitHub API with payload

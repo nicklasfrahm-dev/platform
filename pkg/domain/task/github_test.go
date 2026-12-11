@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -135,29 +136,63 @@ func newTestTask() task.Task {
 	return task.Task{Spec: task.TaskSpec{Type: task.ChartUpgrade, Target: target}, Metadata: meta.ObjectMeta{Name: taskID}}
 }
 
-func TestGitHubOpen(t *testing.T) {
-	t.Parallel()
-
-	store, fake := newGitHub(t)
-
-	pullRequest, err := store.Open(t.Context(), newTestTask(), task.Change{
+// openChange is the change the tests open a pull request for.
+func openChange() task.Change {
+	return task.Change{
 		Title:       "feat(charts): upgrade dependencies of cert-manager",
 		Description: "Upgrades.",
 		Base:        baseCommit,
 		Files:       map[string][]byte{"charts/cert-manager/Chart.yaml": []byte("version: 1.0.1\n")},
-	})
+	}
+}
+
+// openTask opens the pull request of a task in the steps of its workflow.
+func openTask(ctx context.Context, store *task.GitHub, opened task.Task, change task.Change) (task.PullRequest, error) {
+	commit, err := store.Commit(ctx, change)
 	if err != nil {
-		t.Fatal(err)
+		return task.PullRequest{}, fmt.Errorf("failed to commit: %w", err)
 	}
 
-	want := task.PullRequest{
+	err = store.Branch(ctx, opened, commit)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to branch: %w", err)
+	}
+
+	pullRequest, err := store.OpenPullRequest(ctx, opened, change)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to open pull request: %w", err)
+	}
+
+	err = store.Label(ctx, pullRequest)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to label: %w", err)
+	}
+
+	return pullRequest, nil
+}
+
+// openedPullRequest is the pull request the fake GitHub API opens.
+func openedPullRequest() task.PullRequest {
+	return task.PullRequest{
 		Number: 7,
 		Url:    "https://github.com/pr/7",
 		Title:  "t",
 		Branch: "up/tasks/" + taskID,
 		State:  task.PullRequestStateOpen,
 	}
-	if pullRequest != want {
+}
+
+func TestGitHubOpen(t *testing.T) {
+	t.Parallel()
+
+	store, fake := newGitHub(t)
+
+	pullRequest, err := openTask(t.Context(), store, newTestTask(), openChange())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := openedPullRequest(); pullRequest != want {
 		t.Fatalf("got %+v, want %+v", pullRequest, want)
 	}
 
@@ -174,7 +209,7 @@ func TestGitHubOpen(t *testing.T) {
 	}
 
 	ref := fake.bodies["POST "+repoPath+"git/refs"]
-	if ref["ref"] != "refs/heads/up/tasks/"+taskID || ref["sha"] != "commit1" {
+	if ref["ref"] != "refs/heads/up/tasks/"+taskID || ref["sha"] != newCommit {
 		t.Fatalf("got ref %v, want the task branch at commit1", ref)
 	}
 
@@ -184,23 +219,74 @@ func TestGitHubOpen(t *testing.T) {
 	}
 }
 
-func TestGitHubOpenDeletesBranchOnFailure(t *testing.T) {
+// unprocessable is GitHub's response to a request it cannot process, such
+// as creating a branch or pull request that already exists.
+func unprocessable() response {
+	return response{status: http.StatusUnprocessableEntity, body: `{"message":"Validation Failed"}`}
+}
+
+func TestGitHubBranchExists(t *testing.T) {
 	t.Parallel()
 
 	store, fake := newGitHub(t)
-	fake.routes["POST "+repoPath+"pulls"] = response{
-		status: http.StatusUnprocessableEntity,
-		body:   `{"message":"Validation Failed"}`,
+	branch := "git/refs/heads/up/tasks/" + taskID
+	fake.routes["POST "+repoPath+"git/refs"] = unprocessable()
+	fake.routes["PATCH "+repoPath+branch] = response{}
+
+	err := store.Branch(t.Context(), newTestTask(), newCommit)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	_, err := store.Open(t.Context(), newTestTask(), task.Change{Title: "t", Base: baseCommit})
+	update := fake.bodies["PATCH "+repoPath+branch]
+	if update["sha"] != newCommit || update["force"] != true {
+		t.Fatalf("got update %v, want the existing branch forced to commit1", update)
+	}
+}
+
+func TestGitHubOpenPullRequestExists(t *testing.T) {
+	t.Parallel()
+
+	store, fake := newGitHub(t)
+	fake.routes["POST "+repoPath+"pulls"] = unprocessable()
+	fake.routes["GET "+repoPath+"pulls?head=nicklasfrahm-dev:up/tasks/"+taskID] = response{
+		body: `[{"number":7,"title":"t","state":"open","html_url":"https://github.com/pr/7"}]`,
+	}
+
+	pullRequest, err := store.OpenPullRequest(t.Context(), newTestTask(), openChange())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := openedPullRequest(); pullRequest != want {
+		t.Fatalf("got %+v, want the open pull request %+v", pullRequest, want)
+	}
+}
+
+func TestGitHubOpenPullRequestFails(t *testing.T) {
+	t.Parallel()
+
+	store, fake := newGitHub(t)
+	fake.routes["POST "+repoPath+"pulls"] = unprocessable()
+	fake.routes["GET "+repoPath+"pulls?head=nicklasfrahm-dev:up/tasks/"+taskID] = response{body: `[]`}
+
+	_, err := store.OpenPullRequest(t.Context(), newTestTask(), task.Change{Title: "t", Base: baseCommit})
 	if !errors.Is(err, task.ErrGitHub) || !strings.Contains(err.Error(), "Validation Failed") {
 		t.Fatalf("got %v, want %v with the message of GitHub", err, task.ErrGitHub)
 	}
+}
 
-	last := fake.requests[len(fake.requests)-1]
-	if last != "DELETE "+repoPath+"git/refs/heads/up/tasks/"+taskID {
-		t.Fatalf("got last request %s, want the branch to be deleted", last)
+func TestGitHubDeleteBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusNoContent, http.StatusUnprocessableEntity} {
+		store, fake := newGitHub(t)
+		fake.routes["DELETE "+repoPath+"git/refs/heads/up/tasks/"+taskID] = response{status: status}
+
+		err := store.DeleteBranch(t.Context(), newTestTask())
+		if err != nil {
+			t.Fatalf("got %v for status %d, want the branch to be gone", err, status)
+		}
 	}
 }
 

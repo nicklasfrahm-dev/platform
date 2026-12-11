@@ -135,6 +135,10 @@ const (
 	parentField = "parent"
 	// languageCurl selects the samples for cURL.
 	languageCurl = "curl"
+	// languageJavaScript selects the samples for JavaScript.
+	languageJavaScript = "javascript"
+	// literalTrue is the literal true of JavaScript and JSON.
+	literalTrue = "true"
 )
 
 func newReference(t *testing.T) *apidocs.Reference {
@@ -533,5 +537,167 @@ func TestResponseExamples(t *testing.T) {
 	want := "{\n  \"title\": \"Not Found\",\n  \"status\": 404,\n  \"detail\": \"widget not found\"\n}"
 	if missing.JSON != want {
 		t.Errorf("JSON =\n%s\nwant\n%s", missing.JSON, want)
+	}
+}
+
+type highlightTest struct {
+	language string
+	src      string
+	// want are the tokens that are not plain.
+	want []apidocs.Token
+}
+
+// highlightTests checks the tokens of every language that the samples and
+// the kubeconfig of a cluster use.
+func highlightTests() []highlightTest {
+	return append(scriptHighlightTests(), dataHighlightTests()...)
+}
+
+// scriptHighlightTests checks the shell and JavaScript.
+func scriptHighlightTests() []highlightTest {
+	return []highlightTest{
+		{
+			language: languageCurl,
+			src:      `curl --request GET --header "Authorization: Bearer $UP_TOKEN" --data 'it'\''s' # done`,
+			want: []apidocs.Token{
+				{Kind: apidocs.TokenKeyword, Text: "curl"},
+				{Kind: apidocs.TokenFlag, Text: "--request"},
+				{Kind: apidocs.TokenFlag, Text: "--header"},
+				{Kind: apidocs.TokenString, Text: `"Authorization: Bearer $UP_TOKEN"`},
+				{Kind: apidocs.TokenFlag, Text: "--data"},
+				{Kind: apidocs.TokenString, Text: `'it'`},
+				{Kind: apidocs.TokenString, Text: `'s'`},
+				{Kind: apidocs.TokenComment, Text: "# done"},
+			},
+		},
+		{
+			language: languageJavaScript,
+			src:      "const res = await fetch(\"/a\", {\n  \"b\": true, c: `x${y}`,\n}); // ok",
+			want: []apidocs.Token{
+				{Kind: apidocs.TokenKeyword, Text: "const"},
+				{Kind: apidocs.TokenKeyword, Text: "await"},
+				{Kind: apidocs.TokenFunction, Text: "fetch"},
+				{Kind: apidocs.TokenString, Text: `"/a"`},
+				{Kind: apidocs.TokenKey, Text: `"b"`},
+				{Kind: apidocs.TokenLiteral, Text: literalTrue},
+				{Kind: apidocs.TokenString, Text: "`x${y}`"},
+				{Kind: apidocs.TokenComment, Text: "// ok"},
+			},
+		},
+	}
+}
+
+// dataHighlightTests checks Python, Go, YAML and unknown languages.
+func dataHighlightTests() []highlightTest {
+	return []highlightTest{
+		{
+			language: "python",
+			src:      `import os` + "\n" + `print({"a": None, "b": 1.5})`,
+			want: []apidocs.Token{
+				{Kind: apidocs.TokenKeyword, Text: "import"},
+				{Kind: apidocs.TokenFunction, Text: "print"},
+				{Kind: apidocs.TokenKey, Text: `"a"`},
+				{Kind: apidocs.TokenLiteral, Text: "None"},
+				{Kind: apidocs.TokenKey, Text: `"b"`},
+				{Kind: apidocs.TokenNumber, Text: "1.5"},
+			},
+		},
+		{
+			language: "go",
+			src:      "func main() {\n\tbody := strings.NewReader(`{\"a\\\"\": 1}`)\n\tif err != nil {\n\t\tpanic(err)\n\t}\n}",
+			want: []apidocs.Token{
+				{Kind: apidocs.TokenKeyword, Text: "func"},
+				{Kind: apidocs.TokenFunction, Text: "main"},
+				{Kind: apidocs.TokenFunction, Text: "NewReader"},
+				// Backslashes do not escape in raw strings.
+				{Kind: apidocs.TokenString, Text: "`{\"a\\\"\": 1}`"},
+				{Kind: apidocs.TokenKeyword, Text: "if"},
+				{Kind: apidocs.TokenLiteral, Text: "nil"},
+				{Kind: apidocs.TokenFunction, Text: "panic"},
+			},
+		},
+		{
+			language: "yaml",
+			src: "apiVersion: v1\n# Signs in with OIDC.\nclusters:\n  - name: cph02\n    cluster:\n" +
+				"      server: https://cph02.example.com:6443\n      insecure: false\n      ca: \"a: b\"\n",
+			want: []apidocs.Token{
+				{Kind: apidocs.TokenKey, Text: "apiVersion"},
+				{Kind: apidocs.TokenComment, Text: "# Signs in with OIDC."},
+				{Kind: apidocs.TokenKey, Text: "clusters"},
+				{Kind: apidocs.TokenKey, Text: "name"},
+				{Kind: apidocs.TokenKey, Text: "cluster"},
+				{Kind: apidocs.TokenKey, Text: "server"},
+				{Kind: apidocs.TokenNumber, Text: "6443"},
+				{Kind: apidocs.TokenKey, Text: "insecure"},
+				{Kind: apidocs.TokenLiteral, Text: "false"},
+				{Kind: apidocs.TokenKey, Text: "ca"},
+				{Kind: apidocs.TokenString, Text: `"a: b"`},
+			},
+		},
+		{language: "cobol", src: "MOVE A TO B"},
+	}
+}
+
+func TestHighlight(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range highlightTests() {
+		t.Run(testCase.language, func(t *testing.T) {
+			t.Parallel()
+
+			tokens := apidocs.Highlight(testCase.src, testCase.language)
+
+			var (
+				joined strings.Builder
+				got    []apidocs.Token
+			)
+
+			for _, token := range tokens {
+				joined.WriteString(token.Text)
+
+				if token.Kind != apidocs.TokenPlain {
+					got = append(got, token)
+				}
+			}
+
+			if joined.String() != testCase.src {
+				t.Errorf("tokens join to %q, want %q", joined.String(), testCase.src)
+			}
+
+			if !slices.Equal(got, testCase.want) {
+				t.Errorf("Highlight() =\n%+v\nwant\n%+v", got, testCase.want)
+			}
+		})
+	}
+}
+
+// TestHighlightSamples checks that highlighting keeps every sample of the
+// API as it is, which is what users copy.
+func TestHighlightSamples(t *testing.T) {
+	t.Parallel()
+
+	doc, err := api.Load(t.Context())
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	ref, err := apidocs.New(doc)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+
+	for _, group := range ref.Groups {
+		for _, operation := range group.Operations {
+			for _, sample := range operation.Samples("https://up.example.com", apidocs.Values{}) {
+				var joined strings.Builder
+				for _, token := range apidocs.Highlight(sample.Code, sample.Language.ID) {
+					joined.WriteString(token.Text)
+				}
+
+				if joined.String() != sample.Code {
+					t.Errorf("%s in %s changes when highlighted", operation.ID, sample.Language.Label)
+				}
+			}
+		}
 	}
 }

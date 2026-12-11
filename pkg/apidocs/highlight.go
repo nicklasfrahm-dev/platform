@@ -2,23 +2,33 @@ package apidocs
 
 import "strings"
 
-// TokenKind classifies a token of highlighted JSON.
+// TokenKind classifies a token of highlighted code.
 type TokenKind string
 
 const (
-	// TokenPlain is whitespace and punctuation.
+	// TokenPlain is whitespace, punctuation and other identifiers.
 	TokenPlain TokenKind = ""
 	// TokenKey is the name of a member of an object.
 	TokenKey TokenKind = "key"
-	// TokenString is a string value.
+	// TokenString is a string.
 	TokenString TokenKind = "string"
-	// TokenNumber is a number value.
+	// TokenNumber is a number.
 	TokenNumber TokenKind = "number"
-	// TokenLiteral is true, false or null.
+	// TokenLiteral is a constant such as true, false, null, None or nil.
 	TokenLiteral TokenKind = "literal"
+	// TokenKeyword is a keyword of a language, such as const or import.
+	TokenKeyword TokenKind = "keyword"
+	// TokenComment is a comment.
+	TokenComment TokenKind = "comment"
+	// TokenFunction is the name of a function that is called.
+	TokenFunction TokenKind = "function"
+	// TokenShellVariable is a variable of a shell, such as $UP_TOKEN.
+	TokenShellVariable TokenKind = "variable"
+	// TokenFlag is a flag of a command, such as --header.
+	TokenFlag TokenKind = "flag"
 )
 
-// Token is a part of highlighted JSON.
+// Token is a part of highlighted code.
 type Token struct {
 	Kind TokenKind
 	Text string

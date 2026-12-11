@@ -18,13 +18,21 @@ type Language struct {
 	Label string
 }
 
+// IDs of the languages of request samples, which also select their lexer.
+const (
+	languageCurl       = "curl"
+	languageJavaScript = "javascript"
+	languagePython     = "python"
+	languageGo         = "go"
+)
+
 // Languages are the languages of the request samples, in the order they are
 // offered in.
 var Languages = []Language{ //nolint:gochecknoglobals // Constant list of languages.
-	{ID: "curl", Label: "cURL"},
-	{ID: "javascript", Label: "JavaScript"},
-	{ID: "python", Label: "Python"},
-	{ID: "go", Label: "Go"},
+	{ID: languageCurl, Label: "cURL"},
+	{ID: languageJavaScript, Label: "JavaScript"},
+	{ID: languagePython, Label: "Python"},
+	{ID: languageGo, Label: "Go"},
 }
 
 // Sample is a request sample in a language.
@@ -278,6 +286,7 @@ func pythonSample(req request) string {
 
 // pythonLiteral turns JSON into a Python literal.
 func pythonLiteral(src string) string {
+	//nolint:goconst // The literals of JSON, not of the lexers.
 	literals := map[string]string{"true": "True", "false": "False", "null": "None"}
 
 	var code strings.Builder

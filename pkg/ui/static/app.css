@@ -2393,6 +2393,25 @@ a.page-crumb:hover {
   color: var(--warning-fg);
 }
 
+.tok-keyword {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.tok-function,
+.tok-flag {
+  color: var(--info-fg);
+}
+
+.tok-variable {
+  color: var(--warning-fg);
+}
+
+.tok-comment {
+  color: var(--faint);
+  font-style: italic;
+}
+
 .docs-copy:hover {
   background: var(--surface-hover);
   color: var(--text);

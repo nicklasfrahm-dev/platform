@@ -31,9 +31,10 @@ func docsPages(serverURL string) []docsPage {
 			wantStatus: http.StatusOK,
 			contains: []string{
 				`<code class="docs-path">/api/v1/tasks</code>`,
-				"curl --request POST",
-				"JSON.stringify",
-				"requests.request",
+				// The samples are highlighted.
+				`<span class="tok-keyword">curl</span> <span class="tok-flag">--request</span> POST`,
+				`JSON.<span class="tok-function">stringify</span>`,
+				`requests.<span class="tok-function">request</span>`,
 				"http.MethodPost",
 				`href="/docs/schemas/TaskSpec"`,
 				`<span class="tok-key">&#34;apiVersion&#34;</span>`,

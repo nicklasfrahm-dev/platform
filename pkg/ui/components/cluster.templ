@@ -193,7 +193,7 @@ templ Kubeconfig(c cluster.Cluster) {
 		}
 	} else {
 		@IconPanel(atoms.IconKey, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
-			<pre class="code-block"><code>{ string(data) }</code></pre>
+			@YAML(string(data))
 			<p class="panel-footnote">
 				Requires { " " }
 				@atoms.ExternalLink(templ.URL("https://github.com/int128/kubelogin"), "kubelogin")

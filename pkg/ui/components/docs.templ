@@ -219,7 +219,7 @@ templ RequestSamples(samples []apidocs.Sample) {
 		@DocsTabs(LanguageSync, sampleIDs(samples), sampleLabels(samples))
 		for i, sample := range samples {
 			@DocsTabPanel(sample.Language.ID, i == 0) {
-				<pre class="docs-code"><code>{ sample.Code }</code></pre>
+				@Code(sample.Code, sample.Language.ID)
 			}
 		}
 	</section>

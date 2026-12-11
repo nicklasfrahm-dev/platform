@@ -115,16 +115,37 @@ func exampleLabels(examples []apidocs.Example) []string {
 	return labels
 }
 
-// JSON renders highlighted JSON. It is rendered in Go, as templ would not
-// keep the whitespace between the tokens.
+// JSON renders highlighted JSON.
 //
 //nolint:ireturn // Components are defined by templ.
 func JSON(src string) templ.Component {
+	return highlighted("docs-code", apidocs.HighlightJSON(src))
+}
+
+// Code renders a highlighted request sample in a language, such as curl.
+//
+//nolint:ireturn // Components are defined by templ.
+func Code(src, language string) templ.Component {
+	return highlighted("docs-code", apidocs.Highlight(src, language))
+}
+
+// YAML renders a highlighted YAML file, such as a kubeconfig.
+//
+//nolint:ireturn // Components are defined by templ.
+func YAML(src string) templ.Component {
+	return highlighted("code-block", apidocs.Highlight(src, "yaml"))
+}
+
+// highlighted renders tokens in a code block with the given class. It is
+// rendered in Go, as templ would not keep the whitespace between the tokens.
+//
+//nolint:ireturn // Components are defined by templ.
+func highlighted(class string, tokens []apidocs.Token) templ.Component {
 	var code strings.Builder
 
-	code.WriteString(`<pre class="docs-code"><code>`)
+	fmt.Fprintf(&code, `<pre class="%s"><code>`, html.EscapeString(class))
 
-	for _, token := range apidocs.HighlightJSON(src) {
+	for _, token := range tokens {
 		text := html.EscapeString(token.Text)
 
 		if token.Kind == apidocs.TokenPlain {

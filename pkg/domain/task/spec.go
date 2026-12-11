@@ -63,6 +63,16 @@ func validateSpec(spec TaskSpec) error {
 		return fmt.Errorf("%w: missing application", ErrInvalid)
 	}
 
+	if spec.Type == ChartUpgrade && spec.Version != "" {
+		return fmt.Errorf("%w: %s tasks have no version", ErrInvalid, spec.Type)
+	}
+
+	return validateTargets(spec)
+}
+
+// validateTargets checks that the targets of spec name distinct services,
+// with keys only if its type has them.
+func validateTargets(spec TaskSpec) error {
 	services := make(map[string]bool, len(spec.Targets))
 
 	for _, target := range spec.Targets {

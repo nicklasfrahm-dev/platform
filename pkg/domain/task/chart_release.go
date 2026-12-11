@@ -11,7 +11,12 @@ import (
 
 // ChartReleasePlanner plans the releases of charts to their instances.
 type ChartReleasePlanner interface {
-	PlanChartRelease(ctx context.Context, name string, targets []service.ReleaseTarget) (service.ChartRelease, error)
+	PlanChartRelease(
+		ctx context.Context,
+		name string,
+		targets []service.ReleaseTarget,
+		version string,
+	) (service.ChartRelease, error)
 }
 
 // ChartReleaseDriver deploys the version of a chart in charts/ to its
@@ -29,14 +34,15 @@ func NewChartReleaseDriver(releases ChartReleasePlanner) *ChartReleaseDriver {
 // Plan implements Driver. The application is the name of the chart. The
 // targets select the services whose instances deploy it, all of them without
 // targets, and their keys the value of the release files that holds the
-// version of the chart, service.DefaultReleaseKey by default.
+// version of the chart, service.DefaultReleaseKey by default. The version,
+// if any, is released instead of the version in charts/.
 func (d *ChartReleaseDriver) Plan(ctx context.Context, spec TaskSpec) (Change, error) {
 	targets := make([]service.ReleaseTarget, 0, len(spec.Targets))
 	for _, target := range spec.Targets {
 		targets = append(targets, service.ReleaseTarget{Service: target.Service, Key: target.Key})
 	}
 
-	release, err := d.releases.PlanChartRelease(ctx, spec.Application, targets)
+	release, err := d.releases.PlanChartRelease(ctx, spec.Application, targets, spec.Version)
 	if errors.Is(err, service.ErrInstanceNotFound) || errors.Is(err, service.ErrUpToDate) ||
 		errors.Is(err, service.ErrMissingValue) {
 		return Change{}, fmt.Errorf("%w: %w", ErrInvalid, err)
@@ -59,8 +65,13 @@ func (d *ChartReleaseDriver) Plan(ctx context.Context, spec TaskSpec) (Change, e
 
 	var body strings.Builder
 
-	fmt.Fprintf(&body, "Deploys version %s of the `%s` chart to the instances of %s that deploy an older version.\n\n",
-		release.Version, release.Chart, scope)
+	others := "an older"
+	if spec.Version != "" {
+		others = "another"
+	}
+
+	fmt.Fprintf(&body, "Deploys version %s of the `%s` chart to the instances of %s that deploy %s version.\n\n",
+		release.Version, release.Chart, scope, others)
 	body.WriteString("| Instance | Value | From | To |\n| --- | --- | --- | --- |\n")
 
 	files := make(map[string][]byte, len(release.Upgrades))

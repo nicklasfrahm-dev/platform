@@ -253,7 +253,10 @@ The domains are:
     `application` to the outdated instances of the services its targets name,
     or to all instances that deploy it without targets. The `key` of a target
     is the dotted path of the value in the release files that holds the
-    version, `chart.tag` by default, such as `image.tag`.
+    version, `chart.tag` by default, such as `image.tag`. An optional
+    `version` is released instead of the version in `charts/`, to all
+    selected instances that deploy another version, so that a release can
+    also roll back.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
   to all of its instances from the page of the chart. The CLI takes the
@@ -263,6 +266,7 @@ The domains are:
   up task create --type ChartUpgrade --application dex
   up task create --type ChartUpgrade --application dex --targets postgresql
   up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
+  up task create --type ChartRelease --application cert-manager --version 1.19.1
   up task status <id>
   ```
 

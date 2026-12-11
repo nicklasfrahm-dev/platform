@@ -1504,6 +1504,14 @@ components:
           type: string
           description: Chart that the task upgrades or releases.
           example: cert-manager
+        version:
+          type: string
+          description: |
+            Version of the chart that a ChartRelease task releases instead of
+            the version in charts/, to all instances that deploy another
+            version, so that it may also roll back. ChartUpgrade tasks have no
+            version.
+          example: 1.19.2
         targets:
           type: array
           description: What the task changes of its application, all of it without targets.

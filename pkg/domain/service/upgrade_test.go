@@ -12,7 +12,7 @@ import (
 func TestPlanChartRelease(t *testing.T) {
 	t.Parallel()
 
-	got, err := newTestService().PlanChartRelease(t.Context(), dex, nil)
+	got, err := newTestService().PlanChartRelease(t.Context(), dex, nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestPlanChartReleaseErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newTestService().PlanChartRelease(t.Context(), testCase.chart, nil)
+			_, err := newTestService().PlanChartRelease(t.Context(), testCase.chart, nil, "")
 			if !errors.Is(err, testCase.want) {
 				t.Errorf("got error %v, want %v", err, testCase.want)
 			}
@@ -103,7 +103,7 @@ func TestPlanChartReleaseTargets(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets)
+			got, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -124,7 +124,7 @@ func TestPlanChartReleaseSetsKey(t *testing.T) {
 	t.Parallel()
 
 	got, err := newTargetService().PlanChartRelease(t.Context(), gateway,
-		[]service.ReleaseTarget{{Service: "gateway", Key: imageTag}})
+		[]service.ReleaseTarget{{Service: "gateway", Key: imageTag}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,9 +155,53 @@ func TestPlanChartReleaseTargetErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets)
+			_, err := newTargetService().PlanChartRelease(t.Context(), gateway, testCase.targets, "")
 			if !errors.Is(err, testCase.want) {
 				t.Errorf("got error %v, want %v", err, testCase.want)
+			}
+		})
+	}
+}
+
+func TestPlanChartReleaseVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		version string
+		files   []string
+		want    error
+	}{
+		// Both instances deploy 1.0.0, while charts/ has 1.1.0.
+		{name: "roll back", version: "0.9.0", files: []string{edgeFile, gatewayFile}},
+		{name: "pin older than charts", version: "1.0.1", files: []string{edgeFile, gatewayFile}},
+		{name: "deployed already", version: "1.0.0", want: service.ErrUpToDate},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := newTargetService().PlanChartRelease(t.Context(), gateway, nil, testCase.version)
+			if !errors.Is(err, testCase.want) {
+				t.Fatalf("got %v, want %v", err, testCase.want)
+			}
+
+			if testCase.want != nil {
+				return
+			}
+
+			files := make([]string, 0, len(got.Upgrades))
+			for _, upgrade := range got.Upgrades {
+				files = append(files, upgrade.File)
+
+				if upgrade.NewVersion != testCase.version {
+					t.Errorf("got version %s for %s, want %s", upgrade.NewVersion, upgrade.File, testCase.version)
+				}
+			}
+
+			if !slices.Equal(files, testCase.files) || got.Version != testCase.version {
+				t.Fatalf("got %s for %v, want %s for %v", got.Version, files, testCase.version, testCase.files)
 			}
 		})
 	}

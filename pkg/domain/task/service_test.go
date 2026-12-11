@@ -26,6 +26,8 @@ const (
 	dexChart = "dex"
 	// imageTag is a key of the release files of instances.
 	imageTag = "image.tag"
+	// pinnedVersion is a version that a release pins.
+	pinnedVersion = "1.0.0"
 )
 
 var errBoom = errors.New("boom")
@@ -312,6 +314,12 @@ func createErrorTests() []createErrorTest {
 			err:   task.ErrInvalid,
 		},
 		{name: "duplicate target", store: &fakeStore{}, spec: upgradeSpec(target, dexChart, dexChart), err: task.ErrInvalid},
+		{
+			name:  "upgrade with version",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartUpgrade, Application: target, Version: pinnedVersion},
+			err:   task.ErrInvalid,
+		},
 	}
 }
 

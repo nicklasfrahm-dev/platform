@@ -73,7 +73,6 @@ webhook:
   # can be rotated.
   auth:
     issuers:
-      - "https://cph02.nicklasfrahm.dev:6443"
       - "https://oidc.prd-cph02.nicklasfrahm.dev"
     jwksURI: "https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks"
     audience: "argocd-webhook"

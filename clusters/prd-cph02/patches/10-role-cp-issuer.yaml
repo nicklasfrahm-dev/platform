@@ -12,7 +12,7 @@ issuer:
   issuerURL: https://oidc.prd-cph02.nicklasfrahm.dev
 accepted:
   issuers:
-    - https://cph02.nicklasfrahm.dev:6443
+    - https://prd-cph02.nicklasfrahm.dev:6443
   audiences:
     - https://oidc.prd-cph02.nicklasfrahm.dev
-    - https://cph02.nicklasfrahm.dev:6443
+    - https://prd-cph02.nicklasfrahm.dev:6443

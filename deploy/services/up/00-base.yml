@@ -60,7 +60,7 @@ env:
     # https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks.
     UP_SECRET_MANAGER_PROVIDER: "infisical"
     UP_SECRET_MANAGER_INFISICAL_PROJECT_ID: "2aca9c1e-fe52-4a04-a557-4041bcfaa6ec"
-    UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID: "ab93a921-9458-42b0-9c8e-9f5110551bd4"
+    UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID: "123938ee-53cb-4d63-a5cf-9349622d684a"
     UP_SECRET_MANAGER_INFISICAL_TOKEN_FILE: "/var/run/secrets/tokens/infisical"
     # up forwards the pushes of the GitHub App to the ArgoCD instances of the
     # clusters, whose gateways only admit the projected token below

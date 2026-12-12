@@ -1,0 +1,5 @@
+# Dev clusters are single small nodes, where HA replicas only cost memory.
+k8s-monitoring:
+  telemetryServices:
+    kube-state-metrics:
+      replicas: 1

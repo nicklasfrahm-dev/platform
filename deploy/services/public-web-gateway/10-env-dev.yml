@@ -1,0 +1,7 @@
+gateway:
+  proxy:
+    # Dev clusters are single small nodes. maxReplicas: 1 lets the HPA scale
+    # down without a Metrics API.
+    autoscaling:
+      minReplicas: 1
+      maxReplicas: 1

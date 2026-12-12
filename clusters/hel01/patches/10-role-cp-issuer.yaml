@@ -1,0 +1,18 @@
+# Advertise the public JWKS in the OIDC discovery document, not a node IP.
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+extraArgs:
+  service-account-jwks-uri: https://oidc.dev-hel01.nicklasfrahm.dev/openid/v1/jwks
+---
+# Issue tokens as the public discovery host; the previous issuer and audience
+# stay accepted for tokens issued before the switch.
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+issuer:
+  issuerURL: https://oidc.dev-hel01.nicklasfrahm.dev
+accepted:
+  issuers:
+    - https://dev-hel01.nicklasfrahm.dev:6443
+  audiences:
+    - https://oidc.dev-hel01.nicklasfrahm.dev
+    - https://dev-hel01.nicklasfrahm.dev:6443

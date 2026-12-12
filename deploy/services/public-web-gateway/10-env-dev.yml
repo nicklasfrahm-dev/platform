@@ -5,6 +5,3 @@ gateway:
     autoscaling:
       minReplicas: 1
       maxReplicas: 1
-    # monitoring-client runs no trace relay on dev (see its 10-env-dev.yml).
-    tracing:
-      enabled: false

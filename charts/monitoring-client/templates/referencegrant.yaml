@@ -6,12 +6,12 @@
 {{- end }}
 {{- with $namespaces }}
 # Envoy Gateway requires a ReferenceGrant in this namespace before an
-# EnvoyProxy in another namespace may use the alloy-relay as its tracing
+# EnvoyProxy in another namespace may use the alloy collector as its tracing
 # backend.
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata:
-  name: {{ $.Release.Name }}-alloy-relay-envoyproxy
+  name: {{ $.Release.Name }}-alloy-envoyproxy
   namespace: {{ $.Release.Namespace }}
 spec:
   from:
@@ -21,8 +21,8 @@ spec:
       namespace: {{ . | quote }}
     {{- end }}
   to:
-    # Service created by the Alloy Operator for the alloy-relay collector.
+    # Service created by the Alloy Operator for the alloy collector.
     - group: ""
       kind: Service
-      name: {{ $.Release.Name }}-alloy-relay
+      name: {{ $.Release.Name }}-alloy
 {{- end }}

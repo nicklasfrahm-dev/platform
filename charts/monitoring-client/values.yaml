@@ -1,6 +1,6 @@
 relay:
   # Namespaces whose Envoy Gateway EnvoyProxy resources may send traces to the
-  # alloy-relay collector (see the gateway chart's gateway.proxy.tracing).
+  # alloy collector (see the gateway chart's gateway.proxy.tracing).
   # Each entry with "enabled: true" is added to a ReferenceGrant, as
   # cross-namespace telemetry backends require one.
   envoyProxyNamespaces: {}
@@ -45,7 +45,7 @@ k8s-monitoring:
 
   clusterMetrics:
     enabled: true
-    collector: alloy-metrics
+    collector: alloy
     kube-state-metrics:
       # kube-state-metrics runs 2 replicas behind a Service for HA (see
       # telemetryServices.kube-state-metrics.replicas below); scrape the
@@ -53,17 +53,25 @@ k8s-monitoring:
       # (which would double-count every metric).
       discoveryType: service
 
+  # Collected by Alloy's built-in prometheus.exporter.unix on each node, so no
+  # separate Node Exporter is deployed.
   hostMetrics:
     enabled: true
-    collector: alloy-metrics
+    collector: alloy
+    linuxHosts:
+      enabled: true
+      source: alloy
 
+  # Sharded across the collector's clustered peers, so each event is shipped
+  # once.
   clusterEvents:
     enabled: true
-    collector: alloy-singleton
+    collector: alloy
+    clustering: true
 
   podLogsViaOpenTelemetry:
     enabled: true
-    collector: alloy-logs
+    collector: alloy
 
   # Scrapes any pod/service across all namespaces carrying the
   # k8s.grafana.com/scrape annotation (see the service chart's `metrics`
@@ -71,7 +79,7 @@ k8s-monitoring:
   # namespace is included.
   annotationAutodiscovery:
     enabled: true
-    collector: alloy-metrics
+    collector: alloy
     # The Ceph mgr (scraped as job integrations/ceph, see the rook-ceph-cluster
     # chart) exposes ~1k series, mostly per-pool PG states and mgr module
     # internals. Keep only its health, capacity, pool I/O, OSD and PG/recovery
@@ -104,12 +112,11 @@ k8s-monitoring:
       }
 
   # Cluster-internal OTLP relay for app traffic: workloads (e.g. the gateway
-  # chart's Envoy proxies) push OTLP to the alloy-relay collector, which ships
-  # it to the monitoring-server destination above. The chart's own collectors
-  # do not use it.
+  # chart's Envoy proxies) push OTLP to the alloy collector's Service, which
+  # ships it to the monitoring-server destination above.
   applicationObservability:
     enabled: true
-    collector: alloy-relay
+    collector: alloy
     receivers:
       otlp:
         grpc:
@@ -138,8 +145,8 @@ k8s-monitoring:
       limits:
         memory: "128Mi"
 
-  # kube-state-metrics and node-exporter aren't deployed elsewhere in this
-  # cluster yet, so let this chart deploy them.
+  # kube-state-metrics isn't deployed elsewhere in this cluster yet, so let
+  # this chart deploy it. Host metrics come from Alloy itself (see hostMetrics).
   telemetryServices:
     kube-state-metrics:
       # 2 replicas behind a Service for HA. kube-state-metrics is stateless
@@ -155,91 +162,31 @@ k8s-monitoring:
           memory: "64Mi"
       deploy: true
     node-exporter:
-      resources:
-        requests:
-          cpu: "50m"
-          memory: "64Mi"
-        limits:
-          memory: "64Mi"
-      deploy: true
+      deploy: false
 
-  # Each Alloy collector instance. See
+  # A single Alloy collector instance per node. See
   # https://github.com/grafana/k8s-monitoring-helm/blob/main/charts/k8s-monitoring/docs/collectors/README.md
   collectors:
-    # Scrapes cluster and host metrics; clustering distributes scrape targets
-    # across replicas.
-    alloy-metrics:
-      presets: [clustered, statefulset]
-      # Peaks at ~8Mi. The chart default sets no limit.
+    # Reads pod logs and host metrics on its own node, relays app OTLP, and
+    # shards cluster metrics and events across its clustered peers.
+    alloy:
+      presets: [daemonset, clustered, filesystem-log-reader, linux-host-monitor]
+      # Peaks at ~44Mi on prd-cph02's log collectors. The chart default sets no limit.
       configReloader:
         resources:
           requests:
             cpu: "10m"
-            memory: "16Mi"
+            memory: "48Mi"
           limits:
-            memory: "16Mi"
-      alloy:
-        # CPU p99 is 58m; memory plateaus at ~250Mi and was OOMKilled at 256Mi.
-        resources:
-          requests:
-            cpu: "70m"
-            memory: "256Mi"
-          limits:
-            memory: "256Mi"
-
-    # Reads pod logs from each node's filesystem.
-    alloy-logs:
-      presets: [daemonset, filesystem-log-reader]
+            memory: "48Mi"
       alloy:
         # Required by the (public-preview) Pod Logs via OpenTelemetry feature.
         stabilityLevel: public-preview
+        # Estimated from the former per-feature collectors (logs ~130Mi per node
+        # plus ~250Mi of metrics, events and relay spread across nodes).
         resources:
           requests:
             cpu: "100m"
-            memory: "128Mi"
+            memory: "320Mi"
           limits:
-            memory: "128Mi"
-
-    # Watches Kubernetes events; must run as a single instance to avoid
-    # duplicate events.
-    alloy-singleton:
-      presets: [singleton, deployment]
-      # Peaks at ~8Mi. The chart default sets no limit.
-      configReloader:
-        resources:
-          requests:
-            cpu: "10m"
-            memory: "16Mi"
-          limits:
-            memory: "16Mi"
-      alloy:
-        # CPU p99 is 5m; memory peaks at ~108Mi.
-        resources:
-          requests:
-            cpu: "20m"
-            memory: "128Mi"
-          limits:
-            memory: "128Mi"
-
-    # The app-traffic OTLP relay (see applicationObservability above).
-    # Stateless, so 2 replicas behind its Service for HA.
-    alloy-relay:
-      presets: [deployment]
-      controller:
-        replicas: 2
-      # Peaks at ~8Mi. The chart default sets no limit.
-      configReloader:
-        resources:
-          requests:
-            cpu: "10m"
-            memory: "16Mi"
-          limits:
-            memory: "16Mi"
-      alloy:
-        # CPU p99 is 15m; memory peaks at ~91Mi.
-        resources:
-          requests:
-            cpu: "20m"
-            memory: "128Mi"
-          limits:
-            memory: "128Mi"
+            memory: "320Mi"

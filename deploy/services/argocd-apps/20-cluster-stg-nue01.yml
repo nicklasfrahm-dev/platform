@@ -3,7 +3,7 @@ cluster: stg-nue01
 tenants:
   monitoring-system:
     enabled: true
-    # node-exporter and Alloy's log collector need host access.
+    # Alloy reads host logs and metrics, so it needs host access.
     namespace:
       labels:
         pod-security.kubernetes.io/enforce: privileged

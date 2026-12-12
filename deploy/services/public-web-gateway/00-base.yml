@@ -1,11 +1,11 @@
 gateway:
   proxy:
-    # Forward traces to monitoring-client's cluster-internal OTLP relay, which
-    # ships them on to monitoring-server's OTEL gateway.
+    # Forward traces to monitoring-client's alloy collector, which relays
+    # them on to monitoring-server's OTEL gateway.
     tracing:
       enabled: true
       backendRef:
-        name: monitoring-client-alloy-relay
+        name: monitoring-client-alloy
         namespace: monitoring-system
   infrastructure:
     labels:

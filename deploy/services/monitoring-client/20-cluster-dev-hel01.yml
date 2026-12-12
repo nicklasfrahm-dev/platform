@@ -17,14 +17,3 @@ k8s-monitoring:
           metrics:
             datapoint:
               - set(attributes["deployment.environment.name"], "dev")
-
-  collectors:
-    alloy-logs:
-      configReloader:
-        # Sized like prd-cph02. The chart default sets no limit.
-        resources:
-          requests:
-            cpu: 10m
-            memory: 48Mi
-          limits:
-            memory: 48Mi

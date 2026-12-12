@@ -1,6 +1,6 @@
 # LLM Inference Benchmarks — KServe / vLLM on cph02
 
-Benchmarks run against the OpenAI-compatible vLLM endpoint at `https://llm.cph02.nicklasfrahm.dev`.
+Benchmarks run against the OpenAI-compatible vLLM endpoint at `https://llm.prd-cph02.nicklasfrahm.dev`.
 
 ![LLM Inference Benchmarks](./img/benchmark.png)
 

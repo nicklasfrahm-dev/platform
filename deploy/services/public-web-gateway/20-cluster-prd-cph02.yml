@@ -7,13 +7,12 @@ gateway:
       annotations:
         lbipam.cilium.io/ips: "172.29.0.1"
   hostnames:
-    - argocd.cph02.nicklasfrahm.dev
     - argocd.prd-cph02.nicklasfrahm.dev
-    - ceph.cph02.nicklasfrahm.dev
-    - s3.cph02.nicklasfrahm.dev
+    - ceph.prd-cph02.nicklasfrahm.dev
+    - s3.prd-cph02.nicklasfrahm.dev
     - auth.nicklasfrahm.dev
-    - llm.cph02.nicklasfrahm.dev
-    - oidc.cph02.nicklasfrahm.dev
+    - llm.prd-cph02.nicklasfrahm.dev
+    - oidc.prd-cph02.nicklasfrahm.dev
     - grafana.nicklasfrahm.dev
     - otel.nicklasfrahm.dev
     - up.nicklasfrahm.dev

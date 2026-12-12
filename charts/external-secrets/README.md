@@ -20,7 +20,7 @@ Configure JWT Auth of the machine identity with:
 | Field              | Value                                                  |
 | ------------------ | ------------------------------------------------------ |
 | Configuration type | JWKS                                                   |
-| JWKS URL           | `https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks`   |
+| JWKS URL           | `https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks`   |
 | Issuer             | `kubernetes/serviceaccount`, the issuer of such tokens |
 | Subject            | `system:serviceaccount:platform:external-secrets`      |
 | Audiences          | Empty, as such tokens have none                        |

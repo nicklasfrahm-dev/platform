@@ -1,8 +1,8 @@
-# Admit the cph02 cluster: telemetry sent with "X-Cluster: cph02" is authorized
-# against https://oidc.cph02.<platform.domain>/v1/openid/jwks.
+# Admit the prd-cph02 cluster: telemetry sent with "X-Cluster: prd-cph02" is
+# authorized against https://oidc.prd-cph02.<platform.domain>/openid/v1/jwks.
 auth:
   clusters:
-    cph02: true
+    prd-cph02: true
 
 # Provision the Ceph object buckets backing Loki's log storage and Mimir's
 # block storage on this cluster.

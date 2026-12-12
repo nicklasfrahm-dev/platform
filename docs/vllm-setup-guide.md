@@ -22,7 +22,7 @@ To configure Crush to use your private vLLM instance, you need to edit your `cru
   "providers": {
     "vllm": {
       "type": "openai-compat",
-      "base_url": "https://llm.cph02.nicklasfrahm.dev/v1",
+      "base_url": "https://llm.prd-cph02.nicklasfrahm.dev/v1",
       "api_key": "dummy",
       "models": [
         {
@@ -88,7 +88,7 @@ If you are using opencode, your configuration in `~/.config/opencode/opencode.js
       "npm": "@ai-sdk/openai-compatible",
       "name": "vLLM",
       "options": {
-        "baseURL": "https://llm.cph02.nicklasfrahm.dev/v1"
+        "baseURL": "https://llm.prd-cph02.nicklasfrahm.dev/v1"
       },
       "models": {
         "gemma-4-26b-a4b-it": {

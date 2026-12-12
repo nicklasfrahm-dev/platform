@@ -3,13 +3,21 @@
 # auth.clusters.prd-cph02 admission and its otel.nicklasfrahm.dev route).
 k8s-monitoring:
   cluster:
-    name: cph02
+    name: prd-cph02
 
   destinations:
     monitoring-server:
       url: otel.nicklasfrahm.dev:443
       extraHeaders:
         X-Cluster: prd-cph02
+      # Loki indexes this OTel attribute by default; metrics also get it per series.
+      extraResourceAttributes:
+        deployment.environment.name: prd
+      processors:
+        transform:
+          metrics:
+            datapoint:
+              - set(attributes["deployment.environment.name"], "prd")
 
   # Sized from cph02's historic usage.
   telemetryServices:

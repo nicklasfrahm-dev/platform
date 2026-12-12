@@ -2108,6 +2108,31 @@ a.release-log-tag:hover {
   color: var(--accent-text);
 }
 
+.chip-link.active {
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+/* The versions and platforms whose vulnerabilities can be shown. */
+.scan-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.scan-version {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.scan-pager {
+  display: flex;
+  gap: 8px;
+}
+
 .panel-footnote {
   padding: 10px 18px;
   border-top: 1px solid var(--border);

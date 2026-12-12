@@ -1,0 +1,10 @@
+gateway:
+  proxy:
+    # The cluster has no monitoring-system tenant to receive traces.
+    tracing:
+      enabled: false
+  # Clients connect directly to the node IP, without a PROXY protocol sender.
+  proxyProtocol:
+    enabled: false
+  hostnames:
+    - argocd.dev-hel01.nicklasfrahm.dev

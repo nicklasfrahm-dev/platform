@@ -71,6 +71,7 @@ Create the releases in `deploy/clusters/<cluster>/` and the values in `deploy/se
 | `public-web-gateway`   | The hostnames served by the Gateway, including `oidc.<cluster>.<domain>`             |
 | `oidc-discovery-proxy` | The prefix `oidc.<cluster>`                                                          |
 | `external-secrets`     | The `identityId` of the machine identity of the cluster, see [Infisical](#infisical) |
+| `external-dns`         | None, see [external-dns](#external-dns)                                              |
 
 Add `https://argocd.<cluster>.<domain>/auth/callback` to the redirect URIs of the `argocd` client of Dex in [`deploy/services/dex/00-base.yml`](../deploy/services/dex/00-base.yml).
 
@@ -100,8 +101,14 @@ Each cluster has a machine identity in the Infisical project `platform` that Ext
 
 The identity of up uses a projected token instead, so it is bound to the issuer of its cluster and the audience `infisical`.
 
-Store the Cloudflare token of external-dns once the store is ready:
+## external-dns
+
+external-dns creates the records of all hostnames except the two [created manually](#dns). Deploy it to the `platform` tenant with `deploy/clusters/<cluster>/platform/external-dns.yml`, which needs no values of its own: `argocd-apps` injects the cluster, which external-dns uses as the owner of its records, so that clusters sharing the zone only change their own records. Without the cluster it only logs the changes.
+
+It reads the Cloudflare token `CF_API_TOKEN` from the secrets of the release in Infisical, which External Secrets syncs into the cluster. Store it once the store of the cluster is ready:
 
 ```bash
 up secret set CF_API_TOKEN --env <environment> --svc external-dns
 ```
+
+external-dns only changes records that it owns, which it marks with a `TXT` record such as `cname-<hostname>`. Do not create records for the hostnames of routes manually, as external-dns does not take them over. Delete such a record instead, and external-dns recreates it within a minute.

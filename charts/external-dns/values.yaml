@@ -1,0 +1,56 @@
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  tenant: "platform"
+  # The secret store of the cluster, from which secrets are synced.
+  secretStore:
+    kind: ClusterSecretStore
+    name: infisical
+
+global:
+  # Injected by the `argocd-apps` chart, as subcharts only see global values.
+  platform:
+    cluster: ""
+
+# Secrets of external-dns, managed with
+#   up secret set CF_API_TOKEN --env <environment> --svc <release name>
+# The External Secrets Operator syncs the secrets in the folder
+# /<tenant>/<release name> of the secret store into the Secret
+# <release name>-secrets. Pods pick up changed secrets when they restart.
+secrets:
+  enabled: true
+  # Folder of the secrets in the secret store. Defaults to
+  # /<tenant>/<release name>, where up stores them.
+  path: ""
+  # How often the Secret is synced from the secret store.
+  refreshInterval: 1m
+
+external-dns:
+  enabled: true
+  provider:
+    name: cloudflare
+  # Delete records whose source is gone, not only create and update them.
+  policy: sync
+  registry: txt
+  extraArgs:
+    # Clusters sharing a zone only touch the records they own.
+    txt-owner-id: '{{ required "global.platform.cluster is required" .Values.global.platform.cluster }}'
+  sources:
+    - service
+    - gateway-httproute
+  domainFilters:
+    - nicklasfrahm.dev
+  logFormat: json
+  env:
+    # Assumes the release is named external-dns, see secrets above.
+    - name: CF_API_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: external-dns-secrets
+          key: CF_API_TOKEN
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi

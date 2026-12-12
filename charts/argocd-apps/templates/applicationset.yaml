@@ -63,6 +63,11 @@ spec:
                 secretStore:
                   kind: {{ $.Values.secretStore.kind | quote }}
                   name: {{ $.Values.secretStore.name | quote }}
+              # Subcharts only see global values, such as in their tpl'd
+              # values (e.g. txt-owner-id of charts/external-dns).
+              global:
+                platform:
+                  cluster: {{ $cluster | quote }}
         - repoURL: {{ $.Values.config.repository | quote }}
           targetRevision: main
           ref: values

@@ -13,25 +13,25 @@ argocd:
         jsonPointers:
           - /spec/template/metadata/creationTimestamp
 
-  # Busiest-replica p95 on dev-hel01; memory limit = request, no CPU limit.
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
   controller:
     resources:
       requests:
-        cpu: 90m
-        memory: 390Mi
+        cpu: 80m
+        memory: 330Mi
       limits:
-        memory: 390Mi
+        memory: 330Mi
   repoServer:
     resources:
       requests:
-        cpu: 30m
-        memory: 70Mi
+        cpu: 20m
+        memory: 60Mi
       limits:
-        memory: 70Mi
+        memory: 60Mi
   server:
     resources:
       requests:
-        cpu: 20m
+        cpu: 10m
         memory: 60Mi
       limits:
         memory: 60Mi

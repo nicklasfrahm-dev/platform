@@ -11,17 +11,17 @@ infisical:
   # charts/external-secrets.
 
 external-secrets:
-  # Busiest-replica p95 on dev-hel01; memory limit = request, no CPU limit.
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
   resources:
     requests:
-      cpu: 20m
+      cpu: 10m
       memory: 50Mi
     limits:
       memory: 50Mi
   webhook:
     resources:
       requests:
-        cpu: 20m
+        cpu: 10m
         memory: 40Mi
       limits:
         memory: 40Mi

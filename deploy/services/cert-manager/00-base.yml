@@ -1,11 +1,11 @@
 cert-manager:
-  # Busiest-replica p95 on dev-hel01; memory limit = request, no CPU limit.
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
   resources:
     requests:
       cpu: 20m
-      memory: 40Mi
+      memory: 30Mi
     limits:
-      memory: 40Mi
+      memory: 30Mi
   cainjector:
     resources:
       requests:
@@ -16,7 +16,7 @@ cert-manager:
   webhook:
     resources:
       requests:
-        cpu: 20m
+        cpu: 10m
         memory: 20Mi
       limits:
         memory: 20Mi

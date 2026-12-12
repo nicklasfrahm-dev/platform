@@ -1,5 +1,5 @@
 oidc-discovery-proxy:
-  # Busiest-replica p95 on dev-hel01; memory limit = request, no CPU limit.
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
   resources:
     requests:
       cpu: 10m

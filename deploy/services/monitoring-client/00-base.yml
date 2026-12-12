@@ -8,11 +8,11 @@ relay:
       enabled: true
 
 k8s-monitoring:
-  # Busiest-replica p95 on dev-hel01; memory limit = request, no CPU limit.
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
   alloy-operator:
     resources:
       requests:
-        cpu: 60m
+        cpu: 50m
         memory: 60Mi
       limits:
         memory: 60Mi
@@ -20,7 +20,7 @@ k8s-monitoring:
     kube-state-metrics:
       resources:
         requests:
-          cpu: 30m
+          cpu: 20m
           memory: 30Mi
         limits:
           memory: 30Mi

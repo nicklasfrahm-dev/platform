@@ -34,7 +34,13 @@ spec:
       {{- if .Values.serviceAccount.create }}
       serviceAccountName: {{ .Release.Name | quote }}
       {{- end }}
-      {{- if or .Values.serviceAccountTokens .Values.scratch.mountPath }}
+      {{- $volumes := dict }}
+      {{- range $name, $volume := .Values.volumes }}
+      {{- if or (not (hasKey $volume "enabled")) $volume.enabled }}
+      {{- $_ := set $volumes $name $volume }}
+      {{- end }}
+      {{- end }}
+      {{- if or .Values.serviceAccountTokens $volumes }}
       volumes:
         {{- if .Values.serviceAccountTokens }}
         # Tokens of the service account for other audiences than Kubernetes,
@@ -49,13 +55,22 @@ spec:
                   expirationSeconds: {{ $token.expirationSeconds | default 3600 }}
               {{- end }}
         {{- end }}
-        {{- if .Values.scratch.mountPath }}
-        - name: scratch
-          {{- if .Values.scratch.sizeLimit }}
+        {{- range $name, $volume := $volumes }}
+        - name: {{ $name | quote }}
+          {{- if eq (toString $volume.type) "EmptyDir" }}
+          {{- if or $volume.medium $volume.sizeLimit }}
           emptyDir:
-            sizeLimit: {{ .Values.scratch.sizeLimit | quote }}
+            {{- with $volume.medium }}
+            medium: {{ . | quote }}
+            {{- end }}
+            {{- with $volume.sizeLimit }}
+            sizeLimit: {{ . | quote }}
+            {{- end }}
           {{- else }}
           emptyDir: {}
+          {{- end }}
+          {{- else }}
+          {{- fail (printf "volumes.%s.type %q is not supported, use EmptyDir" $name (toString $volume.type)) }}
           {{- end }}
         {{- end }}
       {{- end }}
@@ -152,16 +167,16 @@ spec:
               sleep:
                 seconds: {{ $lbDelay }}
           {{- end }}
-          {{- if or .Values.serviceAccountTokens .Values.scratch.mountPath }}
+          {{- if or .Values.serviceAccountTokens $volumes }}
           volumeMounts:
             {{- if .Values.serviceAccountTokens }}
             - name: service-account-tokens
               mountPath: /var/run/secrets/tokens
               readOnly: true
             {{- end }}
-            {{- if .Values.scratch.mountPath }}
-            - name: scratch
-              mountPath: {{ .Values.scratch.mountPath | quote }}
+            {{- range $name, $volume := $volumes }}
+            - name: {{ $name | quote }}
+              mountPath: {{ required (printf "volumes.%s.mountPath is required" $name) $volume.mountPath | quote }}
             {{- end }}
           {{- end }}
           resources:

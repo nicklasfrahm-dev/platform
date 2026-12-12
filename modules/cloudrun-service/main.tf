@@ -69,7 +69,7 @@ resource "google_cloud_run_v2_service" "this" {
     # error but the container then never starts.
     execution_environment = length(local.enabled_volumes[each.key]) > 0 ? "EXECUTION_ENVIRONMENT_GEN2" : null
 
-    # local.enabled_volumes' type follows Kubernetes' EmptyDirVolumeSource
+    # local.enabled_volumes' medium follows Kubernetes' EmptyDirVolumeSource
     # medium enum ("Memory" is the only value Cloud Run's empty_dir volumes
     # currently support, e.g. for a writable /tmp under an otherwise
     # read-only root filesystem); upper() translates it to Cloud Run's own
@@ -79,7 +79,8 @@ resource "google_cloud_run_v2_service" "this" {
       content {
         name = volumes.key
         empty_dir {
-          medium = upper(volumes.value.type)
+          medium     = upper(volumes.value.medium)
+          size_limit = try(volumes.value.sizeLimit, null)
         }
       }
     }

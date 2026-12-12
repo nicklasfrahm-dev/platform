@@ -122,12 +122,19 @@ serviceAccount:
 #     expirationSeconds: 3600
 serviceAccountTokens: {}
 
-# Scratch space backed by an emptyDir, such as for caches or temporary files.
-# The format is:
-#   mountPath: /var/lib/scratch
-#   # Optional, unlimited by default.
-#   sizeLimit: 1Gi
-scratch: {}
+# Volumes mounted into the container, keyed by name, such as for caches or
+# temporary files. The format is:
+#   <name>:
+#     # Only EmptyDir is supported.
+#     type: EmptyDir
+#     mountPath: /var/lib/scratch
+#     # Optional, Memory for a tmpfs, the node's disk by default.
+#     medium: Memory
+#     # Optional, unlimited by default.
+#     sizeLimit: 1Gi
+#     # Optional, defaults to true.
+#     enabled: true
+volumes: {}
 
 # Secrets of the service, managed with
 #   up secret set KEY --env <environment> --svc <release name>

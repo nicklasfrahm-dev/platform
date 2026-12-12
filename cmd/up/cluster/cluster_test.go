@@ -216,7 +216,7 @@ func (test clusterKubeconfigCase) run(t *testing.T) {
 		command = "auth"
 	}
 
-	out, err := run(t, "", command, test.cluster, "--config", sess.ConfigPath, "--kubeconfig", kubeconfig)
+	out, err := run(t, command, test.cluster, "--config", sess.ConfigPath, "--kubeconfig", kubeconfig)
 	clienttest.AssertError(t, err, test.wantErr)
 	clienttest.AssertOutput(t, out, test.wantOut)
 
@@ -264,9 +264,9 @@ func assertContexts(t *testing.T, path string, want []string, current string) {
 	}
 }
 
-// run executes the command with args and stdin and returns its output.
-func run(t *testing.T, stdin string, args ...string) (string, error) {
+// run executes the command with args and returns its output.
+func run(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 
-	return clienttest.Run(t, RootCommand(), stdin, args...)
+	return clienttest.Run(t, RootCommand(), "", args...)
 }

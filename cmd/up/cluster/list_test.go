@@ -50,7 +50,7 @@ func TestClusterList(t *testing.T) {
 				}
 			}
 
-			out, err := run(t, "", test.command, "--config", sess.ConfigPath)
+			out, err := run(t, test.command, "--config", sess.ConfigPath)
 			clienttest.AssertError(t, err, test.wantErr)
 
 			if test.wantErr != "" {

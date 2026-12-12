@@ -1,5 +1,12 @@
-# Serve the API on the future endpoint, ahead of moving to it.
+# Keep serving the API on the previous endpoint for existing kubeconfigs.
 apiVersion: v1alpha1
 kind: KubeAPIServerConfig
 certExtraSANs:
-  - prd-cph02.nicklasfrahm.dev
+  - cph02.nicklasfrahm.dev
+---
+# Pinned to the previous endpoint, which Infisical, up, monitoring, llm and the
+# ArgoCD webhooks trust; moving it needs a staged rotation.
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+issuer:
+  issuerURL: https://cph02.nicklasfrahm.dev:6443

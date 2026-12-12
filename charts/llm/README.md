@@ -40,8 +40,8 @@ TOKEN=$(kubectl oidc-login get-token \
 Pass the token as a Bearer token when calling the API:
 
 ```sh
-curl https://llm.cph02.nicklasfrahm.dev/v1/models \
+curl https://llm.prd-cph02.nicklasfrahm.dev/v1/models \
   -H "Authorization: Bearer $TOKEN"
 ```
 
-For OpenAI-compatible clients, set the base URL to `https://llm.cph02.nicklasfrahm.dev/v1` and the API key to the token value.
+For OpenAI-compatible clients, set the base URL to `https://llm.prd-cph02.nicklasfrahm.dev/v1` and the API key to the token value.

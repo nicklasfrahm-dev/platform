@@ -47,7 +47,7 @@ Both models are stored under their renamed slugs inside the bucket.
 The Ceph Object Gateway is exposed externally via the Gateway API at:
 
 ```
-https://s3.cph02.nicklasfrahm.dev
+https://s3.prd-cph02.nicklasfrahm.dev
 ```
 
 ### Retrieve credentials
@@ -61,7 +61,7 @@ SECRET_KEY=$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath=
 ### `mc` (MinIO Client)
 
 ```bash
-mc alias set ceph https://s3.cph02.nicklasfrahm.dev "${ACCESS_KEY}" "${SECRET_KEY}"
+mc alias set ceph https://s3.prd-cph02.nicklasfrahm.dev "${ACCESS_KEY}" "${SECRET_KEY}"
 
 # List models
 mc ls ceph/${BUCKET_NAME}
@@ -74,7 +74,7 @@ mc ls ceph/${BUCKET_NAME}/gemma-4-26b-a4b-awq-4bit/
 
 ```bash
 aws s3 ls s3://${BUCKET_NAME}/ \
-  --endpoint-url https://s3.cph02.nicklasfrahm.dev \
+  --endpoint-url https://s3.prd-cph02.nicklasfrahm.dev \
   --no-verify-ssl
 ```
 
@@ -93,7 +93,7 @@ import boto3
 
 s3 = boto3.client(
     "s3",
-    endpoint_url="https://s3.cph02.nicklasfrahm.dev",
+    endpoint_url="https://s3.prd-cph02.nicklasfrahm.dev",
     aws_access_key_id="<ACCESS_KEY>",
     aws_secret_access_key="<SECRET_KEY>",
 )
@@ -136,7 +136,7 @@ metadata:
   name: kserve-s3-credentials
   namespace: llm
   annotations:
-    serving.kserve.io/s3-endpoint: s3.cph02.nicklasfrahm.dev
+    serving.kserve.io/s3-endpoint: s3.prd-cph02.nicklasfrahm.dev
     serving.kserve.io/s3-usehttps: "1"
     serving.kserve.io/s3-verifyssl: "1"
     serving.kserve.io/s3-region: us-east-1
@@ -155,7 +155,7 @@ kubectl --context admin@cph02 create secret generic kserve-s3-credentials \
   --from-literal=AWS_SECRET_ACCESS_KEY="$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)"
 
 kubectl --context admin@cph02 annotate secret kserve-s3-credentials -n llm \
-  serving.kserve.io/s3-endpoint=s3.cph02.nicklasfrahm.dev \
+  serving.kserve.io/s3-endpoint=s3.prd-cph02.nicklasfrahm.dev \
   serving.kserve.io/s3-usehttps=1 \
   serving.kserve.io/s3-verifyssl=1 \
   serving.kserve.io/s3-region=us-east-1

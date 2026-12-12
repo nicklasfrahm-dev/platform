@@ -1,4 +1,4 @@
 oidc-discovery-proxy:
   host:
     prefixes:
-      - oidc.cph02
+      - oidc.prd-cph02

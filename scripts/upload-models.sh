@@ -2,7 +2,7 @@
 set -euo pipefail
 
 CONTEXT="admin@cph02"
-S3_ENDPOINT="https://s3.cph02.nicklasfrahm.dev"
+S3_ENDPOINT="https://s3.prd-cph02.nicklasfrahm.dev"
 MC="/home/nicklasfrahm/.arkade/bin/mc"
 K="kubectl --context ${CONTEXT}"
 

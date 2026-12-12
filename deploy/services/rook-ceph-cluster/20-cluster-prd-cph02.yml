@@ -155,7 +155,7 @@ rook-ceph-cluster:
       route:
         enabled: true
         host:
-          name: s3.cph02.nicklasfrahm.dev
+          name: s3.prd-cph02.nicklasfrahm.dev
           pathType: PathPrefix
         parentRefs:
           - namespace: platform
@@ -180,9 +180,9 @@ oauth2-proxy:
   extraArgs:
     - --skip-provider-button=true
     - --reverse-proxy=true
-    - --redirect-url=https://ceph.cph02.nicklasfrahm.dev/oauth2/callback
+    - --redirect-url=https://ceph.prd-cph02.nicklasfrahm.dev/oauth2/callback
   httpRoute:
-    hostname: ceph.cph02.nicklasfrahm.dev
+    hostname: ceph.prd-cph02.nicklasfrahm.dev
   ssoSetup:
     telemetryOptIn: true
     groupRoles:

@@ -100,7 +100,7 @@ tracing:
   otlpEndpoint: "grpc://monitoring-server-otel-gateway.monitoring-system:4317"
 
 route:
-  hostname: "llm.cph02.nicklasfrahm.dev"
+  hostname: "llm.prd-cph02.nicklasfrahm.dev"
   gateway:
     name: public-web-gateway
     namespace: platform
@@ -115,7 +115,7 @@ auth:
       issuer: "https://auth.nicklasfrahm.dev"
     cph02:
       enabled: true
-      jwksUri: "https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks"
+      jwksUri: "https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks"
   credentials:
     # Each enabled entry creates a ServiceAccount named "<release-name>-<key>"
     # and a long-lived ServiceAccountToken Secret named

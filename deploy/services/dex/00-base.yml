@@ -22,7 +22,6 @@ dex:
         name: "ArgoCD"
         public: true
         redirectURIs:
-          - "https://argocd.cph02.nicklasfrahm.dev/auth/callback"
           - "https://argocd.prd-cph02.nicklasfrahm.dev/auth/callback"
           - "https://argocd.dev-hel01.nicklasfrahm.dev/auth/callback"
           - "https://argocd.stg-nue01.nicklasfrahm.dev/auth/callback"
@@ -42,7 +41,7 @@ dex:
         public: true
         allowOfflineAccess: true
         redirectURIs:
-          - "https://ceph.cph02.nicklasfrahm.dev/oauth2/callback"
+          - "https://ceph.prd-cph02.nicklasfrahm.dev/oauth2/callback"
       - id: kontinuum
         name: "kontinuum"
         public: true

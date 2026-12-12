@@ -425,7 +425,7 @@ With `UP_ARGOCD_TOKEN_FILE`, up forwards every push to
 `UP_GIT_BRANCH` to the ArgoCD instances of the clusters it affects, so that
 they sync right away instead of with their next poll. A cluster has an
 instance if it deploys the `argocd` chart, served at
-`https://argocd.<location>.<domain>`, and a push affects it if it changed a
+`https://argocd.<cluster>.<domain>`, and a push affects it if it changed a
 file in `deploy/clusters/<cluster>` or a value file of one of its releases.
 One replica sends the push to `/api/webhook` (argocd-server) and
 `/api/webhook/applicationset` (applicationset-controller). The gateway

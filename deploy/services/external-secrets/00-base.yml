@@ -9,3 +9,26 @@ infisical:
   # identity, whose JWT Auth verifies the token of
   # system:serviceaccount:platform:external-secrets, see
   # charts/external-secrets.
+
+external-secrets:
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
+  resources:
+    requests:
+      cpu: 10m
+      memory: 50Mi
+    limits:
+      memory: 50Mi
+  webhook:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 40Mi
+      limits:
+        memory: 40Mi
+  certController:
+    resources:
+      requests:
+        cpu: 20m
+        memory: 70Mi
+      limits:
+        memory: 70Mi

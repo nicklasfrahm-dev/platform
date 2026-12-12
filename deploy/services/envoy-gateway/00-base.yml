@@ -1,0 +1,10 @@
+gateway-helm:
+  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
+  deployment:
+    envoyGateway:
+      resources:
+        requests:
+          cpu: 30m
+          memory: 50Mi
+        limits:
+          memory: 50Mi

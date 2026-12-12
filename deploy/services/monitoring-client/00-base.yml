@@ -6,37 +6,3 @@ relay:
   envoyProxyNamespaces:
     platform:
       enabled: true
-
-k8s-monitoring:
-  # Busiest-replica p90 on dev-hel01; memory limit = request, no CPU limit.
-  alloy-operator:
-    resources:
-      requests:
-        cpu: 50m
-        memory: 60Mi
-      limits:
-        memory: 60Mi
-  telemetryServices:
-    kube-state-metrics:
-      resources:
-        requests:
-          cpu: 20m
-          memory: 30Mi
-        limits:
-          memory: 30Mi
-  collectors:
-    alloy:
-      configReloader:
-        resources:
-          requests:
-            cpu: 10m
-            memory: 10Mi
-          limits:
-            memory: 10Mi
-      alloy:
-        resources:
-          requests:
-            cpu: 90m
-            memory: 150Mi
-          limits:
-            memory: 150Mi

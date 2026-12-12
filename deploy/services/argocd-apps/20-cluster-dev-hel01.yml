@@ -1,1 +1,9 @@
 cluster: dev-hel01
+
+tenants:
+  monitoring-system:
+    enabled: true
+    # node-exporter and Alloy's log collector need host access.
+    namespace:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged

@@ -67,6 +67,7 @@ the file given with `--config`.
 | `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
+| `up cluster list`                 | List the clusters of the server in use.                 |
 | `up cluster kubeconfig <cluster>` | Add the kubeconfig of a cluster, or of `all`, to yours. |
 | `up cluster import <cluster>`     | Import the Talos secret bundle of a cluster, once.      |
 | `up cluster rollout <cluster>`    | Generate and apply the Talos configs of a cluster.      |
@@ -104,6 +105,10 @@ name, email address, subject, groups and when the token expires.
 - **Exec:** The command runs without a shell and prints the token, which is
   not stored, as the command runs for every request.
 
+`up cluster list` lists the clusters with their Kubernetes API endpoint,
+number of nodes, pinned Kubernetes and Talos versions and whether they have
+OIDC authentication, which `up cluster kubeconfig` needs.
+
 `up cluster kubeconfig <cluster>` adds the kubeconfig of a cluster to the
 kubeconfig of `kubectl`, which is `$KUBECONFIG` or `~/.kube/config` unless
 `--kubeconfig` is given, and switches to its context `oidc@<cluster>`.
@@ -120,7 +125,10 @@ be viewed and downloaded as `<cluster>.yaml` on the cluster page.
 
 `up talos` manages the Talos clusters in [`clusters/`](../../clusters) with
 the Talos Go library, without `talosctl`, run from the root of the repository
-or with `--cluster-home` pointing to the directory of the clusters. A cluster directory contains:
+or with `--cluster-home` pointing to the directory of the clusters. A cluster
+is named `<environment>-<location>`, such as `prd-cph02`, after its directory
+in `deploy/clusters`, and its directory and the `name` in its `meta.yaml` must
+match. A cluster directory contains:
 
 - `meta.yaml`: The name, endpoint and domain of the cluster, the pinned
   `talosVersion` and `kubernetesVersion`, and its pools of nodes, each with a
@@ -430,7 +438,7 @@ file in `deploy/clusters/<cluster>` or a value file of one of its releases.
 One replica sends the push to `/api/webhook` (argocd-server) and
 `/api/webhook/applicationset` (applicationset-controller). The gateway
 admits only the projected token of up's service account for the audience
-`argocd-webhook`, which it verifies with the keys of the issuer of cph02
+`argocd-webhook`, which it verifies with the keys of the issuer of prd-cph02
 (`webhook.auth` of `charts/argocd`). ArgoCD has no webhook secret and
 accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
 
@@ -500,7 +508,7 @@ All API resources follow the shape of Kubernetes resources:
 {
   "apiVersion": "up.nicklasfrahm.dev/v1",
   "kind": "Cluster",
-  "metadata": { "name": "cph02", "resourceVersion": "<commit>" },
+  "metadata": { "name": "prd-cph02", "resourceVersion": "<commit>" },
   "spec": {},
   "status": {}
 }
@@ -677,7 +685,7 @@ UP_DATABASE_URL='postgres://up:up@localhost:5432/up?sslmode=disable' \
   UP_SECRET_MANAGER_PROVIDER=infisical \
   UP_SECRET_MANAGER_INFISICAL_PROJECT_ID=<project ID> \
   UP_SECRET_MANAGER_INFISICAL_IDENTITY_ID=<identity ID> \
-  UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT=oidc@cph02 \
+  UP_SECRET_MANAGER_INFISICAL_KUBE_CONTEXT=oidc@prd-cph02 \
   make watch/up
 ```
 

@@ -36,7 +36,7 @@ func ClusterScope(name string) Scope {
 }
 
 // ValidateClusterName checks that name is the name of a cluster directory,
-// such as cph02.
+// such as prd-cph02.
 func ValidateClusterName(name string) error {
 	if !clusterNamePattern.MatchString(name) {
 		return fmt.Errorf("%w: cluster name %q must consist of lower case letters, digits and dashes", ErrInvalid, name)

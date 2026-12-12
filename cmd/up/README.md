@@ -484,7 +484,7 @@ identity verifies a projected token of the ServiceAccount
 `system:serviceaccount:platform:up` with the audience `infisical`, using the
 public keys of the issuer of the cluster at
 `https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks` with the issuer
-`https://cph02.nicklasfrahm.dev:6443`. Universal Auth with a client ID and
+`https://oidc.prd-cph02.nicklasfrahm.dev`. Universal Auth with a client ID and
 secret is supported, too.
 
 The `service` chart syncs the folder with an `ExternalSecret` of the External

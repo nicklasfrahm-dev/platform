@@ -1,0 +1,4 @@
+oidc-discovery-proxy:
+  host:
+    prefixes:
+      - oidc.dev-hel01

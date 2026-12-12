@@ -57,6 +57,8 @@ gateway:
       name: "letsencrypt-production"
   hostnames:
     - "example.com"
+  # The external-dns target of the routes. Defaults to <cluster>.<domain>.
+  dnsTarget: ""
   infrastructure:
     labels: {}
     # serving.kserve.io/gateway: public-web-gateway
@@ -72,3 +74,8 @@ issuers:
     kind: "Issuer"
     name: "letsencrypt-staging"
     server: "https://acme-staging-v02.api.letsencrypt.org/directory"
+
+# cluster and domain are automatically injected by the `argocd-apps` chart.
+platform:
+  cluster: "dev-lab01"
+  domain: "nicklasfrahm.dev"

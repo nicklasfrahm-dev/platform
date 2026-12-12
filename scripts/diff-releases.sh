@@ -106,6 +106,9 @@ platform:
   location: "$location"
   tenant: "$tenant"
   domain: "$(yq '.domain' <<<"$settings")"
+global:
+  platform:
+    cluster: "$cluster"
 EOF
 
   helm template "$release" "${chart[@]}" \

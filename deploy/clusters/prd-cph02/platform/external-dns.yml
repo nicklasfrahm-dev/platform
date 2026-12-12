@@ -1,0 +1,3 @@
+chart:
+  name: external-dns
+  tag: 1.0.0

@@ -5,6 +5,10 @@ metadata:
   namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "gateway.labels" $ | nindent 4 }}
+  annotations:
+    # external-dns points the hostnames of routes at this name instead of the
+    # address of the gateway, which may be private.
+    external-dns.alpha.kubernetes.io/target: {{ .Values.gateway.dnsTarget | default (printf "%s.%s" .Values.platform.cluster .Values.platform.domain) | quote }}
 spec:
   gatewayClassName: {{ .Values.gateway.className | default "cilium" | quote }}
   {{- if .Values.gateway.addresses }}

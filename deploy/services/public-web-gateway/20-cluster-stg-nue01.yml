@@ -8,3 +8,4 @@ gateway:
     enabled: false
   hostnames:
     - argocd.stg-nue01.nicklasfrahm.dev
+    - oidc.stg-nue01.nicklasfrahm.dev

@@ -1,0 +1,4 @@
+infisical:
+  # The read-only machine identity "stg-nue01", whose JWT Auth trusts the tokens
+  # of system:serviceaccount:platform:external-secrets issued by this cluster.
+  identityId: "343e6bc1-1aff-4d90-bc11-bef6c84529ee"

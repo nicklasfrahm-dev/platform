@@ -1,0 +1,51 @@
+# Dev clusters are single small nodes: run one Alloy (the alloy-logs DaemonSet,
+# i.e. one pod) for all features, no HA replicas and no trace relay.
+k8s-monitoring:
+  clusterMetrics:
+    collector: alloy-logs
+  hostMetrics:
+    collector: alloy-logs
+  clusterEvents:
+    collector: alloy-logs
+  annotationAutodiscovery:
+    collector: alloy-logs
+  applicationObservability:
+    enabled: false
+
+  telemetryServices:
+    kube-state-metrics:
+      replicas: 1
+    node-exporter:
+      # Peaks at ~15Mi on stg-nue01.
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          memory: 32Mi
+
+  collectors:
+    alloy-metrics:
+      enabled: false
+    alloy-singleton:
+      enabled: false
+    alloy-relay:
+      enabled: false
+    alloy-logs:
+      alloy:
+        # Required by the metrics features; splits scrape targets across pods.
+        clustering:
+          enabled: true
+        # stg-nue01 peaks at ~110Mi for logs and ~215Mi for metrics across 3 nodes.
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            memory: 256Mi
+
+# No trace relay (see public-web-gateway's 10-env-dev.yml).
+relay:
+  envoyProxyNamespaces:
+    platform:
+      enabled: false

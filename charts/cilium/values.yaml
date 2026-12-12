@@ -9,6 +9,9 @@ cilium:
   # Allow running Cilium on a single node cluster.
   operator:
     replicas: 1
+    # Restart the operator when cilium-config changes, e.g. when ArgoCD
+    # applies cluster values on top of the bootstrap install.
+    rollOutPods: true
     extraArgs:
       - "--log-opt=format=json-ts"
       - "--log-opt=level=warn"

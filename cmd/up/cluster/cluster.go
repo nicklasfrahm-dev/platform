@@ -4,7 +4,6 @@ package cluster
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -36,7 +35,8 @@ func RootCommand() *cobra.Command {
 
 	path := client.AddConfigFlag(cmd.PersistentFlags())
 
-	cmd.AddCommand(newClusterKubeconfigCommand(path), newClusterImportCommand(path), newClusterRolloutCommand(path))
+	cmd.AddCommand(newClusterListCommand(path), newClusterKubeconfigCommand(path), newClusterImportCommand(path),
+		newClusterRolloutCommand(path))
 
 	return cmd
 }
@@ -55,7 +55,7 @@ func newClusterKubeconfigCommand(path *string) *cobra.Command {
 			"With \"" + allClusters + "\", the kubeconfigs of all clusters with OIDC authentication are " +
 			"added without switching the context. Like kubectl, the kubeconfig is $KUBECONFIG or " +
 			"~/.kube/config, unless --kubeconfig is set. Entries of the same name are replaced.",
-		Example: "  up cluster kubeconfig cph02\n  up cluster kubeconfig " + allClusters,
+		Example: "  up cluster kubeconfig prd-cph02\n  up cluster kubeconfig " + allClusters,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pathOptions := clientcmd.NewDefaultPathOptions()
@@ -160,16 +160,9 @@ func (s *session) report(names []string, file string, switched bool) error {
 
 // oidcClusters returns the names of the clusters with OIDC authentication.
 func (s *session) oidcClusters(ctx context.Context) ([]string, error) {
-	data, err := s.get(ctx, "/api/v1/clusters", "application/json")
+	list, err := s.clusters(ctx)
 	if err != nil {
 		return nil, err
-	}
-
-	var list domain.ClusterList
-
-	err = json.Unmarshal(data, &list)
-	if err != nil {
-		return nil, fmt.Errorf("failed to decode clusters: %w", err)
 	}
 
 	var names []string

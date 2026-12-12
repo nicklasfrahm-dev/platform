@@ -119,12 +119,12 @@ func (s *Service) newCluster(definition Meta, state *State, data external) Clust
 	return cluster
 }
 
-// deployment links a cluster to the directory in deploy/clusters with the
-// same location, such as prd-cph02 for cph02. The instances are compared with
-// the versions of the charts in charts/, which are published once merged.
+// deployment links a cluster to the directory in deploy/clusters of the same
+// name, such as prd-cph02. The instances are compared with the versions of the
+// charts in charts/, which are published once merged.
 func deployment(definition Meta, deployed []DeployedCluster, charts map[string]string) *Deployment {
 	for _, candidate := range deployed {
-		if candidate.Location != definition.Dir {
+		if candidate.Name != definition.Dir {
 			continue
 		}
 

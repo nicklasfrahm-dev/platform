@@ -53,9 +53,9 @@ https://s3.prd-cph02.nicklasfrahm.dev
 ### Retrieve credentials
 
 ```bash
-BUCKET_NAME=$(kubectl --context admin@cph02 get cm models -n llm -o jsonpath='{.data.BUCKET_NAME}')
-ACCESS_KEY=$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
-SECRET_KEY=$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
+BUCKET_NAME=$(kubectl --context admin@prd-cph02 get cm models -n llm -o jsonpath='{.data.BUCKET_NAME}')
+ACCESS_KEY=$(kubectl --context admin@prd-cph02 get secret models -n llm -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)
+SECRET_KEY=$(kubectl --context admin@prd-cph02 get secret models -n llm -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)
 ```
 
 ### `mc` (MinIO Client)
@@ -149,12 +149,12 @@ stringData:
 Or apply it imperatively from the existing OBC credentials:
 
 ```bash
-kubectl --context admin@cph02 create secret generic kserve-s3-credentials \
+kubectl --context admin@prd-cph02 create secret generic kserve-s3-credentials \
   -n llm \
-  --from-literal=AWS_ACCESS_KEY_ID="$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)" \
-  --from-literal=AWS_SECRET_ACCESS_KEY="$(kubectl --context admin@cph02 get secret models -n llm -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)"
+  --from-literal=AWS_ACCESS_KEY_ID="$(kubectl --context admin@prd-cph02 get secret models -n llm -o jsonpath='{.data.AWS_ACCESS_KEY_ID}' | base64 -d)" \
+  --from-literal=AWS_SECRET_ACCESS_KEY="$(kubectl --context admin@prd-cph02 get secret models -n llm -o jsonpath='{.data.AWS_SECRET_ACCESS_KEY}' | base64 -d)"
 
-kubectl --context admin@cph02 annotate secret kserve-s3-credentials -n llm \
+kubectl --context admin@prd-cph02 annotate secret kserve-s3-credentials -n llm \
   serving.kserve.io/s3-endpoint=s3.prd-cph02.nicklasfrahm.dev \
   serving.kserve.io/s3-usehttps=1 \
   serving.kserve.io/s3-verifyssl=1 \

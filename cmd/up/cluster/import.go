@@ -57,7 +57,7 @@ func newClusterImportCommand(path *string) *cobra.Command {
 			"It must be complete and match the certificateAuthority of the " + talos.MetaFile + " of the cluster. " +
 			"A different bundle that was already imported is only replaced with --force, as the nodes only " +
 			"accept configs of the bundle they were installed with.",
-		Example: "  up cluster import cph02\n  up cluster import cph02 --file backup/cph02-secrets.yaml",
+		Example: "  up cluster import prd-cph02\n  up cluster import prd-cph02 --file backup/prd-cph02-secrets.yaml",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return newSession(cmd, *path).importBundle(cmd.Context(), home, args[0], file, force)

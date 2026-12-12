@@ -72,7 +72,7 @@ webhook:
   # address.
   auth:
     issuer: "https://cph02.nicklasfrahm.dev:6443"
-    jwksURI: "https://oidc.cph02.nicklasfrahm.dev/openid/v1/jwks"
+    jwksURI: "https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks"
     audience: "argocd-webhook"
     subjects:
       - "system:serviceaccount:platform:up"

@@ -69,9 +69,12 @@ webhook:
   # The gateway only admits projected tokens of these service accounts,
   # which the issuer of their cluster signs. Its keys are fetched from
   # jwksURI, as the discovery document of the issuer advertises an internal
-  # address.
+  # address. Tokens of any of the issuers are admitted, so that the issuer
+  # can be rotated.
   auth:
-    issuer: "https://cph02.nicklasfrahm.dev:6443"
+    issuers:
+      - "https://cph02.nicklasfrahm.dev:6443"
+      - "https://oidc.prd-cph02.nicklasfrahm.dev"
     jwksURI: "https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks"
     audience: "argocd-webhook"
     subjects:

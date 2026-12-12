@@ -7,9 +7,15 @@ extraArgs:
   # Advertise the public JWKS in the OIDC discovery document, not a node IP.
   service-account-jwks-uri: https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks
 ---
-# Pinned to the previous endpoint, which Infisical, up, monitoring, llm and the
-# ArgoCD webhooks trust; moving it needs a staged rotation.
+# Signs with the previous issuer and also accepts the next one, ahead of
+# rotating to it; pinned audiences keep the default token audience unchanged.
 apiVersion: v1alpha1
 kind: KubeServiceAccountConfig
 issuer:
   issuerURL: https://cph02.nicklasfrahm.dev:6443
+accepted:
+  issuers:
+    - https://oidc.prd-cph02.nicklasfrahm.dev
+  audiences:
+    - https://cph02.nicklasfrahm.dev:6443
+    - https://oidc.prd-cph02.nicklasfrahm.dev

@@ -12,23 +12,28 @@ spec:
     - group: gateway.networking.k8s.io
       kind: HTTPRoute
       name: {{ printf "%s-webhook" .Release.Name | quote }}
+  # One provider per issuer, as a provider verifies exactly one issuer.
   jwt:
     providers:
-      - name: service-accounts
-        issuer: {{ required "webhook.auth.issuer is required" .Values.webhook.auth.issuer | quote }}
+      {{- range $index, $issuer := required "webhook.auth.issuers is required" .Values.webhook.auth.issuers }}
+      - name: {{ printf "service-accounts-%d" $index | quote }}
+        issuer: {{ $issuer | quote }}
         audiences:
-          - {{ required "webhook.auth.audience is required" .Values.webhook.auth.audience | quote }}
+          - {{ required "webhook.auth.audience is required" $.Values.webhook.auth.audience | quote }}
         remoteJWKS:
-          uri: {{ required "webhook.auth.jwksURI is required" .Values.webhook.auth.jwksURI | quote }}
+          uri: {{ required "webhook.auth.jwksURI is required" $.Values.webhook.auth.jwksURI | quote }}
+      {{- end }}
   authorization:
     defaultAction: Deny
     rules:
-      - name: allow-service-accounts
+      {{- range $index, $issuer := .Values.webhook.auth.issuers }}
+      - name: {{ printf "allow-service-accounts-%d" $index | quote }}
         action: Allow
         principal:
           jwt:
-            provider: service-accounts
+            provider: {{ printf "service-accounts-%d" $index | quote }}
             claims:
               - name: sub
-                values: {{- required "webhook.auth.subjects is required" .Values.webhook.auth.subjects | toYaml | nindent 18 }}
+                values: {{- required "webhook.auth.subjects is required" $.Values.webhook.auth.subjects | toYaml | nindent 18 }}
+      {{- end }}
 {{- end }}

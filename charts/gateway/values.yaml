@@ -20,6 +20,8 @@ gateway:
       # Emit a structured JSON access log to stdout for ingestion by the
       # cluster's logging stack.
       format:
+        # Static level so Loki detects one instead of "unknown".
+        level: "info"
         startTime: "%START_TIME%"
         method: "%REQ(:METHOD)%"
         path: "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"

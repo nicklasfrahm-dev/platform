@@ -33,8 +33,9 @@ external-dns:
   policy: sync
   registry: txt
   extraArgs:
-    # Clusters sharing a zone only touch the records they own.
-    txt-owner-id: '{{ required "global.platform.cluster is required" .Values.global.platform.cluster }}'
+    # Clusters sharing a zone only touch the records they own. Without the
+    # injected cluster, changes are only logged.
+    - '{{ with .Values.global.platform.cluster }}--txt-owner-id={{ . }}{{ else }}--dry-run{{ end }}'
   sources:
     - service
     - gateway-httproute

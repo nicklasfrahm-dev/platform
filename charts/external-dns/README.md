@@ -6,7 +6,7 @@ A Helm chart for deploying [ExternalDNS](https://github.com/kubernetes-sigs/exte
 
 - **Provider**: Cloudflare, authenticated with the API token `CF_API_TOKEN`.
 - **Policy**: `sync`, so records are also deleted when their source is removed.
-- **Ownership**: The TXT registry's owner ID is the cluster name (`global.platform.cluster`, injected by `argocd-apps`), so clusters sharing a zone only touch the records they own.
+- **Ownership**: The TXT registry's owner ID is the cluster name (`global.platform.cluster`, injected by `argocd-apps`), so clusters sharing a zone only touch the records they own. Without it, ExternalDNS runs with `--dry-run` and only logs changes.
 - **Sources**: `Service` and Gateway API `HTTPRoute` resources within `nicklasfrahm.dev`.
 
 ## Secrets

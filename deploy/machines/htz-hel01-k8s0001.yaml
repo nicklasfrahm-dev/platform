@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: antelope
+  name: htz-hel01-k8s0001
 spec:
   hardware:
     vendor: "Hetzner"

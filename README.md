@@ -86,7 +86,7 @@ deploy/
 
 ### Clusters and tenants
 
-Each cluster is named `<environment>-<location>`, for example `prd-cph02` or `stg-hel01`. Each directory directly under a cluster is a **tenant**. A tenant maps to a namespace of the same name, such as `argocd`, `kube-system`, `platform` or `monitoring-system`.
+Each cluster is named `<environment>-<location>`, for example `prd-cph02` or `dev-hel01`. Each directory directly under a cluster is a **tenant**. A tenant maps to a namespace of the same name, such as `argocd`, `kube-system`, `platform` or `monitoring-system`.
 
 Each tenant must be enabled in the `argocd-apps` values for that cluster, for example in [`deploy/services/argocd-apps/20-cluster-prd-cph02.yml`](./deploy/services/argocd-apps/20-cluster-prd-cph02.yml). These values also control namespace creation, namespace labels such as Pod Security levels, and whether auto-sync is on.
 

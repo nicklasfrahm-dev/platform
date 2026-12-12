@@ -1,20 +1,20 @@
 name: hel01
-endpoint: https://antelope.nicklasfrahm.dev:6443
+endpoint: https://dev-hel01.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
 kubernetesVersion: v1.36.3
-talosVersion: v1.13.7
+talosVersion: v1.14.8
 # Public certificate authority of the Kubernetes API, for kubeconfigs.
 certificateAuthority: |
   -----BEGIN CERTIFICATE-----
-  MIIBiTCCATCgAwIBAgIRAKQfXIdOT1PHizcb1oADq6EwCgYIKoZIzj0EAwIwFTET
-  MBEGA1UEChMKa3ViZXJuZXRlczAeFw0yNTAzMzAxNjI4MDVaFw0zNTAzMjgxNjI4
-  MDVaMBUxEzARBgNVBAoTCmt1YmVybmV0ZXMwWTATBgcqhkjOPQIBBggqhkjOPQMB
-  BwNCAARy09FnVkheiqGKrzicJEgeyO97RIfRsxSGl28cLmf9GaxZXAtoQWrCaSI/
-  TmdRj8You79domLt9Q2Hthe8FTqSo2EwXzAOBgNVHQ8BAf8EBAMCAoQwHQYDVR0l
+  MIIBizCCATCgAwIBAgIRAPlUoNmxkqMKP6TKQRB+cNkwCgYIKoZIzj0EAwIwFTET
+  MBEGA1UEChMKa3ViZXJuZXRlczAeFw0yNjEyMTIxMzE2MjZaFw0zNjEyMDkxMzE2
+  MjZaMBUxEzARBgNVBAoTCmt1YmVybmV0ZXMwWTATBgcqhkjOPQIBBggqhkjOPQMB
+  BwNCAAQv8gzj6vS/cp8ETCJlff2KZObDXipK1hlewfXx4Oc9JGVXWvGPCPNVB2MO
+  JvOdRiFD5uw6xx4U6mSbA9994lZwo2EwXzAOBgNVHQ8BAf8EBAMCAoQwHQYDVR0l
   BBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0O
-  BBYEFF24H+hndNBDzllIZPyiC86mxHlLMAoGCCqGSM49BAMCA0cAMEQCIFQG7ftK
-  c9BfEA7j6j9dqSBsOBFfG0Q5IweAhHIhyDkLAiBqwF+EKsqtJa3O4IkAFOgvuYA+
-  aL8bNe6IAwlVY7vzbg==
+  BBYEFNgHLDlIef5zZ3bRbQxHRBemllQeMAoGCCqGSM49BAMCA0kAMEYCIQDPRwqr
+  6A9d0re9MkfHuhAlBIR1R7aDLnyG0EJgjcHvbgIhAKyWpAIOKDfTt4RlQfCaSHiJ
+  tGsB8W0iYfXeHLiqQly/
   -----END CERTIFICATE-----
 # OIDC authentication of the Kubernetes API, see patches/10-role-cp-oidc.yaml.
 oidc:
@@ -27,5 +27,5 @@ pools:
   - name: controlplane
     role: controlplane
     nodes:
-      - name: antelope
+      - name: htz-hel01-k8s0001
         host: 95.216.166.134

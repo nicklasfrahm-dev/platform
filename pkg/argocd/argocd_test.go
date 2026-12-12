@@ -157,8 +157,8 @@ func repository() fstest.MapFS {
 func TestTargets(t *testing.T) {
 	t.Parallel()
 
-	cph02 := argocd.Target{Cluster: "prd-cph02", URL: "https://argocd.cph02.example.com"}
-	hel01 := argocd.Target{Cluster: "stg-hel01", URL: "https://argocd.hel01.example.org"}
+	cph02 := argocd.Target{Cluster: "prd-cph02", URL: "https://argocd.prd-cph02.example.com"}
+	hel01 := argocd.Target{Cluster: "stg-hel01", URL: "https://argocd.stg-hel01.example.org"}
 	both, onlyCph02, onlyHel01 := []argocd.Target{cph02, hel01}, []argocd.Target{cph02}, []argocd.Target{hel01}
 
 	tests := []struct {
@@ -299,8 +299,8 @@ func TestNotifierHandle(t *testing.T) {
 	}
 
 	checkRequests(t, requests, []string{
-		"https://argocd.cph02.example.com" + argocd.ServerPath,
-		"https://argocd.cph02.example.com" + argocd.ApplicationSetPath,
+		"https://argocd.prd-cph02.example.com" + argocd.ServerPath,
+		"https://argocd.prd-cph02.example.com" + argocd.ApplicationSetPath,
 	})
 }
 

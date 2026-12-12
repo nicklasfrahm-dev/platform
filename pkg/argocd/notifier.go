@@ -62,13 +62,13 @@ type ConfigurationSource interface {
 type Target struct {
 	// Cluster is the name of the cluster, such as prd-cph02.
 	Cluster string
-	// URL is the URL of ArgoCD, https://argocd.<location>.<domain>.
+	// URL is the URL of ArgoCD, https://argocd.<cluster>.<domain>.
 	URL string
 }
 
 // Targets returns the ArgoCD instances of the clusters that a push affects,
 // sorted by cluster. A cluster has an ArgoCD instance if it deploys the
-// argocd chart, which is served at https://argocd.<location>.<domain> with
+// argocd chart, which is served at https://argocd.<cluster>.<domain> with
 // the domain in the meta.yaml of the location. A push affects a cluster if
 // it changed a file in the cluster's directory in deploy/clusters or a value
 // file of one of its releases. If GitHub did not list all files of the push,
@@ -116,7 +116,7 @@ func Targets(fsys fs.FS, push Push) ([]Target, error) {
 			continue
 		}
 
-		targets = append(targets, Target{Cluster: name, URL: "https://argocd." + location + "." + domain})
+		targets = append(targets, Target{Cluster: name, URL: "https://argocd." + name + "." + domain})
 	}
 
 	slices.SortFunc(targets, func(a, b Target) int { return strings.Compare(a.Cluster, b.Cluster) })

@@ -1,7 +1,7 @@
 argocd:
   configs:
     cm:
-      url: "https://argocd.cph02.nicklasfrahm.dev"
+      url: "https://argocd.prd-cph02.nicklasfrahm.dev"
 
 httpRoute:
-  hostname: "argocd.cph02.nicklasfrahm.dev"
+  hostname: "argocd.prd-cph02.nicklasfrahm.dev"

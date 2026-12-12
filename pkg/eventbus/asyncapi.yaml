@@ -267,7 +267,7 @@ operations:
       as GitHub's push event to the webhooks of argocd-server, at
       /api/webhook, and of the applicationset-controller, at
       /api/webhook/applicationset, of every cluster with an ArgoCD instance
-      that the push affects, at https://argocd.<location>.<domain>. A push
+      that the push affects, at https://argocd.<cluster>.<domain>. A push
       affects a cluster if it changed a file in its directory in
       deploy/clusters or a value file of one of its releases; a push of which
       GitHub did not list all commits affects all clusters. Every request

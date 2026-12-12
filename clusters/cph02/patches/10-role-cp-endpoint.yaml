@@ -1,0 +1,5 @@
+# Serve the API on the future endpoint, ahead of moving to it.
+apiVersion: v1alpha1
+kind: KubeAPIServerConfig
+certExtraSANs:
+  - prd-cph02.nicklasfrahm.dev

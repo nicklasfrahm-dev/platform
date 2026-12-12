@@ -1,0 +1,3 @@
+chart:
+  name: argocd-apps
+  tag: 4.2.0

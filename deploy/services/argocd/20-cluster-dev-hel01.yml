@@ -1,0 +1,7 @@
+argocd:
+  configs:
+    cm:
+      url: "https://argocd.dev-hel01.nicklasfrahm.dev"
+
+httpRoute:
+  hostname: "argocd.dev-hel01.nicklasfrahm.dev"

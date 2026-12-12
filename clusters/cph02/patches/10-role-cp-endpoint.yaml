@@ -3,6 +3,9 @@ apiVersion: v1alpha1
 kind: KubeAPIServerConfig
 certExtraSANs:
   - cph02.nicklasfrahm.dev
+extraArgs:
+  # Advertise the public JWKS in the OIDC discovery document, not a node IP.
+  service-account-jwks-uri: https://oidc.prd-cph02.nicklasfrahm.dev/openid/v1/jwks
 ---
 # Pinned to the previous endpoint, which Infisical, up, monitoring, llm and the
 # ArgoCD webhooks trust; moving it needs a staged rotation.

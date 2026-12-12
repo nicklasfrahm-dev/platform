@@ -1,0 +1,35 @@
+name: nue01
+endpoint: https://stg-nue01.nicklasfrahm.dev:6443
+domain: nicklasfrahm.dev
+kubernetesVersion: v1.36.3
+talosVersion: v1.14.8
+# Public certificate authority of the Kubernetes API, for kubeconfigs.
+certificateAuthority: |
+  -----BEGIN CERTIFICATE-----
+  MIIBiTCCAS+gAwIBAgIQPAaDQDZhA1fEg+IqycG6+zAKBggqhkjOPQQDAjAVMRMw
+  EQYDVQQKEwprdWJlcm5ldGVzMB4XDTI2MTIxMjE1MjczM1oXDTM2MTIwOTE1Mjcz
+  M1owFTETMBEGA1UEChMKa3ViZXJuZXRlczBZMBMGByqGSM49AgEGCCqGSM49AwEH
+  A0IABM5/c3/O2KVwKKT010IJtqifZgFJVSv6n9d8R9yDZVqOFshrNGt6Z74N9JQN
+  BA4pmlP9Grfg9W+x1FV+Ml4aZ9WjYTBfMA4GA1UdDwEB/wQEAwIChDAdBgNVHSUE
+  FjAUBggrBgEFBQcDAQYIKwYBBQUHAwIwDwYDVR0TAQH/BAUwAwEB/zAdBgNVHQ4E
+  FgQUIz9L7CCaUGGDTnJNz45PIb7avSowCgYIKoZIzj0EAwIDSAAwRQIgOPVn5VF1
+  6pu/ZuKmwUO2SWtMtIigWzVRxyPjis7kckMCIQCdbU+/Tywbt921MKgb+seyqux+
+  OZsIGuVzxvAKzwISmw==
+  -----END CERTIFICATE-----
+# OIDC authentication of the Kubernetes API, see patches/10-role-cp-oidc.yaml.
+oidc:
+  issuerURL: https://auth.nicklasfrahm.dev
+  clientID: kubernetes
+  extraScopes:
+    - email
+    - groups
+pools:
+  - name: controlplane
+    role: controlplane
+    nodes:
+      - name: ncp-nue01-k8s0001
+        host: 89.58.10.235
+      - name: ncp-nue01-k8s0002
+        host: 89.58.56.113
+      - name: ncp-nue01-k8s0003
+        host: 89.58.58.184

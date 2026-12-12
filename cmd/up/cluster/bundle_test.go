@@ -259,7 +259,7 @@ func (test importCase) run(t *testing.T) {
 	args := append([]string{"import", bundleCluster, "--config", sess.ConfigPath, "--" + clusterHomeFlag, home},
 		test.args...)
 
-	out, err := run(t, "", args...)
+	out, err := run(t, args...)
 	clienttest.AssertError(t, err, test.wantErr)
 	clienttest.AssertOutput(t, out, test.wantOut)
 
@@ -271,7 +271,7 @@ func (test importCase) run(t *testing.T) {
 func TestClusterImportUnknownCluster(t *testing.T) {
 	t.Parallel()
 
-	_, err := run(t, "", "import", "unknown", "--"+clusterHomeFlag, t.TempDir())
+	_, err := run(t, "import", "unknown", "--"+clusterHomeFlag, t.TempDir())
 	clienttest.AssertError(t, err, "Run up in the root of the platform repository")
 }
 

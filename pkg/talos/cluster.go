@@ -3,7 +3,7 @@
 // their Talos API, as talosctl would. It reports no progress itself, so that
 // the client of up can present it.
 //
-// A cluster is a directory, such as clusters/cph02, that contains:
+// A cluster is a directory, such as clusters/prd-cph02, that contains:
 //
 //   - meta.yaml, which describes the cluster and its pools of nodes,
 //   - patches/, the config patches applied to all, a role or a pool of nodes,

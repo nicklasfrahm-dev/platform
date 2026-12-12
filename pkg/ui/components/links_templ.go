@@ -15,7 +15,7 @@ import (
 )
 
 // ClusterLinks maps the names of deployed clusters, such as prd-cph02, to the
-// clusters defined in clusters/, such as cph02.
+// clusters defined in clusters/ of the same name.
 type ClusterLinks map[string]string
 
 // NewClusterLinks links every cluster to its deployment.

@@ -38,7 +38,7 @@ func newClusterRolloutCommand(path *string) *cobra.Command {
 			"in memory and are never written to disk.\n\n" +
 			"The server rolls out a cluster whenever a push changes its directory, so this is meant to roll " +
 			"out changes that are not pushed yet, or to retry a rollout that failed.",
-		Example: "  up cluster rollout cph02",
+		Example: "  up cluster rollout prd-cph02",
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)

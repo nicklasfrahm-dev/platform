@@ -1,4 +1,4 @@
-name: cph02
+name: prd-cph02
 endpoint: https://prd-cph02.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
 kubernetesVersion: v1.37.3

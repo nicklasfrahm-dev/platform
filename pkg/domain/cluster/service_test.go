@@ -71,7 +71,7 @@ func metaYAML(version string) *fstest.MapFile {
 }
 
 func metaWithTalos(version, talos string) *fstest.MapFile {
-	return &fstest.MapFile{Data: []byte(`name: cph02
+	return &fstest.MapFile{Data: []byte(`name: prd-cph02
 endpoint: https://cph02.example.com:6443
 domain: example.com
 kubernetesVersion: ` + version + `
@@ -106,8 +106,8 @@ func newServiceWith(
 	}
 
 	svc := cluster.NewService(cluster.NewRepository(staticSource{files: fstest.MapFS{
-		"clusters/cph02/meta.yaml":                         file,
-		"clusters/cph02/README.md":                         {Data: []byte("ignored")},
+		"clusters/prd-cph02/meta.yaml":                     file,
+		"clusters/prd-cph02/README.md":                     {Data: []byte("ignored")},
 		"clusters/empty/README.md":                         {Data: []byte("no meta.yaml")},
 		"deploy/clusters/prd-cph02/platform/dex.yml":       release("dex"),
 		"deploy/clusters/prd-cph02/kube-system/cilium.yml": release(cilium),
@@ -123,14 +123,14 @@ func newServiceWith(
 func TestServiceGet(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	checkType(t, got.APIVersion, got.Kind, got.Metadata.ResourceVersion, cluster.KindCluster)
 
-	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Metadata.Name != "cph02" {
+	if got.Status.Nodes != 3 || len(got.Spec.Pools) != 2 || got.Metadata.Name != "prd-cph02" {
 		t.Fatalf("unexpected cluster: %+v", got)
 	}
 
@@ -203,7 +203,7 @@ func TestServiceLifecycle(t *testing.T) {
 func TestServiceDeployment(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestServiceDeployment(t *testing.T) {
 func TestServiceInstanceUpdates(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "cph02")
+	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +287,7 @@ func TestServiceTalos(t *testing.T) {
 
 			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.pinned), staticLifecycles{}, testCase.releases)
 
-			got, err := svc.Get(t.Context(), "cph02")
+			got, err := svc.Get(t.Context(), "prd-cph02")
 			if err != nil {
 				t.Fatal(err)
 			}

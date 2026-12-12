@@ -46,7 +46,7 @@ func RootCommand() *cobra.Command {
 		Use:   "talos",
 		Short: "Generate and apply the Talos configs of the clusters",
 		Long: "Generate the Talos machine configs of the clusters of the platform and apply them to their " +
-			"nodes through the Talos API. A cluster is a directory, such as clusters/cph02, with a meta.yaml that " +
+			"nodes through the Talos API. A cluster is a directory, such as clusters/prd-cph02, with a meta.yaml that " +
 			"describes its pools of nodes, the config patches in patches/ and the secret bundle secrets.yaml.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {

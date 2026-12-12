@@ -81,7 +81,7 @@ func TestGitHubRebase(t *testing.T) {
 	}
 
 	ref := fake.bodies["PATCH "+repoPath+"git/refs/heads/up/tasks/"+taskID]
-	if ref["sha"] != "commit1" || ref["force"] != true {
+	if ref["sha"] != newCommit || ref["force"] != true {
 		t.Fatalf("got ref update %v, want a forced update to commit1", ref)
 	}
 

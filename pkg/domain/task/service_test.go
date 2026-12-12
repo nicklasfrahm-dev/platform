@@ -3,20 +3,31 @@ package task_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 const (
 	target = "cert-manager"
 	// baseCommit is the commit changes are based on.
 	baseCommit = "abc"
+	// newCommit is the commit that changes are committed as.
+	newCommit = "commit1"
+	// dexChart is a second chart that tasks change.
+	dexChart = "dex"
+	// imageTag is a key of the release files of instances.
+	imageTag = "image.tag"
+	// pinnedVersion is a version that a release pins.
+	pinnedVersion = "1.0.0"
 )
 
 var errBoom = errors.New("boom")
@@ -32,6 +43,8 @@ type fakeStore struct {
 	rebased map[string]task.Change
 	// canceled are the reasons tasks were canceled for, by task ID.
 	canceled map[string]string
+	// deleted are the IDs of the tasks whose branches were deleted.
+	deleted []string
 }
 
 func (s *fakeStore) Rebase(_ context.Context, rebased task.Task, change task.Change) (bool, error) {
@@ -93,7 +106,15 @@ func (s *fakeStore) Get(_ context.Context, id string) (task.Task, error) {
 	return task.Task{}, task.ErrNotFound
 }
 
-func (s *fakeStore) Open(_ context.Context, opened task.Task, change task.Change) (task.PullRequest, error) {
+func (s *fakeStore) Commit(context.Context, task.Change) (string, error) {
+	return newCommit, nil
+}
+
+func (s *fakeStore) Branch(context.Context, task.Task, string) error {
+	return nil
+}
+
+func (s *fakeStore) OpenPullRequest(_ context.Context, opened task.Task, change task.Change) (task.PullRequest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -113,57 +134,117 @@ func (s *fakeStore) Open(_ context.Context, opened task.Task, change task.Change
 	return pullRequest, nil
 }
 
+func (s *fakeStore) Label(context.Context, task.PullRequest) error {
+	return nil
+}
+
+func (s *fakeStore) DeleteBranch(_ context.Context, deleted task.Task) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.deleted = append(s.deleted, deleted.Metadata.Name)
+
+	return nil
+}
+
 // fakeDriver plans a fixed change or fails.
 type fakeDriver struct {
 	err error
 }
 
-func (d fakeDriver) Plan(_ context.Context, target string) (task.Change, error) {
+func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, error) {
 	if d.err != nil {
 		return task.Change{}, d.err
 	}
 
-	return task.Change{Title: "upgrade " + target, Base: baseCommit, Files: map[string][]byte{"a": []byte("b")}}, nil
+	return task.Change{
+		Title: "upgrade " + spec.Application,
+		Base:  baseCommit,
+		Files: map[string][]byte{"a": []byte("b")},
+	}, nil
 }
 
-func newService(store task.Store, driver task.Driver) *task.Service {
-	return task.NewService(store, task.Drivers{task.ChartUpgrade: driver}, slog.New(slog.DiscardHandler))
+func newService(t *testing.T, store task.Store, driver task.Driver, opts ...task.Option) *task.Service {
+	t.Helper()
+
+	drivers := task.Drivers{task.ChartUpgrade: driver, task.ChartRelease: driver}
+
+	service, err := task.NewService(store, drivers, workflow.NewMemory(), slog.New(slog.DiscardHandler), opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return service
+}
+
+// waitTimeout bounds how long the tests wait for a task.
+const waitTimeout = 10 * time.Second
+
+// waitForTask waits until done reports true for the task with the ID and
+// returns the task.
+func waitForTask(t *testing.T, service *task.Service, taskID string, done func(task.Task) bool) task.Task {
+	t.Helper()
+
+	deadline := time.Now().Add(waitTimeout)
+
+	for {
+		got, err := service.Get(t.Context(), taskID)
+		if err == nil && done(got) {
+			return got
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("got %+v, %v, want the task to progress", got.Status, err)
+		}
+
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// opened reports whether a task opened its pull request.
+func opened(got task.Task) bool {
+	return got.Status.Phase == task.TaskPhaseRunning && got.Status.PullRequest != nil
+}
+
+// failed reports whether a task failed.
+func failed(got task.Task) bool {
+	return got.Status.Phase == task.TaskPhaseFailed
 }
 
 func TestCreate(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{}
-	service := newService(store, fakeDriver{})
+	service := newService(t, store, fakeDriver{})
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if created.Status.Phase != task.TaskPhaseRunning || created.Status.PullRequest == nil {
-		t.Fatalf("got %+v, want a running task with a pull request", created)
+	if created.Status.Phase != task.TaskPhaseOpen || created.Status.PullRequest != nil {
+		t.Fatalf("got %+v, want an open task without a pull request", created.Status)
 	}
 
 	if created.Kind != task.KindTask {
 		t.Fatalf("got kind %s, want %s", created.Kind, task.KindTask)
 	}
 
+	waitForTask(t, service, created.Metadata.Name, opened)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
 	if len(store.changes) != 1 || store.changes[0].Title != "upgrade "+target {
 		t.Fatalf("got changes %+v, want one upgrade", store.changes)
-	}
-
-	got, err := service.Get(t.Context(), created.Metadata.Name)
-	if err != nil || got.Metadata.Name != created.Metadata.Name {
-		t.Fatalf("got %+v, %v, want the created task", got, err)
 	}
 }
 
 func TestCreateID(t *testing.T) {
 	t.Parallel()
 
-	created, err := newService(&fakeStore{}, fakeDriver{}).Create(t.Context(),
-		task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := newService(t, &fakeStore{}, fakeDriver{}).Create(t.Context(),
+		upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +258,8 @@ func TestCreateID(t *testing.T) {
 func TestCreateConflict(t *testing.T) {
 	t.Parallel()
 
-	service := newService(&fakeStore{}, fakeDriver{})
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	service := newService(t, &fakeStore{}, fakeDriver{})
+	spec := upgradeSpec(target)
 
 	_, err := service.Create(t.Context(), spec)
 	if err != nil {
@@ -197,51 +278,52 @@ func TestCreateConflict(t *testing.T) {
 }
 
 type createErrorTest struct {
-	name   string
-	store  task.Store
-	driver task.Driver
-	spec   task.TaskSpec
-	err    error
-	listed int
+	name  string
+	store task.Store
+	spec  task.TaskSpec
+	err   error
 }
 
 func createErrorTests() []createErrorTest {
-	upgrade := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
-
 	return []createErrorTest{
-		{name: "disabled", spec: upgrade, err: task.ErrDisabled},
+		{name: "disabled", spec: upgradeSpec(target), err: task.ErrDisabled},
 		{
 			name:  "unsupported type",
 			store: &fakeStore{},
-			spec:  task.TaskSpec{Type: "Unknown", Target: target},
+			spec:  task.TaskSpec{Type: "Unknown", Targets: []task.TaskTarget{{Service: target}}},
 			err:   task.ErrInvalid,
 		},
-		{name: "missing target", store: &fakeStore{}, spec: task.TaskSpec{Type: task.ChartUpgrade}, err: task.ErrInvalid},
 		{
-			name:   "invalid target is not tracked",
-			store:  &fakeStore{},
-			driver: fakeDriver{err: task.ErrInvalid},
-			spec:   upgrade,
-			err:    task.ErrInvalid,
+			name:  "missing application",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartUpgrade},
+			err:   task.ErrInvalid,
 		},
 		{
-			name:   "failed plan is tracked",
-			store:  &fakeStore{},
-			driver: fakeDriver{err: errBoom},
-			spec:   upgrade,
-			err:    errBoom,
-			listed: 1,
+			name:  "upgrade with key",
+			store: &fakeStore{},
+			spec: task.TaskSpec{
+				Type: task.ChartUpgrade, Application: target, Targets: []task.TaskTarget{{Service: target, Key: imageTag}},
+			},
+			err: task.ErrInvalid,
 		},
 		{
-			name:   "failed pull request is tracked",
-			store:  &fakeStore{openErr: errBoom},
-			spec:   upgrade,
-			err:    errBoom,
-			listed: 1,
+			name:  "release without application",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartRelease},
+			err:   task.ErrInvalid,
+		},
+		{name: "duplicate target", store: &fakeStore{}, spec: upgradeSpec(target, dexChart, dexChart), err: task.ErrInvalid},
+		{
+			name:  "upgrade with version",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.ChartUpgrade, Application: target, Version: pinnedVersion},
+			err:   task.ErrInvalid,
 		},
 	}
 }
 
+// TestCreateErrors checks the tasks that are rejected before they start.
 func TestCreateErrors(t *testing.T) {
 	t.Parallel()
 
@@ -249,12 +331,7 @@ func TestCreateErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			driver := testCase.driver
-			if driver == nil {
-				driver = fakeDriver{}
-			}
-
-			service := newService(testCase.store, driver)
+			service := newService(t, testCase.store, fakeDriver{})
 
 			_, err := service.Create(t.Context(), testCase.spec)
 			if !errors.Is(err, testCase.err) {
@@ -262,12 +339,86 @@ func TestCreateErrors(t *testing.T) {
 			}
 
 			list, err := service.List(t.Context())
-			if err != nil || len(list.Items) != testCase.listed {
-				t.Fatalf("got %d tasks, %v, want %d", len(list.Items), err, testCase.listed)
+			if err != nil || len(list.Items) != 0 {
+				t.Fatalf("got %d tasks, %v, want none", len(list.Items), err)
+			}
+		})
+	}
+}
+
+type createFailureTest struct {
+	name   string
+	store  *fakeStore
+	driver task.Driver
+	// opened is a task that opens its pull request once the service cached
+	// the stored tasks, so that only the workflow finds it.
+	opened *task.Task
+	// message is part of the message of the failed task.
+	message string
+}
+
+func createFailureTests() []createFailureTest {
+	return []createFailureTest{
+		{
+			name:    "invalid target",
+			store:   &fakeStore{},
+			driver:  fakeDriver{err: fmt.Errorf("%w: up to date", task.ErrInvalid)},
+			message: "up to date",
+		},
+		{name: "failed plan", store: &fakeStore{}, driver: fakeDriver{err: errBoom}, message: errBoom.Error()},
+		{name: "failed pull request", store: &fakeStore{openErr: errBoom}, driver: fakeDriver{}, message: errBoom.Error()},
+		{
+			name:    "equal task opened",
+			store:   &fakeStore{},
+			driver:  fakeDriver{},
+			opened:  storedOpenTask("019af5d2-3c4e-7a1b-9c2d-000000000001"),
+			message: task.ErrConflict.Error(),
+		},
+	}
+}
+
+// storedOpenTask returns a stored task with an open pull request.
+func storedOpenTask(id string) *task.Task {
+	return &task.Task{
+		Metadata: meta.ObjectMeta{Name: id},
+		Spec:     upgradeSpec(target),
+		Status: task.TaskStatus{
+			Phase:       task.TaskPhaseRunning,
+			PullRequest: &task.PullRequest{Number: 1, State: task.PullRequestStateOpen},
+		},
+	}
+}
+
+// TestCreateFailures checks the tasks that start but fail, which are listed
+// as failed with the reason.
+func TestCreateFailures(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range createFailureTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := newService(t, testCase.store, testCase.driver)
+
+			_, err := service.List(t.Context())
+			if err != nil {
+				t.Fatal(err)
 			}
 
-			if testCase.listed > 0 && list.Items[0].Status.Phase != task.TaskPhaseFailed {
-				t.Fatalf("got phase %s, want %s", list.Items[0].Status.Phase, task.TaskPhaseFailed)
+			if testCase.opened != nil {
+				testCase.store.mu.Lock()
+				testCase.store.tasks = append(testCase.store.tasks, *testCase.opened)
+				testCase.store.mu.Unlock()
+			}
+
+			created, err := service.Create(t.Context(), upgradeSpec(target))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := waitForTask(t, service, created.Metadata.Name, failed)
+			if !strings.Contains(got.Status.Message, testCase.message) {
+				t.Fatalf("got message %q, want it to contain %q", got.Status.Message, testCase.message)
 			}
 		})
 	}
@@ -276,7 +427,7 @@ func TestCreateErrors(t *testing.T) {
 func TestGetNotFound(t *testing.T) {
 	t.Parallel()
 
-	service := newService(&fakeStore{}, fakeDriver{})
+	service := newService(t, &fakeStore{}, fakeDriver{})
 
 	for _, name := range []string{
 		// An unknown UUID v7.
@@ -298,7 +449,7 @@ func TestGetNotFound(t *testing.T) {
 func TestActive(t *testing.T) {
 	t.Parallel()
 
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
+	spec := upgradeSpec(target)
 
 	tests := []struct {
 		phase task.TaskPhase
@@ -321,8 +472,8 @@ func TestActive(t *testing.T) {
 func TestInProgress(t *testing.T) {
 	t.Parallel()
 
-	spec := task.TaskSpec{Type: task.ChartUpgrade, Target: target}
-	other := task.TaskSpec{Type: task.ChartUpgrade, Target: "dex"}
+	spec := upgradeSpec(target)
+	other := upgradeSpec(dexChart)
 	newTask := func(name string, spec task.TaskSpec, phase task.TaskPhase) task.Task {
 		return task.Task{Metadata: meta.ObjectMeta{Name: name}, Spec: spec, Status: task.TaskStatus{Phase: phase}}
 	}
@@ -344,5 +495,69 @@ func TestInProgress(t *testing.T) {
 
 	if strings.Join(names, ",") != "running,open" {
 		t.Fatalf("got %v, want [running open]", names)
+	}
+}
+
+// blockingDriver plans like fakeDriver once it is released.
+type blockingDriver struct {
+	planning chan struct{}
+	release  chan struct{}
+}
+
+func (d blockingDriver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, error) {
+	d.planning <- struct{}{}
+
+	<-d.release
+
+	return fakeDriver{}.Plan(ctx, spec)
+}
+
+func TestCreateListsRunningTask(t *testing.T) {
+	t.Parallel()
+
+	driver := blockingDriver{planning: make(chan struct{}), release: make(chan struct{})}
+	service := newService(t, &fakeStore{}, driver)
+	spec := upgradeSpec(target)
+
+	created, err := service.Create(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	<-driver.planning
+
+	got, err := service.Get(t.Context(), created.Metadata.Name)
+	if err != nil || got.Status.Phase != task.TaskPhaseRunning || got.Status.PullRequest != nil {
+		t.Fatalf("got %+v, %v, want the task running without a pull request", got.Status, err)
+	}
+
+	_, err = service.Create(t.Context(), spec)
+	if !errors.Is(err, task.ErrConflict) {
+		t.Fatalf("got %v while an equal task is running, want %v", err, task.ErrConflict)
+	}
+
+	close(driver.release)
+
+	waitForTask(t, service, created.Metadata.Name, opened)
+}
+
+func TestCreateDeletesBranchOnFailure(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{openErr: errBoom}
+	service := newService(t, store, fakeDriver{})
+
+	created, err := service.Create(t.Context(), upgradeSpec(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForTask(t, service, created.Metadata.Name, failed)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	if len(store.deleted) != 1 || store.deleted[0] != created.Metadata.Name {
+		t.Fatalf("got deleted branches %v, want the branch of %s", store.deleted, created.Metadata.Name)
 	}
 }

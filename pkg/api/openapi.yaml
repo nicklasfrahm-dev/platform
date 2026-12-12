@@ -409,7 +409,11 @@ paths:
       tags:
         - task
       operationId: createTask
-      summary: Create a task and open its pull request.
+      summary: Create a task, which opens its pull request in the background.
+      description: |
+        Returns as soon as the task is queued. The task plans its change and
+        opens its pull request in the background, also if this server
+        restarts. Follow its progress with the status of the task.
       requestBody:
         required: true
         content:
@@ -418,7 +422,7 @@ paths:
               $ref: "#/components/schemas/CreateTaskRequest"
       responses:
         "201":
-          description: The task, whose pull request has been opened.
+          description: The task, which is open and has no pull request yet.
           content:
             application/json:
               schema:
@@ -445,6 +449,31 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Task"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/tasks/{id}/status:
+    get:
+      tags:
+        - task
+      operationId: getTaskStatus
+      summary: Get the status of a task.
+      description: |
+        The status subresource of a task, which reports its progress, such as
+        once its pull request has been opened.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the task, a UUID v7.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The status of the task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskStatus"
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/whoami:
@@ -1503,28 +1532,67 @@ components:
     TaskType:
       type: string
       description: |
-        What the task does. ChartUpgrade upgrades all dependencies of a chart
-        to their latest upstream version and bumps the chart's version.
-        ChartRelease deploys the version of a chart in charts/ to all of its
-        outdated instances, whose target is the name of the chart.
+        What the task does. ChartUpgrade upgrades the dependencies of a chart
+        to their latest upstream version and bumps its version.
+        ChartRelease deploys the version of a chart in charts/ to its
+        outdated instances.
       enum: [ChartUpgrade, ChartRelease]
     TaskSpec:
       type: object
-      required: [type, target]
+      required: [type, application]
+      description: |
+        What the task changes, in a single pull request. Only one task of a
+        type and application is in progress at a time. ChartUpgrade tasks
+        upgrade the dependencies of the chart named by application, those
+        their targets name or all of them without targets. ChartRelease tasks
+        release the version in charts/ of the chart named by application, to
+        the instances of the services their targets name, or to all instances
+        that deploy it without targets.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
-        target:
+        application:
           type: string
-          description: Name of the object the task changes, such as the chart directory.
+          description: Chart that the task upgrades or releases.
           example: cert-manager
+        version:
+          type: string
+          description: |
+            Version of the chart that a ChartRelease task releases instead of
+            the version in charts/, to all instances that deploy another
+            version, so that it may also roll back. ChartUpgrade tasks have no
+            version.
+          example: 1.19.2
+        targets:
+          type: array
+          description: What the task changes of its application, all of it without targets.
+          items:
+            $ref: "#/components/schemas/TaskTarget"
+    TaskTarget:
+      type: object
+      required: [service]
+      properties:
+        service:
+          type: string
+          description: |
+            The dependency of the chart that a ChartUpgrade task upgrades, or
+            the service whose instances a ChartRelease task releases to.
+          example: envoy-gateway
+        key:
+          type: string
+          description: |
+            For ChartRelease tasks, the dotted path of the value in the
+            release files of the instances that holds the version of the
+            chart, chart.tag by default. ChartUpgrade targets have no key.
+          example: image.tag
     TaskPhase:
       type: string
       description: |
         Open tasks have not started yet. Running tasks are opening their pull
         request or wait for it to be merged. Completed tasks have been merged.
-        Failed tasks could not open their pull request or it was closed
-        without merging. Canceled tasks were superseded by a change of the
+        Failed tasks could not be planned, such as for a chart that is up to
+        date, could not open their pull request, or it was closed without
+        merging. Canceled tasks were superseded by a change of the
         base branch, which already contains what they would change, and their
         pull request was closed.
       enum: [Open, Running, Completed, Failed, Canceled]

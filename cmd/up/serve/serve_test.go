@@ -11,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/version"
 )
 
 // The test signals the whole process, so it must not run in parallel.
@@ -127,5 +129,31 @@ func request(t *testing.T, url string) string {
 		}
 
 		return string(body)
+	}
+}
+
+func TestWorkflowAppVersion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		version string
+		want    string
+	}{
+		{version: "v0.176.1", want: "0"},
+		{version: "v1.2.3", want: "1"},
+		{version: "v12.0.0-rc.1", want: "12"},
+		{version: "v0.176.2-0.20261210120000-0123456789ab+dirty", want: "0"},
+		// Test binaries have no version, so they report dev.
+		{version: version.String(), want: "0"},
+		{version: "1.2.3", want: "1"},
+		{version: "2.0.0-rc.1+build", want: "2"},
+		{version: "vv1.2.3", want: "0"},
+		{version: "", want: "0"},
+	}
+
+	for _, test := range tests {
+		if got := workflowAppVersion(test.version); got != test.want {
+			t.Errorf("got %q for %q, want %q", got, test.version, test.want)
+		}
 	}
 }

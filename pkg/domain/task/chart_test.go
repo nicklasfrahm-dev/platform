@@ -3,6 +3,7 @@ package task_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -16,8 +17,47 @@ type fakePlanner struct {
 	err     error
 }
 
-func (p fakePlanner) PlanUpgrade(context.Context, string) (chart.Upgrade, error) {
+func (p fakePlanner) PlanUpgrade(context.Context, string, []string) (chart.Upgrade, error) {
 	return p.upgrade, p.err
+}
+
+// recordingPlanner records the chart and dependencies it was asked to
+// upgrade.
+type recordingPlanner struct {
+	name string
+	only []string
+}
+
+func (p *recordingPlanner) PlanUpgrade(_ context.Context, name string, only []string) (chart.Upgrade, error) {
+	p.name, p.only = name, only
+
+	return chart.Upgrade{Chart: name, File: "charts/" + name + "/Chart.yaml", Revision: baseCommit}, nil
+}
+
+// upgradeSpec returns the spec of a task upgrading the dependencies of a
+// chart, all of them without dependencies.
+func upgradeSpec(name string, dependencies ...string) task.TaskSpec {
+	targets := make([]task.TaskTarget, 0, len(dependencies))
+	for _, dependency := range dependencies {
+		targets = append(targets, task.TaskTarget{Service: dependency})
+	}
+
+	return task.TaskSpec{Type: task.ChartUpgrade, Application: name, Targets: targets}
+}
+
+func TestChartUpgradeDriverTargets(t *testing.T) {
+	t.Parallel()
+
+	planner := &recordingPlanner{}
+
+	_, err := task.NewChartUpgradeDriver(planner).Plan(t.Context(), upgradeSpec(dexChart, postgres, "redis"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if planner.name != dexChart || !slices.Equal(planner.only, []string{postgres, "redis"}) {
+		t.Fatalf("got %s with %v, want the dependencies of dex", planner.name, planner.only)
+	}
 }
 
 func TestChartUpgradeDriver(t *testing.T) {
@@ -36,7 +76,7 @@ func TestChartUpgradeDriver(t *testing.T) {
 		Content:       []byte("version: 1.1.0\n"),
 	}
 
-	change, err := task.NewChartUpgradeDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), target)
+	change, err := task.NewChartUpgradeDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +110,7 @@ func TestChartUpgradeDriverErrors(t *testing.T) {
 	}
 
 	for _, testCase := range tests {
-		_, err := task.NewChartUpgradeDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), target)
+		_, err := task.NewChartUpgradeDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), upgradeSpec(target))
 		if !errors.Is(err, testCase.want) {
 			t.Errorf("got %v for %v, want %v", err, testCase.err, testCase.want)
 		}

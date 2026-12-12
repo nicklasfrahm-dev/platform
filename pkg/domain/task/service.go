@@ -1,8 +1,8 @@
 // Package task implements the task domain: changes to the platform repository
 // that are proposed as pull requests. Every task is backed by its pull
-// request, so tasks are shared by all replicas and survive restarts. Only
-// tasks that have not opened their pull request yet, or whose change the
-// store does not list yet, live in memory.
+// request, so tasks are shared by all replicas and survive restarts. Tasks
+// open their pull request in a durable workflow, which shows them until the
+// store lists their pull request.
 package task
 
 import (
@@ -20,6 +20,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 const (
@@ -28,11 +29,10 @@ const (
 	// KindTaskList is the kind of lists of tasks.
 	KindTaskList = "TaskList"
 
-	// runTimeout bounds planning a task and opening its pull request.
-	runTimeout = 2 * time.Minute
 	// listTTL is how long the stored tasks are cached.
 	listTTL = 30 * time.Second
-	// retention is how long tasks without a pull request are kept in memory.
+	// retention is how long tasks are shown that the store does not list,
+	// such as those that failed before opening their pull request.
 	retention = 24 * time.Hour
 	// eventTTL is how long a task as an event reported it is shown instead
 	// of the store listing it differently. The GitHub API lists changes a
@@ -64,24 +64,37 @@ type Change struct {
 	Files map[string][]byte
 }
 
-// Driver plans the change of a type of task. Errors wrapping ErrInvalid
-// mean that the target cannot be changed, such as a chart that is already up
-// to date.
+// Driver plans the change of a type of task, which changes all of its
+// targets in a single pull request. Errors wrapping ErrInvalid mean that the
+// task cannot change its targets, such as charts that are already up to date.
 type Driver interface {
-	Plan(ctx context.Context, target string) (Change, error)
+	Plan(ctx context.Context, spec TaskSpec) (Change, error)
 }
 
 // Drivers registers the driver of every supported task type.
 type Drivers map[TaskType]Driver
 
-// Store persists tasks as pull requests.
+// Store persists tasks as pull requests. A workflow opens the pull request
+// of a task in steps, which may run again if they were interrupted, so the
+// steps are idempotent.
 type Store interface {
 	// List returns the tasks of all pull requests.
 	List(ctx context.Context) ([]Task, error)
 	// Get returns the task with the given ID or ErrNotFound.
 	Get(ctx context.Context, id string) (Task, error)
-	// Open opens the pull request of a task with the change.
-	Open(ctx context.Context, task Task, change Change) (PullRequest, error)
+	// Commit creates a commit with the change on top of its base and
+	// returns its hash.
+	Commit(ctx context.Context, change Change) (string, error)
+	// Branch points the branch of a task at commit and creates it if it
+	// does not exist.
+	Branch(ctx context.Context, task Task, commit string) error
+	// OpenPullRequest opens the pull request of a task's branch with the
+	// change, or returns the pull request that is already open.
+	OpenPullRequest(ctx context.Context, task Task, change Change) (PullRequest, error)
+	// Label labels the pull request of a task with Label, which lists it.
+	Label(ctx context.Context, pullRequest PullRequest) error
+	// DeleteBranch deletes the branch of a task, if it exists.
+	DeleteBranch(ctx context.Context, task Task) error
 	// Rebase replaces the commit of a task's pull request with the change,
 	// which is planned on top of the new head of the base branch. It
 	// reports false if the pull request is already based on it and fails
@@ -104,16 +117,21 @@ func WithPublisher(publisher eventbus.Publisher) Option {
 
 // Service creates and lists tasks.
 type Service struct {
-	store     Store
-	drivers   Drivers
+	store    Store
+	drivers  Drivers
+	engine   workflow.Engine
+	workflow workflow.Workflow[runInput, runOutput]
+	// workflows are the names of all registered versions of the workflow,
+	// which list the tasks.
+	workflows []string
 	logger    *slog.Logger
 	now       func() time.Time
 	publisher eventbus.Publisher
 	// changes notifies subscribers whenever tasks may have changed.
 	changes *pubsub.Broker[struct{}]
 
-	// local holds tasks until the store lists them as they are: those
-	// created by this replica and those reported by events.
+	// local holds the tasks reported by events until the store lists them
+	// as they are.
 	mu    sync.Mutex
 	local map[string]localTask
 
@@ -122,12 +140,21 @@ type Service struct {
 	cachedAt time.Time
 }
 
-// NewService creates a service that persists tasks in store. Without a store,
-// no tasks can be created.
-func NewService(store Store, drivers Drivers, logger *slog.Logger, opts ...Option) *Service {
+// NewService creates a service that persists tasks in store and opens their
+// pull requests in workflows run by engine. It registers the workflow with
+// engine, so it must be created before the engine runs workflows. Without a
+// store, no tasks can be created.
+func NewService(
+	store Store,
+	drivers Drivers,
+	engine workflow.Engine,
+	logger *slog.Logger,
+	opts ...Option,
+) (*Service, error) {
 	service := &Service{
 		store:   store,
 		drivers: drivers,
+		engine:  engine,
 		logger:  logger,
 		now:     time.Now,
 		changes: pubsub.NewBroker[struct{}](),
@@ -138,7 +165,19 @@ func NewService(store Store, drivers Drivers, logger *slog.Logger, opts ...Optio
 		opt(service)
 	}
 
-	return service
+	// New tasks start the latest version, while the tasks in flight finish
+	// with the version they started, see workflow.Versions.
+	run, err := workflow.Register(engine, workflowName, workflow.Versions[runInput, runOutput]{
+		1: service.run,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to register task workflow: %w", err)
+	}
+
+	service.workflow = run
+	service.workflows = run.Names()
+
+	return service, nil
 }
 
 // Enabled reports whether tasks can be created.
@@ -188,11 +227,16 @@ func (s *Service) List(ctx context.Context) (TaskList, error) {
 		return TaskList{}, err
 	}
 
+	running, err := s.workflowTasks(ctx)
+	if err != nil {
+		return TaskList{}, err
+	}
+
 	return TaskList{
 		APIVersion: meta.APIVersion,
 		Kind:       KindTaskList,
 		Metadata:   meta.ListMeta{},
-		Items:      s.merge(stored),
+		Items:      s.merge(combine(stored, running)),
 	}, nil
 }
 
@@ -223,11 +267,13 @@ func (s *Service) Get(ctx context.Context, name string) (Task, error) {
 	return task, nil
 }
 
-// Create plans the change of a task and opens its pull request. It returns
-// once the pull request has been opened. The work is detached from ctx, so
-// that a cancelled request does not leave a half-opened pull request behind.
+// Create queues the workflow that plans the change of a task and opens its
+// pull request, and returns the open task right away. The workflow runs
+// detached from ctx, continues its trace and resumes after a restart. Its
+// progress shows in the status of the task. Only one task with the same
+// spec runs at a time.
 func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
-	driver, err := s.driver(ctx, spec)
+	err := s.validate(ctx, spec)
 	if err != nil {
 		return Task{}, err
 	}
@@ -238,46 +284,31 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	}
 
 	now := s.now()
-	task := newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now})
 
-	err = s.start(task)
-	if err != nil {
-		return Task{}, err
-	}
-
-	runCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), runTimeout)
-	defer cancel()
-
-	change, err := driver.Plan(runCtx, spec.Target)
-	if errors.Is(err, ErrInvalid) {
-		s.forget(name)
-
-		return Task{}, fmt.Errorf("failed to plan task: %w", err)
+	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, workflow.StartOptions{
+		ID:              name,
+		Queue:           queueName,
+		DeduplicationID: deduplicationID(spec),
+	})
+	if errors.Is(err, workflow.ErrDuplicate) {
+		return Task{}, fmt.Errorf("%w: %s", ErrConflict, deduplicationID(spec))
 	}
 
 	if err != nil {
-		return s.fail(ctx, task, fmt.Errorf("failed to plan task: %w", err))
+		return Task{}, fmt.Errorf("failed to start task: %w", err)
 	}
 
-	task = s.update(task, TaskPhaseRunning, nil)
+	s.changes.Publish(struct{}{})
 
-	pullRequest, err := s.store.Open(runCtx, task, change)
-	if err != nil {
-		return s.fail(ctx, task, fmt.Errorf("failed to open pull request: %w", err))
-	}
-
-	task = s.update(task, TaskPhaseRunning, &pullRequest)
-	s.Invalidate()
-	s.publish(runCtx, EventCreated, task, "")
-
-	s.logger.InfoContext(ctx, "Created task",
+	s.logger.InfoContext(ctx, "Queued task",
 		slog.String("id", name),
 		slog.String("type", string(spec.Type)),
-		slog.String("target", spec.Target),
-		slog.String("pullRequest", pullRequest.Url),
+		slog.String("application", spec.Application),
+		slog.String("version", spec.Version),
+		slog.String("targets", FormatTargets(spec.Targets)),
 	)
 
-	return task, nil
+	return newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now}), nil
 }
 
 // Rebase plans the change of every running task again, on top of the
@@ -315,36 +346,36 @@ func (s *Service) Rebase(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// driver returns the driver of a task that can be created as specified.
-//
-//nolint:ireturn // Drivers are pluggable.
-func (s *Service) driver(ctx context.Context, spec TaskSpec) (Driver, error) {
+// validate checks that a task can be created as specified and that no task
+// that overlaps it is in progress. The workflow checks again, as the listed
+// tasks may be cached.
+func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 	if s.store == nil {
-		return nil, ErrDisabled
+		return ErrDisabled
 	}
 
-	driver, ok := s.drivers[spec.Type]
-	if !ok {
-		return nil, fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
+	if _, ok := s.drivers[spec.Type]; !ok {
+		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
-	if spec.Target == "" {
-		return nil, fmt.Errorf("%w: missing target", ErrInvalid)
+	err := validateSpec(spec)
+	if err != nil {
+		return err
 	}
 
 	existing, err := s.List(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
 	if active, ok := Active(existing.Items, spec); ok {
-		return nil, fmt.Errorf("%w: %s", ErrConflict, active.Metadata.Name)
+		return fmt.Errorf("%w: %s", ErrConflict, active.Metadata.Name)
 	}
 
-	return driver, nil
+	return nil
 }
 
-// Active returns the first open or running task with the given spec, if any.
+// Active returns the first open or running task that overlaps spec, if any.
 func Active(tasks []Task, spec TaskSpec) (Task, bool) {
 	inProgress := InProgress(tasks, spec)
 	if len(inProgress) == 0 {
@@ -354,54 +385,19 @@ func Active(tasks []Task, spec TaskSpec) (Task, bool) {
 	return inProgress[0], true
 }
 
-// InProgress returns the open and running tasks with the given spec, in
-// their order in tasks.
+// InProgress returns the open and running tasks that overlap spec, in their
+// order in tasks. See Overlaps.
 func InProgress(tasks []Task, spec TaskSpec) []Task {
 	var inProgress []Task
 
 	for _, task := range tasks {
 		phase := task.Status.Phase
-		if task.Spec == spec && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
+		if Overlaps(task.Spec, spec) && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
 			inProgress = append(inProgress, task)
 		}
 	}
 
 	return inProgress
-}
-
-// start tracks a new task unless an equal task is already in progress on
-// this replica, which the stored tasks may not show yet.
-func (s *Service) start(task Task) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	local := make([]Task, 0, len(s.local))
-	for _, t := range s.local {
-		local = append(local, t.task)
-	}
-
-	if active, ok := Active(local, task.Spec); ok {
-		return fmt.Errorf("%w: %s", ErrConflict, active.Metadata.Name)
-	}
-
-	s.local[task.Metadata.Name] = localTask{task: task, recordedAt: s.now()}
-
-	return nil
-}
-
-// update sets the phase and pull request of a tracked task.
-func (s *Service) update(task Task, phase TaskPhase, pullRequest *PullRequest) Task {
-	task.Status.Phase = phase
-	task.Status.UpdatedAt = s.now()
-
-	if pullRequest != nil {
-		task.Status.PullRequest = pullRequest
-	}
-
-	s.track(task)
-	s.changes.Publish(struct{}{})
-
-	return task
 }
 
 // localTask is a task that the store may not list as it is yet.
@@ -418,30 +414,10 @@ func (s *Service) track(task Task) {
 	s.mu.Unlock()
 }
 
-// fail marks a tracked task as failed and returns err.
-func (s *Service) fail(ctx context.Context, task Task, err error) (Task, error) {
-	task.Status.Message = err.Error()
-	task = s.update(task, TaskPhaseFailed, nil)
-	s.publish(context.WithoutCancel(ctx), EventFailed, task, "")
-
-	s.logger.WarnContext(ctx, "Failed to run task",
-		slog.String("id", task.Metadata.Name),
-		slog.Any("error", err),
-	)
-
-	return task, err
-}
-
-func (s *Service) forget(id string) {
-	s.mu.Lock()
-	delete(s.local, id)
-	s.mu.Unlock()
-}
-
-// merge combines the stored and the local tasks, newest first. A local task
-// replaces the stored one until the store lists it as it is, such as shortly
+// merge combines the listed and the local tasks, newest first. A local task
+// replaces the listed one until the store lists it as it is, such as shortly
 // after its pull request was opened, rebased, merged or reopened, or for
-// eventTTL. Tasks that the store does not list are kept for their retention.
+// eventTTL. Tasks that are not listed are kept for their retention.
 // The subscribers are notified if an expired local task differed from the
 // stored one, which is shown from now on.
 func (s *Service) merge(stored []Task) []Task {
@@ -578,7 +554,7 @@ func (s *Service) rebase(ctx context.Context, task Task) error {
 		return nil
 	}
 
-	change, err := driver.Plan(ctx, task.Spec.Target)
+	change, err := driver.Plan(ctx, task.Spec)
 	if errors.Is(err, ErrInvalid) {
 		return s.cancel(ctx, task, err)
 	}

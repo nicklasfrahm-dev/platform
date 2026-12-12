@@ -26,7 +26,7 @@ func reported(phase task.TaskPhase, title string) task.Task {
 		APIVersion: meta.APIVersion,
 		Kind:       task.KindTask,
 		Metadata:   meta.ObjectMeta{Name: reportedID},
-		Spec:       task.TaskSpec{Type: task.ChartUpgrade, Target: target},
+		Spec:       upgradeSpec(target),
 		Status: task.TaskStatus{
 			Phase:     phase,
 			CreatedAt: now,
@@ -98,7 +98,7 @@ func TestObserve(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			service := newService(&fakeStore{tasks: testCase.stored}, fakeDriver{})
+			service := newService(t, &fakeStore{tasks: testCase.stored}, fakeDriver{})
 			changes, unsubscribe := service.Subscribe()
 			t.Cleanup(unsubscribe)
 
@@ -125,7 +125,7 @@ func TestObserveUntilStoreCaughtUp(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{tasks: []task.Task{reported(task.TaskPhaseRunning, observedTitle)}}
-	service := newService(store, fakeDriver{})
+	service := newService(t, store, fakeDriver{})
 
 	service.Observe(reported(task.TaskPhaseRunning, observedTitle))
 	onlyTask(t, service)
@@ -190,7 +190,7 @@ func TestSyncNotifiesChanges(t *testing.T) {
 			t.Parallel()
 
 			store := &fakeStore{tasks: []task.Task{reported(task.TaskPhaseRunning, "stored")}}
-			service := newService(store, fakeDriver{})
+			service := newService(t, store, fakeDriver{})
 
 			err := service.Sync(t.Context())
 			if err != nil {

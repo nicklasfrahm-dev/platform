@@ -2,6 +2,7 @@ package components
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -199,7 +200,7 @@ templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 				hx-disabled-elt="find button"
 			>
 				<input type="hidden" name="type" value={ string(task.ChartUpgrade) }/>
-				<input type="hidden" name="target" value={ c.Metadata.Name }/>
+				<input type="hidden" name="application" value={ c.Metadata.Name }/>
 				<button class="button button-small" type="submit">
 					@atoms.Icon(atoms.IconRocket)
 					<span>Upgrade dependencies</span>
@@ -233,7 +234,7 @@ templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
 				hx-disabled-elt="find button"
 			>
 				<input type="hidden" name="type" value={ string(task.ChartRelease) }/>
-				<input type="hidden" name="target" value={ c.Spec.Name }/>
+				<input type="hidden" name="application" value={ c.Spec.Name }/>
 				<button class="button button-small" type="submit">
 					@atoms.Icon(atoms.IconRocket)
 					<span>Release to { plural(release.Outdated(), "instance") }</span>
@@ -242,15 +243,17 @@ templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
 	}
 }
 
-// taskTarget links the object a task changes.
+// taskTarget links the objects a task changes.
 templ taskTarget(t task.Task) {
 	switch t.Spec.Type {
-		case task.ChartUpgrade:
-			<a class="link" href={ ChartURL(t.Spec.Target) }>{ t.Spec.Target }</a>
-		case task.ChartRelease:
-			<a class="link" href={ ChartURL(t.Spec.Target) }>{ t.Spec.Target }</a>
+		case task.ChartUpgrade, task.ChartRelease:
+			<a class="link" href={ ChartURL(t.Spec.Application) }>{ t.Spec.Application }</a>
+			if len(t.Spec.Targets) > 0 {
+				<span>{ targetsLabel(t.Spec.Type) }</span>
+				<span class="mono">{ task.FormatTargets(t.Spec.Targets) }</span>
+			}
 		default:
-			<span class="mono">{ t.Spec.Target }</span>
+			<span class="mono">{ t.Spec.Application }</span>
 	}
 }
 
@@ -285,16 +288,33 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 }
 
 // TaskTargetURL returns the UI page of the object a task changes, or the page
-// of the task itself if the object has none.
+// of the task itself if it changes several objects or one without a page.
 func TaskTargetURL(t task.Task) templ.SafeURL {
 	switch t.Spec.Type {
-	case task.ChartUpgrade:
-		return ChartURL(t.Spec.Target)
-	case task.ChartRelease:
-		return ChartURL(t.Spec.Target)
+	case task.ChartUpgrade, task.ChartRelease:
+		return ChartURL(t.Spec.Application)
 	default:
 		return TaskURL(t.Metadata.Name)
 	}
+}
+
+// releaseName names the chart that a release releases, with its version if
+// the task pins one.
+func releaseName(spec task.TaskSpec) string {
+	if spec.Version == "" {
+		return spec.Application
+	}
+
+	return spec.Application + " " + spec.Version
+}
+
+// targetsLabel introduces the targets of a task after its application.
+func targetsLabel(taskType task.TaskType) string {
+	if taskType == task.ChartUpgrade {
+		return " only "
+	}
+
+	return " to "
 }
 
 // taskTitle is the title of a task's pull request, or what the task does if
@@ -309,13 +329,22 @@ func taskTitle(t task.Task) string {
 
 // taskSummary describes what a task does.
 func taskSummary(t task.Task) string {
-	switch t.Spec.Type {
-	case task.ChartUpgrade:
-		return "Upgrade the dependencies of " + t.Spec.Target
-	case task.ChartRelease:
-		return "Release " + t.Spec.Target + " to all instances"
+	services := make([]string, 0, len(t.Spec.Targets))
+	for _, target := range t.Spec.Targets {
+		services = append(services, target.Service)
+	}
+
+	switch {
+	case t.Spec.Type == task.ChartUpgrade && len(services) == 0:
+		return "Upgrade the dependencies of " + t.Spec.Application
+	case t.Spec.Type == task.ChartUpgrade:
+		return "Upgrade " + strings.Join(services, ", ") + " of " + t.Spec.Application
+	case t.Spec.Type == task.ChartRelease && len(services) == 0:
+		return "Release " + releaseName(t.Spec) + " to all instances"
+	case t.Spec.Type == task.ChartRelease:
+		return "Release " + releaseName(t.Spec) + " to " + strings.Join(services, ", ")
 	default:
-		return string(t.Spec.Type) + " " + t.Spec.Target
+		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}
 }
 

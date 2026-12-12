@@ -84,6 +84,13 @@ func (e TaskType) Valid() bool {
 
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
+	// Spec What the task changes, in a single pull request. Only one task of a
+	// type and application is in progress at a time. ChartUpgrade tasks
+	// upgrade the dependencies of the chart named by application, those
+	// their targets name or all of them without targets. ChartRelease tasks
+	// release the version in charts/ of the chart named by application, to
+	// the instances of the services their targets name, or to all instances
+	// that deploy it without targets.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -135,8 +142,16 @@ type Task struct {
 
 	// Metadata Metadata of a resource.
 	Metadata ObjectMeta `json:"metadata"`
-	Spec     TaskSpec   `json:"spec"`
-	Status   TaskStatus `json:"status"`
+
+	// Spec What the task changes, in a single pull request. Only one task of a
+	// type and application is in progress at a time. ChartUpgrade tasks
+	// upgrade the dependencies of the chart named by application, those
+	// their targets name or all of them without targets. ChartRelease tasks
+	// release the version in charts/ of the chart named by application, to
+	// the instances of the services their targets name, or to all instances
+	// that deploy it without targets.
+	Spec   TaskSpec   `json:"spec"`
+	Status TaskStatus `json:"status"`
 }
 
 // TaskList defines model for TaskList.
@@ -154,24 +169,43 @@ type TaskList struct {
 
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull
 // request or wait for it to be merged. Completed tasks have been merged.
-// Failed tasks could not open their pull request or it was closed
-// without merging. Canceled tasks were superseded by a change of the
+// Failed tasks could not be planned, such as for a chart that is up to
+// date, could not open their pull request, or it was closed without
+// merging. Canceled tasks were superseded by a change of the
 // base branch, which already contains what they would change, and their
 // pull request was closed.
 type TaskPhase string
 
-// TaskSpec defines model for TaskSpec.
+// TaskSpec What the task changes, in a single pull request. Only one task of a
+// type and application is in progress at a time. ChartUpgrade tasks
+// upgrade the dependencies of the chart named by application, those
+// their targets name or all of them without targets. ChartRelease tasks
+// release the version in charts/ of the chart named by application, to
+// the instances of the services their targets name, or to all instances
+// that deploy it without targets.
 type TaskSpec struct {
-	// Target Name of the object the task changes, such as the chart directory.
+	// Application Chart that the task upgrades or releases.
 	//
 	// Example: cert-manager
-	Target string `json:"target"`
+	Application string `json:"application"`
 
-	// Type What the task does. ChartUpgrade upgrades all dependencies of a chart
-	// to their latest upstream version and bumps the chart's version.
-	// ChartRelease deploys the version of a chart in charts/ to all of its
-	// outdated instances, whose target is the name of the chart.
+	// Targets What the task changes of its application, all of it without targets.
+	Targets []TaskTarget `json:"targets,omitempty"`
+
+	// Type What the task does. ChartUpgrade upgrades the dependencies of a chart
+	// to their latest upstream version and bumps its version.
+	// ChartRelease deploys the version of a chart in charts/ to its
+	// outdated instances.
 	Type TaskType `json:"type"`
+
+	// Version Version of the chart that a ChartRelease task releases instead of
+	// the version in charts/, to all instances that deploy another
+	// version, so that it may also roll back. ChartUpgrade tasks have no
+	// version.
+	//
+	//
+	// Example: 1.19.2
+	Version string `json:"version,omitempty"`
 }
 
 // TaskStatus defines model for TaskStatus.
@@ -183,8 +217,9 @@ type TaskStatus struct {
 
 	// Phase Open tasks have not started yet. Running tasks are opening their pull
 	// request or wait for it to be merged. Completed tasks have been merged.
-	// Failed tasks could not open their pull request or it was closed
-	// without merging. Canceled tasks were superseded by a change of the
+	// Failed tasks could not be planned, such as for a chart that is up to
+	// date, could not open their pull request, or it was closed without
+	// merging. Canceled tasks were superseded by a change of the
 	// base branch, which already contains what they would change, and their
 	// pull request was closed.
 	Phase       TaskPhase    `json:"phase"`
@@ -192,10 +227,28 @@ type TaskStatus struct {
 	UpdatedAt   time.Time    `json:"updatedAt"`
 }
 
-// TaskType What the task does. ChartUpgrade upgrades all dependencies of a chart
-// to their latest upstream version and bumps the chart's version.
-// ChartRelease deploys the version of a chart in charts/ to all of its
-// outdated instances, whose target is the name of the chart.
+// TaskTarget defines model for TaskTarget.
+type TaskTarget struct {
+	// Key For ChartRelease tasks, the dotted path of the value in the
+	// release files of the instances that holds the version of the
+	// chart, chart.tag by default. ChartUpgrade targets have no key.
+	//
+	//
+	// Example: image.tag
+	Key string `json:"key,omitempty"`
+
+	// Service The dependency of the chart that a ChartUpgrade task upgrades, or
+	// the service whose instances a ChartRelease task releases to.
+	//
+	//
+	// Example: envoy-gateway
+	Service string `json:"service"`
+}
+
+// TaskType What the task does. ChartUpgrade upgrades the dependencies of a chart
+// to their latest upstream version and bumps its version.
+// ChartRelease deploys the version of a chart in charts/ to its
+// outdated instances.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
@@ -206,12 +259,15 @@ type ServerInterface interface {
 	// ListTasks List all tasks.
 	// (GET /api/v1/tasks)
 	ListTasks(w http.ResponseWriter, r *http.Request)
-	// CreateTask Create a task and open its pull request.
+	// CreateTask Create a task, which opens its pull request in the background.
 	// (POST /api/v1/tasks)
 	CreateTask(w http.ResponseWriter, r *http.Request)
 	// GetTask Get a task.
 	// (GET /api/v1/tasks/{id})
 	GetTask(w http.ResponseWriter, r *http.Request, id string)
+	// GetTaskStatus Get the status of a task.
+	// (GET /api/v1/tasks/{id}/status)
+	GetTaskStatus(w http.ResponseWriter, r *http.Request, id string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -268,6 +324,32 @@ func (siw *ServerInterfaceWrapper) GetTask(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetTask(w, r, id)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTaskStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetTaskStatus(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", r.PathValue("id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTaskStatus(w, r, id)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -400,6 +482,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks", wrapper.ListTasks)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/tasks", wrapper.CreateTask)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks/{id}", wrapper.GetTask)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/tasks/{id}/status", wrapper.GetTaskStatus)
 
 	return m
 }
@@ -522,17 +605,59 @@ func (response GetTaskdefaultApplicationProblemPlusJSONResponse) VisitGetTaskRes
 	return err
 }
 
+type GetTaskStatusRequestObject struct {
+	Id string `json:"id"`
+}
+
+type GetTaskStatusResponseObject interface {
+	VisitGetTaskStatusResponse(w http.ResponseWriter) error
+}
+
+type GetTaskStatus200JSONResponse TaskStatus
+
+func (response GetTaskStatus200JSONResponse) VisitGetTaskStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTaskStatusdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetTaskStatusdefaultApplicationProblemPlusJSONResponse) VisitGetTaskStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListTasks List all tasks.
 	// (GET /api/v1/tasks)
 	ListTasks(ctx context.Context, request ListTasksRequestObject) (ListTasksResponseObject, error)
-	// CreateTask Create a task and open its pull request.
+	// CreateTask Create a task, which opens its pull request in the background.
 	// (POST /api/v1/tasks)
 	CreateTask(ctx context.Context, request CreateTaskRequestObject) (CreateTaskResponseObject, error)
 	// GetTask Get a task.
 	// (GET /api/v1/tasks/{id})
 	GetTask(ctx context.Context, request GetTaskRequestObject) (GetTaskResponseObject, error)
+	// GetTaskStatus Get the status of a task.
+	// (GET /api/v1/tasks/{id}/status)
+	GetTaskStatus(ctx context.Context, request GetTaskStatusRequestObject) (GetTaskStatusResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -651,6 +776,32 @@ func (sh *strictHandler) GetTask(w http.ResponseWriter, r *http.Request, id stri
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetTaskResponseObject); ok {
 		if err := validResponse.VisitGetTaskResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTaskStatus operation middleware
+func (sh *strictHandler) GetTaskStatus(w http.ResponseWriter, r *http.Request, id string) {
+	var request GetTaskStatusRequestObject
+
+	request.Id = id
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetTaskStatus(ctx, request.(GetTaskStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTaskStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTaskStatusResponseObject); ok {
+		if err := validResponse.VisitGetTaskStatusResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

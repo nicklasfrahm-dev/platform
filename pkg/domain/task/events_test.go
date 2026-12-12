@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -49,12 +48,12 @@ type switchDriver struct {
 	err error
 }
 
-func (d *switchDriver) Plan(ctx context.Context, target string) (task.Change, error) {
+func (d *switchDriver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, error) {
 	d.mu.Lock()
 	err := d.err
 	d.mu.Unlock()
 
-	return fakeDriver{err: err}.Plan(ctx, target)
+	return fakeDriver{err: err}.Plan(ctx, spec)
 }
 
 func (d *switchDriver) fail(err error) {
@@ -63,24 +62,24 @@ func (d *switchDriver) fail(err error) {
 	d.mu.Unlock()
 }
 
-func newPublishingService(store task.Store, driver task.Driver) (*task.Service, *fakePublisher) {
-	publisher := &fakePublisher{}
-	service := task.NewService(store, task.Drivers{task.ChartUpgrade: driver}, slog.New(slog.DiscardHandler),
-		task.WithPublisher(publisher))
+func newPublishingService(t *testing.T, store task.Store, driver task.Driver) (*task.Service, *fakePublisher) {
+	t.Helper()
 
-	return service, publisher
+	publisher := &fakePublisher{}
+
+	return newService(t, store, driver, task.WithPublisher(publisher)), publisher
 }
 
 // createRunning creates a task whose pull request is open.
 func createRunning(t *testing.T, service *task.Service) task.Task {
 	t.Helper()
 
-	created, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
+	created, err := service.Create(t.Context(), upgradeSpec(target))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	return created
+	return waitForTask(t, service, created.Metadata.Name, opened)
 }
 
 func TestNewEvent(t *testing.T) {
@@ -210,7 +209,7 @@ func TestPullRequestConverter(t *testing.T) {
 func TestCreatePublishes(t *testing.T) {
 	t.Parallel()
 
-	service, publisher := newPublishingService(&fakeStore{}, fakeDriver{})
+	service, publisher := newPublishingService(t, &fakeStore{}, fakeDriver{})
 	created := createRunning(t, service)
 
 	want := []string{task.EventCreated + " " + created.Metadata.Name + ":created"}
@@ -222,14 +221,16 @@ func TestCreatePublishes(t *testing.T) {
 func TestCreatePublishesFailure(t *testing.T) {
 	t.Parallel()
 
-	service, publisher := newPublishingService(&fakeStore{openErr: errBoom}, fakeDriver{})
+	service, publisher := newPublishingService(t, &fakeStore{openErr: errBoom}, fakeDriver{})
 
-	failed, err := service.Create(t.Context(), task.TaskSpec{Type: task.ChartUpgrade, Target: target})
-	if err == nil {
-		t.Fatal("got no error, want the failure to open the pull request")
+	created, err := service.Create(t.Context(), upgradeSpec(target))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	want := []string{task.EventFailed + " " + failed.Metadata.Name + ":failed"}
+	waitForTask(t, service, created.Metadata.Name, failed)
+
+	want := []string{task.EventFailed + " " + created.Metadata.Name + ":failed"}
 	if got := publisher.published(); !slices.Equal(got, want) {
 		t.Fatalf("got events %v, want %v", got, want)
 	}
@@ -239,7 +240,7 @@ func TestRebase(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{}
-	service, publisher := newPublishingService(store, fakeDriver{})
+	service, publisher := newPublishingService(t, store, fakeDriver{})
 	created := createRunning(t, service)
 
 	err := service.Rebase(t.Context())
@@ -262,7 +263,7 @@ func TestRebaseCancelsSuperseded(t *testing.T) {
 
 	store := &fakeStore{}
 	driver := &switchDriver{}
-	service, publisher := newPublishingService(store, driver)
+	service, publisher := newPublishingService(t, store, driver)
 	created := createRunning(t, service)
 
 	// The base branch now contains the change, such as an upgrade made by
@@ -293,7 +294,7 @@ func TestRebaseSkipsDiverged(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{rebaseErr: fmt.Errorf("%w: fixed by hand", task.ErrDiverged)}
-	service, publisher := newPublishingService(store, fakeDriver{})
+	service, publisher := newPublishingService(t, store, fakeDriver{})
 	createRunning(t, service)
 
 	err := service.Rebase(t.Context())
@@ -311,7 +312,7 @@ func TestRebaseReportsFailures(t *testing.T) {
 
 	store := &fakeStore{}
 	driver := &switchDriver{}
-	service, _ := newPublishingService(store, driver)
+	service, _ := newPublishingService(t, store, driver)
 	createRunning(t, service)
 
 	driver.fail(errBoom)
@@ -326,7 +327,7 @@ func TestListPublishesEndedTasks(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{}
-	service, publisher := newPublishingService(store, fakeDriver{})
+	service, publisher := newPublishingService(t, store, fakeDriver{})
 	created := createRunning(t, service)
 
 	_, err := service.List(t.Context())

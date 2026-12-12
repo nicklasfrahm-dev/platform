@@ -199,5 +199,6 @@ See [`patches/README.md`](./patches/README.md) for the full conventions.
 
 - [Quickstart](./docs/quickstart.md): set up `kubectl` with the `cloud` CLI
 - [API](./docs/api.md)
+- [Provisioning](./docs/provisioning.md): add a Talos cluster, its DNS records and its Infisical identity
 - [IPAM](./docs/ipam.md) and [storage](./docs/storage.md)
 - [LLM inference benchmarks](./docs/benchmark.md): vLLM on KServe on an RTX 3090 at `llm.prd-cph02.nicklasfrahm.dev`

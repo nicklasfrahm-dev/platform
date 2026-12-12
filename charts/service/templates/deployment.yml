@@ -34,8 +34,15 @@ spec:
       {{- if .Values.serviceAccount.create }}
       serviceAccountName: {{ .Release.Name | quote }}
       {{- end }}
-      {{- if .Values.serviceAccountTokens }}
+      {{- $volumes := dict }}
+      {{- range $name, $volume := .Values.volumes }}
+      {{- if or (not (hasKey $volume "enabled")) $volume.enabled }}
+      {{- $_ := set $volumes $name $volume }}
+      {{- end }}
+      {{- end }}
+      {{- if or .Values.serviceAccountTokens $volumes }}
       volumes:
+        {{- if .Values.serviceAccountTokens }}
         # Tokens of the service account for other audiences than Kubernetes,
         # which the kubelet renews before they expire.
         - name: service-account-tokens
@@ -47,6 +54,25 @@ spec:
                   audience: {{ required (printf "serviceAccountTokens.%s.audience is required" $name) $token.audience | quote }}
                   expirationSeconds: {{ $token.expirationSeconds | default 3600 }}
               {{- end }}
+        {{- end }}
+        {{- range $name, $volume := $volumes }}
+        - name: {{ $name | quote }}
+          {{- if eq (toString $volume.type) "EmptyDir" }}
+          {{- if or $volume.medium $volume.sizeLimit }}
+          emptyDir:
+            {{- with $volume.medium }}
+            medium: {{ . | quote }}
+            {{- end }}
+            {{- with $volume.sizeLimit }}
+            sizeLimit: {{ . | quote }}
+            {{- end }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+          {{- else }}
+          {{- fail (printf "volumes.%s.type %q is not supported, use EmptyDir" $name (toString $volume.type)) }}
+          {{- end }}
+        {{- end }}
       {{- end }}
       containers:
         - name: {{ .Release.Name | quote }}
@@ -141,11 +167,17 @@ spec:
               sleep:
                 seconds: {{ $lbDelay }}
           {{- end }}
-          {{- if .Values.serviceAccountTokens }}
+          {{- if or .Values.serviceAccountTokens $volumes }}
           volumeMounts:
+            {{- if .Values.serviceAccountTokens }}
             - name: service-account-tokens
               mountPath: /var/run/secrets/tokens
               readOnly: true
+            {{- end }}
+            {{- range $name, $volume := $volumes }}
+            - name: {{ $name | quote }}
+              mountPath: {{ required (printf "volumes.%s.mountPath is required" $name) $volume.mountPath | quote }}
+            {{- end }}
           {{- end }}
           resources:
             requests:

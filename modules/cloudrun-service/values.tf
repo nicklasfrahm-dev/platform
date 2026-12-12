@@ -190,15 +190,15 @@ locals {
     f => service.values.autoscaling.minReplicas == 0 && service.values.autoscaling.maxReplicas == 0
   }
 
-  # values.volumes is a map keyed by volume name: { enabled, type,
-  # mountPath }. Only enabled entries are kept here so main.tf's
-  # dynamic "volumes"/"volume_mounts" blocks don't need to repeat the
-  # filter.
+  # values.volumes is a map keyed by volume name: { type, mountPath, medium,
+  # sizeLimit, enabled }, like the volumes of the service chart. Only enabled
+  # EmptyDir entries are kept here so main.tf's dynamic
+  # "volumes"/"volume_mounts" blocks don't need to repeat the filter.
   enabled_volumes = {
     for f, service in local.services :
     f => {
       for name, volume in try(service.values.volumes, {}) :
-      name => volume if try(volume.enabled, false)
+      name => volume if try(volume.enabled, true) && try(volume.type, "") == "EmptyDir"
     }
   }
 

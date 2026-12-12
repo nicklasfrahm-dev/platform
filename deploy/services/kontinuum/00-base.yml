@@ -29,7 +29,8 @@ resources:
 volumes:
   scratch:
     enabled: true
-    type: "Memory"
+    type: "EmptyDir"
+    medium: "Memory"
     mountPath: "/tmp"
 
 autoscaling:

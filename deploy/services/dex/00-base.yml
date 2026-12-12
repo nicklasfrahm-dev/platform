@@ -24,6 +24,7 @@ dex:
         redirectURIs:
           - "https://argocd.cph02.nicklasfrahm.dev/auth/callback"
           - "https://argocd.dev-hel01.nicklasfrahm.dev/auth/callback"
+          - "https://argocd.stg-nue01.nicklasfrahm.dev/auth/callback"
           - "http://localhost:8000"
       - id: grafana
         name: "Grafana"

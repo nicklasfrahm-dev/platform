@@ -73,6 +73,35 @@ k8s-monitoring:
     enabled: true
     collector: alloy
 
+  # Keeps pod-log read offsets in host-storage's hostPath across restarts; files without an offset still start at the end.
+  # Mirrors the chart's receiver body plus `storage`; the trailing block opens the storage component that the close tag ends.
+  replaceComponent:
+    - type: otelcol.receiver.filelog
+      name: pod_logs
+      module: pod_logs_via_opentelemetry
+      content: |2
+            include = ["/var/log/pods/*/*/*.log"]
+            start_at = "end"
+            include_file_name = false
+            include_file_path = true
+            storage = otelcol.storage.file.pod_logs.handler
+
+            operators = [
+              // Container operator will set k8s.pod.name, k8s.pod.uid, k8s.container.name, k8s.container.restart_count, and k8s.namespace.name
+              {
+                type                       = "container",
+                add_metadata_from_filepath = true,
+              },
+            ]
+
+            output {
+              logs = [otelcol.processor.k8sattributes.pod_logs.input]
+            }
+          }
+
+          // Defaults to <storage.path>/<module>/otelcol.storage.file.pod_logs, i.e. under /var/lib/alloy.
+          otelcol.storage.file "pod_logs" {
+
   # Scrapes any pod/service across all namespaces carrying the
   # k8s.grafana.com/scrape annotation (see the service chart's `metrics`
   # block for the producer side). namespaces is left empty so every
@@ -170,7 +199,8 @@ k8s-monitoring:
     # Reads pod logs and host metrics on its own node, relays app OTLP, and
     # shards cluster metrics and events across its clustered peers.
     alloy:
-      presets: [daemonset, clustered, filesystem-log-reader, linux-host-monitor]
+      # host-storage keeps Alloy's storage path (incl. pod-log offsets) on a /var/lib/alloy hostPath.
+      presets: [daemonset, clustered, filesystem-log-reader, linux-host-monitor, host-storage]
       # Peaks at ~44Mi on prd-cph02's log collectors. The chart default sets no limit.
       configReloader:
         resources:

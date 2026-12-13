@@ -2,6 +2,26 @@ name: dev-cph99
 endpoint: https://dev-cph99.nicklasfrahm.dev:6443
 kubernetesVersion: v1.37.3
 talosVersion: v1.14.7
+# Public certificate authority of the Kubernetes API, for kubeconfigs.
+certificateAuthority: |
+  -----BEGIN CERTIFICATE-----
+  MIIBizCCATCgAwIBAgIRAKKn3E2tv0OgpN7zUJF9voIwCgYIKoZIzj0EAwIwFTET
+  MBEGA1UEChMKa3ViZXJuZXRlczAeFw0yNjExMjgyMzE3MzRaFw0zNjExMjUyMzE3
+  MzRaMBUxEzARBgNVBAoTCmt1YmVybmV0ZXMwWTATBgcqhkjOPQIBBggqhkjOPQMB
+  BwNCAARzkigm3q87w5Q5eTd3zXpY5p35/bRK0pFMsZWMmG19+1JwB2E1+PETmulo
+  gkev543caK8z86SAMCB4H40hhE7so2EwXzAOBgNVHQ8BAf8EBAMCAoQwHQYDVR0l
+  BBYwFAYIKwYBBQUHAwEGCCsGAQUFBwMCMA8GA1UdEwEB/wQFMAMBAf8wHQYDVR0O
+  BBYEFOCOQf3BRnPtu4pCmsHBB96xQYfeMAoGCCqGSM49BAMCA0kAMEYCIQCKjWsW
+  xQO2f848vZAcx7BF+yLE7zyP1wcF8XDS/7h+3QIhAMOdMzNoRDDN6h/K6iWku4w2
+  flKGjYthmuQ86g+s9Zs/
+  -----END CERTIFICATE-----
+# OIDC authentication of the Kubernetes API, see patches/10-role-cp-oidc.yaml.
+oidc:
+  issuerURL: https://auth.nicklasfrahm.dev
+  clientID: kubernetes
+  extraScopes:
+    - email
+    - groups
 pools:
   - name: controlplane
     role: controlplane

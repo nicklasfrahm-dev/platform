@@ -69,13 +69,18 @@ type MetaNode struct {
 	Host string `yaml:"host"`
 }
 
-// Hostname returns the fully qualified hostname of a node of the cluster.
+// ServerSubdomain is the subdomain of the domain of a cluster that qualifies
+// the hostnames of its nodes.
+const ServerSubdomain = "srv"
+
+// Hostname returns the fully qualified hostname of a node of the cluster,
+// which has the form <node>.srv.<domain>.
 func (m Meta) Hostname(node string) string {
 	if m.Domain == "" {
 		return node
 	}
 
-	return node + "." + m.Domain
+	return node + "." + ServerSubdomain + "." + m.Domain
 }
 
 // DeployedCluster is a directory in deploy/clusters.

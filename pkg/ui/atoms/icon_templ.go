@@ -92,7 +92,7 @@ func Icon(name IconName) templ.Component {
 			var templ_7745c5c3_Var3 string
 			templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var2).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `atoms/icon.templ`, Line: 1, Col: 0}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `pkg/ui/atoms/icon.templ`, Line: 1, Col: 0}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 			if templ_7745c5c3_Err != nil {
@@ -133,7 +133,7 @@ func Icon(name IconName) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		case IconKubernetes:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "  <path d=\"M12 2.5 19.82 6.27 21.75 14.73 16.34 21.51 7.66 21.51 2.25 14.73 4.18 6.27Z\"></path> <circle cx=\"12\" cy=\"12.5\" r=\"3\"></circle> <path d=\"M12 9.5V6\"></path> <path d=\"m14.35 10.63 2.73-2.18\"></path> <path d=\"m14.92 13.17 3.42.78\"></path> <path d=\"m13.3 15.2 1.52 3.16\"></path> <path d=\"m10.7 15.2-1.52 3.16\"></path> <path d=\"m9.08 13.17-3.42.78\"></path> <path d=\"m9.65 10.63-2.73-2.18\"></path>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "  <circle cx=\"12\" cy=\"12\" r=\"8\"></circle> <path d=\"M12 9.5 12 2\"></path> <path d=\"M13.95 10.44 19.82 5.77\"></path> <path d=\"M14.44 12.56 21.75 14.23\"></path> <path d=\"M13.08 14.25 16.34 21.01\"></path> <path d=\"M10.92 14.25 7.66 21.01\"></path> <path d=\"M9.56 12.56 2.25 14.23\"></path> <path d=\"M10.05 10.44 4.18 5.77\"></path> <circle cx=\"12\" cy=\"12\" r=\"2.5\"></circle>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

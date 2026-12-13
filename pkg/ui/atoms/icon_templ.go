@@ -13,8 +13,8 @@ import templruntime "github.com/a-h/templ/runtime"
 type IconName string
 
 // Icons are Lucide icons (https://lucide.dev, lucide-static 0.468.0, 1.89.0
-// for IconScanBox and 0.552.0 for IconUnplug), except for IconHelm and
-// IconKubernetes, which are drawn after Lucide's design guidelines, and
+// for IconScanBox and 0.552.0 for IconUnplug; IconKubernetes is ship-wheel),
+// except for IconHelm, which is drawn after Lucide's design guidelines, and
 // IconTalos, the Talos mark from Simple Icons (https://simpleicons.org, CC0).
 // Lucide is licensed under the ISC license, see LICENSE.lucide.
 const (
@@ -92,7 +92,7 @@ func Icon(name IconName) templ.Component {
 			var templ_7745c5c3_Var3 string
 			templ_7745c5c3_Var3, templ_7745c5c3_Err = templruntime.NewAttributeExpression(templ.CSSClasses(templ_7745c5c3_Var2).String()).Resolve(ctx)
 			if templ_7745c5c3_Err != nil {
-				return templ.Error{Err: templ_7745c5c3_Err, FileName: `atoms/icon.templ`, Line: 1, Col: 0}
+				return templ.Error{Err: templ_7745c5c3_Err, FileName: `pkg/ui/atoms/icon.templ`, Line: 1, Col: 0}
 			}
 			_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var3)
 			if templ_7745c5c3_Err != nil {
@@ -133,7 +133,7 @@ func Icon(name IconName) templ.Component {
 				return templ_7745c5c3_Err
 			}
 		case IconKubernetes:
-			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, "  <path d=\"M12 2.5 19.82 6.27 21.75 14.73 16.34 21.51 7.66 21.51 2.25 14.73 4.18 6.27Z\"></path> <circle cx=\"12\" cy=\"12.5\" r=\"3\"></circle> <path d=\"M12 9.5V6\"></path> <path d=\"m14.35 10.63 2.73-2.18\"></path> <path d=\"m14.92 13.17 3.42.78\"></path> <path d=\"m13.3 15.2 1.52 3.16\"></path> <path d=\"m10.7 15.2-1.52 3.16\"></path> <path d=\"m9.08 13.17-3.42.78\"></path> <path d=\"m9.65 10.63-2.73-2.18\"></path>")
+			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 7, " <circle cx=\"12\" cy=\"12\" r=\"8\"></circle> <path d=\"M12 2v7.5\"></path> <path d=\"m19 5-5.23 5.23\"></path> <path d=\"M22 12h-7.5\"></path> <path d=\"m19 19-5.23-5.23\"></path> <path d=\"M12 14.5V22\"></path> <path d=\"M10.23 13.77 5 19\"></path> <path d=\"M9.5 12H2\"></path> <path d=\"M10.23 10.23 5 5\"></path> <circle cx=\"12\" cy=\"12\" r=\"2.5\"></circle>")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

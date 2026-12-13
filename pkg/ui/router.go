@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -542,6 +543,12 @@ func (r *Router) revealClusterSecretBundle(writer http.ResponseWriter, req *http
 	writer.Header().Set("Cache-Control", "no-store")
 
 	bundle, err := r.secrets.GetClusterSecretBundle(req.Context(), req.PathValue("name"))
+	if errors.Is(err, secret.ErrNotFound) {
+		templ.Handler(components.MissingClusterSecretBundle(req.PathValue("name"))).ServeHTTP(writer, req)
+
+		return
+	}
+
 	if err != nil {
 		r.logger.WarnContext(req.Context(), "Failed to reveal cluster secret bundle", slog.Any("error", err))
 		templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)

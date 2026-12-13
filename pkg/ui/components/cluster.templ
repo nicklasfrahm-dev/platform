@@ -185,15 +185,15 @@ templ Instances(c cluster.Cluster) {
 templ Kubeconfig(c cluster.Cluster) {
 	{{ data, err := cluster.KubeconfigYAML(c) }}
 	if err != nil {
-		@IconPanel(atoms.IconKey, "Kubeconfig", nil) {
+		@IconPanel(atoms.IconPlug, "Kubeconfig", nil) {
 			if errors.Is(err, cluster.ErrNoKubeconfig) {
-				@Empty(atoms.IconKey, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.")
+				@Empty(atoms.IconPlug, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.")
 			} else {
 				@Empty(atoms.IconAlert, "No kubeconfig", err.Error())
 			}
 		}
 	} else {
-		@IconPanel(atoms.IconKey, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
+		@IconPanel(atoms.IconPlug, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
 			@YAML(string(data))
 			<p class="panel-footnote">
 				Requires { " " }
@@ -225,6 +225,23 @@ templ RevealedClusterSecretBundle(name, value string) {
 	@RevealedField(secret.ClusterSecretBundleKey, value, ClusterSecretBundleURLs(name))
 }
 
+// clusterImportCommand is the command that imports the secret bundle of a
+// cluster.
+func clusterImportCommand(name string) string {
+	return "up cluster import " + name
+}
+
+// MissingClusterSecretBundle replaces the field of the secret bundle of a
+// cluster when none was imported, and explains how to import it.
+templ MissingClusterSecretBundle(name string) {
+	@Empty(atoms.IconKey, "No secret bundle", "") {
+		<p class="empty-description">
+			Import it with{ " " }
+			@atoms.CopyCode(clusterImportCommand(name))
+		</p>
+	}
+}
+
 // ClusterSecretBundle shows the Talos secret bundle of a cluster masked until
 // it is revealed. Enabled reports whether a secret provider is configured.
 templ ClusterSecretBundle(name string, enabled bool) {
@@ -236,8 +253,10 @@ templ ClusterSecretBundle(name string, enabled bool) {
 				@MaskedClusterSecretBundle(name)
 			</div>
 			<p class="panel-footnote">
-				Stored as { secret.ClusterSecretBundleKey } in { secret.ClusterScope(name).Path } of { secret.ClusterEnvironment }. Import it with { " " }
-				@atoms.Code("up cluster import " + name)
+				Stored as { " " }
+				@atoms.CopyCode(secret.ClusterSecretBundleKey)
+				{ " " } in { secret.ClusterScope(name).Path } of { secret.ClusterEnvironment }. Import it with { " " }
+				@atoms.CopyCode(clusterImportCommand(name))
 			</p>
 		}
 	}
@@ -260,7 +279,7 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
 		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
-		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconKey, NoCount: true},
+		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconPlug, NoCount: true},
 		{ID: "secrets", Label: "Secrets", Icon: atoms.IconKey, NoCount: true},
 	}
 }

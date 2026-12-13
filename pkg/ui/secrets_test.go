@@ -181,7 +181,7 @@ func TestRevealSecret(t *testing.T) {
 		{name: "reveals bundle", path: bundleRevealPath, status: http.StatusOK, want: clusterBundleID},
 		{name: "hides bundle", path: bundleRevealPath, status: http.StatusOK, want: `hx-get="` + bundleMaskPath + `"`},
 		{name: "missing bundle", path: strings.Replace(bundleRevealPath, location, "nope", 1),
-			status: http.StatusOK, want: secret.ErrNotFound.Error()},
+			status: http.StatusOK, want: "up cluster import nope"},
 		{name: "cross-site bundle request", path: bundleRevealPath,
 			header: crossSite(), status: http.StatusForbidden},
 	}

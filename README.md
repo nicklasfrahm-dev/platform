@@ -164,7 +164,7 @@ The [Deploy workflow](./.github/workflows/deploy.yaml) can also be run manually 
 
 ### Beyond Kubernetes: Cloud Run
 
-Releases of the `service` chart can also run on Google Cloud Run. If `deploy/services/<release>/00-base.yml` sets `platform.target: GoogleCloudRunService`, the release is deployed by the [`cloudrun-service`](./modules/cloudrun-service) OpenTofu module ([`deploy/infra/prd-cloudrun-services`](./deploy/infra/prd-cloudrun-services)), not by ArgoCD. The release uses the same release files and values layers. In this case the tenant directory is the GCP project ID. For example, `deploy/clusters/prd-cbf01/` has no Kubernetes cluster behind it and only declares Cloud Run services.
+Releases of the `service` chart can also run on Google Cloud Run. If `deploy/services/<release>/00-base.yml` sets `platform.target: GoogleCloudRunService`, the release is deployed by the [`cloudrun-service`](./modules/cloudrun-service) OpenTofu module ([`deploy/infra/prd-cloudrun-services`](./deploy/infra/prd-cloudrun-services)), not by ArgoCD. The release uses the same release files and values layers. In this case the tenant directory is the GCP project ID. A cluster directory, such as `deploy/clusters/prd-cbf01/`, may have no Kubernetes cluster behind it and only declare Cloud Run services.
 
 To plan or apply an OpenTofu root module:
 

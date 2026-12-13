@@ -56,10 +56,11 @@ service:
   timeoutSeconds: null
   # Follows Kubernetes' appProtocol convention
   # (https://kubernetes.io/docs/concepts/services-networking/service/#application-protocol):
-  # "http" or "kubernetes.io/h2c". Only consumed by Cloud Run today
-  # (modules/cloudrun-service translates it to Cloud Run's own port name
-  # enum); set to "kubernetes.io/h2c" to enable HTTP/2 cleartext to the
-  # container, required for gRPC to work reliably.
+  # "http" or "kubernetes.io/h2c". Set to "kubernetes.io/h2c" to enable
+  # HTTP/2 cleartext to the container, required for gRPC to work reliably.
+  # On Kubernetes, it is set on the port of the Service, from which Envoy
+  # Gateway picks the protocol to the backend. Cloud Run translates it to
+  # its own port name enum (modules/cloudrun-service).
   appProtocol: "http"
 
 autoscaling:

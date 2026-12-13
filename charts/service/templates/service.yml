@@ -11,4 +11,7 @@ spec:
       targetPort: {{ .Values.service.containerPort }}
       protocol: TCP
       name: http
+      {{- if ne .Values.service.appProtocol "http" }}
+      appProtocol: {{ .Values.service.appProtocol | quote }}
+      {{- end }}
   selector: {{- include "service.selectorLabels" . | nindent 4 }}

@@ -1,8 +1,2 @@
-expose:
-  host: "console.nicklasfrahm.dev"
-env:
-  fromSecrets:
-    KONTINUUM_SERVER_STORAGE:
-      PRD_KONTINUUM_SERVER_STORAGE: latest
 image:
   tag: v0.37.4

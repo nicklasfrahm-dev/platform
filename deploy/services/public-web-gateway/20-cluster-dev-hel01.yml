@@ -1,7 +1,0 @@
-gateway:
-  # Clients connect directly to the node IP, without a PROXY protocol sender.
-  proxyProtocol:
-    enabled: false
-  hostnames:
-    - argocd.dev-hel01.nicklasfrahm.dev
-    - oidc.dev-hel01.nicklasfrahm.dev

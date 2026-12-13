@@ -1,4 +1,0 @@
-infisical:
-  # The read-only machine identity "dev-hel01", whose JWT Auth trusts the tokens
-  # of system:serviceaccount:platform:external-secrets issued by this cluster.
-  identityId: "55111613-78bf-4673-b523-6dfe98194057"

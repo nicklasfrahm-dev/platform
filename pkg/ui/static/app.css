@@ -1624,11 +1624,16 @@ a.release-log-tag:hover {
 }
 
 /* JetBrains Mono ascends further than it descends, so evenly padded text
-   sits high. Shifting it by half a pixel centers capitals and dots. */
+   sits high. Shifting it by half a pixel centers capitals and dots. Long
+   values, such as private keys and secret bundles, scroll after six lines,
+   so that revealing them keeps the page in place; they are copied in full. */
 .secret-field-text {
   flex: 1;
   min-width: 0;
+  max-height: calc(6 * 18px + 6px);
   padding: 3.5px 0 2.5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   line-height: 18px;
   white-space: pre-wrap;
 }

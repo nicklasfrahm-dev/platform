@@ -6,6 +6,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -85,12 +86,14 @@ type ArtifactService interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
-// SecretService provides the secrets of services.
+// SecretService provides the secrets of services and the secret bundles of
+// clusters.
 type SecretService interface {
 	// Enabled reports whether a secret provider is configured.
 	Enabled() bool
 	List(ctx context.Context, name, environment string) (secret.SecretList, error)
 	Get(ctx context.Context, name, environment, key string) (secret.Secret, error)
+	GetClusterSecretBundle(ctx context.Context, name string) (secret.ClusterSecretBundle, error)
 	// Subscribe notifies the subscriber whenever secrets may have changed.
 	Subscribe() (<-chan struct{}, func())
 }
@@ -198,10 +201,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/clusters", page(func(*http.Request) templ.Component { return pages.Clusters() }))
 	mux.HandleFunc("GET /app/events/clusters", r.stream(r.clusterList, r.cacheChanges))
 
-	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
-		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
-	}))
-	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail, r.cacheChanges))
+	r.registerCluster(mux)
 
 	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
 	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList, r.cacheChanges))
@@ -250,6 +250,20 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/value",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.secretValue)))
+}
+
+// registerCluster registers the page of a cluster. Its secret bundle is
+// revealed and masked again on request, and copied without being revealed.
+func (r *Router) registerCluster(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
+	}))
+	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail, r.cacheChanges))
+	mux.Handle("POST /app/clusters/{name}/secret-bundle/reveal",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealClusterSecretBundle)))
+	mux.HandleFunc("GET /app/clusters/{name}/secret-bundle/mask", maskClusterSecretBundle)
+	mux.Handle("POST /app/clusters/{name}/secret-bundle/value",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.clusterSecretBundleValue)))
 }
 
 // registerTasks registers the task pages. Tasks change when their pull
@@ -515,7 +529,66 @@ func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragme
 
 	tab := req.URL.Query().Get(components.TabParam)
 
-	return []fragment{{event: "cluster", component: components.ClusterDetail(detail, tab, r.machineNames(ctx))}}, nil
+	return []fragment{{
+		event:     "cluster",
+		component: components.ClusterDetail(detail, tab, r.machineNames(ctx), r.secrets.Enabled()),
+	}}, nil
+}
+
+// revealClusterSecretBundle renders the secret bundle of a cluster in place
+// of its mask. Errors are swapped in, too, as htmx only swaps successful
+// responses.
+func (r *Router) revealClusterSecretBundle(writer http.ResponseWriter, req *http.Request) {
+	// The value must not be kept by the browser or any proxy.
+	writer.Header().Set("Cache-Control", "no-store")
+
+	bundle, err := r.secrets.GetClusterSecretBundle(req.Context(), req.PathValue("name"))
+	if errors.Is(err, secret.ErrNotFound) {
+		templ.Handler(components.MissingClusterSecretBundle(req.PathValue("name"))).ServeHTTP(writer, req)
+
+		return
+	}
+
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to reveal cluster secret bundle", slog.Any("error", err))
+		templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)
+
+		return
+	}
+
+	templ.Handler(components.RevealedClusterSecretBundle(req.PathValue("name"),
+		bundle.Spec.Value)).ServeHTTP(writer, req)
+}
+
+// clusterSecretBundleValue responds with the secret bundle of a cluster as
+// plain text, so that a masked bundle is copied without adding it to the
+// page.
+func (r *Router) clusterSecretBundleValue(writer http.ResponseWriter, req *http.Request) {
+	// The value must not be kept by the browser or any proxy.
+	writer.Header().Set("Cache-Control", "no-store")
+
+	bundle, err := r.secrets.GetClusterSecretBundle(req.Context(), req.PathValue("name"))
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to copy cluster secret bundle", slog.Any("error", err))
+
+		status, ok := secret.ErrorStatus(err)
+		if !ok {
+			status = http.StatusInternalServerError
+		}
+
+		http.Error(writer, err.Error(), status)
+
+		return
+	}
+
+	writer.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	_, _ = io.WriteString(writer, bundle.Spec.Value)
+}
+
+// maskClusterSecretBundle renders the mask of the secret bundle of a cluster
+// in place of its revealed value, so that it is no longer part of the page.
+func maskClusterSecretBundle(writer http.ResponseWriter, req *http.Request) {
+	templ.Handler(components.MaskedClusterSecretBundle(req.PathValue("name"))).ServeHTTP(writer, req)
 }
 
 // machineNames lists the defined machines to link cluster nodes to. Pages

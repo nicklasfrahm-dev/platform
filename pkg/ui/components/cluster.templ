@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -204,6 +205,44 @@ templ Kubeconfig(c cluster.Cluster) {
 	}
 }
 
+// ClusterSecretBundleURLs are the endpoints that reveal, mask and copy the
+// secret bundle of a cluster.
+func ClusterSecretBundleURLs(name string) SecretURLs {
+	base := "/app/clusters/" + url.PathEscape(name) + "/secret-bundle/"
+
+	return SecretURLs{Reveal: base + "reveal", Mask: base + "mask", Value: base + "value"}
+}
+
+// MaskedClusterSecretBundle hides the secret bundle of a cluster in a
+// MaskedField.
+templ MaskedClusterSecretBundle(name string) {
+	@MaskedField(secret.ClusterSecretBundleKey, ClusterSecretBundleURLs(name))
+}
+
+// RevealedClusterSecretBundle shows the secret bundle of a cluster in a
+// RevealedField.
+templ RevealedClusterSecretBundle(name, value string) {
+	@RevealedField(secret.ClusterSecretBundleKey, value, ClusterSecretBundleURLs(name))
+}
+
+// ClusterSecretBundle shows the Talos secret bundle of a cluster masked until
+// it is revealed. Enabled reports whether a secret provider is configured.
+templ ClusterSecretBundle(name string, enabled bool) {
+	@IconPanel(atoms.IconTalos, "Secret bundle", nil) {
+		if !enabled {
+			@Empty(atoms.IconKey, "Secret management is not configured", "Set UP_SECRET_MANAGER_PROVIDER on the server to manage the secret bundles of clusters.")
+		} else {
+			<div class="panel-body">
+				@MaskedClusterSecretBundle(name)
+			</div>
+			<p class="panel-footnote">
+				Stored as { secret.ClusterSecretBundleKey } in { secret.ClusterScope(name).Path } of { secret.ClusterEnvironment }. Import it with { " " }
+				@atoms.Code("up cluster import " + name)
+			</p>
+		}
+	}
+}
+
 templ kubeconfigDownload(name string) {
 	<a class="button button-small" href={ KubeconfigURL(name) } download={ cluster.KubeconfigFile(name) }>
 		@atoms.Icon(atoms.IconDownload)
@@ -222,6 +261,7 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
 		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
 		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconKey, NoCount: true},
+		{ID: "secrets", Label: "Secrets", Icon: atoms.IconKey, NoCount: true},
 	}
 }
 
@@ -289,8 +329,9 @@ templ ClusterTable(clusters []cluster.Cluster) {
 }
 
 // ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
-// link to the machines they run on.
-templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
+// link to the machines they run on. Secrets reports whether a secret provider
+// is configured.
+templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool) {
 	{{ tabs := ClusterTabs(c) }}
 	{{ active := SelectTab(tabs, tab) }}
 	<div class="detail">
@@ -303,6 +344,9 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames) {
 			}
 			@TabPanel("kubeconfig", active) {
 				@Kubeconfig(c)
+			}
+			@TabPanel("secrets", active) {
+				@ClusterSecretBundle(c.Metadata.Name, secrets)
 			}
 			@TabPanel("nodes", active) {
 				for _, pool := range c.Spec.Pools {

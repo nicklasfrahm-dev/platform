@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -31,8 +32,9 @@ const (
 type fakeScans struct {
 	changes *pubsub.Broker[struct{}]
 
-	mu     sync.Mutex
-	tokens []string
+	mu      sync.Mutex
+	tokens  []string
+	filters []string
 }
 
 func newFakeScans() *fakeScans {
@@ -75,10 +77,22 @@ func (f *fakeScans) Vulnerabilities(
 	_, _ string,
 	_ int,
 	token string,
+	fixed *bool,
 ) (vulnerability.VulnerabilityList, error) {
+	filter := "all"
+	if fixed != nil {
+		filter = strconv.FormatBool(*fixed)
+	}
+
 	f.mu.Lock()
 	f.tokens = append(f.tokens, token)
+	f.filters = append(f.filters, filter)
 	f.mu.Unlock()
+
+	// The vulnerability has a fix, so none is unfixed.
+	if fixed != nil && !*fixed {
+		return vulnerability.VulnerabilityList{}, nil
+	}
 
 	list := vulnerability.VulnerabilityList{Items: []vulnerability.Vulnerability{{
 		ID:               testCVE,
@@ -94,6 +108,13 @@ func (f *fakeScans) Vulnerabilities(
 	}
 
 	return list, nil
+}
+
+func (f *fakeScans) requestedFilters() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return append([]string(nil), f.filters...)
 }
 
 func (f *fakeScans) requestedTokens() []string {
@@ -128,15 +149,18 @@ func newTestServerWithScans(t *testing.T, scans ui.ScanService) *httptest.Server
 	return server
 }
 
-func TestArtifactScans(t *testing.T) {
-	t.Parallel()
+// artifactScanCase is a request of the artifact page with what its events
+// contain and do not contain.
+type artifactScanCase struct {
+	name   string
+	query  string
+	want   []string
+	absent []string
+}
 
-	tests := []struct {
-		name   string
-		query  string
-		want   []string
-		absent []string
-	}{
+// artifactScanCases are the requests of TestArtifactScans.
+func artifactScanCases() []artifactScanCase {
+	return []artifactScanCase{
 		{
 			// The worst platform is summarized per version, and the default
 			// platform is selected.
@@ -159,11 +183,32 @@ func TestArtifactScans(t *testing.T) {
 			absent: []string{testCVE, "/sbom"},
 		},
 		{
+			// The filters link the selected scan, and the other links keep
+			// the selected filter.
+			name:  "fixed filter",
+			query: "?tab=vulnerabilities&scan=" + amd64Digest + "&fixed=true",
+			want: []string{
+				">All<", ">Unfixed<", `fixed=false&amp;scan=sha256%3Aamd64`,
+				`continue=` + nextToken + `&amp;fixed=true`,
+			},
+		},
+		{
+			name:  "unfixed filter without vulnerabilities",
+			query: "?tab=vulnerabilities&scan=" + amd64Digest + "&fixed=false",
+			want:  []string{"No unfixed vulnerabilities"},
+		},
+		{
 			name:  "next page",
 			query: "?tab=vulnerabilities&scan=" + amd64Digest + "&continue=" + nextToken,
 			want:  []string{testCVE, "First page"},
 		},
 	}
+}
+
+func TestArtifactScans(t *testing.T) {
+	t.Parallel()
+
+	tests := artifactScanCases()
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -185,6 +230,19 @@ func TestArtifactScans(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestArtifactScansPassFilter(t *testing.T) {
+	t.Parallel()
+
+	scans := newFakeScans()
+	server := newTestServerWithScans(t, scans)
+
+	openStream(t, server.URL+upStream+"?scan="+amd64Digest+"&fixed=true").next(t, 3)
+
+	if filters := scans.requestedFilters(); len(filters) != 1 || filters[0] != strconv.FormatBool(true) {
+		t.Fatalf("Vulnerabilities() got filters %v, want [true]", filters)
 	}
 }
 

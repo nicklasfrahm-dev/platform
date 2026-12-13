@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -91,7 +92,7 @@ type ArtifactService interface {
 // registry.
 type ScanService interface {
 	Scans(ctx context.Context, name string) (vulnerability.ScanList, error)
-	Vulnerabilities(ctx context.Context, name, digest string, limit int, token string) (
+	Vulnerabilities(ctx context.Context, name, digest string, limit int, token string, fixed *bool) (
 		vulnerability.VulnerabilityList, error)
 	// Subscribe notifies the subscriber whenever scans may have changed.
 	Subscribe() (<-chan struct{}, func())
@@ -800,8 +801,7 @@ func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragm
 	}
 
 	query := req.URL.Query()
-	scans := r.artifactScans(ctx, name, versions.Items,
-		query.Get(components.ScanParam), query.Get(components.ContinueParam))
+	scans := r.artifactScans(ctx, name, versions.Items, query)
 
 	return []fragment{{
 		event:     "artifact",
@@ -818,14 +818,14 @@ func (r *Router) scanChanges() (<-chan struct{}, func()) {
 	return r.scans.Subscribe()
 }
 
-// artifactScans loads the scans of an artifact and a page of the
-// vulnerabilities of the selected scan. Pages still render without them if
-// they cannot be loaded.
+// artifactScans loads the scans of an artifact and the page of the
+// vulnerabilities of the selected scan that the query selects. Pages still
+// render without them if they cannot be loaded.
 func (r *Router) artifactScans(
 	ctx context.Context,
 	name string,
 	versions []registry.ArtifactVersion,
-	selected, token string,
+	query url.Values,
 ) components.ArtifactScans {
 	if r.scans == nil {
 		return components.ArtifactScans{}
@@ -838,14 +838,17 @@ func (r *Router) artifactScans(
 		return components.ArtifactScans{Enabled: true, Err: err}
 	}
 
-	scans := components.NewArtifactScans(name, list.Items, versions, selected)
+	scans := components.NewArtifactScans(name, list.Items, versions, query.Get(components.ScanParam))
+	scans.Fixed = components.ParseFixed(query.Get(components.FixedParam))
+
 	if scans.Selected == nil || scans.Selected.Status.ScannedAt == nil {
 		return scans
 	}
 
-	scans.Continue = token
+	scans.Continue = query.Get(components.ContinueParam)
 
-	scans.Page, err = r.scans.Vulnerabilities(ctx, name, scans.Selected.Metadata.Name, components.PageSize, token)
+	scans.Page, err = r.scans.Vulnerabilities(ctx, name, scans.Selected.Metadata.Name, components.PageSize,
+		scans.Continue, scans.Fixed)
 	if err != nil {
 		r.logger.WarnContext(ctx, "Failed to load vulnerabilities", slog.String("artifact", name), slog.Any("error", err))
 		scans.Err = err

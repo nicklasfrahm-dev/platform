@@ -455,6 +455,15 @@ paths:
           description: The continue token of the previous page.
           schema:
             type: string
+        - name: fixed
+          in: query
+          description: |
+            Only list the vulnerabilities that a version of their package
+            fixes, if true, or that none fixes yet, if false. Omitted, all are
+            listed.
+          schema:
+            type: boolean
+          x-go-type-skip-optional-pointer: false
       responses:
         "200":
           description: |

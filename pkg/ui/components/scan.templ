@@ -3,6 +3,7 @@ package components
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
@@ -17,6 +18,9 @@ const (
 	// ContinueParam is the query parameter that selects a page of
 	// vulnerabilities.
 	ContinueParam = "continue"
+	// FixedParam is the query parameter that only shows the vulnerabilities
+	// with a fix, if true, or without one, if false.
+	FixedParam = "fixed"
 	// PageSize is the number of vulnerabilities on a page.
 	PageSize = 50
 	// defaultPlatform is the platform whose scan is shown first.
@@ -29,7 +33,7 @@ const (
 func ArtifactQuery(query url.Values) url.Values {
 	kept := url.Values{}
 
-	for _, param := range []string{TabParam, ScanParam, ContinueParam} {
+	for _, param := range []string{TabParam, ScanParam, ContinueParam, FixedParam} {
 		if value := query.Get(param); value != "" {
 			kept.Set(param, value)
 		}
@@ -54,6 +58,9 @@ type ArtifactScans struct {
 	// Continue is the continue token of the shown page, which is empty for
 	// the first page.
 	Continue string
+	// Fixed only shows the vulnerabilities with a fix, if true, or without
+	// one, if false. All are shown if it is nil.
+	Fixed *bool
 	// Err is why the scans or vulnerabilities could not be loaded.
 	Err error
 }
@@ -134,15 +141,65 @@ func ArtifactTabs(versions int, scans ArtifactScans) []Tab {
 	}
 }
 
-// scanURL returns the artifact page with the vulnerabilities of a scan,
-// starting at the page of the continue token.
-func scanURL(digest, token string) templ.SafeURL {
+// ParseFixed parses the value of FixedParam. Values other than true and
+// false show all vulnerabilities.
+func ParseFixed(value string) *bool {
+	fixed, err := strconv.ParseBool(value)
+	if err != nil {
+		return nil
+	}
+
+	return &fixed
+}
+
+// scanURL returns the artifact page with the vulnerabilities of a scan with
+// or without a fix, starting at the page of the continue token.
+func scanURL(digest, token string, fixed *bool) templ.SafeURL {
 	query := url.Values{TabParam: {vulnerabilitiesTab}, ScanParam: {digest}}
 	if token != "" {
 		query.Set(ContinueParam, token)
 	}
 
+	if fixed != nil {
+		query.Set(FixedParam, strconv.FormatBool(*fixed))
+	}
+
 	return templ.URL("?" + query.Encode())
+}
+
+// fixFilter is a filter of the vulnerabilities by whether they are fixed.
+type fixFilter struct {
+	label string
+	fixed *bool
+}
+
+// fixFilters are the filters of the vulnerabilities, all first.
+func fixFilters() []fixFilter {
+	fixed, unfixed := true, false
+
+	return []fixFilter{{label: "All"}, {label: "Fixed", fixed: &fixed}, {label: "Unfixed", fixed: &unfixed}}
+}
+
+// active reports whether the filter is the one that is shown.
+func (f fixFilter) active(fixed *bool) bool {
+	if f.fixed == nil || fixed == nil {
+		return f.fixed == nil && fixed == nil
+	}
+
+	return *f.fixed == *fixed
+}
+
+// emptyFindings describes a page without vulnerabilities, depending on the
+// filter.
+func emptyFindings(fixed *bool) (string, string) {
+	switch {
+	case fixed == nil:
+		return "No vulnerabilities", "The scan found no known vulnerabilities."
+	case *fixed:
+		return "No fixed vulnerabilities", "No version of a package fixes a vulnerability that the scan found."
+	default:
+		return "No unfixed vulnerabilities", "A version of its package fixes every vulnerability that the scan found."
+	}
 }
 
 // SBOMURL returns the API endpoint of the SBOM of a scan of an artifact.
@@ -300,7 +357,7 @@ templ scanPicker(versions []registry.ArtifactVersion, scans ArtifactScans) {
 						for _, scan := range platforms {
 							<a
 								class={ "chip", "chip-link", templ.KV("active", scans.selected(scan)) }
-								href={ scanURL(scan.Metadata.Name, "") }
+								href={ scanURL(scan.Metadata.Name, "", scans.Fixed) }
 								aria-current?={ scans.selected(scan) }
 							>{ scan.Spec.Platform }</a>
 						}
@@ -345,8 +402,32 @@ templ scanFindings(scan vulnerability.Scan, scans ArtifactScans) {
 		@Empty(atoms.IconInfo, "Not scanned yet", "This image is scanned in the background.")
 	} else if scans.Err != nil {
 		@Alert(scans.Err.Error())
-	} else if len(scans.Page.Items) == 0 && scans.Continue == "" {
-		@Empty(atoms.IconCheck, "No vulnerabilities", "The scan found no known vulnerabilities.")
+	} else {
+		@fixFilterBar(scan, scans.Fixed)
+		@scanTable(scan, scans)
+	}
+}
+
+// fixFilterBar links the filters of the vulnerabilities of a scan.
+templ fixFilterBar(scan vulnerability.Scan, fixed *bool) {
+	<div class="panel-body scan-filters">
+		<span class="chips">
+			for _, filter := range fixFilters() {
+				<a
+					class={ "chip", "chip-link", templ.KV("active", filter.active(fixed)) }
+					href={ scanURL(scan.Metadata.Name, "", filter.fixed) }
+					aria-current?={ filter.active(fixed) }
+				>{ filter.label }</a>
+			}
+		</span>
+	</div>
+}
+
+// scanTable lists a page of the vulnerabilities of a scan.
+templ scanTable(scan vulnerability.Scan, scans ArtifactScans) {
+	if len(scans.Page.Items) == 0 && scans.Continue == "" {
+		{{ title, description := emptyFindings(scans.Fixed) }}
+		@Empty(atoms.IconCheck, title, description)
 	} else {
 		<div class="table-wrap">
 			<table class="table">
@@ -396,10 +477,10 @@ templ scanFindings(scan vulnerability.Scan, scans ArtifactScans) {
 		if scans.Continue != "" || scans.Page.Metadata.Continue != "" {
 			<div class="panel-footnote scan-pager">
 				if scans.Continue != "" {
-					<a class="button button-small" href={ scanURL(scan.Metadata.Name, "") }>First page</a>
+					<a class="button button-small" href={ scanURL(scan.Metadata.Name, "", scans.Fixed) }>First page</a>
 				}
 				if scans.Page.Metadata.Continue != "" {
-					<a class="button button-small" href={ scanURL(scan.Metadata.Name, scans.Page.Metadata.Continue) }>Next page</a>
+					<a class="button button-small" href={ scanURL(scan.Metadata.Name, scans.Page.Metadata.Continue, scans.Fixed) }>Next page</a>
 				}
 			</div>
 		}

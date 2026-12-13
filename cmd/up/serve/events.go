@@ -17,6 +17,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/rollout"
@@ -68,6 +69,7 @@ func subscribe(
 	secretService *secret.Service,
 	artifacts *registry.Cache,
 	refreshes *pubsub.Broker[struct{}],
+	scans *vulnerability.Service,
 	argoCD *argocd.Notifier,
 	rollouts *rollout.Handler,
 ) error {
@@ -93,11 +95,7 @@ func subscribe(
 			Name:     "invalidate-secrets",
 			Types:    secret.EventTypes,
 			Delivery: eventbus.Broadcast,
-			Handler: func(context.Context, event.Event) error {
-				secretService.Invalidate()
-
-				return nil
-			},
+			Handler:  invalidate(secretService.Invalidate),
 		},
 		{
 			Name:     "render-caches",
@@ -111,8 +109,8 @@ func subscribe(
 		},
 	}
 
-	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), argoCDSubscriptions(argoCD),
-		rolloutSubscriptions(rollouts))
+	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), scanSubscriptions(scans),
+		argoCDSubscriptions(argoCD), rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
 		err := bus.Subscribe(sub)
@@ -122,6 +120,26 @@ func subscribe(
 	}
 
 	return nil
+}
+
+// scanSubscriptions show the scans that any replica saved on every replica.
+func scanSubscriptions(scans *vulnerability.Service) []eventbus.Subscription {
+	return []eventbus.Subscription{{
+		Name:     "invalidate-scans",
+		Types:    vulnerability.EventTypes,
+		Delivery: eventbus.Broadcast,
+		Handler:  invalidate(scans.Invalidate),
+	}}
+}
+
+// invalidate handles events by invalidating what the web interface shows,
+// so that it renders it again.
+func invalidate(invalidate func()) eventbus.Handler {
+	return func(context.Context, event.Event) error {
+		invalidate()
+
+		return nil
+	}
 }
 
 // argoCDSubscriptions forward a push to the ArgoCD instances of the clusters
@@ -316,7 +334,7 @@ func startBus(
 	rollouts := newRolloutHandler(cfg, configService, secretService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
-		domains.refreshes, argoCD, rollouts)
+		domains.refreshes, domains.scans, argoCD, rollouts)
 	if err != nil {
 		return nil, err
 	}

@@ -88,7 +88,7 @@ func TestRolloutRun(t *testing.T) {
 	}
 
 	config, _ := nodes.Applied(elkHost)
-	if !strings.Contains(string(config), "hostname: elk.example.com") || !strings.Contains(string(config), "vm.pool") {
+	if !strings.Contains(string(config), "hostname: elk.srv.example.com") || !strings.Contains(string(config), "vm.pool") {
 		t.Fatalf("got config %q for elk, want the config of pi5 with its hostname", config)
 	}
 

@@ -135,7 +135,7 @@ func TestServiceGet(t *testing.T) {
 	}
 
 	worker := got.Spec.Pools[1]
-	if worker.Role != cluster.Worker || worker.Nodes[0].Hostname != "fox.example.com" {
+	if worker.Role != cluster.Worker || worker.Nodes[0].Hostname != "fox.srv.example.com" {
 		t.Fatalf("unexpected pool: %+v", worker)
 	}
 

@@ -344,8 +344,8 @@ func TestHostname(t *testing.T) {
 
 	cls := &talos.Cluster{Meta: cluster.Meta{Domain: "example.com"}}
 
-	if got := cls.Hostname(cluster.MetaNode{Name: "alpaca"}); got != "alpaca.example.com" {
-		t.Fatalf("Hostname() = %q, want alpaca.example.com", got)
+	if got := cls.Hostname(cluster.MetaNode{Name: "alpaca"}); got != "alpaca.srv.example.com" {
+		t.Fatalf("Hostname() = %q, want alpaca.srv.example.com", got)
 	}
 
 	if got := cls.Hostname(cluster.MetaNode{Host: alpacaHost}); got != "" {

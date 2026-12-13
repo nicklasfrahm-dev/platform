@@ -108,7 +108,7 @@ func TestGet(t *testing.T) {
 						Pool:     "controlplane",
 						Role:     "controlplane",
 						Host:     "10.0.20.1",
-						Hostname: "alpaca.example.com",
+						Hostname: "alpaca.srv.example.com",
 					}},
 				},
 			},

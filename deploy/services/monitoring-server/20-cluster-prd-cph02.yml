@@ -2,7 +2,6 @@
 # authorized against https://oidc.<cluster>.<platform.domain>/openid/v1/jwks.
 auth:
   clusters:
-    dev-hel01: true
     prd-cph02: true
     stg-nue01: true
 

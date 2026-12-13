@@ -1,9 +1,0 @@
-cluster: dev-hel01
-
-tenants:
-  monitoring-system:
-    enabled: true
-    # Alloy reads host logs and metrics, so it needs host access.
-    namespace:
-      labels:
-        pod-security.kubernetes.io/enforce: privileged

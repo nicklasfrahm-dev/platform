@@ -1,3 +1,0 @@
-cilium:
-  # Expose LoadBalancer Services on the node IP, as the cluster has no BGP peer.
-  defaultLBServiceIPAM: nodeipam

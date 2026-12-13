@@ -143,8 +143,8 @@ func repository() fstest.MapFS {
 	}
 
 	return fstest.MapFS{
-		"clusters/cph02/meta.yaml":                         {Data: []byte("name: cph02\ndomain: example.com\n")},
-		"clusters/hel01/meta.yaml":                         {Data: []byte("name: hel01\ndomain: example.org\n")},
+		"clusters/prd-cph02/meta.yaml":                     {Data: []byte("name: prd-cph02\ndomain: example.com\n")},
+		"clusters/stg-hel01/meta.yaml":                     {Data: []byte("name: stg-hel01\ndomain: example.org\n")},
 		"deploy/clusters/prd-cph02/argocd/argocd.yml":      release("argocd"),
 		"deploy/clusters/prd-cph02/platform/dex.yml":       release("dex"),
 		"deploy/clusters/stg-hel01/argocd/argocd.yml":      release("argocd"),
@@ -199,7 +199,7 @@ func TestTargetsWithoutDomain(t *testing.T) {
 	t.Parallel()
 
 	fsys := repository()
-	delete(fsys, "clusters/hel01/meta.yaml")
+	delete(fsys, "clusters/stg-hel01/meta.yaml")
 
 	got, err := argocd.Targets(fsys, argocd.Push{Truncated: true})
 	if !errors.Is(err, argocd.ErrNoDomain) {

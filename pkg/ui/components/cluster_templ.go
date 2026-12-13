@@ -369,7 +369,7 @@ func Kubeconfig(c cluster.Cluster) templ.Component {
 				}
 				ctx = templ.InitializeContext(ctx)
 				if errors.Is(err, cluster.ErrNoKubeconfig) {
-					templ_7745c5c3_Err = Empty(atoms.IconPlug, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.").Render(ctx, templ_7745c5c3_Buffer)
+					templ_7745c5c3_Err = Empty(atoms.IconUnplug, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.").Render(ctx, templ_7745c5c3_Buffer)
 					if templ_7745c5c3_Err != nil {
 						return templ_7745c5c3_Err
 					}
@@ -381,7 +381,7 @@ func Kubeconfig(c cluster.Cluster) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = IconPanel(atoms.IconPlug, "Kubeconfig", nil).Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = IconPanel(atoms.IconUnplug, "Kubeconfig", nil).Render(templ.WithChildren(ctx, templ_7745c5c3_Var10), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -442,7 +442,7 @@ func Kubeconfig(c cluster.Cluster) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = IconPanel(atoms.IconPlug, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var11), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = IconPanel(atoms.IconUnplug, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var11), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -783,7 +783,7 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
 		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
-		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconPlug, NoCount: true},
+		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconUnplug, NoCount: true},
 		{ID: "secrets", Label: "Secrets", Icon: atoms.IconKey, NoCount: true},
 	}
 }

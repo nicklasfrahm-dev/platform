@@ -185,15 +185,15 @@ templ Instances(c cluster.Cluster) {
 templ Kubeconfig(c cluster.Cluster) {
 	{{ data, err := cluster.KubeconfigYAML(c) }}
 	if err != nil {
-		@IconPanel(atoms.IconPlug, "Kubeconfig", nil) {
+		@IconPanel(atoms.IconUnplug, "Kubeconfig", nil) {
 			if errors.Is(err, cluster.ErrNoKubeconfig) {
-				@Empty(atoms.IconPlug, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.")
+				@Empty(atoms.IconUnplug, "No OIDC authentication", "Add oidc and certificateAuthority to clusters/"+c.Metadata.Name+"/meta.yaml.")
 			} else {
 				@Empty(atoms.IconAlert, "No kubeconfig", err.Error())
 			}
 		}
 	} else {
-		@IconPanel(atoms.IconPlug, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
+		@IconPanel(atoms.IconUnplug, cluster.KubeconfigFile(c.Metadata.Name), kubeconfigDownload(c.Metadata.Name)) {
 			@YAML(string(data))
 			<p class="panel-footnote">
 				Requires { " " }
@@ -279,7 +279,7 @@ func ClusterTabs(c cluster.Cluster) []Tab {
 	return []Tab{
 		{ID: "nodes", Label: "Nodes", Icon: atoms.IconServer, Count: c.Status.Nodes},
 		{ID: "instances", Label: "Instances", Icon: atoms.IconScanBox, Count: instances},
-		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconPlug, NoCount: true},
+		{ID: "kubeconfig", Label: "Kubeconfig", Icon: atoms.IconUnplug, NoCount: true},
 		{ID: "secrets", Label: "Secrets", Icon: atoms.IconKey, NoCount: true},
 	}
 }

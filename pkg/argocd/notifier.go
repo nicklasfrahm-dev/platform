@@ -69,7 +69,7 @@ type Target struct {
 // Targets returns the ArgoCD instances of the clusters that a push affects,
 // sorted by cluster. A cluster has an ArgoCD instance if it deploys the
 // argocd chart, which is served at https://argocd.<cluster>.<domain> with
-// the domain in the meta.yaml of the location. A push affects a cluster if
+// the domain in the meta.yaml of the cluster. A push affects a cluster if
 // it changed a file in the cluster's directory in deploy/clusters or a value
 // file of one of its releases. If GitHub did not list all files of the push,
 // it affects all clusters. Clusters without a domain are skipped and
@@ -106,10 +106,7 @@ func Targets(fsys fs.FS, push Push) ([]Target, error) {
 			continue
 		}
 
-		// Cluster names have the form <environment>-<location>.
-		location := name[strings.LastIndex(name, "-")+1:]
-
-		domain := domains[location]
+		domain := domains[name]
 		if domain == "" {
 			errs = append(errs, fmt.Errorf("%w: %s", ErrNoDomain, name))
 

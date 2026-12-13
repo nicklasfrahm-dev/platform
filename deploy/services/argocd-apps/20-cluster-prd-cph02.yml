@@ -1,6 +1,8 @@
 cluster: prd-cph02
 
 tenants:
+  kontinuum:
+    enabled: true
   llm:
     enabled: true
   monitoring-system:

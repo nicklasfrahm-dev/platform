@@ -1,8 +1,11 @@
-expose:
-  host: "console.nicklasfrahm.dev"
-env:
-  fromSecrets:
-    KONTINUUM_SERVER_STORAGE:
-      PRD_KONTINUUM_SERVER_STORAGE: latest
 image:
   tag: v0.37.4
+
+expose:
+  host: "console.nicklasfrahm.dev"
+
+env:
+  fromLiterals:
+    KONTINUUM_OIDC_REDIRECT_URL: "https://console.nicklasfrahm.dev/app"
+    # Configure the gRPC endpoint for the etcd proxy.
+    KONTINUUM_SERVER_GRPC_ENDPOINT: "console.nicklasfrahm.dev:443"

@@ -11,6 +11,7 @@ gateway:
     - ceph.prd-cph02.nicklasfrahm.dev
     - s3.prd-cph02.nicklasfrahm.dev
     - auth.nicklasfrahm.dev
+    - console.nicklasfrahm.dev
     - llm.prd-cph02.nicklasfrahm.dev
     - oidc.prd-cph02.nicklasfrahm.dev
     - grafana.nicklasfrahm.dev

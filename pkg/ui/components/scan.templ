@@ -18,9 +18,13 @@ const (
 	// ContinueParam is the query parameter that selects a page of
 	// vulnerabilities.
 	ContinueParam = "continue"
-	// FixedParam is the query parameter that only shows the vulnerabilities
-	// with a fix, if true, or without one, if false.
+	// FixedParam is the query parameter that shows the vulnerabilities with
+	// a fix, if true or omitted, without one, if false, or all of them, if
+	// all.
 	FixedParam = "fixed"
+	// allVulnerabilities is the value of FixedParam that shows all
+	// vulnerabilities.
+	allVulnerabilities = "all"
 	// PageSize is the number of vulnerabilities on a page.
 	PageSize = 50
 	// defaultPlatform is the platform whose scan is shown first.
@@ -141,9 +145,14 @@ func ArtifactTabs(versions int, scans ArtifactScans) []Tab {
 	}
 }
 
-// ParseFixed parses the value of FixedParam. Values other than true and
-// false show all vulnerabilities.
+// ParseFixed parses the value of FixedParam. Without a value, only the
+// vulnerabilities with a fix are shown, as only those can be fixed by
+// updating; all is shown for values other than true and false.
 func ParseFixed(value string) *bool {
+	if value == "" {
+		return new(true)
+	}
+
 	fixed, err := strconv.ParseBool(value)
 	if err != nil {
 		return nil
@@ -162,6 +171,8 @@ func scanURL(digest, token string, fixed *bool) templ.SafeURL {
 
 	if fixed != nil {
 		query.Set(FixedParam, strconv.FormatBool(*fixed))
+	} else {
+		query.Set(FixedParam, allVulnerabilities)
 	}
 
 	return templ.URL("?" + query.Encode())
@@ -173,11 +184,9 @@ type fixFilter struct {
 	fixed *bool
 }
 
-// fixFilters are the filters of the vulnerabilities, all first.
+// fixFilters are the filters of the vulnerabilities, the default first.
 func fixFilters() []fixFilter {
-	fixed, unfixed := true, false
-
-	return []fixFilter{{label: "All"}, {label: "Fixed", fixed: &fixed}, {label: "Unfixed", fixed: &unfixed}}
+	return []fixFilter{{label: "Fixable", fixed: new(true)}, {label: "Unfixed", fixed: new(false)}, {label: "All"}}
 }
 
 // active reports whether the filter is the one that is shown.
@@ -196,7 +205,7 @@ func emptyFindings(fixed *bool) (string, string) {
 	case fixed == nil:
 		return "No vulnerabilities", "The scan found no known vulnerabilities."
 	case *fixed:
-		return "No fixed vulnerabilities", "No version of a package fixes a vulnerability that the scan found."
+		return "No fixable vulnerabilities", "No version of a package fixes a vulnerability that the scan found."
 	default:
 		return "No unfixed vulnerabilities", "A version of its package fixes every vulnerability that the scan found."
 	}
@@ -358,7 +367,9 @@ templ scanPicker(versions []registry.ArtifactVersion, scans ArtifactScans) {
 							<a
 								class={ "chip", "chip-link", templ.KV("active", scans.selected(scan)) }
 								href={ scanURL(scan.Metadata.Name, "", scans.Fixed) }
-								aria-current?={ scans.selected(scan) }
+								if scans.selected(scan) {
+									aria-current="true"
+								}
 							>{ scan.Spec.Platform }</a>
 						}
 					</span>
@@ -416,7 +427,9 @@ templ fixFilterBar(scan vulnerability.Scan, fixed *bool) {
 				<a
 					class={ "chip", "chip-link", templ.KV("active", filter.active(fixed)) }
 					href={ scanURL(scan.Metadata.Name, "", filter.fixed) }
-					aria-current?={ filter.active(fixed) }
+					if filter.active(fixed) {
+						aria-current="true"
+					}
 				>{ filter.label }</a>
 			}
 		</span>

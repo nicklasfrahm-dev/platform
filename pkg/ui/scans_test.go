@@ -25,6 +25,8 @@ const (
 	nextToken    = "next-token"
 	upVersionTag = "sha256:bbbb"
 	testCVE      = "CVE-2025-1"
+	filterAll    = "all"
+	defaultCase  = "default"
 )
 
 // fakeScans scans the two platforms of the only version of images/up: amd64
@@ -79,7 +81,7 @@ func (f *fakeScans) Vulnerabilities(
 	token string,
 	fixed *bool,
 ) (vulnerability.VulnerabilityList, error) {
-	filter := "all"
+	filter := filterAll
 	if fixed != nil {
 		filter = strconv.FormatBool(*fixed)
 	}
@@ -236,13 +238,35 @@ func TestArtifactScans(t *testing.T) {
 func TestArtifactScansPassFilter(t *testing.T) {
 	t.Parallel()
 
-	scans := newFakeScans()
-	server := newTestServerWithScans(t, scans)
+	tests := []struct {
+		name  string
+		query string
+		want  string
+	}{
+		// Only the fixable vulnerabilities are shown by default.
+		{name: defaultCase, query: "", want: strconv.FormatBool(true)},
+		{name: filterAll, query: "&fixed=all", want: filterAll},
+		{name: "unfixed", query: "&fixed=false", want: strconv.FormatBool(false)},
+		{name: "fixable", query: "&fixed=true", want: strconv.FormatBool(true)},
+	}
 
-	openStream(t, server.URL+upStream+"?scan="+amd64Digest+"&fixed=true").next(t, 3)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	if filters := scans.requestedFilters(); len(filters) != 1 || filters[0] != strconv.FormatBool(true) {
-		t.Fatalf("Vulnerabilities() got filters %v, want [true]", filters)
+			scans := newFakeScans()
+			server := newTestServerWithScans(t, scans)
+
+			_, data := openStream(t, server.URL+upStream+"?scan="+amd64Digest+test.query).next(t, 3)
+
+			if filters := scans.requestedFilters(); len(filters) != 1 || filters[0] != test.want {
+				t.Fatalf("Vulnerabilities() got filters %v, want [%s]", filters, test.want)
+			}
+
+			if test.name == defaultCase && !strings.Contains(data, `aria-current="true">Fixable<`) {
+				t.Errorf("Fixable is not the selected filter by default:\n%s", data)
+			}
+		})
 	}
 }
 

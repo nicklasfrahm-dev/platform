@@ -12,7 +12,9 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const (
@@ -22,6 +24,8 @@ const (
 	defaultMaxAge   = time.Minute
 	defaultIssuer   = "https://auth.nicklasfrahm.dev"
 	defaultClientID = "up"
+	// defaultScanDir keeps the files of the scanner.
+	defaultScanDir  = "/var/lib/up/scan"
 	defaultRedirect = "http://localhost:8080/"
 	// defaultClientRedirect is the loopback redirect of the CLI, registered
 	// with Dex next to defaultRedirect.
@@ -88,6 +92,24 @@ type config struct {
 	// secrets of services to, such as infisical, which reads its own
 	// UP_SECRET_MANAGER_<PROVIDER>_* variables. Without it, secret management is disabled.
 	SecretProvider string
+	// Scan configures the scans of the images in the registry for
+	// vulnerabilities.
+	Scan scanConfig
+}
+
+// scanConfig configures the scans of the images in the registry, which run
+// in the background on one replica.
+type scanConfig struct {
+	// Enabled scans images. It requires a binary built with the scanner tag.
+	Enabled bool
+	// Dir keeps the files of the scanner, such as its vulnerability
+	// database.
+	Dir string
+	// Interval is how often images are scanned.
+	Interval time.Duration
+	// MaxImageSize is the compressed size in bytes of the largest image that
+	// is scanned.
+	MaxImageSize int64
 }
 
 type gitHubAppConfig struct {
@@ -140,7 +162,7 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		return nil, err
 	}
 
-	cfg.GitHubApp, err = loadGitHubAppConfig(getenv)
+	err = loadIntegrations(cfg, getenv)
 	if err != nil {
 		return nil, err
 	}
@@ -299,4 +321,55 @@ func privateKey(key, keyFile string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// loadIntegrations reads the configuration of the optional integrations: the
+// GitHub App and the scans of images.
+func loadIntegrations(cfg *config, getenv func(string) string) error {
+	var err error
+
+	cfg.GitHubApp, err = loadGitHubAppConfig(getenv)
+	if err != nil {
+		return err
+	}
+
+	cfg.Scan, err = loadScanConfig(getenv)
+
+	return err
+}
+
+// loadScanConfig reads the configuration of the scans of images.
+func loadScanConfig(getenv func(string) string) (scanConfig, error) {
+	scan := scanConfig{
+		Dir:          cmp.Or(getenv("UP_SCAN_DIR"), defaultScanDir),
+		Interval:     vulnerability.DefaultInterval,
+		MaxImageSize: vulnerability.DefaultMaxImageSize,
+	}
+
+	var err error
+
+	if value := getenv("UP_SCAN_ENABLED"); value != "" {
+		scan.Enabled, err = strconv.ParseBool(value)
+		if err != nil {
+			return scanConfig{}, fmt.Errorf("invalid UP_SCAN_ENABLED: %w", err)
+		}
+	}
+
+	if value := getenv("UP_SCAN_INTERVAL"); value != "" {
+		scan.Interval, err = time.ParseDuration(value)
+		if err != nil {
+			return scanConfig{}, fmt.Errorf("invalid UP_SCAN_INTERVAL: %w", err)
+		}
+	}
+
+	if value := getenv("UP_SCAN_MAX_IMAGE_SIZE"); value != "" {
+		size, err := resource.ParseQuantity(value)
+		if err != nil {
+			return scanConfig{}, fmt.Errorf("invalid UP_SCAN_MAX_IMAGE_SIZE: %w", err)
+		}
+
+		scan.MaxImageSize = size.Value()
+	}
+
+	return scan, nil
 }

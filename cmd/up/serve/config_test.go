@@ -12,6 +12,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/clienttest"
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 )
 
 const (
@@ -73,9 +74,53 @@ func TestLoadConfigDefaults(t *testing.T) {
 				RedirectURL: defaultClientRedirect,
 			},
 		},
+		Scan: scanConfig{
+			Dir:          defaultScanDir,
+			Interval:     vulnerability.DefaultInterval,
+			MaxImageSize: vulnerability.DefaultMaxImageSize,
+		},
 	}
 	if !reflect.DeepEqual(*cfg, want) {
 		t.Fatalf("got %+v, want %+v", *cfg, want)
+	}
+}
+
+func TestLoadScanConfig(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		env     map[string]string
+		want    scanConfig
+		wantErr bool
+	}{
+		{
+			name: "enabled",
+			env: map[string]string{
+				"UP_SCAN_ENABLED":        "1",
+				"UP_SCAN_DIR":            "/var/lib/up",
+				"UP_SCAN_INTERVAL":       "1h",
+				"UP_SCAN_MAX_IMAGE_SIZE": "1Gi",
+			},
+			want: scanConfig{Enabled: true, Dir: "/var/lib/up", Interval: time.Hour, MaxImageSize: 1 << 30},
+		},
+		{name: "invalid size", env: map[string]string{"UP_SCAN_MAX_IMAGE_SIZE": "large"}, wantErr: true},
+		{name: "invalid flag", env: map[string]string{"UP_SCAN_ENABLED": "maybe"}, wantErr: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := loadScanConfig(lookup(test.env))
+			if (err != nil) != test.wantErr {
+				t.Fatalf("loadScanConfig() error = %v, want error %t", err, test.wantErr)
+			}
+
+			if !test.wantErr && got != test.want {
+				t.Errorf("loadScanConfig() = %+v, want %+v", got, test.want)
+			}
+		})
 	}
 }
 

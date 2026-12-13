@@ -259,6 +259,17 @@ operations:
     summary: Broadcast. Every replica renders the vulnerabilities of the artifact again.
     messages:
       - $ref: "#/channels/replicas/messages/scanCompleted"
+  wakeScans:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Wake scans
+    summary: |
+      Broadcast, only on replicas that scan images. A refresh of the artifacts
+      wakes the loop that scans them, which only scans on the replica that
+      holds the leader lock, at most once a minute.
+    messages:
+      - $ref: "#/channels/replicas/messages/cacheRefreshed"
   renderCaches:
     action: receive
     channel:

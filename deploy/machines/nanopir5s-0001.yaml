@@ -7,4 +7,5 @@ spec:
     vendor: "FriendlyElec"
     model: "NanoPi R5S"
   interfaces:
-    - mac: "32:de:fa:97:71:4f"
+    - name: "wan"
+      mac: "32:de:fa:97:71:4f"

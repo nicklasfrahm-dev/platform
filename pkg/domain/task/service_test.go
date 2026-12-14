@@ -167,14 +167,41 @@ func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, er
 func newService(t *testing.T, store task.Store, driver task.Driver, opts ...task.Option) *task.Service {
 	t.Helper()
 
+	return newRecordingService(t, store, task.NewMemoryRecords(), driver, opts...)
+}
+
+// newRecordingService creates a service that lists the tasks from records.
+func newRecordingService(
+	t *testing.T,
+	store task.Store,
+	records task.Records,
+	driver task.Driver,
+	opts ...task.Option,
+) *task.Service {
+	t.Helper()
+
 	drivers := task.Drivers{task.ChartUpgrade: driver, task.ChartRelease: driver}
 
-	service, err := task.NewService(store, drivers, workflow.NewMemory(), slog.New(slog.DiscardHandler), opts...)
+	service, err := task.NewService(store, records, drivers, workflow.NewMemory(), slog.New(slog.DiscardHandler),
+		opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	return service
+}
+
+// hookDriver plans like its driver after calling hook.
+type hookDriver struct {
+	task.Driver
+
+	hook func()
+}
+
+func (d hookDriver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, error) {
+	d.hook()
+
+	return d.Driver.Plan(ctx, spec) //nolint:wrapcheck // The test compares the error of the driver.
 }
 
 // waitTimeout bounds how long the tests wait for a task.
@@ -350,8 +377,9 @@ type createFailureTest struct {
 	name   string
 	store  *fakeStore
 	driver task.Driver
-	// opened is a task that opens its pull request once the service cached
-	// the stored tasks, so that only the workflow finds it.
+	// opened is a task bound to the same type and application whose record
+	// appears while the task plans, after it passed the check of Create, so
+	// that only its workflow finds it.
 	opened *task.Task
 	// message is part of the message of the failed task.
 	message string
@@ -377,15 +405,46 @@ func createFailureTests() []createFailureTest {
 	}
 }
 
-// storedOpenTask returns a stored task with an open pull request.
+// storedOpenTask returns a task of the target chart with an open pull
+// request.
 func storedOpenTask(id string) *task.Task {
 	return &task.Task{
 		Metadata: meta.ObjectMeta{Name: id},
 		Spec:     upgradeSpec(target),
 		Status: task.TaskStatus{
 			Phase:       task.TaskPhaseRunning,
+			CreatedAt:   time.Now(),
+			UpdatedAt:   time.Now(),
 			PullRequest: &task.PullRequest{Number: 1, State: task.PullRequestStateOpen},
 		},
+	}
+}
+
+// TestCreateIgnoresEndedTask checks that a task is created although the
+// record of another task of the same binding still shows it running, if its
+// pull request was merged, which no event reported.
+func TestCreateIgnoresEndedTask(t *testing.T) {
+	t.Parallel()
+
+	merged := storedOpenTask("019af5d2-3c4e-7a1b-9c2d-000000000002")
+	ended := *merged
+	ended.Status.Phase = task.TaskPhaseCompleted
+
+	records := task.NewMemoryRecords()
+	store := &fakeStore{tasks: []task.Task{ended}}
+	driver := hookDriver{Driver: fakeDriver{}, hook: func() { _, _ = records.Put(t.Context(), *merged) }}
+	service := newRecordingService(t, store, records, driver)
+
+	created, err := service.Create(t.Context(), upgradeSpec(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForTask(t, service, created.Metadata.Name, opened)
+
+	got, err := service.Get(t.Context(), merged.Metadata.Name)
+	if err != nil || got.Status.Phase != task.TaskPhaseCompleted {
+		t.Fatalf("got %+v, %v, want the merged task recorded as completed", got.Status, err)
 	}
 }
 
@@ -398,18 +457,13 @@ func TestCreateFailures(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			service := newService(t, testCase.store, testCase.driver)
-
-			_, err := service.List(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if testCase.opened != nil {
-				testCase.store.mu.Lock()
-				testCase.store.tasks = append(testCase.store.tasks, *testCase.opened)
-				testCase.store.mu.Unlock()
-			}
+			records := task.NewMemoryRecords()
+			driver := hookDriver{Driver: testCase.driver, hook: func() {
+				if testCase.opened != nil {
+					_, _ = records.Put(t.Context(), *testCase.opened)
+				}
+			}}
+			service := newRecordingService(t, testCase.store, records, driver)
 
 			created, err := service.Create(t.Context(), upgradeSpec(target))
 			if err != nil {

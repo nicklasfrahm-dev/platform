@@ -72,6 +72,11 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 		return s.fail(ctx, task, ErrDisabled)
 	}
 
+	err := s.recordRunning(ctx, task)
+	if err != nil {
+		return s.fail(ctx, task, err)
+	}
+
 	plan, err := workflow.Step(ctx, "plan", func(ctx context.Context) (planned, error) {
 		return s.plan(ctx, task.Spec)
 	})
@@ -85,8 +90,6 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 
 		return s.fail(ctx, task, fmt.Errorf("failed to plan task: %w", invalid))
 	}
-
-	s.changes.Publish(struct{}{})
 
 	conflict, err := workflow.Step(ctx, "check", func(ctx context.Context) (string, error) {
 		return s.conflict(ctx, task)
@@ -109,11 +112,33 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	return s.created(ctx, task)
 }
 
-// created publishes that a task opened its pull request and returns the
-// output of its workflow.
+// recordRunning records that a task started running.
+func (s *Service) recordRunning(ctx workflow.Context, task Task) error {
+	_, err := workflow.Step(ctx, "record-running", func(ctx context.Context) (none, error) {
+		task.Status.UpdatedAt = s.now()
+
+		_, err := s.put(ctx, task)
+
+		return none{}, err
+	})
+	if err != nil {
+		return fmt.Errorf("failed to record task: %w", err)
+	}
+
+	return nil
+}
+
+// created records and publishes that a task opened its pull request and
+// returns the output of its workflow.
 func (s *Service) created(ctx workflow.Context, task Task) (runOutput, error) {
 	_, err := workflow.Step(ctx, "publish", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
+
+		_, err := s.put(ctx, task)
+		if err != nil {
+			return none{}, err
+		}
+
 		s.publish(ctx, EventCreated, task, "")
 
 		return none{}, nil
@@ -121,8 +146,6 @@ func (s *Service) created(ctx workflow.Context, task Task) (runOutput, error) {
 	if err != nil {
 		return runOutput{}, fmt.Errorf("failed to publish task: %w", err)
 	}
-
-	s.Invalidate()
 
 	s.logger.InfoContext(ctx, "Created task",
 		slog.String("id", task.Metadata.Name),
@@ -155,29 +178,57 @@ func (s *Service) plan(ctx context.Context, spec TaskSpec) (planned, error) {
 	return planned{Change: change}, nil
 }
 
-// conflict returns the ID of another task with the same spec that is in
-// progress, if any. Only one workflow per spec runs at a time, but an equal
-// task may have opened its pull request since the task was created. The
-// stored tasks are read without the cache, so that no pull request is
-// missed.
+// conflict returns the ID of another task bound to the same type and
+// application that is in progress, if any. Only one workflow per binding runs
+// at a time, but another task may have opened its pull request since the
+// task was created. The pull requests of the tasks that the records show in
+// progress are read again, as their records may miss that they ended.
 func (s *Service) conflict(ctx context.Context, task Task) (string, error) {
-	stored, err := s.store.List(ctx)
+	tasks, err := s.records.List(ctx, listLimit)
 	if err != nil {
 		return "", fmt.Errorf("failed to list tasks: %w", err)
 	}
 
-	running, err := s.workflowTasks(ctx)
-	if err != nil {
-		return "", err
-	}
+	for _, other := range InProgress(tasks, task.Spec) {
+		if other.Metadata.Name == task.Metadata.Name {
+			continue
+		}
 
-	for _, other := range InProgress(s.merge(combine(stored, running)), task.Spec) {
-		if other.Metadata.Name != task.Metadata.Name {
-			return other.Metadata.Name, nil
+		current, err := s.current(ctx, other)
+		if err != nil {
+			return "", err
+		}
+
+		if inProgress(current.Status.Phase) {
+			return current.Metadata.Name, nil
 		}
 	}
 
 	return "", nil
+}
+
+// current reads a task with a pull request from GitHub and records it, as
+// its record may miss a change that no event reported.
+func (s *Service) current(ctx context.Context, task Task) (Task, error) {
+	if task.Status.PullRequest == nil {
+		return task, nil
+	}
+
+	fresh, err := s.store.Get(ctx, task.Metadata.Name)
+	if errors.Is(err, ErrNotFound) {
+		return task, nil
+	}
+
+	if err != nil {
+		return Task{}, fmt.Errorf("failed to get task %s: %w", task.Metadata.Name, err)
+	}
+
+	_, err = s.put(ctx, fresh)
+	if err != nil {
+		return Task{}, err
+	}
+
+	return fresh, nil
 }
 
 // open commits the change of a task to its branch, opens its pull request
@@ -227,12 +278,16 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 
 	_, publishErr := workflow.Step(ctx, "publish-failure", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
+
+		_, err := s.put(ctx, task)
+		if err != nil {
+			return none{}, err
+		}
+
 		s.publish(ctx, EventFailed, task, "")
 
 		return none{}, nil
 	})
-
-	s.Invalidate()
 
 	s.logger.WarnContext(ctx, "Failed to run task",
 		slog.String("id", task.Metadata.Name),
@@ -243,9 +298,9 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 }
 
 // workflowTasks returns the tasks of the workflows that started within the
-// retention, which are shown until the store lists their pull request.
-// Workflows that ended without a pull request, as their task was invalid,
-// are left out.
+// retention, which the records are reconciled with, such as those that
+// failed before opening their pull request. Workflows that succeeded without
+// a pull request are left out.
 func (s *Service) workflowTasks(ctx context.Context) ([]Task, error) {
 	statuses, err := s.engine.List(ctx, workflow.Filter{
 		Names:        s.workflows,
@@ -304,25 +359,6 @@ func toWorkflowTask(status workflow.Status) (Task, bool, error) {
 	}
 
 	return newTask(status.ID, input.Spec, taskStatus), true, nil
-}
-
-// combine adds the tasks of workflows to the stored tasks, unless the store
-// lists them, which shows them as they are now.
-func combine(stored, running []Task) []Task {
-	listed := make(map[string]bool, len(stored))
-	for _, task := range stored {
-		listed[task.Metadata.Name] = true
-	}
-
-	tasks := append([]Task(nil), stored...)
-
-	for _, task := range running {
-		if !listed[task.Metadata.Name] {
-			tasks = append(tasks, task)
-		}
-	}
-
-	return tasks
 }
 
 // deduplicationID identifies the workflows of equal tasks, of which only one

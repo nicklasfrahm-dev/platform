@@ -311,11 +311,16 @@ The domains are:
   Tasks are backed by their pull requests, so all replicas see the same tasks
   and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
-  task in a hidden marker in its description. Tasks are listed from the
-  labelled pull requests, cached for 30 seconds. Every task runs as a durable
-  [workflow](#workflows) whose ID is the task's ID, so a task that has not
-  opened its pull request yet, or failed before, is listed from its workflow
-  for 24 hours, by every replica. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  task in a hidden marker in its description. Every task runs as a durable
+  [workflow](#workflows) whose ID is the task's ID. Tasks are listed from
+  the table `tasks` in the database, which all replicas share, so listing
+  them makes no request to GitHub. Their workflows record their transitions
+  in it, the events of their pull requests record changes, such as merges,
+  right away, and every replica reconciles it with the labelled pull requests
+  and the workflows of the last 24 hours once a minute, which catches changes
+  that no event reported, such as without a webhook. A record is only
+  replaced by a state that was updated at the same time or later, so the
+  delayed list of GitHub does not undo a change. Creating a task (`POST /api/v1/tasks`) returns `201` with
   the `Open` task as soon as its workflow is queued; its progress, such as
   its pull request or why it failed, shows in its status subresource
   (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
@@ -470,7 +475,7 @@ and payloads are described by the AsyncAPI document
   closed or reopened pull requests of tasks and published container
   packages linked to the repository right away. Tasks publish their
   transitions; without a webhook, merged and closed pull requests are noticed
-  when the tasks are listed again.
+  when the tasks are reconciled with their pull requests.
 - **Consumers:** When a new commit is announced, every replica serves it
   right away and reloads the tasks, one replica fills the caches from it and
   one replica rebases the pull requests of all running tasks onto it: their
@@ -479,8 +484,7 @@ and payloads are described by the AsyncAPI document
   are canceled: their pull request is labelled `up-task-canceled`, closed
   with a comment and its branch deleted. Branches that hold commits the task
   did not make, such as fixes pushed by hand, are not rebased. When a task
-  changes, every replica reloads the tasks and renders the pages showing
-  them again. When a version of an artifact is published, one replica
+  changes, every replica records it and renders the pages showing it again. When a version of an artifact is published, one replica
   rebuilds the artifacts in the cache unless they were refreshed after the
   publication, which coalesces the packages of a release, and every replica
   renders the pages of the registry again once they were rebuilt.

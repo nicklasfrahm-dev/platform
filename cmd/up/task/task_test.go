@@ -127,7 +127,9 @@ func TestCommands(t *testing.T) {
 
 	driver := &recordingDriver{}
 
-	service, err := domain.NewService(&memoryStore{}, domain.Drivers{domain.ChartRelease: driver},
+	drivers := domain.Drivers{domain.ChartRelease: driver}
+
+	service, err := domain.NewService(&memoryStore{}, domain.NewMemoryRecords(), drivers,
 		workflow.NewMemory(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

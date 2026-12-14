@@ -147,7 +147,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	})
 	domains.scans = vulnerability.NewService(scanStore)
 
-	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, domains, logger, bus)
+	records := task.NewPostgresRecords(store.Pool())
+
+	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, domains, records, logger, bus)
 	if err != nil {
 		return err
 	}
@@ -546,6 +548,7 @@ func newTaskService(
 	chartService *chart.Service,
 	serviceService *service.Service,
 	engine workflow.Engine,
+	records task.Records,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
 ) (*task.Service, error) {
@@ -567,7 +570,7 @@ func newTaskService(
 		store = github
 	}
 
-	taskService, err := task.NewService(store, drivers, engine, logger, task.WithPublisher(publisher))
+	taskService, err := task.NewService(store, records, drivers, engine, logger, task.WithPublisher(publisher))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create task service: %w", err)
 	}
@@ -586,6 +589,7 @@ func newWorkflowServices(
 	cfg *config,
 	app *configuration.GitHubApp,
 	domains caches,
+	records task.Records,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
 ) (*task.Service, *secret.Service, func(), error) {
@@ -598,7 +602,8 @@ func newWorkflowServices(
 	// They run later, in contexts of the engine that continue the trace of
 	// the request that started them.
 	//nolint:contextcheck // Registering the workflows does not run them.
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, logger, publisher)
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, records, logger,
+		publisher)
 	if err != nil {
 		return nil, nil, nil, err
 	}

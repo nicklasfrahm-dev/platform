@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
@@ -323,30 +324,22 @@ func TestRebaseReportsFailures(t *testing.T) {
 	}
 }
 
-func TestListPublishesEndedTasks(t *testing.T) {
+func TestSyncPublishesEndedTasks(t *testing.T) {
 	t.Parallel()
 
 	store := &fakeStore{}
 	service, publisher := newPublishingService(t, store, fakeDriver{})
 	created := createRunning(t, service)
 
-	_, err := service.List(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	// The pull request is merged without a webhook reporting it.
 	store.mu.Lock()
 	store.tasks[0].Status.Phase = task.TaskPhaseCompleted
+	store.tasks[0].Status.UpdatedAt = time.Now().Add(time.Minute)
 	store.mu.Unlock()
 
-	for range 2 {
-		service.Invalidate()
-
-		_, err = service.List(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
+	err := service.Sync(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	want := []string{

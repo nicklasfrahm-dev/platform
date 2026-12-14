@@ -1,18 +1,15 @@
 // Package task implements the task domain: changes to the platform repository
-// that are proposed as pull requests. Every task is backed by its pull
-// request, so tasks are shared by all replicas and survive restarts. Tasks
-// open their pull request in a durable workflow, which shows them until the
-// store lists their pull request.
+// that are proposed as pull requests. Tasks open their pull request in a
+// durable workflow and are listed from records in the database, which all
+// replicas share. Their pull requests remain the source of truth, which the
+// records are reconciled with.
 package task
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"reflect"
-	"slices"
 	"sync"
 	"time"
 
@@ -29,16 +26,12 @@ const (
 	// KindTaskList is the kind of lists of tasks.
 	KindTaskList = "TaskList"
 
-	// listTTL is how long the stored tasks are cached.
-	listTTL = 30 * time.Second
-	// retention is how long tasks are shown that the store does not list,
-	// such as those that failed before opening their pull request.
+	// retention is how long the workflows of tasks are reconciled with the
+	// records, such as those that failed before opening their pull request.
 	retention = 24 * time.Hour
-	// eventTTL is how long a task as an event reported it is shown instead
-	// of the store listing it differently. The GitHub API lists changes a
-	// moment later, while later changes that no event reports, such as an
-	// edited title, show up once it expired.
-	eventTTL = 2 * time.Minute
+	// reconcileInterval is how often a replica reconciles the records with
+	// the pull requests on GitHub.
+	reconcileInterval = time.Minute
 )
 
 var (
@@ -118,6 +111,7 @@ func WithPublisher(publisher eventbus.Publisher) Option {
 // Service creates and lists tasks.
 type Service struct {
 	store    Store
+	records  Records
 	drivers  Drivers
 	engine   workflow.Engine
 	workflow workflow.Workflow[runInput, runOutput]
@@ -130,22 +124,18 @@ type Service struct {
 	// changes notifies subscribers whenever tasks may have changed.
 	changes *pubsub.Broker[struct{}]
 
-	// local holds the tasks reported by events until the store lists them
-	// as they are.
-	mu    sync.Mutex
-	local map[string]localTask
-
-	cacheMu  sync.Mutex
-	cached   []Task
-	cachedAt time.Time
+	// reconciledAt is when the records were last reconciled.
+	mu           sync.Mutex
+	reconciledAt time.Time
 }
 
-// NewService creates a service that persists tasks in store and opens their
-// pull requests in workflows run by engine. It registers the workflow with
-// engine, so it must be created before the engine runs workflows. Without a
-// store, no tasks can be created.
+// NewService creates a service that opens the pull requests of tasks in
+// store, in workflows run by engine, and lists the tasks from records. It
+// registers the workflow with engine, so it must be created before the
+// engine runs workflows. Without a store, no tasks can be created.
 func NewService(
 	store Store,
+	records Records,
 	drivers Drivers,
 	engine workflow.Engine,
 	logger *slog.Logger,
@@ -153,12 +143,12 @@ func NewService(
 ) (*Service, error) {
 	service := &Service{
 		store:   store,
+		records: records,
 		drivers: drivers,
 		engine:  engine,
 		logger:  logger,
 		now:     time.Now,
 		changes: pubsub.NewBroker[struct{}](),
-		local:   make(map[string]localTask),
 	}
 
 	for _, opt := range opts {
@@ -192,76 +182,76 @@ func (s *Service) Subscribe() (<-chan struct{}, func()) {
 	return s.changes.Subscribe()
 }
 
-// Invalidate makes the next list read the store and notifies the
-// subscribers. It is called when an event reports that a task changed.
+// Invalidate notifies the subscribers that tasks may have changed, such as
+// when the configuration moved to a commit that merged a pull request.
 func (s *Service) Invalidate() {
-	s.cacheMu.Lock()
-	s.cachedAt = time.Time{}
-	s.cacheMu.Unlock()
-
 	s.changes.Publish(struct{}{})
 }
 
 // Observe records a task as an event reported it, such as one that another
-// replica created, and notifies the subscribers. The store may not list the
-// change right away, so the reported task is shown until the store lists it
-// as reported, or for eventTTL.
-func (s *Service) Observe(task Task) {
-	s.track(task)
-	s.Invalidate()
-}
-
-// Sync reads the store once the cached tasks expired. It publishes the tasks
-// that ended and notifies the subscribers if the tasks changed, so that
-// changes that no event reported, such as without a webhook, show up, too.
-func (s *Service) Sync(ctx context.Context) error {
-	_, err := s.List(ctx)
+// replica created or whose pull request was merged, and notifies the
+// subscribers if it changed the records.
+func (s *Service) Observe(ctx context.Context, task Task) error {
+	_, err := s.put(ctx, task)
 
 	return err
 }
 
-// List returns all tasks, newest first.
-func (s *Service) List(ctx context.Context) (TaskList, error) {
-	stored, err := s.stored(ctx)
-	if err != nil {
-		return TaskList{}, err
+// Sync reconciles the records with the pull requests on GitHub and the
+// workflows of the tasks, at most once per reconcileInterval, so that
+// changes that no event reported, such as without a webhook, show up, too.
+// It publishes the tasks whose pull requests ended.
+func (s *Service) Sync(ctx context.Context) error {
+	if s.store == nil {
+		return nil
 	}
 
-	running, err := s.workflowTasks(ctx)
+	s.mu.Lock()
+
+	if s.now().Sub(s.reconciledAt) < reconcileInterval {
+		s.mu.Unlock()
+
+		return nil
+	}
+
+	s.reconciledAt = s.now()
+	s.mu.Unlock()
+
+	return s.reconcile(ctx)
+}
+
+// List returns the most recent tasks, newest first.
+func (s *Service) List(ctx context.Context) (TaskList, error) {
+	tasks, err := s.records.List(ctx, listLimit)
 	if err != nil {
-		return TaskList{}, err
+		return TaskList{}, fmt.Errorf("failed to list tasks: %w", err)
 	}
 
 	return TaskList{
 		APIVersion: meta.APIVersion,
 		Kind:       KindTaskList,
 		Metadata:   meta.ListMeta{},
-		Items:      s.merge(combine(stored, running)),
+		Items:      tasks,
 	}, nil
 }
 
-// Get returns the task with the given ID.
+// Get returns the task with the given ID. A task without a record, such as
+// one whose pull request has not been reconciled yet, is read from its pull
+// request and recorded.
 func (s *Service) Get(ctx context.Context, name string) (Task, error) {
-	list, err := s.List(ctx)
-	if err != nil {
-		return Task{}, err
+	task, err := s.records.Get(ctx, name)
+	if !errors.Is(err, ErrNotFound) || s.store == nil || !validID(name) {
+		return task, err //nolint:wrapcheck // Records describe the error.
 	}
 
-	for _, task := range list.Items {
-		if task.Metadata.Name == name {
-			return task, nil
-		}
-	}
-
-	if s.store == nil || !validID(name) {
-		return Task{}, fmt.Errorf("%w: %s", ErrNotFound, name)
-	}
-
-	// The task may have been created by another replica since the stored
-	// tasks were cached.
-	task, err := s.store.Get(ctx, name)
+	task, err = s.store.Get(ctx, name)
 	if err != nil {
 		return Task{}, fmt.Errorf("failed to get task %s: %w", name, err)
+	}
+
+	_, err = s.put(ctx, task)
+	if err != nil {
+		return Task{}, err
 	}
 
 	return task, nil
@@ -285,6 +275,8 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 
 	now := s.now()
 
+	created := newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now})
+
 	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, workflow.StartOptions{
 		ID:              name,
 		Queue:           queueName,
@@ -298,7 +290,12 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 		return Task{}, fmt.Errorf("failed to start task: %w", err)
 	}
 
-	s.changes.Publish(struct{}{})
+	// The workflow may already have recorded a later phase, which the open
+	// task does not replace.
+	_, err = s.put(ctx, created)
+	if err != nil {
+		return Task{}, err
+	}
 
 	s.logger.InfoContext(ctx, "Queued task",
 		slog.String("id", name),
@@ -308,7 +305,7 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 		slog.String("targets", FormatTargets(spec.Targets)),
 	)
 
-	return newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now}), nil
+	return created, nil
 }
 
 // Rebase plans the change of every running task again, on top of the
@@ -321,8 +318,6 @@ func (s *Service) Rebase(ctx context.Context) error {
 	if s.store == nil {
 		return nil
 	}
-
-	s.Invalidate()
 
 	list, err := s.List(ctx)
 	if err != nil {
@@ -347,8 +342,8 @@ func (s *Service) Rebase(ctx context.Context) error {
 }
 
 // validate checks that a task can be created as specified and that no task
-// that overlaps it is in progress. The workflow checks again, as the listed
-// tasks may be cached.
+// that overlaps it is in progress. The workflow checks again, as the records
+// may not show a task that another replica created at the same time.
 func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 	if s.store == nil {
 		return ErrDisabled
@@ -388,146 +383,123 @@ func Active(tasks []Task, spec TaskSpec) (Task, bool) {
 // InProgress returns the open and running tasks that overlap spec, in their
 // order in tasks. See Overlaps.
 func InProgress(tasks []Task, spec TaskSpec) []Task {
-	var inProgress []Task
+	var matching []Task
 
 	for _, task := range tasks {
-		phase := task.Status.Phase
-		if Overlaps(task.Spec, spec) && (phase == TaskPhaseOpen || phase == TaskPhaseRunning) {
-			inProgress = append(inProgress, task)
+		if Overlaps(task.Spec, spec) && inProgress(task.Status.Phase) {
+			matching = append(matching, task)
 		}
 	}
 
-	return inProgress
+	return matching
 }
 
-// localTask is a task that the store may not list as it is yet.
-type localTask struct {
-	task Task
-	// recordedAt is when the task was recorded.
-	recordedAt time.Time
+// inProgress reports whether a task in phase is open or running.
+func inProgress(phase TaskPhase) bool {
+	return phase == TaskPhaseOpen || phase == TaskPhaseRunning
 }
 
-// track records a task until the store lists it as it is.
-func (s *Service) track(task Task) {
-	s.mu.Lock()
-	s.local[task.Metadata.Name] = localTask{task: task, recordedAt: s.now()}
-	s.mu.Unlock()
-}
-
-// merge combines the listed and the local tasks, newest first. A local task
-// replaces the listed one until the store lists it as it is, such as shortly
-// after its pull request was opened, rebased, merged or reopened, or for
-// eventTTL. Tasks that are not listed are kept for their retention.
-// The subscribers are notified if an expired local task differed from the
-// stored one, which is shown from now on.
-func (s *Service) merge(stored []Task) []Task {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	items := slices.Clone(stored)
-	index := make(map[string]int, len(stored))
-
-	for i, task := range stored {
-		index[task.Metadata.Name] = i
+// put records a task and notifies the subscribers if it changed the records.
+func (s *Service) put(ctx context.Context, task Task) (bool, error) {
+	stored, err := s.records.Put(ctx, task)
+	if err != nil {
+		return false, err //nolint:wrapcheck // Records describe the error.
 	}
 
-	for name, local := range s.local {
-		position, listed := index[name]
+	if stored {
+		s.changes.Publish(struct{}{})
+	}
 
-		switch {
-		case listed && sameStatus(items[position].Status, local.task.Status):
-			delete(s.local, name)
-		case listed && s.now().Sub(local.recordedAt) > eventTTL:
-			delete(s.local, name)
-			s.changes.Publish(struct{}{})
-		case listed:
-			items[position] = local.task
-		case s.now().Sub(local.task.Status.UpdatedAt) > retention:
-			delete(s.local, name)
-		default:
-			items = append(items, local.task)
+	return stored, nil
+}
+
+// reconcile records the tasks of the pull requests on GitHub and of the
+// workflows that started within the retention, unless their records were
+// updated later. It publishes the changes of known records, which reports
+// merged and closed pull requests if no webhook does.
+func (s *Service) reconcile(ctx context.Context) error {
+	current, previous, err := s.reconciled(ctx)
+	if err != nil {
+		return err
+	}
+
+	var errs []error
+
+	for _, task := range current {
+		before, known := previous[task.Metadata.Name]
+		if known && sameStatus(before.Status, task.Status) {
+			continue
+		}
+
+		stored, err := s.put(ctx, task)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		if stored && known {
+			s.publishReconciled(ctx, before, task)
 		}
 	}
 
-	slices.SortFunc(items, func(a, b Task) int {
-		return cmp.Or(b.Status.CreatedAt.Compare(a.Status.CreatedAt), cmp.Compare(a.Metadata.Name, b.Metadata.Name))
-	})
+	return errors.Join(errs...)
+}
 
-	return items
+// reconciled returns the tasks of the pull requests and of the workflows,
+// and the records of the tasks by their ID.
+func (s *Service) reconciled(ctx context.Context) ([]Task, map[string]Task, error) {
+	listed, err := s.store.List(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list pull requests of tasks: %w", err)
+	}
+
+	running, err := s.workflowTasks(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	recorded, err := s.records.List(ctx, listLimit+len(running))
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list tasks: %w", err)
+	}
+
+	previous := make(map[string]Task, len(recorded))
+	for _, task := range recorded {
+		previous[task.Metadata.Name] = task
+	}
+
+	return append(listed, running...), previous, nil
+}
+
+// publishReconciled publishes how reconciling changed the record of a task,
+// so that the other replicas show the change, too: the terminal event of a
+// running task whose pull request ended, and an update otherwise.
+func (s *Service) publishReconciled(ctx context.Context, before, task Task) {
+	eventType, terminal := terminalEvent(task.Status.Phase)
+
+	switch {
+	case terminal && before.Status.Phase == TaskPhaseRunning && task.Status.PullRequest != nil:
+		s.publish(ctx, eventType, task, "")
+	case !terminal:
+		s.publish(ctx, EventUpdated, task, "reconciled:"+task.Status.UpdatedAt.UTC().Format(time.RFC3339Nano))
+	}
 }
 
 // sameStatus reports whether two statuses of a task show the same phase and
 // pull request. Timestamps are ignored, as replicas and GitHub record them
 // with different clocks.
 func sameStatus(a, b TaskStatus) bool {
-	if a.Phase != b.Phase || (a.PullRequest == nil) != (b.PullRequest == nil) {
+	if a.Phase != b.Phase || a.Message != b.Message || (a.PullRequest == nil) != (b.PullRequest == nil) {
 		return false
 	}
 
 	return a.PullRequest == nil || *a.PullRequest == *b.PullRequest
 }
 
-// stored returns the tasks of the store, cached for listTTL. Tasks that
-// ended since the previous list are published, which reports merged and
-// closed pull requests if no webhook does, and the subscribers are notified
-// if the tasks changed.
-func (s *Service) stored(ctx context.Context) ([]Task, error) {
-	if s.store == nil {
-		return nil, nil
-	}
-
-	s.cacheMu.Lock()
-
-	if !s.cachedAt.IsZero() && s.now().Sub(s.cachedAt) < listTTL {
-		defer s.cacheMu.Unlock()
-
-		return s.cached, nil
-	}
-
-	tasks, err := s.store.List(ctx)
-	if err != nil {
-		s.cacheMu.Unlock()
-
-		return nil, fmt.Errorf("failed to list tasks: %w", err)
-	}
-
-	previous := s.cached
-	s.cached, s.cachedAt = tasks, s.now()
-	s.cacheMu.Unlock()
-
-	s.publishEnded(ctx, previous, tasks)
-
-	if !reflect.DeepEqual(previous, tasks) {
-		s.changes.Publish(struct{}{})
-	}
-
-	return tasks, nil
-}
-
-// publishEnded publishes the terminal event of every task that was running
-// in previous and ended in current. Without a previous list, nothing is
-// known to have changed.
-func (s *Service) publishEnded(ctx context.Context, previous, current []Task) {
-	if previous == nil || s.publisher == nil {
-		return
-	}
-
-	running := make(map[string]bool, len(previous))
-	for _, task := range previous {
-		running[task.Metadata.Name] = task.Status.Phase == TaskPhaseRunning
-	}
-
-	for _, task := range current {
-		eventType, terminal := terminalEvent(task.Status.Phase)
-		if terminal && running[task.Metadata.Name] {
-			s.publish(ctx, eventType, task, "")
-		}
-	}
-}
-
-// publish publishes an event of a task on a best-effort basis: tasks are
-// backed by their pull requests, so a lost event only delays other replicas
-// noticing the change until their cache expires.
+// publish publishes an event of a task on a best-effort basis: the records
+// are reconciled with the pull requests of the tasks, so a lost event only
+// delays the change until the next reconciliation.
 func (s *Service) publish(ctx context.Context, eventType string, task Task, occurrence string) {
 	if s.publisher == nil {
 		return
@@ -581,12 +553,17 @@ func (s *Service) rebase(ctx context.Context, task Task) error {
 		return nil
 	}
 
-	// The pull request is shared with the cached tasks.
+	// The pull request is shared with the listed tasks.
 	pull := *task.Status.PullRequest
 	pull.Title = change.Title
 	task.Status.PullRequest = &pull
 	task.Status.UpdatedAt = s.now()
-	s.Invalidate()
+
+	_, err = s.put(ctx, task)
+	if err != nil {
+		return err
+	}
+
 	s.publish(ctx, EventUpdated, task, "rebased:"+change.Base)
 
 	s.logger.InfoContext(ctx, "Rebased task",
@@ -609,14 +586,19 @@ func (s *Service) cancel(ctx context.Context, task Task, cause error) error {
 		return fmt.Errorf("failed to cancel task: %w", err)
 	}
 
-	// The pull request is shared with the cached tasks.
+	// The pull request is shared with the listed tasks.
 	pull := *task.Status.PullRequest
 	pull.State = PullRequestStateClosed
 	task.Status.PullRequest = &pull
 	task.Status.Phase = TaskPhaseCanceled
 	task.Status.Message = canceledMessage
 	task.Status.UpdatedAt = s.now()
-	s.Invalidate()
+
+	_, err = s.put(ctx, task)
+	if err != nil {
+		return err
+	}
+
 	s.publish(ctx, EventCanceled, task, "")
 
 	s.logger.InfoContext(ctx, "Canceled superseded task",

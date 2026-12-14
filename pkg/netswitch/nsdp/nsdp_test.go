@@ -110,6 +110,11 @@ func TestDecodeDevice(t *testing.T) {
 			want: "[1:1+2+3+4+5+6+7+8]"},
 		{key: "vlans802q", records: []nsdp.Record{{ID: 0x2800, Value: []byte{0, 1, 0x3f, 0xc0}}},
 			want: "[1t1+2u3+4+5+6+7+8]"},
+		// The members include the tagged ports, which are not untagged.
+		{key: "vlans802q", records: []nsdp.Record{
+			{ID: 0x2800, Value: []byte{0, 1, 0xff, 0x80}},
+			{ID: 0x2800, Value: []byte{0, 20, 0x81, 0x81}},
+		}, want: "[1t1u2+3+4+5+6+7+8 20t1+8u]"},
 		{key: "pvids", records: []nsdp.Record{{ID: 0x3000, Value: []byte{1, 0, 2}}}, want: "[1:2]"},
 		{key: "bandwidthlimitsin", records: []nsdp.Record{{ID: 0x4C00, Value: []byte{1, 0, 0, 0, 10}}},
 			want: "[1:256Mbps]"},

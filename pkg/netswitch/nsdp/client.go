@@ -138,8 +138,8 @@ func NewClient(ifaceName string, options ...Option) *Client {
 
 // Get reads the configuration keys of the target switches. Every attempt
 // is sent, and the responses are merged by MAC, sorted by IP address. With a
-// password, the reads are authenticated, which some switches require for the
-// keys of their ports, and the target must be a single switch.
+// password, the reads are authenticated, which some switches require for keys
+// such as their VLANs and ports, and the target must be a single switch.
 func (c *Client) Get(ctx context.Context, target Target, keys []string) ([]Device, error) {
 	records := make([]Record, len(keys))
 

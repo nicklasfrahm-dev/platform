@@ -34,7 +34,7 @@ const (
 	noInterfaceHint = "Pass the interface of the network of the switches with --interface, which `" +
 		interfacesCommand + "` lists."
 	noPasswordHint   = "Pass the password of the web interface of the switch with --password."
-	authHint         = "Some switches only answer reads of the keys of their ports with --password."
+	authHint         = "Some switches only answer reads of keys such as their VLANs and ports with --password."
 	authAllHint      = "Pass the IP or MAC address of a single switch to authenticate reads."
 	invalidValueHint = "Pass values such as name=switch-0."
 )
@@ -167,8 +167,8 @@ func newGetCommand() *cobra.Command {
 		Short: "Read configuration keys of switches",
 		Long: "Read the configuration keys of the switch with the IP or MAC address DEVICE, or of every switch if " +
 			"DEVICE is \"all\". `up network switch keys` lists the keys. With --password, the reads of a single " +
-			"switch are authenticated, which some switches require for the keys of their ports. A switch locks " +
-			"itself for 30 minutes after the third invalid password in a row.",
+			"switch are authenticated, which some switches require for keys such as their VLANs and ports. A " +
+			"switch locks itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a key.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := opts.client()

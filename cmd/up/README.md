@@ -178,9 +178,12 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 Every operation is sent `--retries` more times, waiting `--timeout` for
 responses each time, as switches often miss the first request while they
 resolve the MAC address of the client. The GS308E with firmware 1.00.11
-rejects unauthenticated reads of the keys of its ports with result code
+rejects unauthenticated reads of keys such as its VLANs (`vlanengine`,
+`vlans802q`, `pvids`) and ports (`portspeeds`, `portmetrics`) with result code
 `0x0F00`. Switches with hash encryption replace their nonce on every read, so
-every authenticated attempt hashes the password with a fresh nonce.
+every authenticated attempt hashes the password with a fresh nonce. In
+`vlans802q`, such as `1t1u2+3`, the ports after `t` are tagged and those after
+`u` untagged members of the VLAN.
 
 ### Rollout
 

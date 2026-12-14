@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -336,6 +337,11 @@ var recordTypes = []RecordType{
 		field: func(d *Device) any { return d.VLANsPort },
 	},
 	{
+		// The VLAN is followed by a bitmask of its member ports and one of
+		// its tagged ports, so the untagged ports are the members that are
+		// not tagged.
+		//
+		// Reference: https://github.com/rhulme/ProSafeLinux/blob/bdd8f55a67f2b5930377ed3a055bd29a9a6fc019/psl_typ.py
 		ID: RecordVLANs802Q, Name: "vlans802q", Example: "[1t1+2u3+4+5+6+7+8]",
 		decode: func(device *Device, value []byte) error {
 			if len(value) < vlanIDLen {
@@ -343,10 +349,15 @@ var recordTypes = []RecordType{
 			}
 
 			groups := (len(value) - vlanIDLen) / 2 //nolint:mnd // Two bitmasks of the same length.
+			tagged := decodePortBitmask(value[vlanIDLen+groups:])
+			members := decodePortBitmask(value[vlanIDLen : vlanIDLen+groups])
+
 			device.VLANs802Q = append(device.VLANs802Q, VLAN802Q{
-				ID:       binary.BigEndian.Uint16(value[:vlanIDLen]),
-				Untagged: decodePortBitmask(value[vlanIDLen : vlanIDLen+groups]),
-				Tagged:   decodePortBitmask(value[vlanIDLen+groups:]),
+				ID:     binary.BigEndian.Uint16(value[:vlanIDLen]),
+				Tagged: tagged,
+				Untagged: slices.DeleteFunc(members, func(port uint8) bool {
+					return slices.Contains(tagged, port)
+				}),
 			})
 
 			return nil

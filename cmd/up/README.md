@@ -312,6 +312,29 @@ The domains are:
   are not semantic versions, such as `latest` or `artifacthub.io`, are hidden
   until they are shown with a button. Without the GitHub App, the registry is
   unavailable.
+- **cleanup policies**: Delete old versions of artifacts, configured on the
+  registry page or via `/api/v1/cleanup-policies` and stored in the table
+  `cleanup_policies` of the database. A policy matches artifacts whose whole
+  name matches its RE2 pattern, such as `images/.*`; every artifact is
+  cleaned up by the first policy it matches, by priority and then by name.
+  A tagged version is deleted only if every condition that is set allows
+  it: it is older than `olderThanDays`, it is not among the `keepLatest`
+  newest versions and, unless `includeDeployed` is set, it is not deployed.
+  At least one of `olderThanDays` and `keepLatest` must be set, and the
+  newest version is always kept. Deployed versions are those the repository
+  refers to: `ghcr.io/<owner>/<name>:<tag>` or `@<digest>` in any file,
+  `repository` and `tag` in YAML, Helm dependencies, the chart of release
+  files, the version and appVersion of `charts/<name>/Chart.yaml`, tags
+  without a repository in `deploy/`, and the latest stable release. Nothing is
+  deleted if the repository cannot be read. With a deleted version, its
+  referrers, such as `sha256-<hash>.sig`, and its untagged platforms and
+  attestations are deleted, unless a kept version references them; if the
+  manifests of a kept version cannot be read anonymously, untagged versions
+  are kept. Every replica checks every 5 minutes whether an hour passed since
+  the last cleanup, and the one that holds the advisory lock applies the
+  policies. Dry runs only list the versions they would delete. The result of
+  the last run is shown on the page of the policy. Deleting versions requires
+  the GitHub App to have write access to the **Packages** permission.
 
 ### Command line
 
@@ -361,15 +384,18 @@ whose `data` is the API resource they are about. The event types, channels
 and payloads are described by the AsyncAPI document
 [`pkg/eventbus/asyncapi.yaml`](../../pkg/eventbus/asyncapi.yaml).
 
-| Type                                        | Published when                                       |
-| ------------------------------------------- | ---------------------------------------------------- |
-| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.             |
-| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.               |
-| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased or reopened.  |
-| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.               |
-| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.        |
-| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                   |
-| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged. |
+| Type                                           | Published when                                       |
+| ---------------------------------------------- | ---------------------------------------------------- |
+| `dev.nicklasfrahm.up.revision.updated.v1`      | The served branch moved to a new commit.             |
+| `dev.nicklasfrahm.up.task.created.v1`          | The pull request of a task was opened.               |
+| `dev.nicklasfrahm.up.task.updated.v1`          | The pull request of a task was rebased or reopened.  |
+| `dev.nicklasfrahm.up.task.completed.v1`        | The pull request of a task was merged.               |
+| `dev.nicklasfrahm.up.task.failed.v1`           | A task failed or its pull request was closed.        |
+| `dev.nicklasfrahm.up.task.canceled.v1`         | The base branch superseded a task.                   |
+| `dev.nicklasfrahm.up.artifact.published.v1`    | A version of an image or chart was pushed or tagged. |
+| `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.             |
+| `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                        |
+| `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                   |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.
@@ -404,7 +430,9 @@ and payloads are described by the AsyncAPI document
   them again. When a version of an artifact is published, one replica
   rebuilds the artifacts in the cache unless they were refreshed after the
   publication, which coalesces the packages of a release, and every replica
-  renders the pages of the registry again once they were rebuilt.
+  renders the pages of the registry again once they were rebuilt. The same
+  happens after a cleanup. When a cleanup policy changes or the policies were
+  applied, every replica renders them again.
 
 API clients stream all events as server-sent events from `GET /api/v1/events`,
 authenticated like the rest of the API. Every server-sent event is named

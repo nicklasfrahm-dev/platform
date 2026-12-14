@@ -1,0 +1,435 @@
+package registry
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+)
+
+const (
+	// DefaultCleanupInterval is how often the cleanup policies are applied.
+	DefaultCleanupInterval = time.Hour
+	// DefaultCleanupCheck is how often replicas check whether the cleanup is
+	// due, so that it runs about once per interval even if replicas restart.
+	DefaultCleanupCheck = 5 * time.Minute
+)
+
+// VersionStore reads and deletes the versions of the packages linked to the
+// configuration repository.
+type VersionStore interface {
+	Load(ctx context.Context) (*State, error)
+	Versions(ctx context.Context, name string) (*VersionState, error)
+	DeleteVersion(ctx context.Context, owner, name string, id int64) error
+}
+
+// ManifestSource looks up the manifests that an artifact references.
+type ManifestSource interface {
+	Children(ctx context.Context, repository, digest string) ([]string, error)
+}
+
+// Cleanup applies the cleanup policies to the artifacts.
+type Cleanup struct {
+	store     CleanupStore
+	versions  VersionStore
+	manifests ManifestSource
+	source    ConfigurationSource
+	publisher eventbus.Publisher
+	logger    *slog.Logger
+	now       func() time.Time
+}
+
+// NewCleanup creates a cleanup of the versions in versions by the policies in
+// store. Versions in use are found in the configuration of source. The
+// completion of every cleanup is published to publisher, which may be nil.
+func NewCleanup(
+	store CleanupStore,
+	versions VersionStore,
+	manifests ManifestSource,
+	source ConfigurationSource,
+	publisher eventbus.Publisher,
+	logger *slog.Logger,
+) *Cleanup {
+	return &Cleanup{
+		store:     store,
+		versions:  versions,
+		manifests: manifests,
+		source:    source,
+		publisher: publisher,
+		logger:    logger,
+		now:       time.Now,
+	}
+}
+
+// Run applies the policies once per interval until ctx is cancelled. Every
+// replica checks whether the cleanup is due every check, and only one of them
+// applies the policies at a time.
+func (c *Cleanup) Run(ctx context.Context, interval, check time.Duration) {
+	ticker := time.NewTicker(check)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		ran, err := c.store.Exclusive(ctx, interval, c.Apply)
+		if err != nil && ctx.Err() == nil {
+			c.logger.ErrorContext(ctx, "Failed to clean up registry", slog.Any("error", err))
+		} else if ran {
+			c.logger.InfoContext(ctx, "Cleaned up registry")
+		}
+	}
+}
+
+// Apply applies the policies to all artifacts. Every artifact is cleaned up by
+// the first policy that matches it. Nothing is deleted if the versions in use
+// cannot be determined.
+func (c *Cleanup) Apply(ctx context.Context) error {
+	startedAt := c.now()
+
+	policies, err := c.store.ListPolicies(ctx)
+	if err != nil || len(policies) == 0 {
+		return err //nolint:wrapcheck // The store adds the context.
+	}
+
+	rules, invalid := compileRules(policies)
+
+	runs := make(map[string]*CleanupRun, len(policies))
+	for _, policy := range policies {
+		runs[policy.Metadata.Name] = &CleanupRun{
+			StartedAt: startedAt,
+			DryRun:    policy.Spec.DryRun,
+			Versions:  []CleanedVersion{},
+		}
+	}
+
+	for name, err := range invalid {
+		runs[name].Errors = append(runs[name].Errors, err.Error())
+	}
+
+	err = c.applyRules(ctx, rules, runs)
+	if err != nil {
+		// The policies show why they were not applied.
+		for _, run := range runs {
+			run.Errors = append(run.Errors, err.Error())
+		}
+	}
+
+	return errors.Join(err, c.finish(ctx, startedAt, runs))
+}
+
+// applyRules cleans up every artifact that a rule matches.
+func (c *Cleanup) applyRules(ctx context.Context, rules rules, runs map[string]*CleanupRun) error {
+	if len(rules) == 0 {
+		return nil
+	}
+
+	snapshot, err := c.source.Snapshot(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get configuration: %w", err)
+	}
+
+	owner, _, err := gitHubRepository(snapshot.Revision.Repository)
+	if err != nil {
+		return err
+	}
+
+	inUse, err := deployedReferences(snapshot.FS, owner)
+	if err != nil {
+		return err
+	}
+
+	state, err := c.versions.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to load artifacts: %w", err)
+	}
+
+	for _, pkg := range state.Packages {
+		matched, ok := rules.match(pkg.Name)
+		if !ok {
+			continue
+		}
+
+		run := runs[matched.name]
+		run.Artifacts++
+
+		err := c.clean(ctx, state.Owner, pkg.Name, matched.spec, inUse, run)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the artifact.
+			}
+
+			run.Errors = append(run.Errors, pkg.Name+": "+err.Error())
+		}
+	}
+
+	return nil
+}
+
+// finish records the runs of the policies and announces the cleanup.
+func (c *Cleanup) finish(ctx context.Context, startedAt time.Time, runs map[string]*CleanupRun) error {
+	finishedAt := c.now()
+	summary := CleanupSummary{StartedAt: startedAt}
+	records := make(map[string]CleanupRun, len(runs))
+
+	for name, run := range runs {
+		run.FinishedAt = finishedAt
+		records[name] = *run
+
+		if !run.DryRun {
+			summary.Deleted += run.Deleted
+		}
+	}
+
+	ctx = context.WithoutCancel(ctx)
+
+	err := c.store.RecordRuns(ctx, records)
+	if err != nil {
+		return err //nolint:wrapcheck // The store adds the context.
+	}
+
+	if c.publisher == nil {
+		return nil
+	}
+
+	evt, err := newCleanupEvent(summary, finishedAt)
+	if err == nil {
+		err = c.publisher.Publish(ctx, evt)
+	}
+
+	if err != nil {
+		c.logger.WarnContext(ctx, "Failed to announce cleanup", slog.Any("error", err))
+	}
+
+	return nil
+}
+
+// clean deletes the versions of an artifact that a policy plans, together
+// with the untagged versions that only they reference, and records them.
+func (c *Cleanup) clean(
+	ctx context.Context,
+	owner, name string,
+	spec CleanupPolicySpec,
+	refs *deployed,
+	run *CleanupRun,
+) error {
+	state, err := c.versions.Versions(ctx, name)
+	if err != nil {
+		return err //nolint:wrapcheck // The repository adds the context.
+	}
+
+	deletions := plan(spec, state.Versions, refs.inUse(name), c.now())
+	if len(deletions) == 0 {
+		return nil
+	}
+
+	if spec.DryRun {
+		for _, version := range deletions {
+			record(run, name, version)
+		}
+
+		return nil
+	}
+
+	dependents := c.dependents(ctx, strings.ToLower(owner)+"/"+name, state.Versions, deletions)
+
+	var errs []error
+
+	for _, version := range deletions {
+		// The tagged version goes first, so that no version references a
+		// deleted one.
+		err := c.delete(ctx, owner, name, version)
+		if err != nil {
+			errs = append(errs, err)
+
+			continue
+		}
+
+		record(run, name, version)
+
+		for _, dependent := range dependents[version.Name] {
+			errs = append(errs, c.delete(ctx, owner, name, dependent))
+		}
+	}
+
+	return errors.Join(errs...)
+}
+
+// delete deletes a version. Versions that are already gone are fine.
+func (c *Cleanup) delete(ctx context.Context, owner, name string, version Version) error {
+	err := c.versions.DeleteVersion(ctx, owner, name, version.ID)
+	if errors.Is(err, errMissing) {
+		return nil
+	}
+
+	if err != nil {
+		return err //nolint:wrapcheck // The repository adds the context.
+	}
+
+	c.logger.InfoContext(ctx, "Deleted artifact version",
+		slog.String("artifact", name),
+		slog.String("digest", version.Name),
+		slog.Any("tags", version.Metadata.Container.Tags),
+	)
+
+	return nil
+}
+
+// record adds a deleted version to a run.
+func record(run *CleanupRun, name string, version Version) {
+	run.Deleted++
+
+	if len(run.Versions) < maxCleanedVersions {
+		run.Versions = append(run.Versions, cleanedVersion(name, version))
+	}
+}
+
+// dependents returns the untagged versions to delete with each deleted
+// version by its digest: its referrers, such as signatures tagged
+// sha256-<hash>.sig, and the manifests it references, such as the platforms
+// of a multi-platform image. Manifests that a kept version references are
+// kept. If the manifests of a kept version cannot be looked up, such as for a
+// private package, no manifests are deleted, as they may be shared.
+func (c *Cleanup) dependents(
+	ctx context.Context,
+	repository string,
+	versions []Version,
+	deletions []Version,
+) map[string][]Version {
+	deleted := make(map[string]bool, len(deletions))
+	for _, version := range deletions {
+		deleted[version.Name] = true
+	}
+
+	dependents, untagged := referrers(versions, deleted)
+
+	protected, ok := c.childrenOf(ctx, repository, kept(versions, deleted))
+	if !ok {
+		return dependents
+	}
+
+	scheduled := make(map[string]bool)
+
+	for _, version := range deletions {
+		digests, err := c.manifests.Children(ctx, repository, version.Name)
+		if err != nil {
+			continue
+		}
+
+		for _, digest := range digests {
+			child, found := untagged[digest]
+			if !found || protected[digest] || scheduled[digest] {
+				continue
+			}
+
+			scheduled[digest] = true
+
+			dependents[version.Name] = append(dependents[version.Name], child)
+		}
+	}
+
+	return dependents
+}
+
+// kept returns the digests of the tagged versions that are not deleted.
+func kept(versions []Version, deleted map[string]bool) []string {
+	var digests []string
+
+	for _, version := range taggedVersions(versions) {
+		if !deleted[version.Name] {
+			digests = append(digests, version.Name)
+		}
+	}
+
+	return digests
+}
+
+// referrers returns the referrers of the deleted versions by the digest of
+// the version they refer to, and the untagged versions by their digest.
+func referrers(versions []Version, deleted map[string]bool) (map[string][]Version, map[string]Version) {
+	dependents := make(map[string][]Version)
+	untagged := make(map[string]Version)
+
+	for _, version := range versions {
+		subject, isReferrer := referrerSubject(version)
+
+		switch {
+		case isReferrer && deleted[subject]:
+			dependents[subject] = append(dependents[subject], version)
+		case len(version.Metadata.Container.Tags) == 0:
+			untagged[version.Name] = version
+		}
+	}
+
+	return dependents, untagged
+}
+
+// childrenOf returns the manifests that any of the given artifacts reference
+// and whether all of them could be looked up.
+func (c *Cleanup) childrenOf(ctx context.Context, repository string, digests []string) (map[string]bool, bool) {
+	var (
+		lock     sync.Mutex
+		children = make(map[string]bool)
+	)
+
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(lookups)
+
+	for _, digest := range digests {
+		group.Go(func() error {
+			references, err := c.manifests.Children(groupCtx, repository, digest)
+			if err != nil {
+				return err //nolint:wrapcheck // Only whether all lookups succeeded matters.
+			}
+
+			lock.Lock()
+			defer lock.Unlock()
+
+			for _, reference := range references {
+				children[reference] = true
+			}
+
+			return nil
+		})
+	}
+
+	return children, group.Wait() == nil
+}
+
+// referrerSubject returns the digest of the version that a referrer, such as
+// a signature tagged sha256-<hash>.sig, refers to, and whether the version is
+// a referrer: all of its tags are referrer tags of the same subject.
+func referrerSubject(version Version) (string, bool) {
+	tags := version.Metadata.Container.Tags
+	if len(tags) == 0 {
+		return "", false
+	}
+
+	var subject string
+
+	for _, tag := range tags {
+		if !referrerTag.MatchString(tag) {
+			return "", false
+		}
+
+		hash, _, _ := strings.Cut(strings.TrimPrefix(tag, "sha256-"), ".")
+
+		if subject != "" && subject != "sha256:"+hash {
+			return "", false
+		}
+
+		subject = "sha256:" + hash
+	}
+
+	return subject, true
+}

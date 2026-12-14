@@ -104,6 +104,12 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	}
 	defer bus.Close()
 
+	policyStore, err := openPolicyStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer policyStore.Close()
+
 	domains := newCaches(cfg, configService, app, cache.Options{
 		Store:     store,
 		Revision:  revisionOf(configService),
@@ -111,6 +117,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 		Logger:    logger,
 		Publisher: bus,
 	})
+	domains.policies = registry.NewPolicies(policyStore, logger, registry.WithPolicyPublisher(bus))
 
 	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
 	if err != nil {
@@ -124,6 +131,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	}
 	// Stop the event bus before closing it, also if serving fails.
 	defer stopBus()
+
+	// Stops before the event bus, which announces the cleanups.
+	defer startCleanup(ctx, logger, policyStore, configService, domains, bus)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -182,6 +192,7 @@ func newMux(
 		Clusters:      domains.clusters,
 		Machines:      domains.machines,
 		Artifacts:     domains.artifacts,
+		Policies:      domains.policies,
 		Tasks:         taskService,
 		Secrets:       secretService,
 		Releases:      newReleases(),
@@ -228,6 +239,13 @@ type caches struct {
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
 	artifacts registry.Watcher
+	// artifactVersions and artifactManifests are used to clean up the
+	// artifacts. Both are nil without a GitHub App.
+	artifactVersions  *registry.Repository
+	artifactManifests *registry.Sizes
+	// policies decide which versions of the artifacts are cleaned up. They
+	// are stored in the database instead of being cached.
+	policies *registry.Policies
 	// refreshes announces the refreshes of the caches by any replica to the
 	// web interface.
 	refreshes *pubsub.Broker[struct{}]
@@ -246,7 +264,7 @@ func registerAPI(
 	chart.NewRouter(domains.charts).Register(mux)
 	cluster.NewRouter(domains.clusters).Register(mux)
 	machine.NewRouter(domains.machines).Register(mux)
-	registry.NewRouter(domains.artifacts).Register(mux)
+	registry.NewRouter(domains.artifacts, domains.policies).Register(mux)
 	task.NewRouter(taskService).Register(mux)
 	secret.NewRouter(secretService).Register(mux)
 	identity.NewRouter().Register(mux)
@@ -280,12 +298,17 @@ func newCaches(
 	app *configuration.GitHubApp,
 	opts cache.Options,
 ) caches {
-	var artifacts registry.Watcher = registry.Unconfigured{}
+	var (
+		artifacts         registry.Watcher = registry.Unconfigured{}
+		artifactVersions  *registry.Repository
+		artifactManifests *registry.Sizes
+	)
+
 	if app != nil {
-		artifacts = registry.NewCache(registry.NewService(
-			registry.NewRepository(configService, app, cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL)),
-			registry.NewSizes(registry.DefaultRegistryURL),
-		), opts)
+		artifactVersions = registry.NewRepository(configService, app,
+			cmp.Or(cfg.GitHubApp.APIURL, configuration.DefaultGitHubAPIURL))
+		artifactManifests = registry.NewSizes(registry.DefaultRegistryURL)
+		artifacts = registry.NewCache(registry.NewService(artifactVersions, artifactManifests), opts)
 	}
 
 	chartService := chart.NewService(
@@ -307,8 +330,10 @@ func newCaches(
 			releases.NewTags(releases.DefaultTTL),
 		), opts),
 		machines:  machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
-		artifacts: artifacts,
-		refreshes: pubsub.NewBroker[struct{}](),
+		artifacts:         artifacts,
+		artifactVersions:  artifactVersions,
+		artifactManifests: artifactManifests,
+		refreshes:         pubsub.NewBroker[struct{}](),
 	}
 }
 
@@ -368,6 +393,54 @@ func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	}
 
 	return store, nil
+}
+
+// openPolicyStore connects to the database that stores the cleanup policies
+// and migrates it. up does not start without it.
+func openPolicyStore(ctx context.Context, cfg *config) (*registry.Postgres, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+
+	store, err := registry.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open cleanup policies: %w", err)
+	}
+
+	return store, nil
+}
+
+// startCleanup applies the cleanup policies to the artifacts once per hour,
+// on one replica at a time. Without a GitHub App, there are no artifacts to
+// clean up. The returned function stops the cleanup and waits until it
+// stopped.
+func startCleanup(
+	ctx context.Context,
+	logger *slog.Logger,
+	store registry.CleanupStore,
+	configService *configuration.Service,
+	domains caches,
+	publisher eventbus.Publisher,
+) func() {
+	if domains.artifactVersions == nil {
+		return func() {}
+	}
+
+	cleanup := registry.NewCleanup(store, domains.artifactVersions, domains.artifactManifests, configService,
+		publisher, logger)
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		cleanup.Run(ctx, registry.DefaultCleanupInterval, registry.DefaultCleanupCheck)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 // revisionOf returns the revision of the configuration served by

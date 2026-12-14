@@ -371,6 +371,7 @@ func newTestRouterWith(
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
 		Artifacts:     artifacts,
+		Policies:      registry.NewPolicies(newFakePolicyStore(), slog.New(slog.DiscardHandler)),
 		Secrets:       fakeSecrets{},
 		Releases:      fakeReleases{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
@@ -406,6 +407,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/registry", stream: registryStream},
 		{path: "/app/registry/charts/dex", stream: registryStream + "/charts/dex"},
+		{path: "/app/cleanup-policies", stream: "/app/events/cleanup-policies"},
+		{path: "/app/cleanup-policies/" + imagesPolicy, stream: "/app/events/cleanup-policies/" + imagesPolicy},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
@@ -558,7 +561,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
-		{path: registryStream, events: []string{evArtifacts}, want: dexReference},
+		{path: registryStream, events: []string{evArtifacts, evCleanupPolicies}, want: dexReference},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
@@ -714,13 +717,14 @@ func TestRegistryStreamRendersPublishedArtifacts(t *testing.T) {
 	server, _, _ := newTestRouterWith(t, newFakeTasks(), artifacts)
 	stream := openStream(t, server.URL+"/app/events/registry")
 
-	stream.next(t, 3)
+	// The artifacts, the cleanup policies, the error area and the revision.
+	stream.next(t, 4)
 
 	// The heartbeat of the test router is an hour, so only the publication
 	// can render the artifacts again.
 	artifacts.changes.Publish(struct{}{})
 
-	names, _ := stream.next(t, 3)
+	names, _ := stream.next(t, 4)
 	if names[0] != evArtifacts {
 		t.Fatalf("got events %v after a version was published, want artifacts first", names)
 	}

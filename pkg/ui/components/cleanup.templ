@@ -1,0 +1,381 @@
+package components
+
+import (
+	"net/url"
+	"strconv"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+const (
+	// CleanupPoliciesURL shows the form that creates a cleanup policy and
+	// stores the policies submitted with it.
+	CleanupPoliciesURL = "/app/cleanup-policies"
+	// CleanupPreviewURL renders the artifacts that a policy matches.
+	CleanupPreviewURL = CleanupPoliciesURL + "/preview"
+	// CleanupErrorID is where the errors of the cleanup policy forms are
+	// swapped in.
+	CleanupErrorID = "cleanup-policy-error"
+	// CleanupPreviewID is where the artifacts that a policy matches are
+	// swapped in.
+	CleanupPreviewID = "cleanup-policy-preview"
+
+	// policyNamePattern is the HTML pattern of the names of policies, see
+	// registry.ValidatePolicy.
+	policyNamePattern = "[a-z0-9]([\\-a-z0-9]*[a-z0-9])?"
+)
+
+// CleanupPolicyURL returns the page of a cleanup policy.
+func CleanupPolicyURL(name string) templ.SafeURL {
+	return templ.URL(CleanupPoliciesURL + "/" + url.PathEscape(name))
+}
+
+// cleanupDeleteURL returns where a cleanup policy is deleted.
+func cleanupDeleteURL(name string) string {
+	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/delete"
+}
+
+// CleanupForm is the form that creates or updates a cleanup policy.
+type CleanupForm struct {
+	Name string
+	Spec registry.CleanupPolicySpec
+	// Exists is set if the policy is stored, whose name cannot be changed.
+	Exists bool
+}
+
+// NewCleanupForm returns the form of a new policy: a dry run that keeps the
+// deployed versions, so that nothing is deleted before the policy was
+// reviewed.
+func NewCleanupForm() CleanupForm {
+	return CleanupForm{Spec: registry.CleanupPolicySpec{DryRun: true}}
+}
+
+// CleanupMatch is an artifact that a policy matches.
+type CleanupMatch struct {
+	Artifact string
+	// ClaimedBy is the policy that cleans up the artifact instead, as it is
+	// evaluated first, or empty.
+	ClaimedBy string
+}
+
+// optionalNumber renders 0 as an empty input, which means that the condition
+// is not set.
+func optionalNumber(value int) string {
+	if value == 0 {
+		return ""
+	}
+
+	return strconv.Itoa(value)
+}
+
+// policyMode describes whether a policy deletes versions.
+templ policyMode(spec registry.CleanupPolicySpec) {
+	if spec.DryRun {
+		@atoms.Badge("dry run", atoms.ToneWarning)
+	} else {
+		@atoms.Badge("active", atoms.ToneSuccess)
+	}
+}
+
+// policyConditions renders the conditions of a policy as chips.
+templ policyConditions(spec registry.CleanupPolicySpec) {
+	<span class="chips">
+		if spec.OlderThanDays > 0 {
+			@atoms.Chip("older than " + strconv.Itoa(spec.OlderThanDays) + "d")
+		}
+		@atoms.Chip("keep " + strconv.Itoa(max(spec.KeepLatest, 1)) + " newest")
+		if spec.IncludeDeployed {
+			@atoms.Chip("includes deployed")
+		} else {
+			@atoms.Chip("keeps deployed")
+		}
+	</span>
+}
+
+// lastRunSummary renders when a policy was last applied and what it deleted.
+templ lastRunSummary(run *registry.CleanupRun) {
+	if run == nil {
+		@atoms.Muted("not yet")
+	} else {
+		<span class="cell-stack">
+			@atoms.Timestamp(run.FinishedAt)
+			<span class="cell-description">
+				if run.DryRun {
+					would delete { plural(run.Deleted, "version") }
+				} else {
+					deleted { plural(run.Deleted, "version") }
+				}
+				if len(run.Errors) > 0 {
+					· { plural(len(run.Errors), "error") }
+				}
+			</span>
+		</span>
+	}
+}
+
+// NewCleanupPolicyButton links the form that creates a cleanup policy.
+templ NewCleanupPolicyButton() {
+	<a class="button button-small" href={ templ.URL(CleanupPoliciesURL) }>
+		@atoms.Icon(atoms.IconPlus)
+		<span>New policy</span>
+	</a>
+}
+
+// CleanupPolicyTable lists the cleanup policies in the order they are
+// evaluated.
+templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
+	if len(policies) == 0 {
+		@Empty(atoms.IconTrash, "No cleanup policies", "Delete old versions of artifacts every hour, such as the images older than two weeks.")
+	} else {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Policy</th>
+						<th class="hide-sm">Conditions</th>
+						<th>Mode</th>
+						<th>Last run</th>
+						<th class="shrink"><span class="sr-only">Open</span></th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, p := range policies {
+						<tr class="row-link">
+							<td>
+								<a class="cell-title" href={ CleanupPolicyURL(p.Metadata.Name) }>
+									<span class="cell-stack">
+										<span>{ p.Metadata.Name }</span>
+										<span class="cell-description mono" title={ p.Spec.Pattern }>{ p.Spec.Pattern }</span>
+									</span>
+								</a>
+							</td>
+							<td class="hide-sm">
+								@policyConditions(p.Spec)
+							</td>
+							<td>
+								@policyMode(p.Spec)
+							</td>
+							<td class="nowrap">
+								@lastRunSummary(p.Status.LastRun)
+							</td>
+							<td class="shrink row-chevron">
+								@atoms.Icon(atoms.IconChevron)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+	}
+}
+
+// CleanupPolicyForm creates or updates a cleanup policy. The artifacts that
+// its pattern matches are previewed while it is typed.
+templ CleanupPolicyForm(form CleanupForm) {
+	@IconPanel(atoms.IconTrash, "Policy", deleteCleanupPolicy(form)) {
+		<form
+			class="form"
+			method="post"
+			action={ templ.URL(CleanupPoliciesURL) }
+			hx-post={ CleanupPoliciesURL }
+			hx-target={ "#" + CleanupErrorID }
+			hx-disabled-elt="find button[type=submit]"
+		>
+			<div id={ CleanupErrorID }></div>
+			if form.Exists {
+				<input type="hidden" name="mode" value="update"/>
+			} else {
+				<input type="hidden" name="mode" value="create"/>
+			}
+			<label class="form-field">
+				<span class="form-label">Name</span>
+				<input
+					class="input"
+					name="name"
+					value={ form.Name }
+					required
+					maxlength="63"
+					pattern={ policyNamePattern }
+					placeholder="images"
+					autocomplete="off"
+					spellcheck="false"
+					readonly?={ form.Exists }
+				/>
+				<span class="form-hint">Lower case letters, digits and hyphens.</span>
+			</label>
+			<label class="form-field">
+				<span class="form-label">Artifacts</span>
+				<input
+					class="input input-mono"
+					name="pattern"
+					value={ form.Spec.Pattern }
+					required
+					placeholder="images/.*"
+					autocomplete="off"
+					spellcheck="false"
+					hx-post={ CleanupPreviewURL }
+					hx-trigger="input changed delay:300ms, load"
+					hx-target={ "#" + CleanupPreviewID }
+					hx-include="closest form"
+				/>
+				<span class="form-hint">A regular expression that must match the whole name, such as images/.* or charts/(dex|up).</span>
+			</label>
+			<fieldset class="form-group">
+				<legend class="form-label">Delete tagged versions that are</legend>
+				<div class="form-row">
+					<label class="form-field">
+						<span class="form-hint">Older than days</span>
+						<input class="input" type="number" min="0" name="olderThanDays" value={ optionalNumber(form.Spec.OlderThanDays) } placeholder="any age"/>
+					</label>
+					<label class="form-field">
+						<span class="form-hint">Not among the newest</span>
+						<input class="input" type="number" min="0" name="keepLatest" value={ optionalNumber(form.Spec.KeepLatest) } placeholder="1"/>
+					</label>
+				</div>
+				<span class="form-hint">Set at least one. The newest version is always kept.</span>
+			</fieldset>
+			<label class="form-check">
+				<input type="checkbox" name="keepDeployed" value="true" checked?={ !form.Spec.IncludeDeployed }/>
+				<span>
+					Keep deployed versions
+					<span class="form-hint">The versions the repository refers to and the latest stable release.</span>
+				</span>
+			</label>
+			<label class="form-check">
+				<input type="checkbox" name="dryRun" value="true" checked?={ form.Spec.DryRun }/>
+				<span>
+					Dry run
+					<span class="form-hint">Only list the versions that would be deleted.</span>
+				</span>
+			</label>
+			<label class="form-field form-field-narrow">
+				<span class="form-label">Priority</span>
+				<input class="input" type="number" name="priority" value={ strconv.Itoa(form.Spec.Priority) }/>
+				<span class="form-hint">Artifacts are cleaned up by the first policy that matches them, lowest priority first.</span>
+			</label>
+			<div class="form-actions">
+				<button class="button button-small" type="submit">
+					@atoms.Icon(atoms.IconCheck)
+					<span>Save policy</span>
+				</button>
+				<a class="link" href="/app/registry">Cancel</a>
+			</div>
+		</form>
+	}
+}
+
+// deleteCleanupPolicy deletes a stored policy after a confirmation.
+templ deleteCleanupPolicy(form CleanupForm) {
+	if form.Exists {
+		<form
+			method="post"
+			action={ templ.URL(cleanupDeleteURL(form.Name)) }
+			hx-post={ cleanupDeleteURL(form.Name) }
+			hx-target={ "#" + CleanupErrorID }
+			hx-confirm={ "Delete the cleanup policy " + form.Name + "?" }
+			hx-disabled-elt="find button"
+		>
+			<button class="button button-small button-danger" type="submit">
+				@atoms.Icon(atoms.IconTrash)
+				<span>Delete</span>
+			</button>
+		</form>
+	}
+}
+
+// CleanupPreview lists the artifacts that a policy matches. Artifacts that
+// another policy cleans up are marked.
+templ CleanupPreview(matches []CleanupMatch, problem string) {
+	switch  {
+		case problem != "":
+			<p class="muted">{ problem }</p>
+		case len(matches) == 0:
+			<p class="muted">The pattern matches no artifact.</p>
+		default:
+			<ul class="match-list">
+				for _, match := range matches {
+					<li>
+						<a class="link mono" href={ ArtifactURL(match.Artifact) }>{ match.Artifact }</a>
+						if match.ClaimedBy != "" {
+							<span class="muted">cleaned up by <a class="link" href={ CleanupPolicyURL(match.ClaimedBy) }>{ match.ClaimedBy }</a></span>
+						}
+					</li>
+				}
+			</ul>
+	}
+}
+
+// CleanupRunDetail shows what a policy deleted when it was last applied, or
+// would have deleted in a dry run.
+templ CleanupRunDetail(policy registry.CleanupPolicy) {
+	@IconPanel(atoms.IconTasks, "Last run", policyMode(policy.Spec)) {
+		if policy.Status.LastRun == nil {
+			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour.")
+		} else {
+			@cleanupRun(*policy.Status.LastRun)
+		}
+	}
+}
+
+// cleanupRun shows the result of applying a policy.
+templ cleanupRun(run registry.CleanupRun) {
+	@Fields() {
+		@Field("Finished") {
+			@atoms.Timestamp(run.FinishedAt)
+		}
+		@Field("Artifacts") {
+			{ strconv.Itoa(run.Artifacts) }
+		}
+		if run.DryRun {
+			@Field("Would delete") {
+				{ plural(run.Deleted, "version") }
+			}
+		} else {
+			@Field("Deleted") {
+				{ plural(run.Deleted, "version") }
+			}
+		}
+	}
+	for _, problem := range run.Errors {
+		<div class="alert" role="alert">
+			@atoms.Icon(atoms.IconAlert)
+			<p class="alert-message">{ problem }</p>
+		</div>
+	}
+	if len(run.Versions) > 0 {
+		<div class="table-wrap">
+			<table class="table">
+				<thead>
+					<tr>
+						<th>Artifact</th>
+						<th>Tags</th>
+						<th>Pushed</th>
+					</tr>
+				</thead>
+				<tbody>
+					for _, version := range run.Versions {
+						<tr>
+							<td>
+								<a class="link mono" href={ ArtifactURL(version.Artifact) } title={ version.Digest }>{ version.Artifact }</a>
+							</td>
+							<td>
+								<span class="chips">
+									for _, tag := range version.Tags {
+										@atoms.Chip(tag)
+									}
+								</span>
+							</td>
+							<td class="nowrap">
+								@atoms.Timestamp(version.CreatedAt)
+							</td>
+						</tr>
+					}
+				</tbody>
+			</table>
+		</div>
+		if run.Deleted > len(run.Versions) {
+			<p class="panel-footnote">And { plural(run.Deleted-len(run.Versions), "more version") }.</p>
+		}
+	}
+}

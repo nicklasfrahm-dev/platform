@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -37,7 +38,7 @@ func files() fstest.MapFS {
 		"charts/dex/Chart.yaml": {Data: []byte("name: dex\n")},
 		"cmd/up/main.go":        {Data: []byte("package main\n")},
 		"cmd/tool/main.go":      {Data: []byte("package main\n")},
-		"deploy/services/up/00-base.yml": {
+		upValues: {
 			Data: []byte("image:\n  repository: ghcr.io/nicklasfrahm-dev/images/up\n"),
 		},
 		"deploy/services/axon/00-base.yml": {Data: []byte("image: ghcr.io/nicklasfrahm-dev/axon:1.0.0\n")},
@@ -452,7 +453,8 @@ func TestRouter(t *testing.T) {
 			t.Parallel()
 
 			mux := http.NewServeMux()
-			registry.NewRouter(test.reader).Register(mux)
+			policies := registry.NewPolicies(newMemoryPolicies(), slog.New(slog.DiscardHandler))
+			registry.NewRouter(test.reader, policies).Register(mux)
 
 			recorder := httptest.NewRecorder()
 			mux.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.path, nil))

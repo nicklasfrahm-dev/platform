@@ -168,16 +168,19 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 - `up network switch keys` lists the configuration keys and whether they are
   writable.
 - `up network switch get <device> <key>...` reads keys of the switch with the
-  IP or MAC address `<device>`, or of every switch with `all`.
+  IP or MAC address `<device>`, or of every switch with `all`. With
+  `-p <password>`, the reads of a single switch are authenticated like
+  writes, with the encrypted password as the first record.
 - `up network switch set <device> <key>=<value>... -p <password>` writes keys
   of a switch with the password of its web interface. Three invalid passwords
   in a row lock the switch for 30 minutes.
 
 Every operation is sent `--retries` more times, waiting `--timeout` for
 responses each time, as switches often miss the first request while they
-resolve the MAC address of the client. Switches reject a request with a key
-they do not support with result code `0x0F00`, which the GS308E with firmware
-1.00.11 also returns for the keys of the ports.
+resolve the MAC address of the client. The GS308E with firmware 1.00.11
+rejects unauthenticated reads of the keys of its ports with result code
+`0x0F00`. Switches with hash encryption replace their nonce on every read, so
+every authenticated attempt hashes the password with a fresh nonce.
 
 ### Rollout
 

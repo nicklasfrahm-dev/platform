@@ -34,6 +34,8 @@ const (
 	noInterfaceHint = "Pass the interface of the network of the switches with --interface, which `" +
 		interfacesCommand + "` lists."
 	noPasswordHint   = "Pass the password of the web interface of the switch with --password."
+	authHint         = "Some switches only answer reads of the keys of their ports with --password."
+	authAllHint      = "Pass the IP or MAC address of a single switch to authenticate reads."
 	invalidValueHint = "Pass values such as name=switch-0."
 )
 
@@ -83,9 +85,10 @@ func newSwitchCommand() *cobra.Command {
 
 // switchOptions are the flags of the commands that talk to the switches.
 type switchOptions struct {
-	iface   string
-	timeout time.Duration
-	retries uint
+	iface    string
+	timeout  time.Duration
+	retries  uint
+	password string
 }
 
 // addFlags adds the flags of the options to the command.
@@ -95,13 +98,19 @@ func (o *switchOptions) addFlags(cmd *cobra.Command) {
 	cmd.Flags().UintVarP(&o.retries, "retries", "r", nsdp.DefaultRetries, "number of retries of every operation")
 }
 
+// addPasswordFlag adds the flag of the password to the command.
+func (o *switchOptions) addPasswordFlag(cmd *cobra.Command, usage string) {
+	cmd.Flags().StringVarP(&o.password, "password", "p", "", usage)
+}
+
 // client returns the NSDP client of the options.
 func (o *switchOptions) client() (*nsdp.Client, error) {
 	if o.iface == "" {
 		return nil, cli.NewError(errNoInterface).WithHint(noInterfaceHint)
 	}
 
-	return nsdp.NewClient(o.iface, nsdp.WithTimeout(o.timeout), nsdp.WithRetries(o.retries)), nil
+	return nsdp.NewClient(o.iface, nsdp.WithTimeout(o.timeout), nsdp.WithRetries(o.retries),
+		nsdp.WithPassword(o.password)), nil
 }
 
 // newScanCommand returns the command that discovers the switches.
@@ -157,7 +166,9 @@ func newGetCommand() *cobra.Command {
 		Use:   "get DEVICE KEY...",
 		Short: "Read configuration keys of switches",
 		Long: "Read the configuration keys of the switch with the IP or MAC address DEVICE, or of every switch if " +
-			"DEVICE is \"all\". `up network switch keys` lists the keys.",
+			"DEVICE is \"all\". `up network switch keys` lists the keys. With --password, the reads of a single " +
+			"switch are authenticated, which some switches require for the keys of their ports. A switch locks " +
+			"itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a key.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := opts.client()
@@ -184,7 +195,7 @@ func newGetCommand() *cobra.Command {
 
 			devices, err := client.Get(cmd.Context(), target, args[1:])
 			if err != nil {
-				return deviceError(err)
+				return getError(err, opts.password != "")
 			}
 
 			rows := make([][]string, len(devices))
@@ -199,6 +210,7 @@ func newGetCommand() *cobra.Command {
 	}
 
 	opts.addFlags(cmd)
+	opts.addPasswordFlag(cmd, "password of the web interface of the switch, to authenticate the reads")
 
 	return cmd
 }
@@ -217,8 +229,7 @@ func newSetCommand() *cobra.Command {
 	}
 
 	opts.addFlags(cmd)
-
-	password := cmd.Flags().StringP("password", "p", "", "password of the web interface of the switch")
+	opts.addPasswordFlag(cmd, "password of the web interface of the switch")
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		client, err := opts.client()
@@ -226,7 +237,7 @@ func newSetCommand() *cobra.Command {
 			return err
 		}
 
-		if *password == "" {
+		if opts.password == "" {
 			return cli.NewError(errNoPassword).WithHint(noPasswordHint)
 		}
 
@@ -240,7 +251,7 @@ func newSetCommand() *cobra.Command {
 			return err
 		}
 
-		_, err = client.Set(cmd.Context(), target, *password, values)
+		_, err = client.Set(cmd.Context(), target, values)
 		if err != nil {
 			return deviceError(err)
 		}
@@ -346,6 +357,19 @@ func parseValues(args []string) (map[string]string, error) {
 	}
 
 	return values, nil
+}
+
+// getError adds hints to the errors of reads, which are authenticated if a
+// password is given.
+func getError(err error, authenticated bool) error {
+	switch {
+	case errors.Is(err, nsdp.ErrAuthAllDevices):
+		return cli.NewError(err).WithHint(authAllHint)
+	case errors.Is(err, nsdp.ErrOperationFailed) && !authenticated:
+		return cli.NewError(err).WithHint(authHint)
+	default:
+		return deviceError(err)
+	}
 }
 
 // deviceError adds hints to the errors of the operations with the switches.

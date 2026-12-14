@@ -10,6 +10,6 @@ func DecodeDevice(records []Record) (Device, error) {
 }
 
 // ResultError exposes resultError for testing.
-func ResultError(result uint16) error {
-	return resultError(result)
+func ResultError(header Header) error {
+	return resultError(header)
 }

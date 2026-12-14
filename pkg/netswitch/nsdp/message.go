@@ -40,8 +40,10 @@ type Header struct {
 	Version   uint8
 	Operation OpCode
 	Result    uint16
-	_         [4]uint8
-	ClientMAC [6]uint8
+	// FailedRecord is the record a switch blames for a non-zero result.
+	FailedRecord RecordTypeID
+	_            [2]uint8
+	ClientMAC    [6]uint8
 	// ServerMAC is the MAC of the switch, or zero to address every switch.
 	ServerMAC [6]uint8
 	_         [2]uint8

@@ -56,6 +56,11 @@ var (
 	ErrOperationFailed = errors.New("operation failed")
 	// ErrWriteAllDevices is returned for writes to every switch.
 	ErrWriteAllDevices = errors.New("writing to all devices is not supported")
+	// ErrAuthAllDevices is returned for authenticated reads of every switch,
+	// as the password is encrypted for a single switch.
+	ErrAuthAllDevices = errors.New("authenticated reads of all devices are not supported")
+	// ErrNoPassword is returned for writes without a password.
+	ErrNoPassword = errors.New("writing requires a password")
 	// ErrWriteNotAcknowledged is returned if no switch responds to a write.
 	ErrWriteNotAcknowledged = errors.New("device did not acknowledge the write")
 )
@@ -98,6 +103,7 @@ type Client struct {
 	ifaceName string
 	timeout   time.Duration
 	retries   uint
+	password  string
 }
 
 // Option configures a Client.
@@ -113,6 +119,12 @@ func WithRetries(retries uint) Option {
 	return func(c *Client) { c.retries = retries }
 }
 
+// WithPassword sets the password of the web interface of the switches, which
+// authenticates writes and, if set, reads.
+func WithPassword(password string) Option {
+	return func(c *Client) { c.password = password }
+}
+
 // NewClient returns a client that talks to the switches on the network
 // interface with the name.
 func NewClient(ifaceName string, options ...Option) *Client {
@@ -125,7 +137,9 @@ func NewClient(ifaceName string, options ...Option) *Client {
 }
 
 // Get reads the configuration keys of the target switches. Every attempt
-// is sent, and the responses are merged by MAC, sorted by IP address.
+// is sent, and the responses are merged by MAC, sorted by IP address. With a
+// password, the reads are authenticated, which some switches require for the
+// keys of their ports, and the target must be a single switch.
 func (c *Client) Get(ctx context.Context, target Target, keys []string) ([]Device, error) {
 	records := make([]Record, len(keys))
 
@@ -138,36 +152,31 @@ func (c *Client) Get(ctx context.Context, target Target, keys []string) ([]Devic
 		records[index] = Record{ID: recordType.ID}
 	}
 
-	devices := make(map[string]Device)
-
-	for range c.retries + 1 {
-		// Every attempt is a new message with a newer sequence number, as
-		// switches may ignore a repeated one.
-		request := NewMessage(ReadRequest)
-		request.Records = records
-
-		found, err := c.request(ctx, target, request)
-		if err != nil {
-			return nil, err
-		}
-
-		for _, device := range found {
-			devices[device.MAC.String()] = device
-		}
+	if c.password == "" {
+		return c.read(ctx, target, records, nil)
 	}
 
-	if len(devices) == 0 {
-		return nil, netswitch.ErrNoDevicesFound
+	if target.all() {
+		return nil, ErrAuthAllDevices
 	}
 
-	return sortedDevices(devices), nil
+	credential, err := c.authenticator(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+
+	return c.read(ctx, target, records, credential)
 }
 
 // Set writes the configuration keys of the target switch, authenticated by
 // the password, and returns its response.
-func (c *Client) Set(ctx context.Context, target Target, password string, values map[string]string) (*Device, error) {
+func (c *Client) Set(ctx context.Context, target Target, values map[string]string) (*Device, error) {
 	if target.all() {
 		return nil, ErrWriteAllDevices
+	}
+
+	if c.password == "" {
+		return nil, ErrNoPassword
 	}
 
 	records := make([]Record, 0, len(values))
@@ -186,17 +195,23 @@ func (c *Client) Set(ctx context.Context, target Target, password string, values
 		records = append(records, record)
 	}
 
-	auth, err := c.authenticate(ctx, target, password)
+	credential, err := c.authenticator(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+
+	auth, err := credential(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	request := NewMessage(WriteRequest)
 
+	// The credential must be the first record.
 	request.Records = append([]Record{auth}, records...)
 
-	// Writes are sent once, as the reads of authenticate already made the
-	// switch resolve the MAC of the client.
+	// Writes are sent once, as the reads of the authenticator already made
+	// the switch resolve the MAC of the client.
 	devices, err := c.request(ctx, target, request)
 	if err != nil {
 		return nil, err
@@ -209,41 +224,87 @@ func (c *Client) Set(ctx context.Context, target Target, password string, values
 	return &devices[0], nil
 }
 
-// authenticate returns the record with the password, encrypted the way the
-// target switch expects it.
-func (c *Client) authenticate(ctx context.Context, target Target, password string) (Record, error) {
-	devices, err := c.Get(ctx, target, []string{keyMAC, keyIP, keyPasswordEncryption})
+// read reads the records of the target switches without authentication, or
+// with a new record of credential first in every attempt if it is not nil.
+func (c *Client) read(ctx context.Context, target Target, records []Record, credential credential) ([]Device, error) {
+	devices := make(map[string]Device)
+
+	for range c.retries + 1 {
+		// Every attempt is a new message with a newer sequence number, as
+		// switches may ignore a repeated one.
+		request := NewMessage(ReadRequest)
+		request.Records = records
+
+		if credential != nil {
+			auth, err := credential(ctx)
+			if err != nil {
+				return nil, err
+			}
+
+			request.Records = append([]Record{auth}, records...)
+		}
+
+		found, err := c.request(ctx, target, request)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, device := range found {
+			devices[device.MAC.String()] = device
+		}
+	}
+
+	if len(devices) == 0 {
+		return nil, netswitch.ErrNoDevicesFound
+	}
+
+	return sortedDevices(devices), nil
+}
+
+// credential returns the record with the encrypted password of a request.
+type credential func(ctx context.Context) (Record, error)
+
+// authenticator returns the credential of the target switch, encrypted the
+// way it expects the password. For the hash modes, every record is hashed
+// with a new nonce, as the switch replaces its nonce on every read.
+func (c *Client) authenticator(ctx context.Context, target Target) (credential, error) {
+	devices, err := c.read(ctx, target, []Record{{ID: RecordMAC}, {ID: RecordPasswordEncryption}}, nil)
 	if err != nil {
-		return Record{}, err
+		return nil, err
 	}
 
 	device := devices[0]
 	mode := device.PasswordEncryption
 
-	var nonce []byte
+	if mode != EncryptionModeHash32 && mode != EncryptionModeHash64 {
+		encrypted, err := EncryptPassword(mode, device.MAC, nil, []byte(c.password))
+		if err != nil {
+			return nil, err
+		}
 
-	if mode == EncryptionModeHash32 || mode == EncryptionModeHash64 {
-		withNonce, err := c.Get(ctx, target, []string{keyMAC, keyPasswordNonce})
+		return func(context.Context) (Record, error) {
+			return Record{ID: recordPassword, Value: encrypted}, nil
+		}, nil
+	}
+
+	return func(ctx context.Context) (Record, error) {
+		withNonce, err := c.read(ctx, target, []Record{{ID: RecordMAC}, {ID: RecordPasswordNonce}}, nil)
 		if err != nil {
 			return Record{}, err
 		}
 
-		nonce = withNonce[0].PasswordNonce
+		nonce := withNonce[0].PasswordNonce
 		if len(nonce) < nonceLen {
 			return Record{}, fmt.Errorf("%w: nonce of %d bytes", ErrInvalidResponse, len(nonce))
 		}
-	}
 
-	encrypted, err := EncryptPassword(mode, device.MAC, nonce, []byte(password))
-	if err != nil {
-		return Record{}, err
-	}
+		encrypted, err := EncryptPassword(mode, device.MAC, nonce, []byte(c.password))
+		if err != nil {
+			return Record{}, err
+		}
 
-	if nonce != nil {
 		return Record{ID: recordPasswordHash, Value: encrypted}, nil
-	}
-
-	return Record{ID: recordPassword, Value: encrypted}, nil
+	}, nil
 }
 
 // request sends the request to the target switches and returns the devices
@@ -331,7 +392,7 @@ func receive(ctx context.Context, conn net.PacketConn) ([]Message, error) {
 
 		// The result code is checked first, as switches may send records
 		// that do not decode along with an error.
-		err = resultError(response.Header.Result)
+		err = resultError(response.Header)
 		if err != nil {
 			return nil, err
 		}
@@ -344,8 +405,19 @@ func receive(ctx context.Context, conn net.PacketConn) ([]Message, error) {
 	}
 }
 
-// resultError returns the error of a result code, or nil if it is zero.
-func resultError(result uint16) error {
+// resultError returns the error of the result code of a response, naming the
+// record the switch blames, or nil if the code is zero.
+func resultError(header Header) error {
+	err := resultCodeError(header.Result)
+	if err != nil && header.FailedRecord != 0 {
+		return fmt.Errorf("%w for record 0x%04X", err, uint16(header.FailedRecord))
+	}
+
+	return err
+}
+
+// resultCodeError returns the error of a result code, or nil if it is zero.
+func resultCodeError(result uint16) error {
 	switch result {
 	case 0:
 		return nil

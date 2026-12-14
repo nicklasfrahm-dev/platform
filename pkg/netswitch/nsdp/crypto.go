@@ -10,8 +10,7 @@ import (
 var (
 	// ErrInvalidEncryptionMode is returned for an unknown encryption mode.
 	ErrInvalidEncryptionMode = errors.New("invalid encryption mode")
-	// ErrInvalidPasswordLength is returned if the password is empty or too
-	// long for the encryption mode.
+	// ErrInvalidPasswordLength is returned if the password is empty.
 	ErrInvalidPasswordLength = errors.New("invalid password length")
 )
 
@@ -24,7 +23,7 @@ const (
 	hash32Len      = 4
 	hash64Len      = 8
 	hash32MaxChars = 16
-	hash64MaxChars = hash64Len * 3
+	hash64MaxChars = 20
 )
 
 // EncryptPassword encrypts the password of a write request for the encryption
@@ -58,8 +57,8 @@ func xorKey(data, key []byte) []byte {
 // hashPassword returns the hash of the password for the hash modes, seeded
 // with the MAC address of the switch and its nonce.
 func hashPassword(mode EncryptionMode, mac net.HardwareAddr, nonce, password []byte) ([]byte, error) {
-	if len(password) == 0 || (mode == EncryptionModeHash64 && len(password) > hash64MaxChars) {
-		return nil, fmt.Errorf("%w: %d characters for %s", ErrInvalidPasswordLength, len(password), mode)
+	if len(password) == 0 {
+		return nil, fmt.Errorf("%w: empty password for %s", ErrInvalidPasswordLength, mode)
 	}
 
 	hash := hashSeed(mac, nonce)
@@ -104,9 +103,10 @@ func hash32(hash, password []byte) []byte {
 	return hash
 }
 
-// hash64 doubles the seed and mixes the password into it, which must have at
-// least one and at most 24 characters.
+// hash64 doubles the seed and mixes up to 20 characters of the password into
+// it, which must not be empty.
 func hash64(seed, password []byte) []byte {
+	password = password[:min(len(password), hash64MaxChars)]
 	hash := slices.Concat(seed, seed)
 	hash[6] ^= password[0]
 

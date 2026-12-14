@@ -112,6 +112,12 @@ func TestGetErrors(t *testing.T) {
 			wantErr:  nsdp.ErrUnknownKey,
 			wantHint: keysHint,
 		},
+		{
+			name:     "authenticated all devices",
+			args:     []string{getCmd, nsdp.AllDevices, nameKey, ifaceFlag, "lo", pwFlag, "x"},
+			wantErr:  nsdp.ErrAuthAllDevices,
+			wantHint: authAllHint,
+		},
 	})
 }
 

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"errors"
 	"net"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
 )
@@ -221,8 +223,11 @@ func TestEncryptPassword(t *testing.T) {
 			want: []byte{0xf4, 0x66, 0xb, 0x47, 0x96, 0xd, 0x6d, 0x3a}},
 		// netadm fails for Hash32, so this is the hash of ProSafeLinux.
 		{mode: nsdp.EncryptionModeHash32, password: password, want: []byte{0x93, 0xc, 0x2, 0x43}},
+		// Only the first 20 characters are hashed, like the reference of
+		// TestEncryptPasswordReference does.
+		{mode: nsdp.EncryptionModeHash64, password: password + "123456789012345678",
+			want: []byte{0xf4, 0x66, 0x3a, 0x72, 0xa2, 0x3c, 0x6e, 0x3a}},
 		{mode: nsdp.EncryptionModeHash64, password: "", wantErr: nsdp.ErrInvalidPasswordLength},
-		{mode: nsdp.EncryptionModeHash64, password: string(make([]byte, 25)), wantErr: nsdp.ErrInvalidPasswordLength},
 		{mode: 0x42, password: password, wantErr: nsdp.ErrInvalidEncryptionMode},
 	}
 
@@ -272,24 +277,48 @@ func TestParseTarget(t *testing.T) {
 	}
 }
 
+// TestEncryptPasswordReference checks the hash of CVE-2020-35221, as
+// transcribed by github.com/mithro/go-netgear-switch-library.
+func TestEncryptPasswordReference(t *testing.T) {
+	t.Parallel()
+
+	mac := net.HardwareAddr{0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc}
+
+	got, err := nsdp.EncryptPassword(nsdp.EncryptionModeHash64, mac, []byte{0x12, 0x34, 0x56, 0x78}, []byte(password))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []byte{0xc4, 0xaf, 0x7c, 0x00, 0xa6, 0xc4, 0x1a, 0x7d}; !bytes.Equal(got, want) {
+		t.Fatalf("got % x, want % x", got, want)
+	}
+}
+
 func TestResultError(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		result  uint16
+		header  nsdp.Header
 		wantErr error
+		wantMsg string
 	}{
-		{result: 0},
-		{result: 0x0400, wantErr: nsdp.ErrInvalidRecordLength},
-		{result: 0x0D00, wantErr: nsdp.ErrInvalidPassword},
-		{result: 0x0E00, wantErr: nsdp.ErrInvalidPasswordLockdown},
-		{result: 0x0F00, wantErr: nsdp.ErrOperationFailed},
+		{header: nsdp.Header{}},
+		{header: nsdp.Header{Result: 0x0400}, wantErr: nsdp.ErrInvalidRecordLength},
+		{header: nsdp.Header{Result: 0x0D00, FailedRecord: 0x001A}, wantErr: nsdp.ErrInvalidPassword,
+			wantMsg: "invalid password for record 0x001A"},
+		{header: nsdp.Header{Result: 0x0E00}, wantErr: nsdp.ErrInvalidPasswordLockdown},
+		{header: nsdp.Header{Result: 0x0F00}, wantErr: nsdp.ErrOperationFailed,
+			wantMsg: "operation failed with result code 0x0F00"},
 	}
 
 	for _, test := range tests {
-		err := nsdp.ResultError(test.result)
+		err := nsdp.ResultError(test.header)
 		if !errors.Is(err, test.wantErr) || (test.wantErr == nil) != (err == nil) {
-			t.Fatalf("result 0x%04X: got %v, want %v", test.result, err, test.wantErr)
+			t.Fatalf("result 0x%04X: got %v, want %v", test.header.Result, err, test.wantErr)
+		}
+
+		if test.wantMsg != "" && err.Error() != test.wantMsg {
+			t.Fatalf("got %q, want %q", err, test.wantMsg)
 		}
 	}
 }
@@ -297,8 +326,160 @@ func TestResultError(t *testing.T) {
 func TestSetRejectsAllDevices(t *testing.T) {
 	t.Parallel()
 
-	_, err := nsdp.NewClient("lo").Set(t.Context(), nsdp.Target{}, password, map[string]string{keyName: "x"})
+	client := nsdp.NewClient("lo", nsdp.WithPassword(password))
+
+	_, err := client.Set(t.Context(), nsdp.Target{}, map[string]string{keyName: "x"})
 	if !errors.Is(err, nsdp.ErrWriteAllDevices) {
 		t.Fatalf("got %v, want %v", err, nsdp.ErrWriteAllDevices)
 	}
+}
+
+func TestSetRequiresPassword(t *testing.T) {
+	t.Parallel()
+
+	_, err := nsdp.NewClient("lo").Set(t.Context(), nsdp.Target{IP: net.IPv4(127, 0, 0, 1)},
+		map[string]string{keyName: "x"})
+	if !errors.Is(err, nsdp.ErrNoPassword) {
+		t.Fatalf("got %v, want %v", err, nsdp.ErrNoPassword)
+	}
+}
+
+func TestGetRejectsAuthenticatedAllDevices(t *testing.T) {
+	t.Parallel()
+
+	_, err := nsdp.NewClient("lo", nsdp.WithPassword(password)).Get(t.Context(), nsdp.Target{}, []string{keyName})
+	if !errors.Is(err, nsdp.ErrAuthAllDevices) {
+		t.Fatalf("got %v, want %v", err, nsdp.ErrAuthAllDevices)
+	}
+}
+
+//nolint:paralleltest // The fake switch binds the fixed ports of the protocol.
+func TestGetAuthenticated(t *testing.T) {
+	serveFakeSwitch(t)
+
+	target := nsdp.Target{IP: net.IPv4(127, 0, 0, 1)}
+	keys := []string{keyName, "portspeeds"}
+	options := []nsdp.Option{nsdp.WithTimeout(200 * time.Millisecond)}
+
+	_, err := nsdp.NewClient("lo", options...).Get(t.Context(), target, keys)
+	if !errors.Is(err, nsdp.ErrOperationFailed) {
+		t.Fatalf("got %v without password, want %v", err, nsdp.ErrOperationFailed)
+	}
+
+	_, err = nsdp.NewClient("lo", append(options, nsdp.WithPassword("wrong"))...).Get(t.Context(), target, keys)
+	if !errors.Is(err, nsdp.ErrInvalidPassword) {
+		t.Fatalf("got %v with a wrong password, want %v", err, nsdp.ErrInvalidPassword)
+	}
+
+	devices, err := nsdp.NewClient("lo", append(options, nsdp.WithPassword(password))...).Get(t.Context(), target, keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	portSpeeds, err := nsdp.LookupRecordType("portspeeds")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(devices) != 1 || devices[0].Name != "gs308e-0001" || portSpeeds.Value(&devices[0]) != "[1:1G 2:Down]" {
+		t.Fatalf("got %+v, want the name and port speeds of the fake switch", devices)
+	}
+}
+
+// serveFakeSwitch serves a switch on localhost that only answers reads of the
+// speeds of its ports if they are authenticated with a Hash64 token of
+// password, and replaces its nonce on every read of it.
+func serveFakeSwitch(t *testing.T) {
+	t.Helper()
+
+	var config net.ListenConfig
+
+	conn, err := config.ListenPacket(t.Context(), "udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(nsdp.ServerPort)))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = conn.Close() })
+
+	go func() {
+		nonce := []byte{1, 2, 3, 4}
+		buf := make([]byte, 1500)
+
+		for {
+			size, addr, err := conn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+
+			var request nsdp.Message
+			if request.UnmarshalBinary(buf[:size]) != nil {
+				continue
+			}
+
+			response := answerFakeRequest(request, nonce)
+
+			payload, err := response.MarshalBinary()
+			if err != nil {
+				return
+			}
+
+			_, _ = conn.WriteTo(payload, addr)
+		}
+	}()
+}
+
+// answerFakeRequest returns the response of the fake switch to a read, which
+// increments the nonce if it is read.
+func answerFakeRequest(request nsdp.Message, nonce []byte) nsdp.Message {
+	response := nsdp.Message{Header: request.Header}
+	response.Header.Operation = nsdp.ReadResponse
+	copy(response.Header.ServerMAC[:], testMAC)
+
+	records, authenticated, ok := authenticateFakeRequest(request.Records, nonce)
+	if !ok {
+		response.Header.Result = 0x0D00
+		response.Header.FailedRecord = 0x001A
+
+		return response
+	}
+
+	values := map[nsdp.RecordTypeID][]byte{
+		nsdp.RecordMAC:                testMAC,
+		nsdp.RecordName:               []byte("gs308e-0001"),
+		nsdp.RecordPasswordEncryption: {0, 0, 0, 0x10},
+	}
+
+	for _, record := range records {
+		if record.ID == nsdp.RecordPortSpeeds && !authenticated {
+			return nsdp.Message{Header: nsdp.Header{Result: 0x0F00, Sequence: request.Header.Sequence}}
+		}
+
+		if record.ID == nsdp.RecordPortSpeeds {
+			response.Records = append(response.Records,
+				nsdp.Record{ID: record.ID, Value: []byte{1, 5, 1}}, nsdp.Record{ID: record.ID, Value: []byte{2, 0, 1}})
+
+			continue
+		}
+
+		if record.ID == nsdp.RecordPasswordNonce {
+			nonce[0]++
+			values[record.ID] = bytes.Clone(nonce)
+		}
+
+		response.Records = append(response.Records, nsdp.Record{ID: record.ID, Value: values[record.ID]})
+	}
+
+	return response
+}
+
+// authenticateFakeRequest returns the records of a request without its
+// credential, whether it had one and whether that is valid for the nonce.
+func authenticateFakeRequest(records []nsdp.Record, nonce []byte) ([]nsdp.Record, bool, bool) {
+	if len(records) == 0 || records[0].ID != 0x001A {
+		return records, false, true
+	}
+
+	want, _ := nsdp.EncryptPassword(nsdp.EncryptionModeHash64, testMAC, nonce, []byte(password))
+
+	return records[1:], true, bytes.Equal(records[0].Value, want)
 }

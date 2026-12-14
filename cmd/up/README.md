@@ -152,6 +152,33 @@ rebooted and must be ready in Kubernetes, using the current context of the
 kubeconfig, before the next one is applied. Failed nodes do not stop the
 others.
 
+### Network switches
+
+`up network switch` discovers and configures Netgear smart switches on the
+network of a local interface, ported from
+[`netadm`](https://github.com/nicklasfrahm/netadm). The protocols live in
+[`pkg/netswitch`](../../pkg/netswitch): NSDP, the Netgear Switch Discovery
+Protocol, reads and writes the configuration of the switches, while UPnP only
+discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
+
+- `up network switch interfaces` lists the interfaces that are up and have an
+  IPv4 address, which the other commands take as `--interface`.
+- `up network switch scan -i <interface>` lists the switches found via NSDP and
+  UPnP.
+- `up network switch keys` lists the configuration keys and whether they are
+  writable.
+- `up network switch get <device> <key>...` reads keys of the switch with the
+  IP or MAC address `<device>`, or of every switch with `all`.
+- `up network switch set <device> <key>=<value>... -p <password>` writes keys
+  of a switch with the password of its web interface. Three invalid passwords
+  in a row lock the switch for 30 minutes.
+
+Every operation is sent `--retries` more times, waiting `--timeout` for
+responses each time, as switches often miss the first request while they
+resolve the MAC address of the client. Switches reject a request with a key
+they do not support with result code `0x0F00`, which the GS308E with firmware
+1.00.11 also returns for the keys of the ports.
+
 ### Rollout
 
 Once the secret bundle of a cluster is imported, the server

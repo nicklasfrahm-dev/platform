@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: jackal
+  name: nanopir5s0001
 spec:
   hardware:
     vendor: "FriendlyElec"

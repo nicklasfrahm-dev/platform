@@ -206,11 +206,12 @@ jobs:
             BUILD_TIME=${{ github.event.head_commit.timestamp }}
 
       # The CLI of up is installed and upgraded from the binaries of the
-      # latest release that changed up, see cmd/up/install.sh.
-      - name: Upload binaries
+      # latest release that changed up, see cmd/up/install.sh. They are built
+      # outside the workspace, because the deploy action resets it to main.
+      - name: Build binaries
+        id: binaries
         if: steps.changed.outputs.changed == 'true' && matrix.service == 'up'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MODULE: github.com/nicklasfrahm-dev/platform
           SERVICE: ${{ matrix.service }}
           TAG: ${{ needs.release.outputs.tag }}
@@ -222,10 +223,8 @@ jobs:
             arch="${platform#*/}"
             CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
               -ldflags="-s -w -X ${MODULE}/pkg/version.tag=${TAG}" \
-              -o "dist/${SERVICE}-${os}-${arch}" "./cmd/${SERVICE}"
+              -o "${RUNNER_TEMP}/dist/${SERVICE}-${os}-${arch}" "./cmd/${SERVICE}"
           done
-
-          gh release upload "$TAG" dist/* --clobber
 
       - name: Check if any instance is deployed
         if: steps.changed.outputs.changed == 'true'
@@ -282,3 +281,12 @@ jobs:
           environment: prd
           tag: ${{ needs.release.outputs.version }}
           github-ssh-key: ${{ secrets.GITOPS_SSH_PRIVATE_KEY }}
+
+      # Binaries are uploaded after deploying to all environments, even if a
+      # deploy failed.
+      - name: Upload binaries
+        if: ${{ !cancelled() && steps.binaries.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: gh release upload "$TAG" "${RUNNER_TEMP}"/dist/* --clobber --repo "$GITHUB_REPOSITORY"

@@ -1,10 +1,11 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: jackal
+  name: nanopir5s-0001
 spec:
   hardware:
     vendor: "FriendlyElec"
     model: "NanoPi R5S"
   interfaces:
-    - mac: "32:de:fa:97:71:4f"
+    - name: "wan"
+      mac: "32:de:fa:97:71:4f"

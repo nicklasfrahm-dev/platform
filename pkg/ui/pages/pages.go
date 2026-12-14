@@ -16,3 +16,12 @@ func streamURL(elem ...string) string {
 
 	return path.Join(append([]string{"/app/events"}, escaped...)...)
 }
+
+// withQuery appends a query to a URL unless it is empty.
+func withQuery(target string, query url.Values) string {
+	if len(query) == 0 {
+		return target
+	}
+
+	return target + "?" + query.Encode()
+}

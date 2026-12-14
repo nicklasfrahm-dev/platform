@@ -10,34 +10,52 @@ type navItem struct {
 	Icon  atoms.IconName
 }
 
-func navItems() []navItem {
-	return []navItem{
-		{ID: "overview", Label: "Overview", Href: "/app/", Icon: atoms.IconGrid},
-		{ID: "machines", Label: "Machines", Href: "/app/machines", Icon: atoms.IconServer},
-		{ID: "clusters", Label: "Clusters", Href: "/app/clusters", Icon: atoms.IconKubernetes},
-		{ID: "services", Label: "Services", Href: "/app/services", Icon: atoms.IconBox},
-		{ID: "charts", Label: "Charts", Href: "/app/charts", Icon: atoms.IconHelm},
-		{ID: "registry", Label: "Registry", Href: "/app/registry", Icon: atoms.IconPackage},
-		{ID: "tasks", Label: "Tasks", Href: "/app/tasks", Icon: atoms.IconTasks},
-		{ID: "configuration", Label: "Configuration", Href: "/app/configuration/", Icon: atoms.IconFolderGit},
+// navSection is a titled group of entries in the main navigation.
+type navSection struct {
+	Title string
+	Items []navItem
+}
+
+func navSections() []navSection {
+	return []navSection{
+		{
+			Title: "Platform",
+			Items: []navItem{
+				{ID: "overview", Label: "Overview", Href: "/app/", Icon: atoms.IconGrid},
+				{ID: "services", Label: "Services", Href: "/app/services", Icon: atoms.IconBox},
+				{ID: "charts", Label: "Charts", Href: "/app/charts", Icon: atoms.IconHelm},
+				{ID: "registry", Label: "Registry", Href: "/app/registry", Icon: atoms.IconPackage},
+				{ID: "tasks", Label: "Tasks", Href: "/app/tasks", Icon: atoms.IconTasks},
+				{ID: "configuration", Label: "Configuration", Href: "/app/configuration/", Icon: atoms.IconFolderGit},
+			},
+		},
+		{
+			Title: "Compute",
+			Items: []navItem{
+				{ID: "machines", Label: "Machines", Href: "/app/machines", Icon: atoms.IconServer},
+				{ID: "clusters", Label: "Clusters", Href: "/app/clusters", Icon: atoms.IconKubernetes},
+			},
+		},
 	}
 }
 
 // Nav renders the main navigation and highlights the active section.
 templ Nav(active string) {
 	<nav class="nav" aria-label="Main">
-		<p class="nav-section">Platform</p>
-		for _, item := range navItems() {
-			<a
-				class={ "nav-item", templ.KV("active", item.ID == active) }
-				href={ templ.URL(item.Href) }
-				if item.ID == active {
-					aria-current="page"
-				}
-			>
-				@atoms.Icon(item.Icon)
-				<span>{ item.Label }</span>
-			</a>
+		for i, section := range navSections() {
+			<p class={ "nav-section", templ.KV("nav-section-spaced", i > 0) }>{ section.Title }</p>
+			for _, item := range section.Items {
+				<a
+					class={ "nav-item", templ.KV("active", item.ID == active) }
+					href={ templ.URL(item.Href) }
+					if item.ID == active {
+						aria-current="page"
+					}
+				>
+					@atoms.Icon(item.Icon)
+					<span>{ item.Label }</span>
+				</a>
+			}
 		}
 		<p class="nav-section nav-section-spaced">Developers</p>
 		<a class="nav-item" href={ DocsURL }>

@@ -17,6 +17,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/rollout"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
@@ -92,11 +93,7 @@ func subscribe(
 			Name:     "invalidate-secrets",
 			Types:    secret.EventTypes,
 			Delivery: eventbus.Broadcast,
-			Handler: func(context.Context, event.Event) error {
-				secretService.Invalidate()
-
-				return nil
-			},
+			Handler:  invalidate(secretService.Invalidate),
 		},
 		{
 			Name:     "render-caches",
@@ -111,7 +108,8 @@ func subscribe(
 	}
 
 	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(domains.cachedArtifacts()),
-		policySubscriptions(domains.policies), argoCDSubscriptions(argoCD), rolloutSubscriptions(rollouts))
+		policySubscriptions(domains.policies), scanSubscriptions(domains.scans), argoCDSubscriptions(argoCD),
+		rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
 		err := bus.Subscribe(sub)
@@ -121,6 +119,26 @@ func subscribe(
 	}
 
 	return nil
+}
+
+// scanSubscriptions show the scans that any replica saved on every replica.
+func scanSubscriptions(scans *vulnerability.Service) []eventbus.Subscription {
+	return []eventbus.Subscription{{
+		Name:     "invalidate-scans",
+		Types:    vulnerability.EventTypes,
+		Delivery: eventbus.Broadcast,
+		Handler:  invalidate(scans.Invalidate),
+	}}
+}
+
+// invalidate handles events by invalidating what the web interface shows,
+// so that it renders it again.
+func invalidate(invalidate func()) eventbus.Handler {
+	return func(context.Context, event.Event) error {
+		invalidate()
+
+		return nil
+	}
 }
 
 // argoCDSubscriptions forward a push to the ArgoCD instances of the clusters

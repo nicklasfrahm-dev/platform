@@ -29,6 +29,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
@@ -92,11 +93,11 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 		return err
 	}
 
-	store, err := openStore(ctx, cfg)
+	stores, err := openStores(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer stores.Close()
 
 	bus, err := openBus(ctx, cfg, logger)
 	if err != nil {
@@ -104,20 +105,15 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	}
 	defer bus.Close()
 
-	policyStore, err := openPolicyStore(ctx, cfg)
-	if err != nil {
-		return err
-	}
-	defer policyStore.Close()
-
 	domains := newCaches(cfg, configService, app, cache.Options{
-		Store:     store,
+		Store:     stores.cache,
 		Revision:  revisionOf(configService),
 		TTL:       cache.DefaultTTL,
 		Logger:    logger,
 		Publisher: bus,
 	})
-	domains.policies = registry.NewPolicies(policyStore, logger, registry.WithPolicyPublisher(bus))
+	domains.policies = registry.NewPolicies(stores.policies, logger, registry.WithPolicyPublisher(bus))
+	domains.scans = vulnerability.NewService(stores.scans)
 
 	taskService, secretService, err := newWorkflowServices(cfg, app, domains, logger, bus)
 	if err != nil {
@@ -133,7 +129,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	defer stopBus()
 
 	// Stops before the event bus, which announces the cleanups.
-	defer startCleanup(ctx, logger, policyStore, configService, domains, bus)()
+	defer startCleanup(ctx, logger, stores.policies, configService, domains, bus)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -193,6 +189,7 @@ func newMux(
 		Machines:      domains.machines,
 		Artifacts:     domains.artifacts,
 		Policies:      domains.policies,
+		Scans:         domains.scans,
 		Tasks:         taskService,
 		Secrets:       secretService,
 		Releases:      newReleases(),
@@ -249,6 +246,9 @@ type caches struct {
 	// refreshes announces the refreshes of the caches by any replica to the
 	// web interface.
 	refreshes *pubsub.Broker[struct{}]
+	// scans serves the vulnerability scans of the images, which are stored
+	// in the database instead of a cache.
+	scans *vulnerability.Service
 }
 
 // registerAPI registers the API routes of every domain on mux.
@@ -265,6 +265,7 @@ func registerAPI(
 	cluster.NewRouter(domains.clusters).Register(mux)
 	machine.NewRouter(domains.machines).Register(mux)
 	registry.NewRouter(domains.artifacts, domains.policies).Register(mux)
+	vulnerability.NewRouter(domains.scans).Register(mux)
 	task.NewRouter(taskService).Register(mux)
 	secret.NewRouter(secretService).Register(mux)
 	identity.NewRouter().Register(mux)
@@ -381,8 +382,56 @@ func newServer(addr string, handler http.Handler, onShutdown ...func()) *http.Se
 	return server
 }
 
+// stores are the stores of the control plane in the database at
+// UP_DATABASE_URL.
+type stores struct {
+	cache    *cache.Postgres
+	policies *registry.Postgres
+	scans    *vulnerability.Postgres
+}
+
+// openStores connects to the stores and migrates them. up does not start
+// without them.
+func openStores(ctx context.Context, cfg *config) (*stores, error) {
+	opened := &stores{}
+
+	var err error
+
+	opened.cache, err = openStore(ctx, cfg)
+	if err == nil {
+		opened.policies, err = openPolicyStore(ctx, cfg)
+	}
+
+	if err == nil {
+		opened.scans, err = openScanStore(ctx, cfg)
+	}
+
+	if err != nil {
+		opened.Close()
+
+		return nil, err
+	}
+
+	return opened, nil
+}
+
+// Close closes the stores that were opened.
+func (s *stores) Close() {
+	if s.scans != nil {
+		s.scans.Close()
+	}
+
+	if s.policies != nil {
+		s.policies.Close()
+	}
+
+	if s.cache != nil {
+		s.cache.Close()
+	}
+}
+
 // openStore connects to the database that caches the resources and migrates
-// it. up does not start without it.
+// it.
 func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
 	defer cancel()
@@ -390,6 +439,20 @@ func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	store, err := cache.OpenPostgres(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open cache: %w", err)
+	}
+
+	return store, nil
+}
+
+// openScanStore connects to the database that stores the vulnerability scans
+// and migrates it.
+func openScanStore(ctx context.Context, cfg *config) (*vulnerability.Postgres, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+
+	store, err := vulnerability.OpenPostgres(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open scans: %w", err)
 	}
 
 	return store, nil

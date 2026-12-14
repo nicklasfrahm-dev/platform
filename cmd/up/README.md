@@ -393,6 +393,7 @@ and payloads are described by the AsyncAPI document
 | `dev.nicklasfrahm.up.task.failed.v1`           | A task failed or its pull request was closed.        |
 | `dev.nicklasfrahm.up.task.canceled.v1`         | The base branch superseded a task.                   |
 | `dev.nicklasfrahm.up.artifact.published.v1`    | A version of an image or chart was pushed or tagged. |
+| `dev.nicklasfrahm.up.scan.completed.v1`        | The vulnerability scans of an artifact changed.      |
 | `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.             |
 | `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                        |
 | `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                   |
@@ -527,6 +528,22 @@ The `service` chart syncs the folder with an `ExternalSecret` of the External
 Secrets Operator (`charts/external-secrets`) into the Secret
 `<service>-secrets`, which the container receives with `envFrom`. Pods pick up
 changes when they restart.
+
+### Vulnerabilities
+
+Every platform of the tagged versions of the images in the registry is scanned
+for known vulnerabilities, which the artifact page and the API
+(`/api/v1/artifacts/{name}/scans`) show with a CycloneDX SBOM of every image.
+
+- **Storage:** Scans are stored in tables prefixed with `vulnerability_` in the
+  cache's database, migrated separately into `vulnerability_db_version`. The
+  web interface and the API read summaries and pages of findings from there,
+  so that replicas do not hold scans in memory.
+- **Rescans:** The analysis of images and their layers is cached in the
+  database, too, so that a newer vulnerability database rescans images without
+  pulling them again. SBOMs only depend on an image and are written once.
+- **Events:** A replica that saved scans publishes `scan.completed.v1`, on
+  which every replica renders the artifact pages again.
 
 ### API resources
 

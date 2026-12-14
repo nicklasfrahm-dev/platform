@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/selfupdate"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
@@ -86,6 +88,16 @@ type ArtifactService interface {
 	Subscribe() (<-chan struct{}, func())
 }
 
+// ScanService provides the vulnerability scans of the images in the
+// registry.
+type ScanService interface {
+	Scans(ctx context.Context, name string) (vulnerability.ScanList, error)
+	Vulnerabilities(ctx context.Context, name, digest string, limit int, token string, fixed *bool) (
+		vulnerability.VulnerabilityList, error)
+	// Subscribe notifies the subscriber whenever scans may have changed.
+	Subscribe() (<-chan struct{}, func())
+}
+
 // SecretService provides the secrets of services and the secret bundles of
 // clusters.
 type SecretService interface {
@@ -122,9 +134,11 @@ type Services struct {
 	Artifacts     ArtifactService
 	// Policies is optional; without it, the registry shows no cleanup
 	// policies.
-	Policies      registry.PolicyService
-	Secrets       SecretService
-	Releases      ReleaseService
+	Policies registry.PolicyService
+	// Scans is optional; without it, artifacts show no vulnerabilities.
+	Scans    ScanService
+	Secrets  SecretService
+	Releases ReleaseService
 	// Caches is optional; without it, pages only show refreshed resources
 	// once the configuration changes.
 	Caches CacheService
@@ -140,6 +154,7 @@ type Router struct {
 	tasks     TaskService
 	artifacts ArtifactService
 	policies  registry.PolicyService
+	scans     ScanService
 	secrets   SecretService
 	releases  ReleaseService
 	caches    CacheService
@@ -160,6 +175,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		tasks:     services.Tasks,
 		artifacts: services.Artifacts,
 		policies:  services.Policies,
+		scans:     services.Scans,
 		secrets:   services.Secrets,
 		releases:  services.Releases,
 		caches:    services.Caches,
@@ -296,9 +312,10 @@ func (r *Router) registerRegistry(mux *http.ServeMux) {
 	r.registerCleanupPolicies(mux)
 
 	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
-		return pages.Artifact(req.PathValue("name"))
+		return pages.Artifact(req.PathValue("name"), req.URL.Query())
 	}))
-	mux.HandleFunc("GET /app/events/registry/{name...}", r.stream(r.artifactDetail, r.cacheChanges, r.artifactChanges))
+	mux.HandleFunc("GET /app/events/registry/{name...}",
+		r.stream(r.artifactDetail, r.cacheChanges, r.artifactChanges, r.scanChanges))
 }
 
 // landing introduces up to visitors, also after they signed out or failed
@@ -795,7 +812,61 @@ func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragm
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "artifact", component: components.ArtifactDetail(artifact, versions)}}, nil
+	query := req.URL.Query()
+	scans := r.artifactScans(ctx, name, versions.Items, query)
+
+	return []fragment{{
+		event:     "artifact",
+		component: components.ArtifactDetail(artifact, versions, scans, query.Get(components.TabParam)),
+	}}, nil
+}
+
+// scanChanges subscribes to changes of the vulnerability scans.
+func (r *Router) scanChanges() (<-chan struct{}, func()) {
+	if r.scans == nil {
+		return nil, func() {}
+	}
+
+	return r.scans.Subscribe()
+}
+
+// artifactScans loads the scans of an artifact and the page of the
+// vulnerabilities of the selected scan that the query selects. Pages still
+// render without them if they cannot be loaded.
+func (r *Router) artifactScans(
+	ctx context.Context,
+	name string,
+	versions []registry.ArtifactVersion,
+	query url.Values,
+) components.ArtifactScans {
+	if r.scans == nil {
+		return components.ArtifactScans{}
+	}
+
+	list, err := r.scans.Scans(ctx, name)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to load scans", slog.String("artifact", name), slog.Any("error", err))
+
+		return components.ArtifactScans{Enabled: true, Err: err}
+	}
+
+	scans := components.NewArtifactScans(name, list.Items, versions, query.Get(components.ScanParam))
+	scans.Fixed = components.ParseFixed(query.Get(components.FixedParam))
+
+	if scans.Selected == nil || scans.Selected.Status.ScannedAt == nil {
+		return scans
+	}
+
+	scans.Continue = query.Get(components.ContinueParam)
+
+	scans.Page, err = r.scans.Vulnerabilities(ctx, name, scans.Selected.Metadata.Name, components.PageSize,
+		scans.Continue, scans.Fixed)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to load vulnerabilities", slog.String("artifact", name), slog.Any("error", err))
+		scans.Err = err
+	}
+
+	return scans
 }
 
 func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {

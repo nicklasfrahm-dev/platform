@@ -79,13 +79,26 @@ func (v tagVisibility) version(version registry.ArtifactVersion) bool {
 	return v.enabled
 }
 
-// visibilityTone highlights artifacts that cannot be pulled anonymously.
-func visibilityTone(visibility string) atoms.Tone {
-	if visibility == "public" {
-		return atoms.ToneNeutral
+// visibilityIconName shows who can pull an artifact: anyone, members of the
+// organization or only those granted access.
+func visibilityIconName(visibility string) atoms.IconName {
+	switch visibility {
+	case "public":
+		return atoms.IconGlobe
+	case "internal":
+		return atoms.IconBuilding
+	default:
+		return atoms.IconLock
 	}
+}
 
-	return atoms.ToneWarning
+// visibilityIcon renders the visibility of an artifact as an icon and
+// highlights artifacts that cannot be pulled anonymously.
+templ visibilityIcon(visibility string) {
+	<span class={ "visibility-icon", templ.KV("visibility-restricted", visibility != "public") } data-tooltip={ visibility }>
+		@atoms.Icon(visibilityIconName(visibility))
+		<span class="sr-only">{ visibility }</span>
+	</span>
 }
 
 // ArtifactIcon shows whether an artifact is a Helm chart, published to
@@ -141,7 +154,7 @@ templ ArtifactTable(artifacts []registry.Artifact) {
 								@artifactSize(a.Status.LatestSize)
 							</td>
 							<td class="hide-sm">
-								@atoms.Badge(a.Status.Visibility, visibilityTone(a.Status.Visibility))
+								@visibilityIcon(a.Status.Visibility)
 							</td>
 							<td class="nowrap">
 								@atoms.Timestamp(a.Status.UpdatedAt)
@@ -189,11 +202,23 @@ templ artifactSize(size int64) {
 }
 
 // ArtifactDetail lists all tagged versions of an artifact with when they were
-// pushed and their size.
-templ ArtifactDetail(a registry.Artifact, list registry.ArtifactVersionList) {
+// pushed, their size and their vulnerabilities, if artifacts are scanned.
+templ ArtifactDetail(a registry.Artifact, list registry.ArtifactVersionList, scans ArtifactScans, tab string) {
 	<div class="detail">
 		<div class="detail-main">
-			@artifactTags(list.Items, newTagVisibility(list.Items))
+			if scans.Enabled {
+				{{ tabs := ArtifactTabs(len(list.Items), scans) }}
+				{{ active := SelectTab(tabs, tab) }}
+				@Tabs(tabs, active)
+				@TabPanel("tags", active) {
+					@artifactTags(list.Items, newTagVisibility(list.Items), scans)
+				}
+				@TabPanel(vulnerabilitiesTab, active) {
+					@artifactVulnerabilities(list.Items, scans)
+				}
+			} else {
+				@artifactTags(list.Items, newTagVisibility(list.Items), scans)
+			}
 		</div>
 		<aside class="detail-aside">
 			@IconPanel(atoms.IconInfo, "Details", nil) {
@@ -210,7 +235,7 @@ templ ArtifactDetail(a registry.Artifact, list registry.ArtifactVersionList) {
 						</span>
 					}
 					@Field("Visibility") {
-						@atoms.Badge(a.Status.Visibility, visibilityTone(a.Status.Visibility))
+						@visibilityIcon(a.Status.Visibility)
 					}
 					@Field("Repository") {
 						<span class="mono">{ a.Spec.Repository }</span>
@@ -244,7 +269,7 @@ templ hiddenTagsToggle(visibility tagVisibility) {
 
 // artifactTags lists the tagged versions of an artifact. Tags that are not
 // versions are hidden until the user shows them.
-templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility) {
+templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility, scans ArtifactScans) {
 	@IconPanel(atoms.IconTag, "Tags", hiddenTagsToggle(visibility)) {
 		if len(versions) == 0 {
 			@Empty(atoms.IconTag, "No tags", "No version of this artifact has a tag.")
@@ -256,6 +281,9 @@ templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility
 							<th>Tags</th>
 							<th>Pushed</th>
 							<th class="num">Size</th>
+							if scans.Enabled {
+								<th>Vulnerabilities</th>
+							}
 							<th class="hide-sm">Digest</th>
 						</tr>
 					</thead>
@@ -281,6 +309,11 @@ templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility
 								<td class="num nowrap">
 									@artifactSize(version.Size)
 								</td>
+								if scans.Enabled {
+									<td class="nowrap">
+										@scanBadge(scans.version(version.Digest))
+									</td>
+								}
 								<td class="hide-sm">
 									<span class="mono muted" title={ version.Digest }>{ shortDigest(version.Digest) }</span>
 								</td>

@@ -1,0 +1,272 @@
+package task_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
+)
+
+var errExecute = errors.New("node did not come back")
+
+// fakeExecutor returns plan or planErr and executes plans in a step, which
+// fails with executeErr.
+type fakeExecutor struct {
+	plan       json.RawMessage
+	planErr    error
+	executeErr error
+
+	mu       sync.Mutex
+	executed []string
+}
+
+// plannedCommit is the commit that the plans of fakeExecutor roll out.
+var plannedCommit = task.TaskCommit{ //nolint:gochecknoglobals // A fixture of the tests.
+	Sha:   "9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4",
+	Title: "feat(config): upgrade prd-cph02 to talos v1.14.8",
+	Url:   "https://github.com/example/platform/commit/9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4",
+}
+
+func (e *fakeExecutor) Plan(context.Context, task.TaskSpec) (task.Plan, error) {
+	commit := plannedCommit
+
+	return task.Plan{Commit: &commit, Data: e.plan}, e.planErr
+}
+
+func (e *fakeExecutor) Execute(ctx workflow.Context, _ task.TaskSpec, plan json.RawMessage) error {
+	_, err := ctx.Step("execute", func(context.Context) (json.RawMessage, error) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+
+		e.executed = append(e.executed, string(plan))
+
+		return nil, e.executeErr
+	})
+
+	return err //nolint:wrapcheck // The test compares the error of the step.
+}
+
+// talosSpec is the spec of a task rolling out a cluster.
+func talosSpec() task.TaskSpec {
+	return task.TaskSpec{Type: task.TalosRollout, Application: "prd-cph02"}
+}
+
+// executedPlan is the plan of the executors of executedTests.
+const executedPlan = `{"nodes":["alpaca"]}`
+
+// executedTest is a task of an executor and how it ends.
+type executedTest struct {
+	name         string
+	executor     *fakeExecutor
+	wantPhase    task.TaskPhase
+	wantMessage  string
+	wantExecuted int
+}
+
+func executedTests() []executedTest {
+	plan := executedPlan
+
+	return []executedTest{
+		{
+			name:         "executed",
+			executor:     &fakeExecutor{plan: json.RawMessage(plan)},
+			wantPhase:    task.TaskPhaseCompleted,
+			wantExecuted: 1,
+		},
+		{
+			name:        "nothing to do",
+			executor:    &fakeExecutor{planErr: fmt.Errorf("%w: nodes run v1.14.8", task.ErrInvalid)},
+			wantPhase:   task.TaskPhaseFailed,
+			wantMessage: "failed to plan task: invalid task: nodes run v1.14.8",
+		},
+		{
+			name:         "execution fails",
+			executor:     &fakeExecutor{plan: json.RawMessage(plan), executeErr: errExecute},
+			wantPhase:    task.TaskPhaseFailed,
+			wantMessage:  "failed to execute task: " + errExecute.Error(),
+			wantExecuted: 1,
+		},
+	}
+}
+
+func TestCreateExecuted(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range executedTests() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := &fakeStore{}
+			service := newService(t, store, fakeDriver{},
+				task.WithExecutors(task.Executors{task.TalosRollout: test.executor}))
+
+			created, err := service.Create(t.Context(), talosSpec())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := waitForTask(t, service, created.Metadata.Name, func(got task.Task) bool {
+				return got.Status.Phase == test.wantPhase
+			})
+
+			if got.Status.PullRequest != nil || !strings.Contains(got.Status.Message, test.wantMessage) {
+				t.Fatalf("got %+v, want no pull request and message %q", got.Status, test.wantMessage)
+			}
+
+			// Tasks that planned show the commit that they execute.
+			planned := test.executor.planErr == nil
+			if (got.Status.Commit != nil) != planned || (planned && *got.Status.Commit != plannedCommit) {
+				t.Fatalf("got commit %+v, want %+v if planned", got.Status.Commit, plannedCommit)
+			}
+
+			test.assertExecuted(t, store)
+		})
+	}
+}
+
+// assertExecuted checks that the executor executed its plan as often as
+// expected and that no pull request was opened.
+func (test executedTest) assertExecuted(t *testing.T, store *fakeStore) {
+	t.Helper()
+
+	test.executor.mu.Lock()
+	defer test.executor.mu.Unlock()
+
+	if len(test.executor.executed) != test.wantExecuted ||
+		(test.wantExecuted > 0 && test.executor.executed[0] != executedPlan) {
+		t.Fatalf("got plans %q executed, want %d of %s", test.executor.executed, test.wantExecuted, executedPlan)
+	}
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	if len(store.changes) != 0 {
+		t.Fatalf("got changes %+v, want no pull request", store.changes)
+	}
+}
+
+func TestCreateExecutedInvalid(t *testing.T) {
+	t.Parallel()
+
+	executors := task.WithExecutors(task.Executors{task.TalosRollout: &fakeExecutor{}})
+	withVersion := talosSpec()
+	withVersion.Version = "v1.14.8"
+	withTargets := talosSpec()
+	withTargets.Targets = []task.TaskTarget{{Service: "alpaca"}}
+
+	tests := []struct {
+		name    string
+		spec    task.TaskSpec
+		opts    []task.Option
+		wantErr string
+	}{
+		{name: "version", spec: withVersion, opts: []task.Option{executors}, wantErr: "have no version"},
+		{name: "targets", spec: withTargets, opts: []task.Option{executors}, wantErr: "have no targets"},
+		{name: "no executor", spec: talosSpec(), wantErr: "unsupported type"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := newService(t, &fakeStore{}, fakeDriver{}, test.opts...)
+
+			_, err := service.Create(t.Context(), test.spec)
+			if !errors.Is(err, task.ErrInvalid) || !strings.Contains(err.Error(), test.wantErr) {
+				t.Fatalf("Create() error = %v, want %v with %q", err, task.ErrInvalid, test.wantErr)
+			}
+		})
+	}
+}
+
+func TestToWorkflowTaskExecuted(t *testing.T) {
+	t.Parallel()
+
+	input, err := json.Marshal(map[string]any{"spec": talosSpec(), "createdAt": time.Unix(0, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, listed, err := task.ToWorkflowTask(workflow.Status{
+		ID:     "019b1c3e-6d10-7a8e-8b2f-1c2d3e4f5a6b",
+		State:  workflow.StateSucceeded,
+		Input:  input,
+		Output: json.RawMessage(`{"executed":true}`),
+	})
+	if err != nil || !listed || got.Status.Phase != task.TaskPhaseCompleted || got.Spec.Type != task.TalosRollout {
+		t.Fatalf("ToWorkflowTask() = %+v, %t, %v, want a completed TalosRollout task", got, listed, err)
+	}
+}
+
+// gatedExecutor executes plans in a step that waits until its gate is
+// closed.
+type gatedExecutor struct {
+	gate chan struct{}
+}
+
+func (*gatedExecutor) Plan(context.Context, task.TaskSpec) (task.Plan, error) {
+	return task.Plan{Data: json.RawMessage(`{}`)}, nil
+}
+
+func (e *gatedExecutor) Execute(ctx workflow.Context, _ task.TaskSpec, _ json.RawMessage) error {
+	_, err := ctx.Step("execute", func(ctx context.Context) (json.RawMessage, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-e.gate:
+		}
+
+		return nil, nil
+	})
+
+	return err //nolint:wrapcheck // The test compares the error of the step.
+}
+
+// TestCreateExecutedQueues checks that an executed task of an application
+// that is in progress is queued after it, while only one may wait.
+func TestCreateExecutedQueues(t *testing.T) {
+	t.Parallel()
+
+	executor := &gatedExecutor{gate: make(chan struct{})}
+	service := newService(t, &fakeStore{}, fakeDriver{},
+		task.WithExecutors(task.Executors{task.TalosRollout: executor}))
+
+	first, err := service.Create(t.Context(), talosSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForTask(t, service, first.Metadata.Name, func(got task.Task) bool {
+		return got.Status.Phase == task.TaskPhaseRunning
+	})
+
+	second, err := service.Create(t.Context(), talosSpec())
+	if err != nil {
+		t.Fatalf("got %v while a task runs, want the task queued", err)
+	}
+
+	_, err = service.Create(t.Context(), talosSpec())
+	if !errors.Is(err, task.ErrConflict) {
+		t.Fatalf("got %v while a task is queued, want %v", err, task.ErrConflict)
+	}
+
+	got, err := service.Get(t.Context(), second.Metadata.Name)
+	if err != nil || got.Status.Phase != task.TaskPhaseOpen {
+		t.Fatalf("got %+v, %v, want the second task to wait", got.Status, err)
+	}
+
+	close(executor.gate)
+
+	for _, created := range []task.Task{first, second} {
+		waitForTask(t, service, created.Metadata.Name, func(got task.Task) bool {
+			return got.Status.Phase == task.TaskPhaseCompleted
+		})
+	}
+}

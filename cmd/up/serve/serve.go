@@ -142,9 +142,8 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	domains.policies = registry.NewPolicies(stores.policies, logger, registry.WithPolicyPublisher(bus))
 	domains.scans = vulnerability.NewService(stores.scans)
 
-	records := task.NewPostgresRecords(stores.cache.Pool())
-
-	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, domains, records, logger, bus)
+	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, configService, domains,
+		task.NewPostgresRecords(stores.cache.Pool()), logger, bus)
 	if err != nil {
 		return err
 	}
@@ -658,6 +657,7 @@ func newTaskService(
 	serviceService *service.Service,
 	engine workflow.Engine,
 	records task.Records,
+	executors task.Executors,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
 ) (*task.Service, error) {
@@ -679,7 +679,8 @@ func newTaskService(
 		store = github
 	}
 
-	taskService, err := task.NewService(store, records, drivers, engine, logger, task.WithPublisher(publisher))
+	taskService, err := task.NewService(store, records, drivers, engine, logger,
+		task.WithPublisher(publisher), task.WithExecutors(executors))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create task service: %w", err)
 	}
@@ -688,8 +689,9 @@ func newTaskService(
 }
 
 // newWorkflowServices creates the services that change the platform on
-// behalf of users: the tasks, which open pull requests in durable workflows,
-// and the secrets, which are stored by the secret provider. Both publish
+// behalf of users: the tasks, which open pull requests or roll out clusters
+// in durable workflows, and the secrets, which are stored by the
+// secret provider. Both publish
 // their changes. It launches the workflows, which resumes those in flight,
 // and returns the function that stops them. The workflows publish events, so
 // they must be stopped before the event bus is closed.
@@ -697,6 +699,7 @@ func newWorkflowServices(
 	ctx context.Context,
 	cfg *config,
 	app *configuration.GitHubApp,
+	configService *configuration.Service,
 	domains caches,
 	records task.Records,
 	logger *slog.Logger,
@@ -710,9 +713,13 @@ func newWorkflowServices(
 	// The workflows of the services must be registered before the launch.
 	// They run later, in contexts of the engine that continue the trace of
 	// the request that started them.
+	// Rollouts read the secret bundles of clusters.
+	secretService := newSecretService(cfg, domains.services, logger, publisher)
+	executors := rolloutExecutors(cfg, configService, secretService, logger)
+
 	//nolint:contextcheck // Registering the workflows does not run them.
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, records, logger,
-		publisher)
+	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, records,
+		executors, logger, publisher)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -722,7 +729,7 @@ func newWorkflowServices(
 		return nil, nil, nil, err
 	}
 
-	return taskService, newSecretService(cfg, domains.services, logger, publisher), stop, nil
+	return taskService, secretService, stop, nil
 }
 
 // secretProviders registers the drivers of the secret providers that

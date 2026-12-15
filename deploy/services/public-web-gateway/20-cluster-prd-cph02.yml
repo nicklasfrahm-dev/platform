@@ -17,3 +17,4 @@ gateway:
     - grafana.nicklasfrahm.dev
     - otel.nicklasfrahm.dev
     - up.nicklasfrahm.dev
+    - nicklasfrahm.dev

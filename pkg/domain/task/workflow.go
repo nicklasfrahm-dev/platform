@@ -21,6 +21,10 @@ const (
 	workflowName = "task"
 	// queueName is the queue that runs the workflows of tasks.
 	queueName = "tasks"
+	// executionQueue is the queue that runs the workflows of executed tasks,
+	// one per type and application at a time, in the order they were
+	// created.
+	executionQueue = "executions"
 )
 
 // runInput is the input of the workflow of a task, whose ID is the ID of
@@ -33,6 +37,15 @@ type runInput struct {
 // runOutput is the output of the workflow of a task.
 type runOutput struct {
 	PullRequest *PullRequest `json:"pullRequest,omitempty"`
+	// Executed reports that the task executed its plan instead of opening a
+	// pull request.
+	Executed bool `json:"executed,omitempty"`
+}
+
+// executionPlan is the plan of an executed task, or why it is invalid.
+type executionPlan struct {
+	Plan    Plan   `json:"plan"`
+	Invalid string `json:"invalid,omitempty"`
 }
 
 // planned is the change a task plans, or why it is invalid.
@@ -47,8 +60,9 @@ type none struct{}
 // run is the workflow of a task. It plans the change of the task and opens
 // its pull request in steps, which are recorded, so that a task that was
 // interrupted, such as by a restart, resumes after its last completed step
-// instead of leaving a branch or an unlabelled pull request behind. Every
-// step is idempotent, as it may run again if it was interrupted.
+// instead of leaving a branch or an unlabelled pull request behind. Tasks of
+// an executor execute their plan instead, see execute. Every step is
+// idempotent, as it may run again if it was interrupted.
 func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	task := newTask(ctx.ID(), input.Spec, TaskStatus{
 		Phase:     TaskPhaseRunning,
@@ -75,6 +89,10 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	err := s.recordRunning(ctx, task)
 	if err != nil {
 		return s.fail(ctx, task, err)
+	}
+
+	if executor, ok := s.executors[task.Spec.Type]; ok {
+		return s.execute(ctx, task, executor)
 	}
 
 	plan, err := workflow.Step(ctx, "plan", func(ctx context.Context) (planned, error) {
@@ -110,6 +128,115 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 	task.Status.PullRequest = &pullRequest
 
 	return s.created(ctx, task)
+}
+
+// execute is the workflow of a task of an executor: it records the plan of
+// the task in a step, so that a resumed task executes the plan it started
+// with, and executes it in the steps of the executor. Executed tasks of a
+// type and application run one after another, so they need no check for
+// tasks in progress.
+func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (runOutput, error) {
+	plan, err := workflow.Step(ctx, "plan", func(ctx context.Context) (executionPlan, error) {
+		return planExecution(ctx, executor, task.Spec)
+	})
+	if err != nil {
+		return s.fail(ctx, task, fmt.Errorf("failed to plan task: %w", err))
+	}
+
+	if plan.Invalid != "" {
+		//nolint:err113 // The step recorded why the task is invalid as text.
+		invalid := errors.New(plan.Invalid)
+
+		return s.fail(ctx, task, fmt.Errorf("failed to plan task: %w", invalid))
+	}
+
+	task.Status.Commit = plan.Plan.Commit
+
+	err = s.recordPlanned(ctx, task)
+	if err != nil {
+		return s.fail(ctx, task, err)
+	}
+
+	s.logger.InfoContext(ctx, "Executing task",
+		slog.String("id", task.Metadata.Name),
+		slog.String("type", string(task.Spec.Type)),
+		slog.String("application", task.Spec.Application),
+		slog.String("plan", string(plan.Plan.Data)),
+	)
+
+	err = executor.Execute(ctx, task.Spec, plan.Plan.Data)
+	if err != nil {
+		return s.fail(ctx, task, fmt.Errorf("failed to execute task: %w", err))
+	}
+
+	return s.completed(ctx, task)
+}
+
+// recordPlanned records and publishes that an executed task planned what it
+// executes, such as its commit, so that all replicas show it running.
+func (s *Service) recordPlanned(ctx workflow.Context, task Task) error {
+	_, err := workflow.Step(ctx, "record-planned", func(ctx context.Context) (none, error) {
+		task.Status.UpdatedAt = s.now()
+
+		_, err := s.put(ctx, task)
+		if err != nil {
+			return none{}, err
+		}
+
+		s.publish(ctx, EventUpdated, task, "planned")
+
+		return none{}, nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to record plan: %w", err)
+	}
+
+	return nil
+}
+
+// planExecution plans a task of an executor. Invalid tasks are reported in
+// the result, so that the step is neither retried nor failed.
+func planExecution(ctx context.Context, executor Executor, spec TaskSpec) (executionPlan, error) {
+	plan, err := executor.Plan(ctx, spec)
+	if errors.Is(err, ErrInvalid) {
+		return executionPlan{Invalid: err.Error()}, nil
+	}
+
+	if err != nil {
+		return executionPlan{}, err //nolint:wrapcheck // The workflow describes the failed step.
+	}
+
+	return executionPlan{Plan: plan}, nil
+}
+
+// completed records and publishes that a task executed its plan and returns
+// the output of its workflow.
+func (s *Service) completed(ctx workflow.Context, task Task) (runOutput, error) {
+	task.Status.Phase = TaskPhaseCompleted
+
+	_, err := workflow.Step(ctx, "publish-completed", func(ctx context.Context) (none, error) {
+		task.Status.UpdatedAt = s.now()
+
+		_, err := s.put(ctx, task)
+		if err != nil {
+			return none{}, err
+		}
+
+		s.publish(ctx, EventCompleted, task, "")
+
+		return none{}, nil
+	})
+	if err != nil {
+		return runOutput{}, fmt.Errorf("failed to publish task: %w", err)
+	}
+
+	s.logger.InfoContext(ctx, "Executed task",
+		slog.String("id", task.Metadata.Name),
+		slog.String("type", string(task.Spec.Type)),
+		slog.String("application", task.Spec.Application),
+	)
+
+	return runOutput{Executed: true}, nil
 }
 
 // recordRunning records that a task started running.
@@ -327,7 +454,8 @@ func (s *Service) workflowTasks(ctx context.Context) ([]Task, error) {
 }
 
 // toWorkflowTask returns the task of a workflow, unless the workflow
-// succeeded without a pull request, which no version of it does.
+// succeeded without a pull request or executing its plan, which no version
+// of it does.
 func toWorkflowTask(status workflow.Status) (Task, bool, error) {
 	input, err := workflow.Decode[runInput](status.Input)
 	if err != nil {
@@ -350,12 +478,15 @@ func toWorkflowTask(status workflow.Status) (Task, bool, error) {
 			return Task{}, false, fmt.Errorf("failed to decode task %s: %w", status.ID, err)
 		}
 
-		if output.PullRequest == nil {
+		switch {
+		case output.Executed:
+			taskStatus.Phase = TaskPhaseCompleted
+		case output.PullRequest == nil:
 			return Task{}, false, nil
+		default:
+			taskStatus.Phase = TaskPhaseRunning
+			taskStatus.PullRequest = output.PullRequest
 		}
-
-		taskStatus.Phase = TaskPhaseRunning
-		taskStatus.PullRequest = output.PullRequest
 	}
 
 	return newTask(status.ID, input.Spec, taskStatus), true, nil

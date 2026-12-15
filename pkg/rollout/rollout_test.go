@@ -2,10 +2,13 @@ package rollout_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -13,9 +16,11 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/argocd"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/rollout"
 	"github.com/nicklasfrahm-dev/platform/pkg/talos"
 	"github.com/nicklasfrahm-dev/platform/pkg/talos/talostest"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 var (
@@ -46,6 +51,8 @@ const (
 	hel01Host  = "10.1.0.1"
 	cph02      = "cph02"
 	hel01      = "hel01"
+	// removedCluster is a cluster that is not in repository.
+	removedCluster = "old01"
 )
 
 func meta(name, host string) string {
@@ -65,10 +72,13 @@ func repository() fstest.MapFS {
 	}
 }
 
-// staticSource serves fsys at the pushed commit.
+// staticSource serves fsys at the pushed commit, in repository with
+// message.
 type staticSource struct {
-	fsys   fstest.MapFS
-	commit string
+	fsys       fstest.MapFS
+	commit     string
+	repository string
+	message    string
 }
 
 func (s *staticSource) Sync(_ context.Context, target configuration.Revision) (configuration.Revision, error) {
@@ -78,7 +88,9 @@ func (s *staticSource) Sync(_ context.Context, target configuration.Revision) (c
 }
 
 func (s *staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
-	return &configuration.Snapshot{FS: s.fsys, Revision: configuration.Revision{Commit: s.commit}}, nil
+	return &configuration.Snapshot{FS: s.fsys, Revision: configuration.Revision{
+		Repository: s.repository, Commit: s.commit, Message: s.message,
+	}}, nil
 }
 
 // staticBundles holds the secret bundles of the clusters by name.
@@ -100,14 +112,15 @@ func (s staticBundles) GetClusterSecretBundle(_ context.Context, name string) (s
 	return secret.ClusterSecretBundle{Spec: secret.ClusterSecretBundleSpec{Value: value}}, nil
 }
 
-// handleCase is a push handled by a Handler of repository.
+// handleCase is a push handled by a Handler of repository, whose tasks fail
+// with createErr.
 type handleCase struct {
-	name        string
-	push        argocd.Push
-	bundles     staticBundles
-	reject      string
-	wantApplied []string
-	wantErr     bool
+	name       string
+	push       argocd.Push
+	bundles    staticBundles
+	createErr  error
+	wantQueued []string
+	wantErr    bool
 }
 
 func TestHandle(t *testing.T) {
@@ -118,21 +131,21 @@ func TestHandle(t *testing.T) {
 
 	tests := []handleCase{
 		{
-			name:        "changed clusters with secret bundle",
-			push:        argocd.Push{Files: []string{chart, readme, cph02Patch, cph99Meta}},
-			bundles:     imported,
-			wantApplied: []string{cph02Host},
+			name:       "changed clusters with secret bundle",
+			push:       argocd.Push{Files: []string{chart, readme, cph02Patch, cph99Meta}},
+			bundles:    imported,
+			wantQueued: []string{cph02},
 		},
 		{
-			name:        "truncated push",
-			push:        argocd.Push{Truncated: true},
-			bundles:     imported,
-			wantApplied: []string{cph02Host, hel01Host},
+			name:       "truncated push",
+			push:       argocd.Push{Truncated: true},
+			bundles:    imported,
+			wantQueued: []string{cph02, hel01},
 		},
 		{
 			name:    "removed cluster",
-			push:    argocd.Push{Files: []string{"clusters/old01/meta.yaml"}},
-			bundles: staticBundles{bundles: map[string]string{"old01": bundle}},
+			push:    argocd.Push{Files: []string{"clusters/" + removedCluster + "/meta.yaml"}},
+			bundles: staticBundles{bundles: map[string]string{removedCluster: bundle}},
 		},
 		{name: "no cluster changed", push: argocd.Push{Files: []string{chart}}},
 		{
@@ -142,12 +155,20 @@ func TestHandle(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:        "node rejects config",
-			push:        argocd.Push{Files: []string{cph02Meta, hel01Meta}},
-			bundles:     imported,
-			reject:      cph02Host,
-			wantApplied: []string{hel01Host},
-			wantErr:     true,
+			// The queued rollout rolls out the pushed commit when it starts.
+			name:       "rollout already queued",
+			push:       argocd.Push{Files: []string{cph02Meta, hel01Meta}},
+			bundles:    imported,
+			createErr:  fmt.Errorf("%w: TalosRollout/cph02", task.ErrConflict),
+			wantQueued: []string{cph02, hel01},
+		},
+		{
+			name:       "task cannot be created",
+			push:       argocd.Push{Files: []string{cph02Meta}},
+			bundles:    imported,
+			createErr:  errUnavailable,
+			wantQueued: []string{cph02},
+			wantErr:    true,
 		},
 	}
 
@@ -171,13 +192,14 @@ func (test handleCase) run(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	nodes := &talostest.Nodes{Reject: map[string]bool{test.reject: true}}
+	tasks := &fakeTasks{err: test.createErr}
+	nodes := &talostest.Nodes{}
 	handler := rollout.NewHandler(rollout.Options{
-		Source:       &staticSource{fsys: repository()},
-		Bundles:      test.bundles,
-		Dial:         nodes.Dialer,
-		PollInterval: time.Millisecond,
-		Logger:       slog.New(slog.DiscardHandler),
+		Source:  &staticSource{fsys: repository()},
+		Bundles: test.bundles,
+		Dial:    nodes.Dialer,
+		Tasks:   tasks,
+		Logger:  slog.New(slog.DiscardHandler),
 	})
 
 	err = handler.Handle(t.Context(), evt)
@@ -185,8 +207,23 @@ func (test handleCase) run(t *testing.T) {
 		t.Fatalf("Handle() error = %v, want error %t", err, test.wantErr)
 	}
 
-	if applied := nodes.AppliedHosts(); !slices.Equal(applied, test.wantApplied) {
-		t.Fatalf("got configs applied to %q, want %q", applied, test.wantApplied)
+	queued := make([]string, 0, len(tasks.specs))
+
+	for _, spec := range tasks.specs {
+		if spec.Type != task.TalosRollout {
+			t.Fatalf("got task %+v, want a TalosRollout", spec)
+		}
+
+		queued = append(queued, spec.Application)
+	}
+
+	if !slices.Equal(queued, test.wantQueued) {
+		t.Fatalf("got rollouts of %q queued, want %q", queued, test.wantQueued)
+	}
+
+	// The tasks roll out the clusters, not the handler.
+	if calls := nodes.Calls(); len(calls) != 0 {
+		t.Fatalf("got calls %q, want no node touched", calls)
 	}
 }
 
@@ -219,4 +256,230 @@ func TestClusters(t *testing.T) {
 			}
 		})
 	}
+}
+
+// upgradeInstaller is the installer of cph02 in upgradeRepository.
+const upgradeInstaller = "factory.example.com/installer:v1.14.8"
+
+// upgradeRepository returns repository, in which cph02 pins a newer version
+// of Talos than its node runs.
+func upgradeRepository() fstest.MapFS {
+	fsys := repository()
+	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\n")}
+	fsys["clusters/cph02/patches/10-role-cp-install.yaml"] = &fstest.MapFile{
+		Data: []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: " + upgradeInstaller + "\n"),
+	}
+
+	return fsys
+}
+
+// fakeTasks records the tasks it creates and fails with err.
+type fakeTasks struct {
+	mu    sync.Mutex
+	specs []task.TaskSpec
+	err   error
+}
+
+func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.specs = append(f.specs, spec)
+
+	return task.Task{}, f.err
+}
+
+// stepContext runs the steps of a workflow right away and records their
+// names.
+type stepContext struct {
+	context.Context //nolint:containedctx // A workflow.Context is a context.
+
+	steps []string
+}
+
+func (*stepContext) ID() string                   { return "test" }
+func (*stepContext) Trace() map[string]string     { return nil }
+func (*stepContext) Patched(string) (bool, error) { return true, nil }
+func (*stepContext) DeprecatePatch(string) error  { return nil }
+
+func (c *stepContext) Step(name string, fn workflow.StepFunc) (json.RawMessage, error) {
+	c.steps = append(c.steps, name)
+
+	return fn(c.Context)
+}
+
+// newRollouts returns the executor of the rollouts of upgradeRepository.
+func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollouts {
+	return rollout.NewRollouts(rollout.Options{
+		Source:       &staticSource{fsys: upgradeRepository()},
+		Bundles:      bundles,
+		Dial:         nodes.Dialer,
+		PollInterval: time.Millisecond,
+		Logger:       slog.New(slog.DiscardHandler),
+	})
+}
+
+func TestRolloutsExecute(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		nodes        *talostest.Nodes
+		wantSteps    []string
+		wantUpgrades []string
+	}{
+		{
+			name:         "node behind",
+			nodes:        &talostest.Nodes{},
+			wantSteps:    []string{"upgrade/a", "upgraded/a", "apply/a"},
+			wantUpgrades: []string{cph02Host + " upgrade " + upgradeInstaller},
+		},
+		{
+			name:      "node up to date",
+			nodes:     &talostest.Nodes{Versions: map[string]string{cph02Host: "v1.14.8"}},
+			wantSteps: []string{"apply/a"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollouts := newRollouts(test.nodes, staticBundles{bundles: map[string]string{cph02: newBundle(t)}})
+			spec := task.TaskSpec{Type: task.TalosRollout, Application: cph02}
+
+			plan, err := rollouts.Plan(t.Context(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// The plan is recorded, so it must not contain the secret bundle.
+			if strings.Contains(string(plan.Data), "secrets") {
+				t.Fatalf("got plan %s, want no secrets", plan.Data)
+			}
+
+			ctx := &stepContext{Context: t.Context()}
+
+			err = rollouts.Execute(ctx, spec, plan.Data)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if !slices.Equal(ctx.steps, test.wantSteps) {
+				t.Fatalf("got steps %q, want %q", ctx.steps, test.wantSteps)
+			}
+
+			if got := upgradeCalls(test.nodes); !slices.Equal(got, test.wantUpgrades) {
+				t.Fatalf("got upgrades %q, want %q", got, test.wantUpgrades)
+			}
+
+			if applied := test.nodes.AppliedHosts(); !slices.Equal(applied, []string{cph02Host}) {
+				t.Fatalf("got configs applied to %q, want %s", applied, cph02Host)
+			}
+		})
+	}
+}
+
+func TestRolloutsPlanCommit(t *testing.T) {
+	t.Parallel()
+
+	const sha = "9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4"
+
+	tests := []struct {
+		name       string
+		repository string
+		wantURL    string
+	}{
+		{ //nolint:gosec // A fake credential, which must not leak into the task.
+			// Credentials of the repository never end up in the task.
+			name:       "repository with credentials",
+			repository: "https://x-access-token:secret@github.com/example/platform.git",
+			wantURL:    "https://github.com/example/platform/commit/" + sha,
+		},
+		{name: "repository without web page", repository: "git@github.com:example/platform.git"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollouts := rollout.NewRollouts(rollout.Options{
+				Source: &staticSource{
+					fsys: upgradeRepository(), commit: sha, repository: test.repository,
+					message: "feat(config): upgrade prd-cph02 to talos v1.14.8 (#623)\n\nCo-Authored-By: someone\n",
+				},
+				Bundles: staticBundles{bundles: map[string]string{cph02: newBundle(t)}},
+				Dial:    (&talostest.Nodes{}).Dialer,
+				Logger:  slog.New(slog.DiscardHandler),
+			})
+
+			plan, err := rollouts.Plan(t.Context(), task.TaskSpec{Type: task.TalosRollout, Application: cph02})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := task.TaskCommit{
+				Sha: sha, Title: "feat(config): upgrade prd-cph02 to talos v1.14.8 (#623)", Url: test.wantURL,
+			}
+			if plan.Commit == nil || *plan.Commit != want {
+				t.Fatalf("got commit %+v, want %+v", plan.Commit, want)
+			}
+		})
+	}
+}
+
+func TestRolloutsPlanInvalid(t *testing.T) {
+	t.Parallel()
+
+	bundle := newBundle(t)
+	untagged := upgradeRepository()
+	untagged["clusters/cph02/patches/10-role-cp-install.yaml"] = &fstest.MapFile{
+		Data: []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: example/installer:v1.14.7\n"),
+	}
+
+	tests := []struct {
+		name    string
+		cluster string
+		fsys    fstest.MapFS
+		bundles staticBundles
+	}{
+		{name: "installer not tagged", cluster: cph02, fsys: untagged, bundles: staticBundles{
+			bundles: map[string]string{cph02: bundle},
+		}},
+		{name: "no secret bundle", cluster: cph02, fsys: upgradeRepository()},
+		{name: "removed cluster", cluster: removedCluster, fsys: upgradeRepository(), bundles: staticBundles{
+			bundles: map[string]string{removedCluster: bundle},
+		}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollouts := rollout.NewRollouts(rollout.Options{
+				Source:  &staticSource{fsys: test.fsys},
+				Bundles: test.bundles,
+				Dial:    (&talostest.Nodes{}).Dialer,
+				Logger:  slog.New(slog.DiscardHandler),
+			})
+
+			_, err := rollouts.Plan(t.Context(), task.TaskSpec{Type: task.TalosRollout, Application: test.cluster})
+			if !errors.Is(err, task.ErrInvalid) {
+				t.Fatalf("Plan() error = %v, want %v", err, task.ErrInvalid)
+			}
+		})
+	}
+}
+
+// upgradeCalls returns the calls that told nodes to upgrade.
+func upgradeCalls(nodes *talostest.Nodes) []string {
+	var calls []string
+
+	for _, call := range nodes.Calls() {
+		if strings.Contains(call, " upgrade ") {
+			calls = append(calls, call)
+		}
+	}
+
+	return calls
 }

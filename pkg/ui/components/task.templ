@@ -65,7 +65,7 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 					<tr>
 						<th>Task</th>
 						<th>State</th>
-						<th>Pull request</th>
+						<th>Change</th>
 						<th class="hide-sm">Created</th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
@@ -87,6 +87,8 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 							<td>
 								if t.Status.PullRequest != nil {
 									@atoms.ExternalLink(templ.URL(t.Status.PullRequest.Url), pullRequestLabel(*t.Status.PullRequest))
+								} else if t.Status.Commit != nil {
+									@commitLink(*t.Status.Commit)
 								} else {
 									@atoms.Muted("none")
 								}
@@ -106,7 +108,8 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 	}
 }
 
-// TaskDetail describes a task and its pull request.
+// TaskDetail describes a task and its pull request, or the commit that it
+// rolls out.
 templ TaskDetail(t task.Task) {
 	<div class="detail">
 		<div class="detail-main">
@@ -119,27 +122,10 @@ templ TaskDetail(t task.Task) {
 					</div>
 				</div>
 			}
-			@IconPanel(atoms.IconCommit, "Pull request", nil) {
-				if pr := t.Status.PullRequest; pr != nil {
-					@Fields() {
-						@Field("Pull request") {
-							@atoms.ExternalLink(templ.URL(pr.Url), pullRequestLabel(*pr))
-						}
-						if pr.Title != "" {
-							@Field("Title") {
-								{ pr.Title }
-							}
-						}
-						@Field("Branch") {
-							@atoms.Code(pr.Branch)
-						}
-						@Field("State") {
-							@pullRequestBadge(pr.State)
-						}
-					}
-				} else {
-					@Empty(atoms.IconCommit, "No pull request", "The task has not opened its pull request.")
-				}
+			if t.Spec.Type == task.TalosRollout {
+				@rolloutCommit(t)
+			} else {
+				@pullRequestPanel(t)
 			}
 		</div>
 		<aside class="detail-aside">
@@ -169,6 +155,61 @@ templ TaskDetail(t task.Task) {
 	</div>
 }
 
+// rolloutCommit describes the commit that a rollout rolls out.
+templ rolloutCommit(t task.Task) {
+	@IconPanel(atoms.IconCommit, "Commit", nil) {
+		if commit := t.Status.Commit; commit != nil {
+			@Fields() {
+				@Field("Commit") {
+					@commitLink(*commit)
+				}
+				if commit.Title != "" {
+					@Field("Title") {
+						{ commit.Title }
+					}
+				}
+			}
+		} else {
+			@Empty(atoms.IconCommit, "No commit", "The rollout has not planned its commit yet.")
+		}
+	}
+}
+
+// commitLink links a commit by its short hash.
+templ commitLink(commit task.TaskCommit) {
+	if commit.Url != "" {
+		@atoms.ExternalLink(templ.URL(commit.Url), shortSHA(commit.Sha))
+	} else {
+		<span class="mono">{ shortSHA(commit.Sha) }</span>
+	}
+}
+
+// pullRequestPanel describes the pull request of a task.
+templ pullRequestPanel(t task.Task) {
+	@IconPanel(atoms.IconCommit, "Pull request", nil) {
+		if pr := t.Status.PullRequest; pr != nil {
+			@Fields() {
+				@Field("Pull request") {
+					@atoms.ExternalLink(templ.URL(pr.Url), pullRequestLabel(*pr))
+				}
+				if pr.Title != "" {
+					@Field("Title") {
+						{ pr.Title }
+					}
+				}
+				@Field("Branch") {
+					@atoms.Code(pr.Branch)
+				}
+				@Field("State") {
+					@pullRequestBadge(pr.State)
+				}
+			}
+		} else {
+			@Empty(atoms.IconCommit, "No pull request", "The task has not opened its pull request.")
+		}
+	}
+}
+
 // TaskTitle is the title of a task: the title of its pull request, or what
 // it does if it has not opened one.
 templ TaskTitle(t task.Task) {
@@ -178,7 +219,7 @@ templ TaskTitle(t task.Task) {
 // ChartUpgradeAction links the task upgrading a chart or offers to start one
 // if any dependency has an update.
 templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
-	switch {
+	switch  {
 		case upgrade.Active != nil:
 			<a class="panel-action" href={ TaskURL(upgrade.Active.Metadata.Name) }>
 				@atoms.Icon(atoms.IconTasks)
@@ -212,7 +253,7 @@ templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 // ChartReleaseAction links the task releasing a chart or offers to start one
 // if any instance deploys an older version of the chart.
 templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
-	switch {
+	switch  {
 		case release.Active != nil:
 			<a class="panel-action" href={ TaskURL(release.Active.Metadata.Name) }>
 				@atoms.Icon(atoms.IconTasks)
@@ -252,6 +293,8 @@ templ taskTarget(t task.Task) {
 				<span>{ targetsLabel(t.Spec.Type) }</span>
 				<span class="mono">{ task.FormatTargets(t.Spec.Targets) }</span>
 			}
+		case task.TalosRollout:
+			<a class="link" href={ ClusterURL(t.Spec.Application) }>{ t.Spec.Application }</a>
 		default:
 			<span class="mono">{ t.Spec.Application }</span>
 	}
@@ -293,6 +336,8 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 	switch t.Spec.Type {
 	case task.ChartUpgrade, task.ChartRelease:
 		return ChartURL(t.Spec.Application)
+	case task.TalosRollout:
+		return ClusterURL(t.Spec.Application)
 	default:
 		return TaskURL(t.Metadata.Name)
 	}
@@ -317,11 +362,15 @@ func targetsLabel(taskType task.TaskType) string {
 	return " to "
 }
 
-// taskTitle is the title of a task's pull request, or what the task does if
-// it has not opened one.
+// taskTitle is the title of a task's pull request, or of the commit that it
+// rolls out, or what the task does if it has neither.
 func taskTitle(t task.Task) string {
 	if t.Status.PullRequest != nil && t.Status.PullRequest.Title != "" {
 		return t.Status.PullRequest.Title
+	}
+
+	if t.Status.Commit != nil && t.Status.Commit.Title != "" {
+		return t.Status.Commit.Title
 	}
 
 	return taskSummary(t)
@@ -343,9 +392,23 @@ func taskSummary(t task.Task) string {
 		return "Release " + releaseName(t.Spec) + " to all instances"
 	case t.Spec.Type == task.ChartRelease:
 		return "Release " + releaseName(t.Spec) + " to " + strings.Join(services, ", ")
+	case t.Spec.Type == task.TalosRollout:
+		return "Roll out " + t.Spec.Application
 	default:
 		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}
+}
+
+// shortSHAs is the length of an abbreviated commit hash, as Git shows it.
+const shortSHAs = 7
+
+// shortSHA abbreviates the hash of a commit.
+func shortSHA(sha string) string {
+	if len(sha) <= shortSHAs {
+		return sha
+	}
+
+	return sha[:shortSHAs]
 }
 
 func pullRequestLabel(pr task.PullRequest) string {

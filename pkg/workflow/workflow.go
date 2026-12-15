@@ -26,6 +26,9 @@ var (
 	// ErrInvalidVersion is returned if a workflow is registered without
 	// versions or with a version below 1.
 	ErrInvalidVersion = errors.New("invalid workflow version")
+	// ErrInvalidOptions is returned if a workflow is started with options
+	// that do not fit together, such as a partition key without a queue.
+	ErrInvalidOptions = errors.New("invalid start options")
 )
 
 // State is the state of a workflow.
@@ -76,6 +79,15 @@ type Context interface {
 	DeprecatePatch(name string) error
 }
 
+// validateStart checks that opts fit together.
+func validateStart(opts StartOptions) error {
+	if opts.PartitionKey != "" && opts.Queue == "" {
+		return fmt.Errorf("%w: partition key %s without queue", ErrInvalidOptions, opts.PartitionKey)
+	}
+
+	return nil
+}
+
 // StartOptions configure how a workflow is started.
 type StartOptions struct {
 	// ID is the ID of the workflow. Starting a workflow with the ID of an
@@ -88,6 +100,11 @@ type StartOptions struct {
 	// DeduplicationID rejects the workflow with ErrDuplicate if another
 	// workflow with the same deduplication ID is queued or running on Queue.
 	DeduplicationID string
+	// PartitionKey runs the workflow on Queue one at a time with the other
+	// workflows with the same partition key, in the order they were started:
+	// it stays queued until those started before it ended. It requires
+	// Queue, which must only run workflows with a partition key.
+	PartitionKey string
 	// Trace is the trace context that the workflow continues, which engines
 	// record with its input. Workflow.Start sets it.
 	Trace map[string]string

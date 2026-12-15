@@ -1,8 +1,12 @@
 // Package rollout rolls out the clusters that a push to the configuration
-// repository changes: once the pushed commit is served, the Talos configs of
-// every changed cluster whose secret bundle was imported are generated and
-// applied to its nodes. Clusters without a secret bundle are left alone, so
-// that they can still be managed with `up talos`.
+// repository changes: once the pushed commit is served, a TalosRollout task
+// is created for every changed cluster whose secret bundle was imported,
+// which Rollouts executes. It rolls out the nodes one after another in a
+// durable workflow: a node that runs an older version of Talos than its
+// cluster is upgraded first, then the config of the served commit is applied
+// to it, which also changes its settings and version of Kubernetes. Clusters
+// without a secret bundle are left alone, so that they can still be managed
+// with `up talos`.
 package rollout
 
 import (
@@ -22,6 +26,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/argocd"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/talos"
 )
 
@@ -33,7 +38,12 @@ type SecretBundles interface {
 	GetClusterSecretBundle(ctx context.Context, name string) (secret.ClusterSecretBundle, error)
 }
 
-// Options configure a Handler.
+// Tasks creates tasks.
+type Tasks interface {
+	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
+}
+
+// Options configure a Handler and Rollouts.
 type Options struct {
 	// Source serves the pushed commit.
 	Source argocd.ConfigurationSource
@@ -45,7 +55,10 @@ type Options struct {
 	// PollInterval is how often a node is checked until it is ready, or the
 	// default of talos.Applier if zero.
 	PollInterval time.Duration
-	Logger       *slog.Logger
+	// Tasks creates the TalosRollout tasks of the clusters that pushes
+	// change, which a Handler requires.
+	Tasks  Tasks
+	Logger *slog.Logger
 }
 
 // Handler rolls out the clusters that pushes change.
@@ -59,10 +72,8 @@ func NewHandler(opts Options) *Handler {
 }
 
 // Handle implements eventbus.Handler. Once the pushed commit is served, it
-// rolls out every cluster whose directory the push changes. A failed
-// rollout is returned to be retried, which applies the configs to all nodes
-// of the cluster again. That is safe, as nodes ignore configs that they
-// already run.
+// creates the TalosRollout task of every cluster whose directory the push
+// changes. A task that could not be created is returned to be retried.
 func (h *Handler) Handle(ctx context.Context, evt event.Event) error {
 	push, err := argocd.PushFromEvent(evt)
 	if err != nil {
@@ -101,75 +112,86 @@ func (h *Handler) Handle(ctx context.Context, evt event.Event) error {
 	return errors.Join(errs...)
 }
 
-// rollout rolls out the cluster called name from snapshot if its secret
-// bundle was imported.
+// rollout creates the TalosRollout task of the cluster called name in
+// snapshot if its secret bundle was imported. Rollouts of a cluster run one
+// at a time, so the task is queued after a rollout in progress. If a rollout
+// of the cluster is already queued, none is created, as the queued one rolls
+// out the commit that is served when it starts.
 func (h *Handler) rollout(ctx context.Context, snapshot *configuration.Snapshot, name string) error {
-	logger := h.opts.Logger.With(slog.String("cluster", name), slog.String("commit", snapshot.Revision.Commit))
+	logger := h.logger(snapshot, name)
 
-	src, err := fs.Sub(snapshot.FS, path.Join(clustersDir, name))
+	_, _, skipped, err := clusterSource(ctx, h.opts.Bundles, snapshot, name)
 	if err != nil {
-		return fmt.Errorf("failed to open cluster directory: %w", err)
+		return err
 	}
-
-	_, err = fs.Stat(src, talos.MetaFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		logger.InfoContext(ctx, "Skipped rollout of removed cluster")
-
-		return nil
-	}
-
-	bundle, err := h.opts.Bundles.GetClusterSecretBundle(ctx, name)
 
 	switch {
-	case errors.Is(err, secret.ErrNotFound):
-		logger.InfoContext(ctx, "Skipped rollout of cluster without secret bundle")
+	case errors.Is(skipped, secret.ErrInvalid):
+		logger.WarnContext(ctx, "Skipped rollout of cluster with invalid name", slog.Any("error", skipped))
 
 		return nil
-	case errors.Is(err, secret.ErrInvalid):
-		logger.WarnContext(ctx, "Skipped rollout of cluster with invalid name", slog.Any("error", err))
+	case skipped != nil:
+		logger.InfoContext(ctx, "Skipped rollout of cluster", slog.Any("reason", skipped))
 
 		return nil
-	case err != nil:
-		return err //nolint:wrapcheck // The secret domain describes its errors.
 	}
 
-	logger.InfoContext(ctx, "Rolling out cluster")
+	created, err := h.opts.Tasks.Create(ctx, task.TaskSpec{Type: task.TalosRollout, Application: name})
+	if errors.Is(err, task.ErrConflict) {
+		logger.InfoContext(ctx, "Rollout of cluster is already queued", slog.Any("reason", err))
 
-	rollout := &talos.Rollout{
-		Dial:         h.opts.Dial,
-		PollInterval: h.opts.PollInterval,
-		Hooks:        talos.RolloutHooks{Applied: logNode(ctx, logger)},
+		return nil
 	}
 
-	results, err := rollout.Run(ctx, name, src, []byte(bundle.Spec.Value))
 	if err != nil {
-		return err //nolint:wrapcheck // The rollout describes its errors.
+		return fmt.Errorf("failed to queue rollout: %w", err)
 	}
 
-	logger.InfoContext(ctx, "Rolled out cluster", slog.Int("nodes", len(results)))
+	logger.InfoContext(ctx, "Queued rollout of cluster", slog.String("task", created.Metadata.Name))
 
 	return nil
 }
 
-// logNode returns a hook that logs the outcome of every node of a rollout.
-func logNode(ctx context.Context, logger *slog.Logger) func(talos.NodeResult) {
-	return func(result talos.NodeResult) {
-		attrs := []any{
-			slog.String("pool", result.Pool.Name),
-			slog.String("node", result.Node.Name),
-			slog.String("host", result.Node.Host),
-			slog.Bool("maintenance", result.Maintenance),
-		}
+var (
+	errRemoved  = errors.New("cluster was removed")
+	errNoBundle = errors.New("cluster has no secret bundle")
+)
 
-		if result.Err != nil {
-			attrs = append(attrs, slog.Any("error", result.Err))
-			logger.ErrorContext(ctx, "Failed to roll out node", attrs...)
-
-			return
-		}
-
-		logger.InfoContext(ctx, "Applied config to node, which is ready", attrs...)
+// clusterSource returns the directory of the cluster called name in
+// snapshot and its secret bundle from bundles, or why the cluster is
+// skipped: if it was removed, has no secret bundle or an invalid name.
+func clusterSource(
+	ctx context.Context,
+	bundles SecretBundles,
+	snapshot *configuration.Snapshot,
+	name string,
+) (fs.FS, []byte, error, error) {
+	src, err := fs.Sub(snapshot.FS, path.Join(clustersDir, name))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("failed to open cluster directory: %w", err)
 	}
+
+	_, err = fs.Stat(src, talos.MetaFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, errRemoved, nil
+	}
+
+	bundle, err := bundles.GetClusterSecretBundle(ctx, name)
+
+	switch {
+	case errors.Is(err, secret.ErrNotFound):
+		return nil, nil, errNoBundle, nil
+	case errors.Is(err, secret.ErrInvalid):
+		return nil, nil, fmt.Errorf("skipped cluster: %w", err), nil
+	case err != nil:
+		return nil, nil, nil, err //nolint:wrapcheck // The secret domain describes its errors.
+	}
+
+	return src, []byte(bundle.Spec.Value), nil, nil
+}
+
+func (h *Handler) logger(snapshot *configuration.Snapshot, name string) *slog.Logger {
+	return h.opts.Logger.With(slog.String("cluster", name), slog.String("commit", snapshot.Revision.Commit))
 }
 
 // Clusters returns the names of the clusters, sorted, whose directories in

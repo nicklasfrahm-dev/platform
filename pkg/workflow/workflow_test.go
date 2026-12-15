@@ -192,6 +192,64 @@ func engineTests() map[string]engineTest {
 		"traced steps":     testTracedSteps,
 		"untraced":         testUntraced,
 		"patched":          testPatched,
+		"partition":        testPartition,
+	}
+}
+
+// partitionQueue is the queue of testPartition, which runs one workflow per
+// partition key at a time.
+const partitionQueue = "test-partitioned"
+
+// testPartition checks that a workflow waits for the workflow started before
+// it with the same partition key, while other partitions run alongside.
+func testPartition(t *testing.T, fix fixture) {
+	t.Helper()
+
+	partition := uuid.NewString()
+	first, second, other := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	releaseFirst, releaseSecond, releaseOther := hold(first), hold(second), hold(other)
+
+	runs := make(map[string]workflow.Run[string], 3)
+
+	// The second workflow of the partition is started after the first.
+	for _, start := range [][2]string{{first, partition}, {second, partition}, {other, uuid.NewString()}} {
+		run, err := fix.blocker.Start(t.Context(), start[0],
+			workflow.StartOptions{Queue: partitionQueue, PartitionKey: start[1]})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		runs[start[0]] = run
+	}
+
+	releaseSecond()
+	releaseOther()
+
+	_, err := runs[other].Result(waitContext(t))
+	if err != nil {
+		t.Fatalf("got %v, want another partition to run alongside", err)
+	}
+
+	waiting, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+
+	_, err = runs[second].Result(waiting)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("got %v, want the second workflow of the partition to wait for the first", err)
+	}
+
+	releaseFirst()
+
+	for _, key := range []string{first, second} {
+		_, err := runs[key].Result(waitContext(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	_, err = fix.blocker.Start(t.Context(), first, workflow.StartOptions{PartitionKey: partition})
+	if !errors.Is(err, workflow.ErrInvalidOptions) {
+		t.Fatalf("got %v for a partition key without queue, want %v", err, workflow.ErrInvalidOptions)
 	}
 }
 

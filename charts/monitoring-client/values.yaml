@@ -201,6 +201,8 @@ k8s-monitoring:
     alloy:
       # host-storage keeps Alloy's storage path (incl. pod-log offsets) on a /var/lib/alloy hostPath.
       presets: [daemonset, clustered, filesystem-log-reader, linux-host-monitor, host-storage]
+      logging:
+        format: json
       # Peaks at ~44Mi on prd-cph02's log collectors. The chart default sets no limit.
       configReloader:
         resources:

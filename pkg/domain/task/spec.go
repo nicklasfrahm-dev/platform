@@ -55,7 +55,7 @@ func FormatTargets(targets []TaskTarget) string {
 // validateSpec checks that a task of a supported type can be created as
 // specified.
 func validateSpec(spec TaskSpec) error {
-	if spec.Type != ChartUpgrade && spec.Type != ChartRelease {
+	if spec.Type != ChartUpgrade && spec.Type != ChartRelease && spec.Type != TalosRollout {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
@@ -63,8 +63,14 @@ func validateSpec(spec TaskSpec) error {
 		return fmt.Errorf("%w: missing application", ErrInvalid)
 	}
 
-	if spec.Type == ChartUpgrade && spec.Version != "" {
+	if spec.Type != ChartRelease && spec.Version != "" {
 		return fmt.Errorf("%w: %s tasks have no version", ErrInvalid, spec.Type)
+	}
+
+	// A TalosRollout task rolls out its cluster as the served commit
+	// specifies it.
+	if spec.Type == TalosRollout && len(spec.Targets) > 0 {
+		return fmt.Errorf("%w: %s tasks have no targets", ErrInvalid, spec.Type)
 	}
 
 	return validateTargets(spec)

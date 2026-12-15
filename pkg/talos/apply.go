@@ -30,6 +30,7 @@ var (
 	ErrNotReady = errors.New("node is not ready")
 
 	errStage = errors.New("stage is")
+	errRuns  = errors.New("runs Talos")
 )
 
 // stageRunning is the stage of a node that booted and runs its services.
@@ -69,6 +70,35 @@ func (a *Applier) Reboot(ctx context.Context, host string) error {
 	})
 }
 
+// Upgrade tells the node at host to upgrade to the Talos of the installer
+// image, which it does after the request returned.
+func (a *Applier) Upgrade(ctx context.Context, host, image string) error {
+	return a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		return node.Upgrade(ctx, image)
+	})
+}
+
+// Version returns the version of Talos that the node at host runs.
+func (a *Applier) Version(ctx context.Context, host string) (string, error) {
+	var version string
+
+	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		var err error
+
+		version, err = node.Version(ctx)
+
+		return err //nolint:wrapcheck // The node describes its errors.
+	})
+
+	return version, err
+}
+
+// Ready returns nil if Talos reports the node at host as running and ready,
+// or why it is not.
+func (a *Applier) Ready(ctx context.Context, host string) error {
+	return a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, ready)
+}
+
 // WaitTalos waits until the Talos API of the node at host responds or ctx is
 // done.
 func (a *Applier) WaitTalos(ctx context.Context, host string) error {
@@ -76,7 +106,9 @@ func (a *Applier) WaitTalos(ctx context.Context, host string) error {
 
 	err := poll(ctx, interval, func(ctx context.Context) error {
 		return a.call(ctx, interval, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
-			return node.Version(ctx)
+			_, err := node.Version(ctx)
+
+			return err //nolint:wrapcheck // The node describes its errors.
 		})
 	})
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -102,17 +134,37 @@ func (a *Applier) WaitReady(ctx context.Context, host string) error {
 	case <-timer.C:
 	}
 
+	return a.waitFor(ctx, host, ready)
+}
+
+// WaitVersion waits until the node at host runs version of Talos and Talos
+// reports it as running and ready, or until ctx is done. It is how an
+// upgraded node is awaited, which runs the previous version until it
+// rebooted.
+func (a *Applier) WaitVersion(ctx context.Context, host, version string) error {
+	return a.waitFor(ctx, host, func(ctx context.Context, node Node) error {
+		running, err := node.Version(ctx)
+		if err != nil {
+			return err //nolint:wrapcheck // The node describes its errors.
+		}
+
+		if !SameVersion(running, version) {
+			return fmt.Errorf("%w %s, want %s", errRuns, running, version)
+		}
+
+		return ready(ctx, node)
+	})
+}
+
+// waitFor checks the node at host every poll interval until check returns
+// nil or ctx is done, in which case the last error of check is returned.
+func (a *Applier) waitFor(ctx context.Context, host string, check func(context.Context, Node) error) error {
+	interval := a.pollInterval()
+
 	var last error
 
 	err := poll(ctx, interval, func(ctx context.Context) error {
-		last = a.call(ctx, interval, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
-			status, err := node.MachineStatus(ctx)
-			if err != nil {
-				return err //nolint:wrapcheck // The node describes its errors.
-			}
-
-			return readiness(status)
-		})
+		last = a.call(ctx, interval, a.Dialer.Dial, host, check)
 
 		return last
 	})
@@ -121,6 +173,17 @@ func (a *Applier) WaitReady(ctx context.Context, host string) error {
 	}
 
 	return nil
+}
+
+// ready returns nil if node reports itself as running and ready, or why it
+// is not.
+func ready(ctx context.Context, node Node) error {
+	status, err := node.MachineStatus(ctx)
+	if err != nil {
+		return err //nolint:wrapcheck // The node describes its errors.
+	}
+
+	return readiness(status)
 }
 
 // readiness returns nil if status reports a node as running and ready, or

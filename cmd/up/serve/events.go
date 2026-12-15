@@ -349,7 +349,7 @@ func startBus(
 ) (func(), error) {
 	warmers := domains.warmers()
 	argoCD := newArgoCDNotifier(cfg, configService, logger)
-	rollouts := newRolloutHandler(cfg, configService, secretService, logger)
+	rollouts := newRolloutHandler(cfg, configService, secretService, taskService, logger)
 
 	err := subscribe(bus, configService, domains, taskService, secretService, argoCD, rollouts)
 	if err != nil {

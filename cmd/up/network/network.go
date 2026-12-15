@@ -4,6 +4,7 @@ package network
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
+	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/client"
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch"
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/upnp"
@@ -36,7 +38,8 @@ const (
 	targetHint      = "Pass the IP or MAC address of a switch, which `up network switch scan` lists, or \"all\"."
 	noInterfaceHint = "Pass the interface of the network of the switches with --interface, which `" +
 		interfacesCommand + "` lists."
-	noPasswordHint   = "Pass the password of the web interface of the switch with --password."
+	noPasswordHint = "Pass the password of the web interface of the switch with --password, or store it with " +
+		"`up network switch add`."
 	authHint         = "Some switches only answer reads of keys such as their VLANs and ports with --password."
 	authAllHint      = "Pass the IP or MAC address of a single switch to authenticate reads."
 	invalidValueHint = "Pass values such as name=switch-0."
@@ -81,8 +84,11 @@ func newSwitchCommand() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(newScanCommand(), newGetCommand(), newSetCommand(), newKeysCommand(), newInterfacesCommand(),
-		newPoECommand())
+	configPath := client.AddConfigFlag(cmd.PersistentFlags())
+
+	cmd.AddCommand(newScanCommand(), newGetCommand(configPath), newSetCommand(configPath), newKeysCommand(),
+		newInterfacesCommand(), newPoECommand(configPath), newAddSwitchCommand(configPath),
+		newListSwitchesCommand(configPath), newRemoveSwitchCommand(configPath))
 
 	return cmd
 }
@@ -93,6 +99,23 @@ type switchOptions struct {
 	timeout  time.Duration
 	retries  uint
 	password string
+	// configPath is the path of the client configuration, which stores the
+	// switches.
+	configPath *string
+}
+
+// resolve returns the address of a DEVICE argument. If it names a stored
+// switch, its interface and password are used unless their flags are given.
+func (o *switchOptions) resolve(arg string) (string, error) {
+	resolved, err := resolveDevice(*o.configPath, arg)
+	if err != nil {
+		return "", err
+	}
+
+	o.iface = cmp.Or(o.iface, resolved.iface)
+	o.password = cmp.Or(o.password, resolved.password)
+
+	return resolved.address, nil
 }
 
 // addFlags adds the flags of the options to the command.
@@ -163,24 +186,30 @@ func newScanCommand() *cobra.Command {
 }
 
 // newGetCommand returns the command that reads configuration keys.
-func newGetCommand() *cobra.Command {
-	opts := &switchOptions{}
+func newGetCommand(configPath *string) *cobra.Command {
+	opts := &switchOptions{configPath: configPath}
 
 	cmd := &cobra.Command{
 		Use:   "get DEVICE KEY...",
 		Short: "Read configuration keys of switches",
 		Long: "Read the configuration keys of the switch with the IP or MAC address DEVICE, or of every switch if " +
-			"DEVICE is \"all\". `up network switch keys` lists the keys. With --password, the reads of a single " +
+			"DEVICE is \"all\". DEVICE may also name a switch stored with `up network switch add`, whose interface " +
+			"and password are used. `up network switch keys` lists the keys. With a password, the reads of a single " +
 			"switch are authenticated, which some switches require for keys such as their VLANs and ports. A " +
 			"switch locks itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a key.
 		RunE: func(cmd *cobra.Command, args []string) error {
-			client, err := opts.client()
+			address, err := opts.resolve(args[0])
 			if err != nil {
 				return err
 			}
 
-			target, err := parseTarget(args[0])
+			nsdpClient, err := opts.client()
+			if err != nil {
+				return err
+			}
+
+			target, err := parseTarget(address)
 			if err != nil {
 				return err
 			}
@@ -197,7 +226,7 @@ func newGetCommand() *cobra.Command {
 				header[index] = strings.ToUpper(recordTypes[index].Name)
 			}
 
-			devices, err := client.Get(cmd.Context(), target, args[1:])
+			devices, err := nsdpClient.Get(cmd.Context(), target, args[1:])
 			if err != nil {
 				return getError(err, opts.password != "")
 			}
@@ -220,14 +249,15 @@ func newGetCommand() *cobra.Command {
 }
 
 // newSetCommand returns the command that writes configuration keys.
-func newSetCommand() *cobra.Command {
-	opts := &switchOptions{}
+func newSetCommand(configPath *string) *cobra.Command {
+	opts := &switchOptions{configPath: configPath}
 
 	cmd := &cobra.Command{
 		Use:   "set DEVICE KEY=VALUE...",
 		Short: "Write configuration keys of a switch",
 		Long: "Write the configuration keys of the switch with the IP or MAC address DEVICE, authenticated with " +
-			"the password of its web interface. The WRITABLE column of `up network switch keys` shows the keys " +
+			"the password of its web interface. DEVICE may also name a switch stored with `up network switch add`, " +
+			"whose interface and password are used. The WRITABLE column of `up network switch keys` shows the keys " +
 			"that can be written. A switch locks itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a value.
 	}
@@ -236,7 +266,12 @@ func newSetCommand() *cobra.Command {
 	opts.addPasswordFlag(cmd, "password of the web interface of the switch")
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
-		client, err := opts.client()
+		address, err := opts.resolve(args[0])
+		if err != nil {
+			return err
+		}
+
+		nsdpClient, err := opts.client()
 		if err != nil {
 			return err
 		}
@@ -245,7 +280,7 @@ func newSetCommand() *cobra.Command {
 			return cli.NewError(errNoPassword).WithHint(noPasswordHint)
 		}
 
-		target, err := parseTarget(args[0])
+		target, err := parseTarget(address)
 		if err != nil {
 			return err
 		}
@@ -255,7 +290,7 @@ func newSetCommand() *cobra.Command {
 			return err
 		}
 
-		_, err = client.Set(cmd.Context(), target, values)
+		_, err = nsdpClient.Set(cmd.Context(), target, values)
 		if err != nil {
 			return deviceError(err)
 		}

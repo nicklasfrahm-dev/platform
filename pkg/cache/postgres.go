@@ -67,6 +67,12 @@ func (p *Postgres) Close() {
 	p.pool.Close()
 }
 
+// Pool returns the connections to the database, whose schema the migrations
+// of the cache create, such as for the tables of other domains.
+func (p *Postgres) Pool() *pgxpool.Pool {
+	return p.pool
+}
+
 // State returns the state of a table.
 func (p *Postgres) State(ctx context.Context, table Table) (State, error) {
 	return scanState(p.pool.QueryRow(ctx, stateQuery, table.Name))

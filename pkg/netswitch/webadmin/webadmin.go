@@ -167,6 +167,19 @@ func loginError(body []byte) error {
 	}
 }
 
+// Session returns the session of the client, or "" if it has none, so that
+// later clients can reuse it with Resume.
+func (c *Client) Session() string {
+	return c.session
+}
+
+// Resume reuses the session of an earlier login instead of starting another
+// one, as switches may only allow a single session. Requests return
+// ErrNotLoggedIn once the switch expired it.
+func (c *Client) Resume(session string) {
+	c.session = session
+}
+
 // Logout ends the session, if there is one. As switches differ in how they
 // end sessions and may close the connection instead of answering, it tries a
 // GET and then a POST of the logout page, and checks after each whether the

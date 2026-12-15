@@ -25,6 +25,9 @@ type poeSwitch struct {
 	enabled      [3]bool
 	sessionsFull bool
 	loggedOut    bool
+	// session is the valid session, and logins counts the sessions started.
+	session string
+	logins  int
 }
 
 func (s *poeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
@@ -34,20 +37,41 @@ func (s *poeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	switch {
 	case req.URL.Path == loginPage && req.Method == http.MethodGet:
 		_, _ = writer.Write([]byte(`<input type=hidden id='rand' value='1'>`))
-	case req.URL.Path == loginPage && s.sessionsFull:
-		_, _ = writer.Write([]byte("The maximum number of sessions has been reached."))
 	case req.URL.Path == loginPage:
-		if req.PostFormValue("password") == webadmin.EncryptPassword(poePassword, "1") {
-			http.SetCookie(writer, &http.Cookie{Name: "SID", Value: "session"}) //nolint:gosec // A fake of the switch.
-		}
+		s.login(writer, req)
+	case !s.validSession(req):
+		_, _ = writer.Write([]byte(`<html><head><title>Redirect to Login</title></head></html>`))
 	case req.URL.Path == "/logout.cgi":
 		s.loggedOut = true
+		s.session = ""
 	case req.Method == http.MethodGet:
 		_, _ = writer.Write([]byte(s.page()))
 	default:
 		s.enabled[1+int(req.PostFormValue("portID")[0]-'0')] = req.PostFormValue("ADMIN_MODE") == "1"
 		_, _ = writer.Write([]byte("SUCCESS"))
 	}
+}
+
+// login starts a new session for the password, unless no session is left.
+func (s *poeSwitch) login(writer http.ResponseWriter, req *http.Request) {
+	if s.sessionsFull {
+		_, _ = writer.Write([]byte("The maximum number of sessions has been reached."))
+
+		return
+	}
+
+	if req.PostFormValue("password") == webadmin.EncryptPassword(poePassword, "1") {
+		s.logins++
+		s.session = fmt.Sprintf("session-%d", s.logins)
+		http.SetCookie(writer, &http.Cookie{Name: "SID", Value: s.session}) //nolint:gosec // A fake of the switch.
+	}
+}
+
+// validSession reports whether the request has the valid session.
+func (s *poeSwitch) validSession(req *http.Request) bool {
+	cookie, err := req.Cookie("SID")
+
+	return err == nil && s.session != "" && cookie.Value == s.session
 }
 
 func (s *poeSwitch) page() string {

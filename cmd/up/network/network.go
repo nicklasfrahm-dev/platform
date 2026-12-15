@@ -88,7 +88,7 @@ func newSwitchCommand() *cobra.Command {
 
 	cmd.AddCommand(newScanCommand(), newGetCommand(configPath), newSetCommand(configPath), newKeysCommand(),
 		newInterfacesCommand(), newPoECommand(configPath), newAddSwitchCommand(configPath),
-		newListSwitchesCommand(configPath), newRemoveSwitchCommand(configPath))
+		newListSwitchesCommand(configPath), newRemoveSwitchCommand(configPath), newLogoutSwitchCommand(configPath))
 
 	return cmd
 }

@@ -33,11 +33,14 @@ var (
 // device is a DEVICE argument with what the client configuration stores for
 // it, if it names a stored switch.
 type device struct {
+	// name is the name of the stored switch, or empty.
+	name string
 	// address is the address of the stored switch, or the argument itself.
 	address string
-	// iface and password are the stored ones, or empty.
+	// iface, password and session are the stored ones, or empty.
 	iface    string
 	password string
+	session  string
 }
 
 // resolveDevice returns the device of a DEVICE argument, which may name a
@@ -58,12 +61,32 @@ func resolveDevice(configPath, arg string) (device, error) {
 		return device{}, err
 	}
 
-	resolved := device{address: entry.Address, iface: entry.Interface}
+	resolved := device{name: entry.Name, address: entry.Address, iface: entry.Interface}
 	if creds != nil {
 		resolved.password = creds.Password
+		resolved.session = creds.Session
 	}
 
 	return resolved, nil
+}
+
+// storeSession stores the session of the web interface of the switch called
+// name, or removes it if session is empty.
+func storeSession(configPath, name, session string) error {
+	path := client.SwitchCredentialsPath(configPath, name)
+
+	creds, err := client.LoadSwitchCredentials(path)
+	if err != nil {
+		return err
+	}
+
+	if creds == nil {
+		creds = &client.SwitchCredentials{}
+	}
+
+	creds.Session = session
+
+	return creds.Save(path)
 }
 
 // newAddSwitchCommand returns the command that stores a switch and its
@@ -112,11 +135,18 @@ func storeSwitch(cmd *cobra.Command, configPath string, entry client.Switch) err
 		return err
 	}
 
+	path := client.SwitchCredentialsPath(configPath, entry.Name)
+
+	session, err := keptSession(cfg, path, entry)
+	if err != nil {
+		return err
+	}
+
 	// The password is stored first, so that a switch is never stored without
 	// the password it was added with.
-	creds := &client.SwitchCredentials{Password: password}
+	creds := &client.SwitchCredentials{Password: password, Session: session}
 
-	err = creds.Save(client.SwitchCredentialsPath(configPath, entry.Name))
+	err = creds.Save(path)
 	if err != nil {
 		return err
 	}
@@ -135,6 +165,23 @@ func storeSwitch(cmd *cobra.Command, configPath string, entry client.Switch) err
 		cli.NewStyler(cmd.OutOrStdout()).Success(fmt.Sprintf("%s switch %s.", verb, entry.Name)))
 
 	return err //nolint:wrapcheck // Writing to the output only fails with it.
+}
+
+// keptSession returns the stored session of a switch that is added again at
+// the same address, which stays valid, so that it is kept instead of being
+// left open on the switch.
+func keptSession(cfg *client.Config, path string, entry client.Switch) (string, error) {
+	previous, ok := cfg.Switch(entry.Name)
+	if !ok || previous.Address != entry.Address {
+		return "", nil
+	}
+
+	creds, err := client.LoadSwitchCredentials(path)
+	if err != nil || creds == nil {
+		return "", err
+	}
+
+	return creds.Session, nil
 }
 
 // newListSwitchesCommand returns the command that lists the stored switches.

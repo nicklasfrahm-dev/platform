@@ -38,7 +38,7 @@ rook-ceph-cluster:
         - name: nuc-0002
           devices:
             - name: "sda"
-        - name: camel
+        - name: nuc-0003
           devices:
             - name: "sda"
 

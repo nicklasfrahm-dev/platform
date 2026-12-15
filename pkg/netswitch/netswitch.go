@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"sync"
 )
 
 var (
@@ -25,14 +26,16 @@ var (
 
 // Device is a switch as seen by a driver.
 type Device struct {
-	// Driver is the name of the driver that found the device.
-	Driver   string
-	Name     string
-	Model    string
-	MAC      net.HardwareAddr
-	IP       net.IP
-	DHCP     *bool // nil if the driver can not tell whether DHCP is enabled.
-	Firmware string
+	// Driver is the name of the driver that found the device, and Interface
+	// the network interface it was found on.
+	Driver    string
+	Interface string
+	Name      string
+	Model     string
+	MAC       net.HardwareAddr
+	IP        net.IP
+	DHCP      *bool // nil if the driver can not tell whether DHCP is enabled.
+	Firmware  string
 }
 
 // Driver discovers devices through a protocol.
@@ -43,40 +46,93 @@ type Driver interface {
 	Scan(ctx context.Context, ifaceName string) ([]Device, error)
 }
 
-// Scan runs the drivers in order and merges their results by MAC address,
-// sorted by IP address. If several drivers find the same device, the
-// earlier driver wins.
-func Scan(ctx context.Context, ifaceName string, drivers ...Driver) ([]Device, error) {
+// Scan runs every driver on every network interface in parallel and merges
+// their results by MAC address, sorted by IP address. If several drivers or
+// interfaces find the same device, the earlier driver and then interface wins.
+// Failures of single scans are returned along with the devices of the others.
+func Scan(ctx context.Context, ifaceNames []string, drivers ...Driver) ([]Device, error) {
+	results := make([][]Device, len(drivers)*len(ifaceNames))
+	errs := make([]error, len(results))
+
+	var group sync.WaitGroup
+
+	for driverIndex, driver := range drivers {
+		for ifaceIndex, ifaceName := range ifaceNames {
+			index := driverIndex*len(ifaceNames) + ifaceIndex
+
+			group.Go(func() {
+				found, err := driver.Scan(ctx, ifaceName)
+				if err != nil {
+					errs[index] = fmt.Errorf("scan %s with %s: %w", ifaceName, driver.Name(), err)
+				}
+
+				for _, device := range found {
+					device.Driver = driver.Name()
+					device.Interface = ifaceName
+					results[index] = append(results[index], device)
+				}
+			})
+		}
+	}
+
+	group.Wait()
+
+	devices := mergeDevices(results)
+	err := errors.Join(errs...)
+
+	if len(devices) == 0 && err == nil {
+		return nil, ErrNoDevicesFound
+	}
+
+	return devices, err
+}
+
+// mergeDevices merges the devices of the scans by MAC address, keeping the
+// first, sorted by IP address.
+func mergeDevices(results [][]Device) []Device {
 	devices := make([]Device, 0)
 	seen := make(map[string]bool)
 
-	for _, driver := range drivers {
-		found, err := driver.Scan(ctx, ifaceName)
-		if err != nil {
-			return nil, fmt.Errorf("scan with %s: %w", driver.Name(), err)
-		}
-
+	for _, found := range results {
 		for _, device := range found {
 			if seen[device.MAC.String()] {
 				continue
 			}
 
 			seen[device.MAC.String()] = true
-
-			device.Driver = driver.Name()
 			devices = append(devices, device)
 		}
-	}
-
-	if len(devices) == 0 {
-		return nil, ErrNoDevicesFound
 	}
 
 	sort.Slice(devices, func(i, j int) bool {
 		return bytes.Compare(devices[i].IP.To16(), devices[j].IP.To16()) < 0
 	})
 
-	return devices, nil
+	return devices
+}
+
+// Interfaces returns the names of the network interfaces that can reach
+// switches: those that are up and have a MAC and an IPv4 address.
+func Interfaces() ([]string, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("list interfaces: %w", err)
+	}
+
+	names := make([]string, 0, len(ifaces))
+
+	for _, iface := range ifaces {
+		if len(iface.HardwareAddr) == 0 || iface.Flags&net.FlagUp == 0 {
+			continue
+		}
+
+		_, err := InterfaceIPv4(&iface)
+		if err == nil {
+			names = append(names, iface.Name)
+		}
+	}
+
+	return names, nil
 }
 
 // ReadError returns the error of a failed read of responses from a connection

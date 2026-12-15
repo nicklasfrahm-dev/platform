@@ -100,21 +100,16 @@ func runErrorTests(t *testing.T, tests []errorTest) {
 func TestScanErrors(t *testing.T) {
 	t.Parallel()
 
-	runErrorTests(t, []errorTest{
-		{name: "without interface", args: []string{"scan"}, wantErr: errNoInterface, wantHint: noInterfaceHint},
-	})
+	_, err := run(t, switchCmd, "scan", ifaceFlag, "does-not-exist")
+	if err == nil || !strings.Contains(err.Error(), "does-not-exist") {
+		t.Fatalf("got %v, want an error for the unknown interface", err)
+	}
 }
 
 func TestGetErrors(t *testing.T) {
 	t.Parallel()
 
 	runErrorTests(t, []errorTest{
-		{
-			name:     "without interface",
-			args:     []string{getCmd, nsdp.AllDevices, nameKey},
-			wantErr:  errNoInterface,
-			wantHint: noInterfaceHint,
-		},
 		{
 			name:     "invalid device",
 			args:     []string{getCmd, "switch-0", nameKey, ifaceFlag, "lo"},
@@ -126,6 +121,12 @@ func TestGetErrors(t *testing.T) {
 			args:     []string{getCmd, nsdp.AllDevices, "bogus", ifaceFlag, "lo"},
 			wantErr:  nsdp.ErrUnknownKey,
 			wantHint: keysHint,
+		},
+		{
+			name:     "authenticated all devices without interface",
+			args:     []string{getCmd, nsdp.AllDevices, nameKey, pwFlag, "x"},
+			wantErr:  nsdp.ErrAuthAllDevices,
+			wantHint: authAllHint,
 		},
 		{
 			name:     "authenticated all devices",
@@ -168,6 +169,14 @@ func TestSetErrors(t *testing.T) {
 			name:    "all devices",
 			args:    []string{setCmd, nsdp.AllDevices, "name=x", ifaceFlag, "lo", pwFlag, "x"},
 			wantErr: nsdp.ErrWriteAllDevices,
+		},
+		// Without an interface, invalid writes fail before the switch is
+		// located on the network.
+		{
+			name:     "read-only key without interface",
+			args:     []string{setCmd, testIP, "portcount=5", pwFlag, "x"},
+			wantErr:  nsdp.ErrNotWritable,
+			wantHint: keysHint,
 		},
 	})
 }

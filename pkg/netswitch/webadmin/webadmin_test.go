@@ -36,6 +36,10 @@ type fakeSwitch struct {
 	// logoutCloses makes the switch close the connection of a logout instead
 	// of answering it, and keepSession makes it keep the session then.
 	logoutCloses, keepSession bool
+	// logoutMethod is the only method that ends the session, if set.
+	logoutMethod string
+	// url is the base URL of the switch.
+	url string
 	// reject is the response to changes instead of SUCCESS, if set.
 	reject string
 	// ignoreChanges makes the switch accept changes without applying them.
@@ -52,6 +56,8 @@ func newFakeSwitch(t *testing.T) (*fakeSwitch, *webadmin.Client) {
 	fake := &fakeSwitch{enabled: map[int]bool{1: true, 2: false, 3: false}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
+
+	fake.url = server.URL
 
 	return fake, webadmin.NewClient(server.URL, server.Client())
 }
@@ -82,7 +88,7 @@ func (f *fakeSwitch) loggedIn(req *http.Request) bool {
 // logout ends the session, and closes the connection instead of answering if
 // logoutCloses is set.
 func (f *fakeSwitch) logout(writer http.ResponseWriter, req *http.Request) {
-	if !f.loggedIn(req) {
+	if !f.loggedIn(req) || (f.logoutMethod != "" && req.Method != f.logoutMethod) {
 		return
 	}
 
@@ -390,12 +396,14 @@ func TestLogoutClosingConnection(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name        string
-		keepSession bool
-		wantErr     error
+		name         string
+		keepSession  bool
+		logoutMethod string
+		wantErr      error
 	}{
 		{name: "ended"},
 		{name: "kept", keepSession: true, wantErr: webadmin.ErrSessionNotEnded},
+		{name: "post", logoutMethod: http.MethodPost},
 	}
 
 	for _, test := range tests {
@@ -405,6 +413,7 @@ func TestLogoutClosingConnection(t *testing.T) {
 			fake, client := newFakeSwitch(t)
 			fake.logoutCloses = true
 			fake.keepSession = test.keepSession
+			fake.logoutMethod = test.logoutMethod
 
 			err := client.Login(t.Context(), password)
 			if err != nil {
@@ -416,5 +425,31 @@ func TestLogoutClosingConnection(t *testing.T) {
 				t.Fatalf("got %v, want %v", err, test.wantErr)
 			}
 		})
+	}
+}
+
+func TestResume(t *testing.T) {
+	t.Parallel()
+
+	fake, client := newFakeSwitch(t)
+
+	err := client.Login(t.Context(), password)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resumed := webadmin.NewClient(fake.url, http.DefaultClient)
+	resumed.Resume(client.Session())
+
+	_, err = resumed.PoEPorts(t.Context())
+	if err != nil {
+		t.Fatalf("got %v, want the PoE ports with the resumed session", err)
+	}
+
+	resumed.Resume("expired")
+
+	_, err = resumed.PoEPorts(t.Context())
+	if !errors.Is(err, webadmin.ErrNotLoggedIn) {
+		t.Fatalf("got %v, want %v", err, webadmin.ErrNotLoggedIn)
 	}
 }

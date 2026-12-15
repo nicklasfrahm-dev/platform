@@ -163,8 +163,10 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 
 - `up network switch interfaces` lists the interfaces that are up and have an
   IPv4 address, which the other commands take as `--interface`.
-- `up network switch scan -i <interface>` lists the switches found via NSDP and
-  UPnP.
+- `up network switch scan [-i <interface>]` lists the switches found via NSDP
+  and UPnP on the interface, or on every listed interface in parallel. On
+  Linux, the NSDP sockets are bound to their interface, so that the broadcasts
+  leave through it instead of the interface of the default route.
 - `up network switch keys` lists the configuration keys and whether they are
   writable.
 - `up network switch get <device> <key>...` reads keys of the switch with the
@@ -174,12 +176,19 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 - `up network switch set <device> <key>=<value>... -p <password>` writes keys
   of a switch with the password of its web interface. Three invalid passwords
   in a row lock the switch for 30 minutes.
+- Without `-i`, `get` and `set` first locate a single switch with an
+  unauthenticated read of its MAC address through every interface in
+  parallel, and then read or write only through the interface it responds on,
+  so that writes and authenticated reads are never sent twice. `get all` reads
+  through every interface and merges the switches.
 - `up network switch poe status|on|off <device> [<port>...] -p <password>`
   shows or switches the PoE of the ports of a Netgear Plus PoE switch, such as
   the GS308EPP, through its web interface at the IP address or hostname
-  `<device>`, as its firmware V2 dropped NSDP. Every command logs in and out
-  again, as the switch may only allow a single web session, re-reads the
-  settings before every change and checks that the switch applied it.
+  `<device>`, as its firmware V2 dropped NSDP. As the switch may only allow a
+  single web session and does not reliably end one on logout, the commands
+  reuse the session of a stored switch and only log in again once the switch
+  expired it; for an address, they log in and out again. Every change re-reads
+  the settings first and checks that the switch applied it.
 
 `up network switch add <name> --address <address> [-i <interface>]` stores a
 switch in the client configuration and prompts for its password, or reads it
@@ -190,7 +199,10 @@ of the address and use the stored interface and password unless `--interface`
 or `--password` are given. With a stored password, `get` authenticates its
 reads, so a wrong one counts towards the lockout of the switch.
 `up network switch list` lists the stored switches and
-`up network switch remove <name>` removes one with its password.
+`up network switch remove <name>` removes one with its password. The session
+of the web interface of a stored switch is stored with its password, and
+`up network switch logout <name>` ends it, such as to use the web interface
+in a browser.
 
 Every operation is sent `--retries` more times, waiting `--timeout` for
 responses each time, as switches often miss the first request while they

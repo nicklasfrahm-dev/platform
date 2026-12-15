@@ -43,6 +43,9 @@ type SwitchCredentials struct {
 	// Password is the password of the web interface of the switch, which
 	// also authenticates NSDP.
 	Password string `json:"password"`
+	// Session is the session of the web interface of the switch, which is
+	// reused until it expires, as switches may only allow a single one.
+	Session string `json:"session,omitempty"`
 }
 
 // LookupSwitch returns the index of the switch called name, or -1.

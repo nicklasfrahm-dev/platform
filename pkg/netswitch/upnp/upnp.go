@@ -30,7 +30,7 @@ const (
 )
 
 // describeTimeout is how long fetching a device description may take.
-const describeTimeout = 2 * time.Second
+const describeTimeout = 10 * time.Second
 
 // maxPacketSize is the size of the largest search response.
 const maxPacketSize = 2048

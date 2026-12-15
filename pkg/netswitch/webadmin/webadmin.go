@@ -167,32 +167,51 @@ func loginError(body []byte) error {
 	}
 }
 
-// Logout ends the session, if there is one.
+// Session returns the session of the client, or "" if it has none, so that
+// later clients can reuse it with Resume.
+func (c *Client) Session() string {
+	return c.session
+}
+
+// Resume reuses the session of an earlier login instead of starting another
+// one, as switches may only allow a single session. Requests return
+// ErrNotLoggedIn once the switch expired it.
+func (c *Client) Resume(session string) {
+	c.session = session
+}
+
+// Logout ends the session, if there is one. As switches differ in how they
+// end sessions and may close the connection instead of answering, it tries a
+// GET and then a POST of the logout page, and checks after each whether the
+// session ended with a page that requires it.
 func (c *Client) Logout(ctx context.Context) error {
 	if c.session == "" {
 		return nil
 	}
 
-	_, _, err := c.do(ctx, http.MethodPost, logoutPath, nil)
+	defer func() { c.session = "" }()
 
-	// Switches may close the connection instead of answering the logout, so
-	// whether the session ended is checked with a page that requires it.
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	var errs []error
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		_, _, err := c.do(ctx, method, logoutPath, nil)
+		if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+			errs = append(errs, err)
+
+			continue
+		}
+
 		_, err = c.get(ctx, poePath)
 
 		switch {
 		case errors.Is(err, ErrNotLoggedIn):
-			err = nil
-		case err == nil:
-			err = ErrSessionNotEnded
-		default:
-			err = fmt.Errorf("check logout: %w", err)
+			return nil
+		case err != nil:
+			return fmt.Errorf("check logout: %w", err)
 		}
 	}
 
-	c.session = ""
-
-	return err
+	return errors.Join(append([]error{ErrSessionNotEnded}, errs...)...)
 }
 
 // PoEPorts returns the PoE configuration of the ports.

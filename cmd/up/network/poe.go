@@ -20,8 +20,9 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webadmin"
 )
 
-// defaultPoETimeout is how long a request to the web interface may take.
-const defaultPoETimeout = 10 * time.Second
+// defaultPoETimeout is how long a request to the web interface may take, which
+// is slow on switches such as the GS308EPP.
+const defaultPoETimeout = 30 * time.Second
 
 // Hints of the errors of the PoE commands.
 const (
@@ -84,8 +85,10 @@ func (o *poeOptions) addFlags(cmd *cobra.Command) {
 	cmd.Flags().DurationVarP(&o.timeout, "timeout", "t", defaultPoETimeout, "time every request may take")
 }
 
-// session runs run with a session of the web interface of the device, which
-// it ends afterwards, even if the command is interrupted.
+// session runs run with a session of the web interface of the device. For a
+// stored switch, it reuses the stored session and only logs in once the switch
+// expired it, as switches may only allow a single session. For other devices,
+// it logs in and out again, even if the command is interrupted.
 func (o *poeOptions) session(
 	cmd *cobra.Command, device string, run func(context.Context, *webadmin.Client) error,
 ) error {
@@ -95,23 +98,65 @@ func (o *poeOptions) session(
 	}
 
 	password := cmp.Or(o.password, resolved.password)
-	if password == "" {
+	if password == "" && resolved.session == "" {
 		return cli.NewError(errNoPassword).WithHint(poePasswordHint)
 	}
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	baseURL := resolved.address
-	if !strings.Contains(baseURL, "://") {
-		baseURL = httpScheme + baseURL
+	client := webadmin.NewClient(webadminURL(resolved.address), &http.Client{Timeout: o.timeout})
+
+	if resolved.name != "" {
+		return poeError(o.reuseSession(ctx, client, resolved, password, run))
 	}
 
-	client := webadmin.NewClient(baseURL, &http.Client{Timeout: o.timeout})
+	return poeError(o.oneOffSession(ctx, client, password, run))
+}
 
-	err = client.Login(ctx, password)
+// reuseSession runs run with the stored session of the switch, and logs in and
+// stores the new session if there is none or the switch expired it. Commands
+// are idempotent and find an expired session before they change anything, so
+// they are run again after the login.
+func (o *poeOptions) reuseSession(
+	ctx context.Context, client *webadmin.Client, stored device, password string,
+	run func(context.Context, *webadmin.Client) error,
+) error {
+	if stored.session != "" {
+		client.Resume(stored.session)
+
+		err := run(ctx, client)
+		if !errors.Is(err, webadmin.ErrNotLoggedIn) {
+			return err
+		}
+	}
+
+	if password == "" {
+		return cli.NewError(errNoPassword).WithHint(poePasswordHint)
+	}
+
+	err := client.Login(ctx, password)
 	if err != nil {
-		return poeError(err)
+		return err //nolint:wrapcheck // poeError adds the hints.
+	}
+
+	err = storeSession(*o.configPath, stored.name, client.Session())
+	if err != nil {
+		return err
+	}
+
+	return run(ctx, client)
+}
+
+// oneOffSession runs run with a new session, which it ends afterwards, even if
+// the command is interrupted.
+func (o *poeOptions) oneOffSession(
+	ctx context.Context, client *webadmin.Client, password string,
+	run func(context.Context, *webadmin.Client) error,
+) error {
+	err := client.Login(ctx, password)
+	if err != nil {
+		return err //nolint:wrapcheck // poeError adds the hints.
 	}
 
 	defer func() {
@@ -125,7 +170,69 @@ func (o *poeOptions) session(
 		}
 	}()
 
-	return poeError(run(ctx, client))
+	return run(ctx, client)
+}
+
+// newLogoutSwitchCommand returns the command that ends the stored session of
+// a switch.
+func newLogoutSwitchCommand(configPath *string) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "logout NAME",
+		Short: "End the stored web session of a switch",
+		Long: "End the session of the web interface of the switch stored as NAME, which the PoE commands keep to " +
+			"reuse it, as the switch may only allow a single session. This frees the session for the web interface " +
+			"in a browser.",
+		Args: cobra.ExactArgs(1),
+	}
+
+	timeout := cmd.Flags().DurationP("timeout", "t", defaultPoETimeout, "time every request may take")
+
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		stored, err := resolveDevice(*configPath, args[0])
+		if err != nil {
+			return err
+		}
+
+		if stored.name == "" {
+			return cli.NewError(fmt.Errorf("%w %q", errUnknownSwitch, args[0])).WithHint(listSwitchesHint)
+		}
+
+		message := "No session of " + stored.name + " is stored."
+
+		if stored.session != "" {
+			client := webadmin.NewClient(webadminURL(stored.address), &http.Client{Timeout: *timeout})
+			client.Resume(stored.session)
+
+			// The session stays stored if the switch keeps it, so that it is
+			// reused instead of being left open.
+			err = client.Logout(cmd.Context())
+			if err != nil {
+				return poeError(err)
+			}
+
+			err = storeSession(*configPath, stored.name, "")
+			if err != nil {
+				return err
+			}
+
+			message = "Logged out of " + stored.name + "."
+		}
+
+		_, err = fmt.Fprintln(cmd.OutOrStdout(), cli.NewStyler(cmd.OutOrStdout()).Success(message))
+
+		return err //nolint:wrapcheck // Writing to the output only fails with it.
+	}
+
+	return cmd
+}
+
+// webadminURL returns the base URL of the web interface at the address.
+func webadminURL(address string) string {
+	if strings.Contains(address, "://") {
+		return address
+	}
+
+	return httpScheme + address
 }
 
 // newPoEStatusCommand returns the command that shows the PoE of the ports.

@@ -1771,15 +1771,24 @@ kbd {
   font-size: 11px;
 }
 
+/* Pages with a Markdown editor use the full width, and the preview gets the
+   larger share of it, so that it looks like the published post. */
+.content:has(.editor) {
+  max-width: none;
+  padding-left: 24px;
+  padding-right: 24px;
+}
+
 .editor {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   gap: 16px;
+  height: max(560px, 80vh);
 }
 
 .editor-pane {
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto minmax(0, 1fr);
   min-width: 0;
 }
 
@@ -1789,10 +1798,12 @@ kbd {
 
 .editor-pane .textarea {
   height: 100%;
+  min-height: 0;
   border: 0;
   border-radius: 0;
   background: none;
   box-shadow: none;
+  resize: none;
 }
 
 .editor-pane-source {
@@ -1804,17 +1815,13 @@ kbd {
 }
 
 .preview {
-  max-height: 900px;
+  padding: 28px 32px;
   overflow-y: auto;
   transition: opacity 120ms var(--ease);
 }
 
 .preview.htmx-request {
   opacity: 0.6;
-}
-
-.preview .prose {
-  font-size: 15px;
 }
 
 /* ==========================================================================
@@ -1824,6 +1831,12 @@ kbd {
 @media (max-width: 1024px) {
   .editor {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: max(480px, 70vh) max(480px, 70vh);
+    height: auto;
+  }
+
+  .preview {
+    padding: 24px;
   }
 
   .content {

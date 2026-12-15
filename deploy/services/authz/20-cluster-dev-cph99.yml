@@ -1,0 +1,11 @@
+# dev-cph99 is not managed by ArgoCD yet, so the release is installed by hand:
+#
+#   kubectl --context admin@dev-cph99 create namespace platform
+#   helm --kube-context admin@dev-cph99 upgrade --install authz charts/authz --namespace platform \
+#     -f deploy/services/authz/00-base.yml -f deploy/services/authz/10-env-dev.yml \
+#     -f deploy/services/authz/20-cluster-dev-cph99.yml
+
+global:
+  admins:
+    users:
+      - nicklas.frahm@gmail.com

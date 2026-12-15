@@ -41,7 +41,7 @@ func newFakeTasks() *fakeTasks {
 func newFakeTask(name string, phase task.TaskPhase) task.Task {
 	return task.Task{
 		Metadata: meta.ObjectMeta{Name: name},
-		Spec:     task.TaskSpec{Type: task.ChartUpgrade, Target: dex},
+		Spec:     task.TaskSpec{Type: task.ChartUpgrade, Application: dex},
 		Status: task.TaskStatus{
 			Phase:     phase,
 			CreatedAt: time.Unix(0, 0),
@@ -87,7 +87,7 @@ func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, er
 		return task.Task{}, task.ErrDisabled
 	}
 
-	if spec.Type != task.ChartUpgrade || spec.Target != dex {
+	if spec.Type != task.ChartUpgrade || spec.Application != dex {
 		return task.Task{}, fmt.Errorf("%w: unsupported", task.ErrInvalid)
 	}
 
@@ -110,7 +110,7 @@ type taskResponse struct {
 
 // taskForm is the form that creates a task of the given type for dex.
 func taskForm(taskType string) url.Values {
-	return url.Values{"type": {taskType}, "target": {dex}}
+	return url.Values{"type": {taskType}, "application": {dex}}
 }
 
 // postTask submits the form that creates a task without following redirects.
@@ -301,7 +301,7 @@ func TestChartReleaseAction(t *testing.T) {
 	t.Parallel()
 
 	releasing := newFakeTask(runningTask, task.TaskPhaseRunning)
-	releasing.Spec = task.TaskSpec{Type: task.ChartRelease, Target: dex}
+	releasing.Spec = task.TaskSpec{Type: task.ChartRelease, Application: dex}
 
 	running := newFakeTasks()
 	running.tasks = append(running.tasks, releasing)

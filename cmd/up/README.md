@@ -65,6 +65,8 @@ the file given with `--config`.
 | `up logout [name]`                | Delete the stored credentials of a server.              |
 | `up whoami [name]`                | Show who a server authenticates you as.                 |
 | `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
+| `up task create ...`              | Create a [task](#architecture), such as a chart release. |
+| `up task status <id>`             | Show the phase and pull request of a task.              |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster list`                 | List the clusters of the server in use.                 |
@@ -262,30 +264,67 @@ The domains are:
   and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
-  a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
+  a UUID v7 that sorts by creation time, a `type`, an `application` (the
+  chart it changes), optional `targets`, and a phase:
 
   | Phase       | Meaning                                                        |
   | ----------- | -------------------------------------------------------------- |
   | `Open`      | Created, but not started yet.                                  |
   | `Running`   | Opening its pull request, or waiting for it to be merged.      |
   | `Completed` | Its pull request was merged.                                   |
-  | `Failed`    | It could not open its pull request, or it was closed unmerged. |
+  | `Failed`    | It could not be planned or open its pull request, or it was closed unmerged. |
   | `Canceled`  | The base branch already contains its change, so it was closed. |
 
-  The only type is `ChartUpgrade`, started from the page of a chart with
-  outdated dependencies. It upgrades all dependencies of the chart to their
-  latest upstream version in `Chart.yaml`, bumps the chart's version by the
-  largest change of any dependency (major, minor or patch) and moves
-  `appVersion` along if it was the version of an upgraded dependency. Only the
-  values are replaced, so comments and formatting are kept.
+  A task changes its application in a single pull request, and only one
+  task of a type and application is in progress at a time. Each target is a
+  `service` with an optional `key`, whose meaning depends on the type:
+
+  - `ChartUpgrade` upgrades the dependencies of the chart named by
+    `application` (its directory in `charts/`) to their latest upstream
+    version in `Chart.yaml`: those whose names its targets give, or all of
+    them without targets. Its targets have no key. It bumps the chart's
+    version by the largest change of any upgraded dependency (major, minor or
+    patch) and moves `appVersion` along if it was the version of an upgraded
+    dependency. Only the values are replaced, so comments and formatting are
+    kept.
+  - `ChartRelease` releases the version in `charts/` of the chart named by
+    `application` to the outdated instances of the services its targets name,
+    or to all instances that deploy it without targets. The `key` of a target
+    is the dotted path of the value in the release files that holds the
+    version, `chart.tag` by default, such as `image.tag`. An optional
+    `version` is released instead of the version in `charts/`, to all
+    selected instances that deploy another version, so that a release can
+    also roll back.
+
+  The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
+  to all of its instances from the page of the chart. The CLI takes the
+  targets as a comma-separated list of `service[:key]`:
+
+  ```bash
+  up task create --type ChartUpgrade --application dex
+  up task create --type ChartUpgrade --application dex --targets postgresql
+  up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
+  up task create --type ChartRelease --application cert-manager --version 1.19.1
+  up task status <id>
+  ```
 
   Tasks are backed by their pull requests, so all replicas see the same tasks
   and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
-  task in a hidden marker in its description. Tasks are listed from the
-  labelled pull requests, cached for 30 seconds. A task only lives in the
-  memory of the replica that runs it until its pull request is open, and if
-  it fails before that. Tasks require the GitHub App, which needs read and
+  task in a hidden marker in its description. Every task runs as a durable
+  [workflow](#workflows) whose ID is the task's ID. Tasks are listed from
+  the table `tasks` in the database, which all replicas share, so listing
+  them makes no request to GitHub. Their workflows record their transitions
+  in it, the events of their pull requests record changes, such as merges,
+  right away, and every replica reconciles it with the labelled pull requests
+  and the workflows of the last 24 hours once a minute, which catches changes
+  that no event reported, such as without a webhook. A record is only
+  replaced by a state that was updated at the same time or later, so the
+  delayed list of GitHub does not undo a change. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  the `Open` task as soon as its workflow is queued; its progress, such as
+  its pull request or why it failed, shows in its status subresource
+  (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
+  such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled.
@@ -376,6 +415,50 @@ The schema is migrated on startup with [goose](https://github.com/pressly/goose)
 from the migrations in [`pkg/cache/migrations`](../../pkg/cache/migrations).
 up does not start without the database.
 
+### Workflows
+
+Tasks run as durable workflows (`pkg/workflow`) with
+[DBOS Transact](https://github.com/dbos-inc/dbos-transact-golang), which
+records them in the same database, in the `dbos` schema that DBOS migrates
+on startup. A task plans its change, checks for an equal task, commits the
+change, creates its branch, opens its pull request and labels it, each in a
+step whose result is recorded.
+
+- **Resuming:** Every replica resumes the workflows that are in flight when
+  it starts, after their last completed step, so that a restart neither
+  loses a task nor leaves a branch without a pull request or a pull request
+  without its label. Steps are retried and may run twice, such as when a
+  replica resumes a workflow during a rolling restart, so they are
+  idempotent: an existing branch or pull request of the task is reused.
+- **Deduplication:** Tasks are queued with the deduplication ID
+  `<type>/<target>`, so that replicas never run two equal tasks at once.
+- **Tracing:** A workflow started while serving a traced request records the
+  trace context with its input and continues the trace when it runs, also on
+  another replica or after a restart: starting it, the workflow and every
+  step that runs get spans, and the GitHub requests and events of the steps
+  join the trace. Workflows started outside of a trace run without spans.
+- **Changing workflows:** Workflows in flight resume with the code of the
+  release that runs them, which replays the steps they recorded, so their
+  steps must not change under them. Replicas only resume the workflows of
+  their application version, which is the major version of up, with or
+  without the prefix `v`, or `0` for builds without a semantic version, such
+  as `dev` (`workflowAppVersion` in
+  [`serve`](./serve/serve.go)). A major release therefore leaves the
+  workflows in flight of the previous one behind. Within a major version:
+  - Small changes are patches: `if patched, _ := ctx.Patched("name"); patched`
+    takes the new path in workflows that had not passed this point before
+    the release, while the others keep the old one. Once none takes the old
+    path, replace the branch with `ctx.DeprecatePatch("name")`, and remove
+    that once no workflow that recorded the patch runs anymore.
+  - Larger changes are a new version of the workflow, added to its
+    `workflow.Versions`, such as `{1: runV1, 2: run}`. Every version is
+    registered as `<name>/v<version>`, such as `task/v2`, and runs side by
+    side with the others: the workflows in flight finish with the version
+    they started, while every new workflow starts the latest version. Keep
+    a version as it is until none of its workflows is queued or running
+    anymore, then remove it. Versions share their input and output types,
+    so a new version may only add fields to them.
+
 ### Events
 
 Replicas and API clients learn about changes from events (`pkg/eventbus`),
@@ -418,7 +501,7 @@ and payloads are described by the AsyncAPI document
   closed or reopened pull requests of tasks and published container
   packages linked to the repository right away. Tasks publish their
   transitions; without a webhook, merged and closed pull requests are noticed
-  when the tasks are listed again.
+  when the tasks are reconciled with their pull requests.
 - **Consumers:** When a new commit is announced, every replica serves it
   right away and reloads the tasks, one replica fills the caches from it and
   one replica rebases the pull requests of all running tasks onto it: their
@@ -427,8 +510,7 @@ and payloads are described by the AsyncAPI document
   are canceled: their pull request is labelled `up-task-canceled`, closed
   with a comment and its branch deleted. Branches that hold commits the task
   did not make, such as fixes pushed by hand, are not rebased. When a task
-  changes, every replica reloads the tasks and renders the pages showing
-  them again. When a version of an artifact is published, one replica
+  changes, every replica records it and renders the pages showing it again. When a version of an artifact is published, one replica
   rebuilds the artifacts in the cache unless they were refreshed after the
   publication, which coalesces the packages of a release, and every replica
   renders the pages of the registry again once they were rebuilt. The same

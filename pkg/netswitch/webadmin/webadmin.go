@@ -1,10 +1,10 @@
-// Package webui controls the PoE ports of Netgear Plus switches, such as the
-// GS308EPP, through their web interface, as newer firmware of these switches
+// Package webadmin controls the PoE ports of Netgear Plus switches, such as the
+// GS308EPP, through the admin website of the switches, as their newer firmware
 // no longer supports NSDP.
 //
 // The login is the one of the login.js of the switches, and the PoE requests
 // are those of https://github.com/nitram509/ntgrrc.
-package webui
+package webadmin
 
 import (
 	"bytes"

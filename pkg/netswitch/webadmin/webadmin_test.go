@@ -1,4 +1,4 @@
-package webui_test
+package webadmin_test
 
 import (
 	"errors"
@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webui"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webadmin"
 )
 
 const (
@@ -41,14 +41,14 @@ type fakeSwitch struct {
 	loggedOut bool
 }
 
-func newFakeSwitch(t *testing.T) (*fakeSwitch, *webui.Client) {
+func newFakeSwitch(t *testing.T) (*fakeSwitch, *webadmin.Client) {
 	t.Helper()
 
 	fake := &fakeSwitch{enabled: map[int]bool{1: true, 2: false, 3: false}}
 	server := httptest.NewServer(fake)
 	t.Cleanup(server.Close)
 
-	return fake, webui.NewClient(server.URL, server.Client())
+	return fake, webadmin.NewClient(server.URL, server.Client())
 }
 
 func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
@@ -187,7 +187,7 @@ func TestEncryptPassword(t *testing.T) {
 	}
 
 	for _, test := range tests {
-		if got := webui.EncryptPassword(test.password, test.rand); got != test.want {
+		if got := webadmin.EncryptPassword(test.password, test.rand); got != test.want {
 			t.Fatalf("EncryptPassword(%q, %q) = %q, want %q", test.password, test.rand, got, test.want)
 		}
 	}
@@ -208,7 +208,7 @@ func TestPoEPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := webui.PoEPort{
+	want := webadmin.PoEPort{
 		ID: 1, Name: "cam-1", Enabled: true, PowerMode: "3", Priority: "2", LimitType: "2", Limit: "30.0",
 		DetectionType: "2", LongerDetection: "2",
 	}
@@ -261,11 +261,11 @@ func TestSetPoEErrors(t *testing.T) {
 		setup   func(fake *fakeSwitch)
 		wantErr error
 	}{
-		{name: "unknown port", port: 9, wantErr: webui.ErrUnknownPort},
-		{name: "rejected", port: 1, setup: func(fake *fakeSwitch) { fake.reject = "ERROR" }, wantErr: webui.ErrRejected},
+		{name: "unknown port", port: 9, wantErr: webadmin.ErrUnknownPort},
+		{name: "rejected", port: 1, setup: func(fake *fakeSwitch) { fake.reject = "ERROR" }, wantErr: webadmin.ErrRejected},
 		{
 			name: "not applied", port: 1, setup: func(fake *fakeSwitch) { fake.ignoreChanges = true },
-			wantErr: webui.ErrNotApplied,
+			wantErr: webadmin.ErrNotApplied,
 		},
 	}
 
@@ -297,13 +297,13 @@ func TestLoginErrors(t *testing.T) {
 	fake, client := newFakeSwitch(t)
 
 	err := client.Login(t.Context(), "wrong")
-	if !errors.Is(err, webui.ErrLoginFailed) {
-		t.Fatalf("got %v, want %v", err, webui.ErrLoginFailed)
+	if !errors.Is(err, webadmin.ErrLoginFailed) {
+		t.Fatalf("got %v, want %v", err, webadmin.ErrLoginFailed)
 	}
 
 	_, err = client.PoEPorts(t.Context())
-	if !errors.Is(err, webui.ErrNotLoggedIn) {
-		t.Fatalf("got %v, want %v", err, webui.ErrNotLoggedIn)
+	if !errors.Is(err, webadmin.ErrNotLoggedIn) {
+		t.Fatalf("got %v, want %v", err, webadmin.ErrNotLoggedIn)
 	}
 
 	fake.mu.Lock()
@@ -311,7 +311,7 @@ func TestLoginErrors(t *testing.T) {
 	fake.mu.Unlock()
 
 	err = client.Login(t.Context(), password)
-	if !errors.Is(err, webui.ErrSessionLimit) {
-		t.Fatalf("got %v, want %v", err, webui.ErrSessionLimit)
+	if !errors.Is(err, webadmin.ErrSessionLimit) {
+		t.Fatalf("got %v, want %v", err, webadmin.ErrSessionLimit)
 	}
 }

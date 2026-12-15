@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
-	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webui"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webadmin"
 )
 
 const (
@@ -37,7 +37,7 @@ func (s *poeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	case req.URL.Path == loginPage && s.sessionsFull:
 		_, _ = writer.Write([]byte("The maximum number of sessions has been reached."))
 	case req.URL.Path == loginPage:
-		if req.PostFormValue("password") == webui.EncryptPassword(poePassword, "1") {
+		if req.PostFormValue("password") == webadmin.EncryptPassword(poePassword, "1") {
 			http.SetCookie(writer, &http.Cookie{Name: "SID", Value: "session"}) //nolint:gosec // A fake of the switch.
 		}
 	case req.URL.Path == "/logout.cgi":
@@ -122,14 +122,14 @@ func TestPoEErrors(t *testing.T) {
 		{name: "invalid port", args: []string{poeCmd, "off", device, "0", pwFlag, poePassword},
 			wantErr: errInvalidPort, wantHint: invalidPortHint},
 		{name: "session limit", args: []string{poeCmd, "off", device, "1", pwFlag, poePassword},
-			wantErr: webui.ErrSessionLimit, wantHint: sessionLimitHint},
+			wantErr: webadmin.ErrSessionLimit, wantHint: sessionLimitHint},
 	})
 }
 
 func TestPoEHints(t *testing.T) {
 	t.Parallel()
 
-	if hint := cli.HintOf(poeError(webui.ErrLoginFailed)); hint != loginFailedHint {
+	if hint := cli.HintOf(poeError(webadmin.ErrLoginFailed)); hint != loginFailedHint {
 		t.Fatalf("got %q, want %q", hint, loginFailedHint)
 	}
 

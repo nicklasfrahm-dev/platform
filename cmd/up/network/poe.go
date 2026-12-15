@@ -16,7 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
-	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webui"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webadmin"
 )
 
 // defaultPoETimeout is how long a request to the web interface may take.
@@ -79,7 +79,9 @@ func (o *poeOptions) addFlags(cmd *cobra.Command) {
 
 // session runs run with a session of the web interface of the device, which
 // it ends afterwards, even if the command is interrupted.
-func (o *poeOptions) session(cmd *cobra.Command, device string, run func(context.Context, *webui.Client) error) error {
+func (o *poeOptions) session(
+	cmd *cobra.Command, device string, run func(context.Context, *webadmin.Client) error,
+) error {
 	if o.password == "" {
 		return cli.NewError(errNoPassword).WithHint(poePasswordHint)
 	}
@@ -92,7 +94,7 @@ func (o *poeOptions) session(cmd *cobra.Command, device string, run func(context
 		baseURL = httpScheme + device
 	}
 
-	client := webui.NewClient(baseURL, &http.Client{Timeout: o.timeout})
+	client := webadmin.NewClient(baseURL, &http.Client{Timeout: o.timeout})
 
 	err := client.Login(ctx, o.password)
 	if err != nil {
@@ -123,7 +125,7 @@ func newPoEStatusCommand() *cobra.Command {
 			"hostname DEVICE.",
 		Args: cobra.ExactArgs(maxPoEDeviceArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return opts.session(cmd, args[0], func(ctx context.Context, client *webui.Client) error {
+			return opts.session(cmd, args[0], func(ctx context.Context, client *webadmin.Client) error {
 				ports, err := client.PoEPorts(ctx)
 				if err != nil {
 					return err //nolint:wrapcheck // poeError adds the hints.
@@ -174,7 +176,7 @@ func newPoESwitchCommand(enabled bool) *cobra.Command {
 				return err
 			}
 
-			err = opts.session(cmd, args[0], func(ctx context.Context, client *webui.Client) error {
+			err = opts.session(cmd, args[0], func(ctx context.Context, client *webadmin.Client) error {
 				for _, port := range ports {
 					err := client.SetPoE(ctx, port, enabled)
 					if err != nil {
@@ -224,15 +226,15 @@ func poeError(err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, webui.ErrSessionLimit):
+	case errors.Is(err, webadmin.ErrSessionLimit):
 		return cli.NewError(err).WithHint(sessionLimitHint)
-	case errors.Is(err, webui.ErrLoginFailed):
+	case errors.Is(err, webadmin.ErrLoginFailed):
 		return cli.NewError(err).WithHint(loginFailedHint)
-	case errors.Is(err, webui.ErrNotLoggedIn):
+	case errors.Is(err, webadmin.ErrNotLoggedIn):
 		return cli.NewError(err).WithHint(sessionExpiredHint)
-	case errors.Is(err, webui.ErrUnknownPort):
+	case errors.Is(err, webadmin.ErrUnknownPort):
 		return cli.NewError(err).WithHint(poePortHint)
-	case errors.Is(err, webui.ErrUnexpectedPage):
+	case errors.Is(err, webadmin.ErrUnexpectedPage):
 		return cli.NewError(err).WithHint(poeDeviceHint)
 	default:
 		return cli.NewError(err)
@@ -254,7 +256,7 @@ func priorityName(priority string) string {
 }
 
 // limitName returns the PoE power limit of a port.
-func limitName(port webui.PoEPort) string {
+func limitName(port webadmin.PoEPort) string {
 	switch port.LimitType {
 	case poeLimitTypeNone:
 		return "none"

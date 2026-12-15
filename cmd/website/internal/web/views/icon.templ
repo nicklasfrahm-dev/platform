@@ -28,6 +28,7 @@ const (
 	iconNews     iconName = "newspaper"
 	iconPlus     iconName = "plus"
 	iconPull     iconName = "git-pull-request"
+	iconTalks    iconName = "presentation"
 	iconRSS      iconName = "rss"
 	iconSave     iconName = "save"
 	iconTag      iconName = "tag"
@@ -41,6 +42,8 @@ func profileIcon(name string) iconName {
 		return iconGitHub
 	case "linkedin":
 		return iconLinkedIn
+	case "talks":
+		return iconTalks
 	case "mail":
 		return iconMail
 	case "rss":
@@ -124,6 +127,10 @@ templ icon(name iconName) {
 			case iconPlus:
 				<path d="M5 12h14"></path>
 				<path d="M12 5v14"></path>
+			case iconTalks:
+				<path d="M2 3h20"></path>
+				<path d="M21 3v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V3"></path>
+				<path d="m7 21 5-5 5 5"></path>
 			case iconPull:
 				<circle cx="18" cy="18" r="3"></circle>
 				<circle cx="6" cy="6" r="3"></circle>

@@ -2,8 +2,8 @@
 name: Nicklas Frahm
 role: Platform Engineer
 description: Welcome to Nicklas Frahm's personal website. Find basic information about me, my blog and my profiles.
-avatar: https://github.com/nicklasfrahm.png
-avatarAlt: Nicklas Frahm in Baux with the blurred Provence in the background
+avatar: https://cdn.sessionize.com/image/f530-400o400o2-7ThShKNpbXoJSQcLufqqnE.jpg
+avatarAlt: Nicklas Frahm smiling in a dark shirt
 skills:
   - Kubernetes
   - Golang

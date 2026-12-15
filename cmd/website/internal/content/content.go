@@ -63,7 +63,7 @@ var (
 // Icons are the icons that profiles may show.
 //
 //nolint:gochecknoglobals // A fixed set of icons.
-var Icons = []string{"github", "linkedin", "mail", "rss", "link"}
+var Icons = []string{"github", "linkedin", "talks", "mail", "rss", "link"}
 
 // Date is a calendar day in the front matter, such as 2026-12-15.
 type Date struct {

@@ -1,5 +1,5 @@
 # Profiles are shown as icons next to the introduction. Their icon is one of
-# github, linkedin, mail, rss or link.
+# github, linkedin, talks, mail, rss or link.
 profiles:
   - name: GitHub
     url: https://github.com/nicklasfrahm
@@ -7,6 +7,9 @@ profiles:
   - name: LinkedIn
     url: https://www.linkedin.com/in/nicklasfrahm
     icon: linkedin
+  - name: Sessionize
+    url: https://sessionize.com/nicklasfrahm
+    icon: talks
   - name: Blog feed
     url: https://nicklasfrahm.dev/feed.xml
     icon: rss

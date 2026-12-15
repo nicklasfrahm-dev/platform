@@ -1,7 +1,7 @@
 ---
 name: Nicklas Frahm
-role: Platform Engineer
-description: Welcome to Nicklas Frahm's personal website. Find basic information about me, my blog and my profiles.
+role: Director of Platform Engineering at Corti.ai
+description: Nicklas Frahm is Director of Platform Engineering at Corti.ai. Find his blog, talks and profiles.
 avatar: https://cdn.sessionize.com/image/f530-400o400o2-7ThShKNpbXoJSQcLufqqnE.jpg
 avatarAlt: Nicklas Frahm smiling in a dark shirt
 skills:
@@ -20,4 +20,6 @@ skills:
   - Svelte
 ---
 
-I'm a platform engineer with a passion for networking and sustainability. I've been working with Kubernetes and cloud-native technologies for more than 5 years.
+You may either find me in the depths of a Kubernetes cluster, messing with load balancers, gateways, ingress and BGP, or in between server racks. While I predominantly work with cloud-based infrastructure, I am passionate about bringing the programmability of the cloud into more data centers using cloud-native technologies.
+
+During the day, I lead the Platform Engineering team at Corti.ai.

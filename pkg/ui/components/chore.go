@@ -71,7 +71,7 @@ func autoMergeChores(tasks []task.Task) []Chore {
 
 		chores = append(chores, Chore{
 			Icon:     atoms.IconTasks,
-			Title:    "Enable auto-merge of " + pullRequestLabel(*pull),
+			Title:    "Review and enable auto-merge of " + pullRequestLabel(*pull) + " to schedule its release",
 			Detail:   taskTitle(item),
 			Href:     templ.URL(pull.Url),
 			External: true,

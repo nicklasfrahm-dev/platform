@@ -91,7 +91,9 @@ func taskChoreTests() []choreTest {
 		{
 			name:    "task without auto-merge",
 			sources: components.ChoreSources{Tasks: []task.Task{runningTask(upgrade, false)}},
-			want:    []string{"Enable auto-merge of #7 | no auto-merge | https://github.com/pr/7"},
+			want: []string{
+				"Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
+			},
 		},
 		{
 			name:    "task with auto-merge",

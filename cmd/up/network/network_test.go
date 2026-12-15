@@ -100,9 +100,10 @@ func runErrorTests(t *testing.T, tests []errorTest) {
 func TestScanErrors(t *testing.T) {
 	t.Parallel()
 
-	runErrorTests(t, []errorTest{
-		{name: "without interface", args: []string{"scan"}, wantErr: errNoInterface, wantHint: noInterfaceHint},
-	})
+	_, err := run(t, switchCmd, "scan", ifaceFlag, "does-not-exist")
+	if err == nil || !strings.Contains(err.Error(), "does-not-exist") {
+		t.Fatalf("got %v, want an error for the unknown interface", err)
+	}
 }
 
 func TestGetErrors(t *testing.T) {

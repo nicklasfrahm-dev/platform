@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch"
@@ -321,7 +322,7 @@ func (c *Client) request(ctx context.Context, target Target, request *Message) (
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
-	responses, err := Send(ctx, target.IP, request)
+	responses, err := Send(ctx, c.ifaceName, target.IP, request)
 	if err != nil {
 		return nil, err
 	}
@@ -337,11 +338,11 @@ func (c *Client) request(ctx context.Context, target Target, request *Message) (
 	return devices, nil
 }
 
-// Send sends the request to the IP, or broadcasts it if the IP is nil, and
-// returns the responses that arrive until the context is done. The context
-// must have a deadline, after which the responses are returned. If it is
-// canceled instead, its error is returned.
-func Send(ctx context.Context, dst net.IP, request *Message) ([]Message, error) {
+// Send sends the request through the network interface to the IP, or
+// broadcasts it if the IP is nil, and returns the responses that arrive until
+// the context is done. The context must have a deadline, after which the
+// responses are returned. If it is canceled instead, its error is returned.
+func Send(ctx context.Context, ifaceName string, dst net.IP, request *Message) ([]Message, error) {
 	payload, err := request.MarshalBinary()
 	if err != nil {
 		return nil, err
@@ -349,7 +350,7 @@ func Send(ctx context.Context, dst net.IP, request *Message) ([]Message, error) 
 
 	// Switches respond to the broadcast address, so the socket listens on
 	// every address of the client port.
-	var config net.ListenConfig
+	config := listenConfig(ifaceName)
 
 	conn, err := config.ListenPacket(ctx, "udp4", fmt.Sprintf(":%d", ClientPort))
 	if err != nil {
@@ -449,6 +450,9 @@ func sortedDevices(byMAC map[string]Device) []Device {
 // Driver discovers switches via NSDP for netswitch.Scan.
 type Driver struct {
 	options []Option
+	// mu serializes the scans of several interfaces where their sockets can
+	// not share the client port.
+	mu sync.Mutex
 }
 
 // NewDriver returns a driver whose clients use the options.
@@ -463,6 +467,11 @@ func (d *Driver) Name() string {
 
 // Scan returns the switches that respond via NSDP on the network interface.
 func (d *Driver) Scan(ctx context.Context, ifaceName string) ([]netswitch.Device, error) {
+	if !pinsInterface {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+	}
+
 	keys := []string{keyName, keyModel, keyMAC, keyIP, keyDHCP, keyFirmware}
 
 	found, err := NewClient(ifaceName, d.options...).Get(ctx, Target{}, keys)

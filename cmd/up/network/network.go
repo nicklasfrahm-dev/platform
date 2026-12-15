@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"slices"
@@ -28,8 +29,11 @@ import (
 // interfacesCommand is the command that lists the network interfaces.
 const interfacesCommand = "up network switch interfaces"
 
-// nameColumn is the header of the column of names of tables.
-const nameColumn = "NAME"
+// Headers of the columns of names and network interfaces of tables.
+const (
+	nameColumn      = "NAME"
+	interfaceColumn = "INTERFACE"
+)
 
 // Hints of the errors of the commands.
 const (
@@ -147,42 +151,62 @@ func newScanCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "scan",
 		Short: "Discover the switches on the network",
-		Long: "Discover the switches on the network of the interface via NSDP and via UPnP, as newer firmware of " +
-			"some switches, such as the GS308EPP V2, no longer supports NSDP. The DRIVER column shows the " +
-			"protocol that found a switch, and only switches found via NSDP can be configured.",
+		Long: "Discover the switches on the network of the interface, or of every interface that " +
+			"`" + interfacesCommand + "` lists in parallel, via NSDP and via UPnP, as newer firmware of some " +
+			"switches, such as the GS308EPP V2, no longer supports NSDP. The DRIVER and INTERFACE columns show the " +
+			"protocol and the interface that found a switch, and only switches found via NSDP can be configured.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			ifaces := []string{opts.iface}
 			if opts.iface == "" {
-				return cli.NewError(errNoInterface).WithHint(noInterfaceHint)
+				all, err := netswitch.Interfaces()
+				if err != nil {
+					return err //nolint:wrapcheck // The error describes the interfaces.
+				}
+
+				if len(all) == 0 {
+					return errNoInterfaces
+				}
+
+				ifaces = all
 			}
 
-			devices, err := netswitch.Scan(cmd.Context(), opts.iface,
+			devices, err := netswitch.Scan(cmd.Context(), ifaces,
 				nsdp.NewDriver(nsdp.WithTimeout(opts.timeout), nsdp.WithRetries(opts.retries)),
 				upnp.NewDriver(upnp.DefaultTimeout),
 			)
-			if err != nil {
+			if len(devices) == 0 {
 				return deviceError(err)
 			}
 
-			rows := make([][]string, len(devices))
-			for index, device := range devices {
-				dhcp := "-"
-				if device.DHCP != nil {
-					dhcp = strconv.FormatBool(*device.DHCP)
-				}
-
-				rows[index] = []string{device.Driver, orDash(device.Name), orDash(device.Model), device.MAC.String(),
-					device.IP.String(), dhcp, orDash(device.Firmware)}
+			if err != nil {
+				slog.Warn("Failed to scan some interfaces", "error", err)
 			}
 
-			return printTable(cmd.OutOrStdout(), []string{"DRIVER", nameColumn, "MODEL", "MAC", "IP", "DHCP", "FIRMWARE"},
-				rows)
+			return printDevices(cmd.OutOrStdout(), devices)
 		},
 	}
 
 	opts.addFlags(cmd)
 
 	return cmd
+}
+
+// printDevices prints the devices found by a scan as a table.
+func printDevices(out io.Writer, devices []netswitch.Device) error {
+	rows := make([][]string, len(devices))
+	for index, device := range devices {
+		dhcp := "-"
+		if device.DHCP != nil {
+			dhcp = strconv.FormatBool(*device.DHCP)
+		}
+
+		rows[index] = []string{device.Driver, device.Interface, orDash(device.Name), orDash(device.Model),
+			device.MAC.String(), device.IP.String(), dhcp, orDash(device.Firmware)}
+	}
+
+	return printTable(out, []string{"DRIVER", interfaceColumn, nameColumn, "MODEL", "MAC", "IP", "DHCP", "FIRMWARE"},
+		rows)
 }
 
 // newGetCommand returns the command that reads configuration keys.
@@ -342,19 +366,20 @@ func newInterfacesCommand() *cobra.Command {
 			"commands need to reach the switches.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			ifaces, err := net.Interfaces()
+			names, err := netswitch.Interfaces()
 			if err != nil {
-				return fmt.Errorf("list interfaces: %w", err)
+				return err //nolint:wrapcheck // The error describes the interfaces.
 			}
 
-			rows := make([][]string, 0, len(ifaces))
+			rows := make([][]string, 0, len(names))
 
-			for _, iface := range ifaces {
-				if len(iface.HardwareAddr) == 0 || iface.Flags&net.FlagUp == 0 {
+			for _, name := range names {
+				iface, err := net.InterfaceByName(name)
+				if err != nil {
 					continue
 				}
 
-				ip, err := netswitch.InterfaceIPv4(&iface)
+				ip, err := netswitch.InterfaceIPv4(iface)
 				if err != nil {
 					continue
 				}
@@ -366,7 +391,7 @@ func newInterfacesCommand() *cobra.Command {
 				return errNoInterfaces
 			}
 
-			return printTable(cmd.OutOrStdout(), []string{"INTERFACE", "MAC", "IP"}, rows)
+			return printTable(cmd.OutOrStdout(), []string{interfaceColumn, "MAC", "IP"}, rows)
 		},
 	}
 }

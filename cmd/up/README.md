@@ -163,8 +163,10 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 
 - `up network switch interfaces` lists the interfaces that are up and have an
   IPv4 address, which the other commands take as `--interface`.
-- `up network switch scan -i <interface>` lists the switches found via NSDP and
-  UPnP.
+- `up network switch scan [-i <interface>]` lists the switches found via NSDP
+  and UPnP on the interface, or on every listed interface in parallel. On
+  Linux, the NSDP sockets are bound to their interface, so that the broadcasts
+  leave through it instead of the interface of the default route.
 - `up network switch keys` lists the configuration keys and whether they are
   writable.
 - `up network switch get <device> <key>...` reads keys of the switch with the

@@ -218,7 +218,7 @@ func newListSwitchesCommand(configPath *string) *cobra.Command {
 				rows[index] = []string{entry.Name, entry.Address, orDash(entry.Interface), password}
 			}
 
-			return printTable(cmd.OutOrStdout(), []string{nameColumn, "ADDRESS", "INTERFACE", "PASSWORD"}, rows)
+			return printTable(cmd.OutOrStdout(), []string{nameColumn, "ADDRESS", interfaceColumn, "PASSWORD"}, rows)
 		},
 	}
 }

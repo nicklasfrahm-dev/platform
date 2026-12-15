@@ -165,7 +165,7 @@ func newStore(t *testing.T, fake *fakeGitHub) *github.Store {
 func newChange() content.Change {
 	return content.Change{
 		Entry:   "posts/hello",
-		Message: "feat(website): add post hello",
+		Message: "chore(website): add post hello",
 		Author:  content.Author{Name: "Jane", Email: "jane@example.com"},
 		Files:   map[string][]byte{"posts/hello.md": []byte("hello")},
 	}

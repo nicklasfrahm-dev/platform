@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: ncp-nue01-k8s0003
+  name: ncp-nue01-k8s-0003
 spec:
   hardware:
     vendor: "netcup"

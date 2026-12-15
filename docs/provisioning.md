@@ -4,15 +4,15 @@ This guide provisions a new Talos cluster and hands it over to ArgoCD, using `st
 
 ## Naming
 
-| Thing           | Format                          | Example                                  |
-| --------------- | ------------------------------- | ---------------------------------------- |
-| Cluster         | `<environment>-<location>`      | `stg-nue01`                              |
-| Talos directory | `clusters/<location>`           | `clusters/nue01`                         |
-| Node            | `<provider>-<location>-k8sNNNN` | `ncp-nue01-k8s0001`                      |
-| Node hostname   | `<node>.srv.<domain>`           | `ncp-nue01-k8s0001.srv.nicklasfrahm.dev` |
-| API endpoint    | `<cluster>.<domain>:6443`       | `stg-nue01.nicklasfrahm.dev:6443`        |
-| OIDC issuer     | `oidc.<cluster>.<domain>`       | `oidc.stg-nue01.nicklasfrahm.dev`        |
-| Other hostnames | `<name>.<cluster>.<domain>`     | `argocd.stg-nue01.nicklasfrahm.dev`      |
+| Thing           | Format                           | Example                                   |
+| --------------- | -------------------------------- | ----------------------------------------- |
+| Cluster         | `<environment>-<location>`       | `stg-nue01`                               |
+| Talos directory | `clusters/<location>`            | `clusters/nue01`                          |
+| Node            | `<provider>-<location>-k8s-NNNN` | `ncp-nue01-k8s-0001`                      |
+| Node hostname   | `<node>.srv.<domain>`            | `ncp-nue01-k8s-0001.srv.nicklasfrahm.dev` |
+| API endpoint    | `<cluster>.<domain>:6443`        | `stg-nue01.nicklasfrahm.dev:6443`         |
+| OIDC issuer     | `oidc.<cluster>.<domain>`        | `oidc.stg-nue01.nicklasfrahm.dev`         |
+| Other hostnames | `<name>.<cluster>.<domain>`      | `argocd.stg-nue01.nicklasfrahm.dev`       |
 
 ## DNS
 

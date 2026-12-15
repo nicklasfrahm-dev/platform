@@ -1,6 +1,7 @@
 package network
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,8 @@ const defaultPoETimeout = 10 * time.Second
 
 // Hints of the errors of the PoE commands.
 const (
-	poePasswordHint  = "Pass the password of the web interface of the switch with --password."
+	poePasswordHint = "Pass the password of the web interface of the switch with --password, or store it " +
+		"with `up network switch add`."
 	poePortHint      = "List the PoE ports with `up network switch poe status`."
 	invalidPortHint  = "Pass ports such as 1 2 or 1,2."
 	sessionLimitHint = "The switch may only allow a single web session. Log out of its web interface or " +
@@ -47,7 +49,7 @@ var errInvalidPort = errors.New("invalid port")
 
 // newPoECommand returns the commands that show and switch the PoE of the
 // ports of a switch.
-func newPoECommand() *cobra.Command {
+func newPoECommand(configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "poe",
 		Short: "Show and switch the PoE of the ports of a switch",
@@ -60,7 +62,8 @@ func newPoECommand() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(newPoEStatusCommand(), newPoESwitchCommand(true), newPoESwitchCommand(false))
+	cmd.AddCommand(newPoEStatusCommand(configPath), newPoESwitchCommand(configPath, true),
+		newPoESwitchCommand(configPath, false))
 
 	return cmd
 }
@@ -69,6 +72,9 @@ func newPoECommand() *cobra.Command {
 type poeOptions struct {
 	password string
 	timeout  time.Duration
+	// configPath is the path of the client configuration, which stores the
+	// switches.
+	configPath *string
 }
 
 // addFlags adds the flags of the options to the command.
@@ -82,21 +88,27 @@ func (o *poeOptions) addFlags(cmd *cobra.Command) {
 func (o *poeOptions) session(
 	cmd *cobra.Command, device string, run func(context.Context, *webadmin.Client) error,
 ) error {
-	if o.password == "" {
+	resolved, err := resolveDevice(*o.configPath, device)
+	if err != nil {
+		return err
+	}
+
+	password := cmp.Or(o.password, resolved.password)
+	if password == "" {
 		return cli.NewError(errNoPassword).WithHint(poePasswordHint)
 	}
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	baseURL := device
-	if !strings.Contains(device, "://") {
-		baseURL = httpScheme + device
+	baseURL := resolved.address
+	if !strings.Contains(baseURL, "://") {
+		baseURL = httpScheme + baseURL
 	}
 
 	client := webadmin.NewClient(baseURL, &http.Client{Timeout: o.timeout})
 
-	err := client.Login(ctx, o.password)
+	err = client.Login(ctx, password)
 	if err != nil {
 		return poeError(err)
 	}
@@ -115,14 +127,15 @@ func (o *poeOptions) session(
 }
 
 // newPoEStatusCommand returns the command that shows the PoE of the ports.
-func newPoEStatusCommand() *cobra.Command {
-	opts := &poeOptions{}
+func newPoEStatusCommand(configPath *string) *cobra.Command {
+	opts := &poeOptions{configPath: configPath}
 
 	cmd := &cobra.Command{
 		Use:   poeStatusCommand + " DEVICE",
 		Short: "Show the PoE of the ports of a switch",
 		Long: "Show the PoE configuration of the ports of the switch whose web interface has the IP address or " +
-			"hostname DEVICE.",
+			"hostname DEVICE. DEVICE may also name a switch stored with `up network switch add`, whose password is " +
+			"used unless --password is given.",
 		Args: cobra.ExactArgs(maxPoEDeviceArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return opts.session(cmd, args[0], func(ctx context.Context, client *webadmin.Client) error {
@@ -155,8 +168,8 @@ func newPoEStatusCommand() *cobra.Command {
 
 // newPoESwitchCommand returns the command that turns the PoE of ports on or
 // off.
-func newPoESwitchCommand(enabled bool) *cobra.Command {
-	opts := &poeOptions{}
+func newPoESwitchCommand(configPath *string, enabled bool) *cobra.Command {
+	opts := &poeOptions{configPath: configPath}
 
 	state := poeOff
 	if enabled {
@@ -167,7 +180,8 @@ func newPoESwitchCommand(enabled bool) *cobra.Command {
 		Use:   state + " DEVICE PORT...",
 		Short: "Turn the PoE of ports of a switch " + state,
 		Long: "Turn the PoE of the ports PORT, numbered from 1, of the switch whose web interface has the IP " +
-			"address or hostname DEVICE " + state + ", keeping their other PoE settings. Ports that already are " +
+			"address or hostname DEVICE " + state + ", keeping their other PoE settings. DEVICE may also name a " +
+			"switch stored with `up network switch add`. Ports that already are " +
 			state + " are left as they are. Turning the PoE of a port off cuts the power of the device on it.",
 		Args: cobra.MinimumNArgs(minPoESwitchArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {

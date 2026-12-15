@@ -181,6 +181,17 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
   again, as the switch may only allow a single web session, re-reads the
   settings before every change and checks that the switch applied it.
 
+`up network switch add <name> --address <address> [-i <interface>]` stores a
+switch in the client configuration and prompts for its password, or reads it
+from stdin, so that it never shows up in the shell history. The password is
+stored in `credentials/switches/<name>.json` next to the configuration, which
+only the user may read. `get`, `set` and `poe` then take `<name>` in the place
+of the address and use the stored interface and password unless `--interface`
+or `--password` are given. With a stored password, `get` authenticates its
+reads, so a wrong one counts towards the lockout of the switch.
+`up network switch list` lists the stored switches and
+`up network switch remove <name>` removes one with its password.
+
 Every operation is sent `--retries` more times, waiting `--timeout` for
 responses each time, as switches often miss the first request while they
 resolve the MAC address of the client. The GS308E with firmware 1.00.11

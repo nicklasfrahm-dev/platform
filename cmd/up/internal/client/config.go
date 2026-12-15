@@ -48,6 +48,8 @@ type Config struct {
 	Current string `yaml:"current,omitempty"`
 	// Servers are the servers that were added.
 	Servers []Server `yaml:"servers,omitempty"`
+	// Switches are the network switches that were added.
+	Switches []Switch `yaml:"switches,omitempty"`
 }
 
 // Server is a Server added with `up config add`.

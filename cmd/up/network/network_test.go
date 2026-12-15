@@ -3,6 +3,7 @@ package network
 import (
 	"bytes"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,14 +11,28 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
 )
 
-// run runs `up network` with the args and returns its output.
+// run runs `up network` with the args and an empty client configuration, and
+// returns its output.
 func run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	return runWith(t, filepath.Join(t.TempDir(), "config.yaml"), "", args...)
+}
+
+// runWith runs `up network` with the args, the client configuration at
+// configPath and stdin, and returns its output.
+func runWith(t *testing.T, configPath, stdin string, args ...string) (string, error) {
 	t.Helper()
 
 	var out bytes.Buffer
 
+	if len(args) > 0 && args[0] == switchCmd {
+		args = append(args, "--config", configPath)
+	}
+
 	cmd := RootCommand()
 	cmd.SetArgs(args)
+	cmd.SetIn(strings.NewReader(stdin))
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
 	cmd.SilenceErrors = true

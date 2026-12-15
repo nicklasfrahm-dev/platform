@@ -420,6 +420,11 @@ func TestPages(t *testing.T) {
 			if !strings.Contains(body, `sse-connect="`+testCase.stream+`"`) {
 				t.Fatalf("page does not connect to %s:\n%s", testCase.stream, body)
 			}
+
+			// Streamed fragments are morphed into the page instead of replacing it.
+			if !strings.Contains(body, `hx-ext="sse, morph" hx-swap="morph:innerHTML"`) {
+				t.Fatal("page does not morph streamed fragments")
+			}
 		})
 	}
 }
@@ -435,7 +440,11 @@ func TestStatic(t *testing.T) {
 
 	// The layout must reference the vendored scripts, which must be served.
 	page := get(t, server.URL+"/app/")
-	for _, script := range []string{"/app/static/vendor/htmx-2.0.4.min.js", "/app/static/vendor/htmx-ext-sse-2.2.2.js"} {
+	for _, script := range []string{
+		"/app/static/vendor/htmx-2.0.4.min.js",
+		"/app/static/vendor/htmx-ext-sse-2.2.4.js",
+		"/app/static/vendor/idiomorph-ext-0.8.0.min.js",
+	} {
 		if !strings.Contains(page, `src="`+script+`"`) {
 			t.Fatalf("layout does not load %s", script)
 		}

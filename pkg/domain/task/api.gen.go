@@ -68,6 +68,7 @@ func (e TaskPhase) Valid() bool {
 const (
 	ChartRelease TaskType = "ChartRelease"
 	ChartUpgrade TaskType = "ChartUpgrade"
+	TalosRollout TaskType = "TalosRollout"
 )
 
 // Valid indicates whether the value is a known member of the TaskType enum.
@@ -77,6 +78,8 @@ func (e TaskType) Valid() bool {
 		return true
 	case ChartUpgrade:
 		return true
+	case TalosRollout:
+		return true
 	default:
 		return false
 	}
@@ -84,13 +87,16 @@ func (e TaskType) Valid() bool {
 
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
-	// Spec What the task changes, in a single pull request. Only one task of a
-	// type and application is in progress at a time. ChartUpgrade tasks
+	// Spec What the task changes, in a single pull request, unless it is a
+	// TalosRollout task. Only one task of a type and application is in
+	// progress at a time, while TalosRollout tasks of a cluster are queued
+	// and run one after another. ChartUpgrade tasks
 	// upgrade the dependencies of the chart named by application, those
 	// their targets name or all of them without targets. ChartRelease tasks
 	// release the version in charts/ of the chart named by application, to
 	// the instances of the services their targets name, or to all instances
-	// that deploy it without targets.
+	// that deploy it without targets. TalosRollout tasks roll out the
+	// cluster named by application, and have neither version nor targets.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -143,15 +149,36 @@ type Task struct {
 	// Metadata Metadata of a resource.
 	Metadata ObjectMeta `json:"metadata"`
 
-	// Spec What the task changes, in a single pull request. Only one task of a
-	// type and application is in progress at a time. ChartUpgrade tasks
+	// Spec What the task changes, in a single pull request, unless it is a
+	// TalosRollout task. Only one task of a type and application is in
+	// progress at a time, while TalosRollout tasks of a cluster are queued
+	// and run one after another. ChartUpgrade tasks
 	// upgrade the dependencies of the chart named by application, those
 	// their targets name or all of them without targets. ChartRelease tasks
 	// release the version in charts/ of the chart named by application, to
 	// the instances of the services their targets name, or to all instances
-	// that deploy it without targets.
+	// that deploy it without targets. TalosRollout tasks roll out the
+	// cluster named by application, and have neither version nor targets.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
+}
+
+// TaskCommit The commit of the configuration that a TalosRollout task rolls out:
+// the commit that was served when it planned, which is the commit of
+// the push that queued it or a newer one.
+type TaskCommit struct {
+	// Sha Example: 9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4
+	Sha string `json:"sha"`
+
+	// Title The first line of the message of the commit.
+	//
+	// Example: feat(config): upgrade prd-cph02 to talos v1.14.8 (#623)
+	Title string `json:"title,omitempty"`
+
+	// Url Web page of the commit.
+	//
+	// Example: https://github.com/nicklasfrahm-dev/platform/commit/9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4
+	Url string `json:"url,omitempty"`
 }
 
 // TaskList defines model for TaskList.
@@ -168,23 +195,27 @@ type TaskList struct {
 }
 
 // TaskPhase Open tasks have not started yet. Running tasks are opening their pull
-// request or wait for it to be merged. Completed tasks have been merged.
-// Failed tasks could not be planned, such as for a chart that is up to
-// date, could not open their pull request, or it was closed without
-// merging. Canceled tasks were superseded by a change of the
+// request, wait for it to be merged, or execute their plan. Completed
+// tasks have been merged or executed. Failed tasks could not be planned,
+// such as for a chart that is up to date, could not open their pull
+// request, it was closed without merging, or their plan could not be
+// executed. Canceled tasks were superseded by a change of the
 // base branch, which already contains what they would change, and their
 // pull request was closed.
 type TaskPhase string
 
-// TaskSpec What the task changes, in a single pull request. Only one task of a
-// type and application is in progress at a time. ChartUpgrade tasks
+// TaskSpec What the task changes, in a single pull request, unless it is a
+// TalosRollout task. Only one task of a type and application is in
+// progress at a time, while TalosRollout tasks of a cluster are queued
+// and run one after another. ChartUpgrade tasks
 // upgrade the dependencies of the chart named by application, those
 // their targets name or all of them without targets. ChartRelease tasks
 // release the version in charts/ of the chart named by application, to
 // the instances of the services their targets name, or to all instances
-// that deploy it without targets.
+// that deploy it without targets. TalosRollout tasks roll out the
+// cluster named by application, and have neither version nor targets.
 type TaskSpec struct {
-	// Application Chart that the task upgrades or releases.
+	// Application Chart that the task upgrades or releases, or cluster that it rolls out.
 	//
 	// Example: cert-manager
 	Application string `json:"application"`
@@ -195,12 +226,16 @@ type TaskSpec struct {
 	// Type What the task does. ChartUpgrade upgrades the dependencies of a chart
 	// to their latest upstream version and bumps its version.
 	// ChartRelease deploys the version of a chart in charts/ to its
-	// outdated instances.
+	// outdated instances. TalosRollout rolls out a cluster from the served
+	// commit, one node after another, without a pull request: it upgrades
+	// the nodes to the version of Talos that its meta.yaml pins and applies
+	// their configs, which also change their settings and version of
+	// Kubernetes.
 	Type TaskType `json:"type"`
 
 	// Version Version of the chart that a ChartRelease task releases instead of
 	// the version in charts/, to all instances that deploy another
-	// version, so that it may also roll back. ChartUpgrade tasks have no
+	// version, so that it may also roll back. Other tasks have no
 	// version.
 	//
 	//
@@ -210,16 +245,21 @@ type TaskSpec struct {
 
 // TaskStatus defines model for TaskStatus.
 type TaskStatus struct {
-	CreatedAt time.Time `json:"createdAt"`
+	// Commit The commit of the configuration that a TalosRollout task rolls out:
+	// the commit that was served when it planned, which is the commit of
+	// the push that queued it or a newer one.
+	Commit    *TaskCommit `json:"commit,omitempty"`
+	CreatedAt time.Time   `json:"createdAt"`
 
 	// Message Why the task failed or was canceled.
 	Message string `json:"message,omitempty"`
 
 	// Phase Open tasks have not started yet. Running tasks are opening their pull
-	// request or wait for it to be merged. Completed tasks have been merged.
-	// Failed tasks could not be planned, such as for a chart that is up to
-	// date, could not open their pull request, or it was closed without
-	// merging. Canceled tasks were superseded by a change of the
+	// request, wait for it to be merged, or execute their plan. Completed
+	// tasks have been merged or executed. Failed tasks could not be planned,
+	// such as for a chart that is up to date, could not open their pull
+	// request, it was closed without merging, or their plan could not be
+	// executed. Canceled tasks were superseded by a change of the
 	// base branch, which already contains what they would change, and their
 	// pull request was closed.
 	Phase       TaskPhase    `json:"phase"`
@@ -248,7 +288,11 @@ type TaskTarget struct {
 // TaskType What the task does. ChartUpgrade upgrades the dependencies of a chart
 // to their latest upstream version and bumps its version.
 // ChartRelease deploys the version of a chart in charts/ to its
-// outdated instances.
+// outdated instances. TalosRollout rolls out a cluster from the served
+// commit, one node after another, without a pull request: it upgrades
+// the nodes to the version of Talos that its meta.yaml pins and applies
+// their configs, which also change their settings and version of
+// Kubernetes.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

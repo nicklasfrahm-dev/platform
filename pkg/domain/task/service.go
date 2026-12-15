@@ -1,12 +1,15 @@
 // Package task implements the task domain: changes to the platform repository
-// that are proposed as pull requests. Tasks open their pull request in a
-// durable workflow and are listed from records in the database, which all
-// replicas share. Their pull requests remain the source of truth, which the
-// records are reconciled with.
+// that are proposed as pull requests, and changes that are executed on the
+// platform directly, such as upgrades of the nodes of a cluster. Tasks open
+// their pull request or execute their plan in a durable workflow and are
+// listed from records in the database, which all replicas share. The pull
+// requests of tasks remain the source of truth, which the records are
+// reconciled with.
 package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -67,6 +70,34 @@ type Driver interface {
 // Drivers registers the driver of every supported task type.
 type Drivers map[TaskType]Driver
 
+// Executor plans and executes a type of task that changes the platform
+// directly instead of proposing a pull request. The workflow of a task
+// records the plan in a step, then executes it, so that a task that was
+// interrupted, such as by a restart or on a host that the task drained,
+// resumes with the same plan after its last completed step, also on another
+// replica. Errors wrapping ErrInvalid mean that the task has nothing to do,
+// such as nodes that already run a version.
+type Executor interface {
+	// Plan returns the plan of a task.
+	Plan(ctx context.Context, spec TaskSpec) (Plan, error)
+	// Execute executes the plan of a task in steps of ctx, which must be
+	// idempotent, as they run again if they were interrupted.
+	Execute(ctx workflow.Context, spec TaskSpec, plan json.RawMessage) error
+}
+
+// Plan is the plan of an executed task.
+type Plan struct {
+	// Commit is the commit of the configuration that the task executes, if
+	// any, which titles the task in place of a pull request.
+	Commit *TaskCommit `json:"commit,omitempty"`
+	// Data is what Execute executes. It is recorded as JSON, so it must hold
+	// no secrets.
+	Data json.RawMessage `json:"data,omitempty"`
+}
+
+// Executors registers the executor of every task type that is executed.
+type Executors map[TaskType]Executor
+
 // Store persists tasks as pull requests. A workflow opens the pull request
 // of a task in steps, which may run again if they were interrupted, so the
 // steps are idempotent.
@@ -101,6 +132,13 @@ type Store interface {
 // Option configures a service.
 type Option func(*Service)
 
+// WithExecutors executes the tasks of the types of executors.
+func WithExecutors(executors Executors) Option {
+	return func(s *Service) {
+		s.executors = executors
+	}
+}
+
 // WithPublisher publishes the events of tasks to publisher.
 func WithPublisher(publisher eventbus.Publisher) Option {
 	return func(s *Service) {
@@ -110,11 +148,14 @@ func WithPublisher(publisher eventbus.Publisher) Option {
 
 // Service creates and lists tasks.
 type Service struct {
-	store    Store
-	records  Records
-	drivers  Drivers
-	engine   workflow.Engine
-	workflow workflow.Workflow[runInput, runOutput]
+	store   Store
+	records Records
+	drivers Drivers
+	// executors execute the tasks of their types instead of opening pull
+	// requests.
+	executors Executors
+	engine    workflow.Engine
+	workflow  workflow.Workflow[runInput, runOutput]
 	// workflows are the names of all registered versions of the workflow,
 	// which list the tasks.
 	workflows []string
@@ -277,11 +318,7 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 
 	created := newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now})
 
-	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, workflow.StartOptions{
-		ID:              name,
-		Queue:           queueName,
-		DeduplicationID: deduplicationID(spec),
-	})
+	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, s.startOptions(name, spec))
 	if errors.Is(err, workflow.ErrDuplicate) {
 		return Task{}, fmt.Errorf("%w: %s", ErrConflict, deduplicationID(spec))
 	}
@@ -349,7 +386,7 @@ func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 		return ErrDisabled
 	}
 
-	if _, ok := s.drivers[spec.Type]; !ok {
+	if !s.supports(spec.Type) {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
@@ -363,11 +400,59 @@ func (s *Service) validate(ctx context.Context, spec TaskSpec) error {
 		return err
 	}
 
-	if active, ok := Active(existing.Items, spec); ok {
+	// An executed task conflicts only with an equal one that is still
+	// queued, which executes the same configuration once it starts.
+	conflicting := Active
+	if s.executed(spec.Type) {
+		conflicting = queued
+	}
+
+	if active, ok := conflicting(existing.Items, spec); ok {
 		return fmt.Errorf("%w: %s", ErrConflict, active.Metadata.Name)
 	}
 
 	return nil
+}
+
+// startOptions returns how the workflow of the task called name is started:
+// tasks that open pull requests are rejected while an equal one is queued or
+// running, while executed tasks are queued after the running one, as they
+// execute the configuration that is served when they start.
+func (s *Service) startOptions(name string, spec TaskSpec) workflow.StartOptions {
+	if s.executed(spec.Type) {
+		return workflow.StartOptions{ID: name, Queue: executionQueue, PartitionKey: deduplicationID(spec)}
+	}
+
+	return workflow.StartOptions{ID: name, Queue: queueName, DeduplicationID: deduplicationID(spec)}
+}
+
+// executed reports whether tasks of a type are executed instead of opening a
+// pull request.
+func (s *Service) executed(taskType TaskType) bool {
+	_, ok := s.executors[taskType]
+
+	return ok
+}
+
+// queued returns the first open task that overlaps spec, if any, which has
+// not started yet.
+func queued(tasks []Task, spec TaskSpec) (Task, bool) {
+	for _, task := range InProgress(tasks, spec) {
+		if task.Status.Phase == TaskPhaseOpen {
+			return task, true
+		}
+	}
+
+	return Task{}, false
+}
+
+// supports reports whether tasks of a type can be created, as a driver
+// plans their pull request or an executor executes them.
+func (s *Service) supports(taskType TaskType) bool {
+	_, driven := s.drivers[taskType]
+	_, executed := s.executors[taskType]
+
+	return driven || executed
 }
 
 // Active returns the first open or running task that overlaps spec, if any.

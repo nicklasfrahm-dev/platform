@@ -18,7 +18,10 @@ type Memory struct {
 	mu        sync.Mutex
 	funcs     map[string]Func
 	workflows map[string]*memoryWorkflow
-	now       func() time.Time
+	// partitions are the workflows started last by queue and partition key,
+	// which the next one waits for.
+	partitions map[[2]string]*memoryWorkflow
+	now        func() time.Time
 }
 
 var _ Engine = (*Memory)(nil)
@@ -26,9 +29,10 @@ var _ Engine = (*Memory)(nil)
 // NewMemory creates an engine that runs workflows in memory.
 func NewMemory() *Memory {
 	return &Memory{
-		funcs:     make(map[string]Func),
-		workflows: make(map[string]*memoryWorkflow),
-		now:       time.Now,
+		funcs:      make(map[string]Func),
+		workflows:  make(map[string]*memoryWorkflow),
+		partitions: make(map[[2]string]*memoryWorkflow),
+		now:        time.Now,
 	}
 }
 
@@ -56,7 +60,8 @@ func (m *Memory) Register(name string, workflowFunc Func) error {
 }
 
 // Start implements Engine. It runs the workflow in the background, also if
-// it was started on a queue.
+// it was started on a queue, unless it waits for the workflows with the same
+// partition key.
 //
 //nolint:ireturn // Handles depend on the engine.
 func (m *Memory) Start(ctx context.Context, name string, input json.RawMessage, opts StartOptions) (Handle, error) {
@@ -72,12 +77,13 @@ func (m *Memory) Start(ctx context.Context, name string, input json.RawMessage, 
 		return memoryHandle{memory: m, workflow: existing}, nil
 	}
 
-	if opts.DeduplicationID != "" {
-		for _, other := range m.workflows {
-			if other.queue == opts.Queue && other.dedup == opts.DeduplicationID && !ended(other.status.State) {
-				return nil, fmt.Errorf("%w: %s", ErrDuplicate, opts.DeduplicationID)
-			}
-		}
+	err := validateStart(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	if m.duplicate(opts) {
+		return nil, fmt.Errorf("%w: %s", ErrDuplicate, opts.DeduplicationID)
 	}
 
 	workflowID := opts.ID
@@ -102,7 +108,7 @@ func (m *Memory) Start(ctx context.Context, name string, input json.RawMessage, 
 	}
 	m.workflows[workflowID] = workflow
 
-	go m.run(context.WithoutCancel(ctx), workflow, workflowFunc)
+	go m.run(context.WithoutCancel(ctx), workflow, m.enqueue(workflow, opts), workflowFunc)
 
 	return memoryHandle{memory: m, workflow: workflow}, nil
 }
@@ -134,12 +140,56 @@ func (m *Memory) List(_ context.Context, filter Filter) ([]Status, error) {
 	return statuses, nil
 }
 
-// run runs a workflow detached from the context that started it and
-// records how it ended.
-func (m *Memory) run(ctx context.Context, workflow *memoryWorkflow, fn Func) {
+// duplicate reports whether a workflow with the deduplication ID of opts is
+// queued or running on its queue.
+func (m *Memory) duplicate(opts StartOptions) bool {
+	if opts.DeduplicationID == "" {
+		return false
+	}
+
+	for _, other := range m.workflows {
+		if other.queue == opts.Queue && other.dedup == opts.DeduplicationID && !ended(other.status.State) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// enqueue makes workflow the last workflow of the partition of opts and
+// returns the workflow it waits for, if any, in which case it is queued.
+func (m *Memory) enqueue(workflow *memoryWorkflow, opts StartOptions) *memoryWorkflow {
+	if opts.PartitionKey == "" {
+		return nil
+	}
+
+	partition := [2]string{opts.Queue, opts.PartitionKey}
+	previous := m.partitions[partition]
+	m.partitions[partition] = workflow
+
+	if previous != nil && !ended(previous.status.State) {
+		workflow.status.State = StateQueued
+	}
+
+	return previous
+}
+
+// run runs a workflow detached from the context that started it, once the
+// previous workflow of its partition ended, if any, and records how it ended.
+func (m *Memory) run(ctx context.Context, workflow, previous *memoryWorkflow, workflowFunc Func) {
 	defer close(workflow.done)
 
-	output, err := fn(memoryContext{Context: ctx, id: workflow.status.ID, trace: workflow.trace}, workflow.status.Input)
+	if previous != nil {
+		<-previous.done
+
+		m.mu.Lock()
+		workflow.status.State = StateRunning
+		workflow.status.UpdatedAt = m.now()
+		m.mu.Unlock()
+	}
+
+	output, err := workflowFunc(memoryContext{Context: ctx, id: workflow.status.ID, trace: workflow.trace},
+		workflow.status.Input)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -43,9 +43,9 @@ const (
 
 var errInvalidBaseURL = errors.New("invalid base URL")
 
-// staticFiles are served at /static/. The fonts, htmx and life.js are copied
-// from up (pkg/ui/static), see pkg/ui/static.go for their origin and
-// checksums.
+// staticFiles are served at /static/. The fonts and htmx are copied from up
+// (pkg/ui/static), see pkg/ui/static.go for their origin and checksums.
+// life.js is copied from up, too, but tuned to be calmer.
 //
 //go:embed static
 var staticFiles embed.FS

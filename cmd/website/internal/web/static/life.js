@@ -5,6 +5,10 @@
 // a dead or frozen state. Moving the pointer sprinkles live cells; clicking
 // launches a glider from where you clicked. The cells take the color of the
 // --life token, so the board follows the color scheme.
+//
+// Copied from up (pkg/ui/static/life.js), but calmer: it runs behind every
+// page of the website instead of a sign in card, so it is slower, sparser and
+// fainter.
 (function () {
   "use strict";
 
@@ -17,12 +21,12 @@
 
   var CELL = 14; // grid pitch, in CSS px
   var GAP = 2; // space between cells, for the pixel look
-  var TICK = 140; // ms per generation
-  var FADE = 0.15; // per-frame easing of a cell toward alive/dead
-  var SEED_DENSITY = 0.16;
-  var GLIDER_EVERY = 10; // generations between spontaneous gliders
-  var LIVE_ALPHA = 0.11;
-  var GRID_ALPHA = 0.03;
+  var TICK = 320; // ms per generation
+  var FADE = 0.06; // per-frame easing of a cell toward alive/dead
+  var SEED_DENSITY = 0.08;
+  var GLIDER_EVERY = 25; // generations between spontaneous gliders
+  var LIVE_ALPHA = 0.06;
+  var GRID_ALPHA = 0.015;
   var LEVELS = 8; // fade levels, batched so fill style changes rarely
 
   // The classic glider, as [x, y] offsets inside a 3x3 box.
@@ -149,7 +153,7 @@
     window.addEventListener("pointermove", function (event) {
       var i = Math.floor(event.clientX / CELL);
       var j = Math.floor(event.clientY / CELL);
-      for (var n = 0; n < 2; n++) {
+      for (var n = 0; n < 1; n++) {
         cells[idx(i + Math.floor(Math.random() * 3) - 1, j + Math.floor(Math.random() * 3) - 1)] = 1;
       }
     });

@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: zebra
+  name: seeedcm4-0001
 spec:
   hardware:
     vendor: "Raspberry Pi"

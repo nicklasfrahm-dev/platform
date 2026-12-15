@@ -26,5 +26,5 @@ pools:
   - name: controlplane
     role: controlplane
     nodes:
-      - name: zebra
+      - name: seeedcm4-0001
         host: 10.0.20.50

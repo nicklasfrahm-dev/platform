@@ -80,7 +80,7 @@ No reservations.
 | `10.0.20.9`   | `odroidc4-0002`  |
 | `10.0.20.10`  | `nanopir5s-0001` |
 | `10.0.20.11`  | `nanopir5s-0002` |
-| `10.0.20.50`  | `zebra`          |
+| `10.0.20.50`  | `seeedcm4-0001`  |
 | `10.0.20.231` | `sg108e-01`      |
 
 See [IPAM](./ipam.md) for the cluster address ranges and ASNs.

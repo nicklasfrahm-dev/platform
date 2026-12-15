@@ -11,9 +11,9 @@ image:
   tag: dev
   pullPolicy: Always
 
-# zebra's second NIC, enp1s0u3, is the interface kraut serves.
+# seeedcm4-0001's second NIC, enp1s0u3, is the interface kraut serves.
 nodeSelector:
-  kubernetes.io/hostname: zebra
+  kubernetes.io/hostname: seeedcm4-0001
 
 tolerations:
   - operator: Exists

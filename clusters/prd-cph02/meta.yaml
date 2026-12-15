@@ -54,7 +54,7 @@ pools:
   - name: odroidc4
     role: worker
     nodes:
-      - name: hyena
+      - name: odroidc4-0001
         host: 10.0.20.8
-      - name: ibis
+      - name: odroidc4-0002
         host: 10.0.20.9

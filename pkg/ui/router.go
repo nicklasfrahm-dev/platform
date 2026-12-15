@@ -728,7 +728,9 @@ func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment,
 
 // createTask creates a task from a form and stays on the page of the object
 // the task changes, such as the chart, which then shows the task. Forms
-// submitted by htmx reload the page via HX-Refresh and errors are swapped
+// submitted by htmx receive an empty response that clears a previous error,
+// as the event stream of the page already swaps in the task; reloading would
+// show the skeletons until the stream reconnects. Their errors are swapped
 // into the page; plain forms are redirected or receive the error as text.
 func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	htmx := req.Header.Get("Hx-Request") == "true"
@@ -761,7 +763,6 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	}
 
 	if htmx {
-		writer.Header().Set("Hx-Refresh", "true")
 		writer.WriteHeader(http.StatusOK)
 
 		return

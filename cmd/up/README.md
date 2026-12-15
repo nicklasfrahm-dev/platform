@@ -152,6 +152,56 @@ rebooted and must be ready in Kubernetes, using the current context of the
 kubeconfig, before the next one is applied. Failed nodes do not stop the
 others.
 
+### Network switches
+
+`up network switch` discovers and configures Netgear smart switches on the
+network of a local interface, ported from
+[`netadm`](https://github.com/nicklasfrahm/netadm). The protocols live in
+[`pkg/netswitch`](../../pkg/netswitch): NSDP, the Netgear Switch Discovery
+Protocol, reads and writes the configuration of the switches, while UPnP only
+discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
+
+- `up network switch interfaces` lists the interfaces that are up and have an
+  IPv4 address, which the other commands take as `--interface`.
+- `up network switch scan -i <interface>` lists the switches found via NSDP and
+  UPnP.
+- `up network switch keys` lists the configuration keys and whether they are
+  writable.
+- `up network switch get <device> <key>...` reads keys of the switch with the
+  IP or MAC address `<device>`, or of every switch with `all`. With
+  `-p <password>`, the reads of a single switch are authenticated like
+  writes, with the encrypted password as the first record.
+- `up network switch set <device> <key>=<value>... -p <password>` writes keys
+  of a switch with the password of its web interface. Three invalid passwords
+  in a row lock the switch for 30 minutes.
+- `up network switch poe status|on|off <device> [<port>...] -p <password>`
+  shows or switches the PoE of the ports of a Netgear Plus PoE switch, such as
+  the GS308EPP, through its web interface at the IP address or hostname
+  `<device>`, as its firmware V2 dropped NSDP. Every command logs in and out
+  again, as the switch may only allow a single web session, re-reads the
+  settings before every change and checks that the switch applied it.
+
+`up network switch add <name> --address <address> [-i <interface>]` stores a
+switch in the client configuration and prompts for its password, or reads it
+from stdin, so that it never shows up in the shell history. The password is
+stored in `credentials/switches/<name>.json` next to the configuration, which
+only the user may read. `get`, `set` and `poe` then take `<name>` in the place
+of the address and use the stored interface and password unless `--interface`
+or `--password` are given. With a stored password, `get` authenticates its
+reads, so a wrong one counts towards the lockout of the switch.
+`up network switch list` lists the stored switches and
+`up network switch remove <name>` removes one with its password.
+
+Every operation is sent `--retries` more times, waiting `--timeout` for
+responses each time, as switches often miss the first request while they
+resolve the MAC address of the client. The GS308E with firmware 1.00.11
+rejects unauthenticated reads of keys such as its VLANs (`vlanengine`,
+`vlans802q`, `pvids`) and ports (`portspeeds`, `portmetrics`) with result code
+`0x0F00`. Switches with hash encryption replace their nonce on every read, so
+every authenticated attempt hashes the password with a fresh nonce. In
+`vlans802q`, such as `1t1u2+3`, the ports after `t` are tagged and those after
+`u` untagged members of the VLAN.
+
 ### Rollout
 
 Once the secret bundle of a cluster is imported, the server

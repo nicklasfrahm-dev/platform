@@ -1,0 +1,468 @@
+package views
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/cmd/website/internal/content"
+)
+
+// SigninPage asks editors to sign in. The reason explains a failed sign in.
+templ SigninPage(reason string) {
+	@plainLayout("Sign in · Editor") {
+		<div class="card">
+			if message := signInError(reason); message != "" {
+				<div class="alert" role="alert">
+					@icon(iconAlert)
+					<span>{ message }</span>
+				</div>
+			}
+			<h1>Editor</h1>
+			<p>Sign in to write posts and edit the content of the website.</p>
+			<a class="button" href={ templ.SafeURL(AdminLoginPath) }>
+				@icon(iconLogIn)
+				<span>Sign in</span>
+			</a>
+			<a class="card-secondary" href="/">Back to the website</a>
+		</div>
+	}
+}
+
+templ pageHeader(crumbs []Crumb, title string, description string) {
+	<header class="page-header">
+		<div class="page-heading">
+			if len(crumbs) > 0 {
+				<nav class="page-crumbs" aria-label="Breadcrumbs">
+					for i, c := range crumbs {
+						if i > 0 {
+							<span aria-hidden="true">/</span>
+						}
+						<a href={ templ.SafeURL(c.Href) }>{ c.Label }</a>
+					}
+				</nav>
+			}
+			<h1 class="page-title">{ title }</h1>
+			if description != "" {
+				<p class="page-description">{ description }</p>
+			}
+		</div>
+		{ children... }
+	</header>
+}
+
+// notices shows the outcome of the last action and the state of the store.
+templ notices(a AdminChrome, state EditorState) {
+	if !a.Writable {
+		<div class="alert alert-warning" role="status">
+			@icon(iconInfo)
+			<span>The content is read-only, as the website has no credentials to propose changes to the repository.</span>
+		</div>
+	}
+	if state.Error != "" {
+		<div class="alert" role="alert">
+			@icon(iconAlert)
+			<span>{ state.Error }</span>
+		</div>
+	}
+	if state.Notice != "" {
+		<div class="alert alert-success" role="status">
+			@icon(iconCheck)
+			<span>{ state.Notice }</span>
+		</div>
+	}
+	if state.Proposal != nil {
+		<div class="alert alert-info" role="status">
+			@icon(iconPull)
+			<span>
+				if state.PendingDelete {
+					The deletion is pending review in
+				} else {
+					These changes are pending review in
+				}
+				<a href={ templ.SafeURL(state.Proposal.URL) } target="_blank" rel="noopener">pull request #{ strconv.Itoa(state.Proposal.Number) }</a>.
+				Merging it publishes them, and saving again adds to it.
+			</span>
+		</div>
+	}
+}
+
+// DashboardPage gives an overview of the content.
+templ DashboardPage(a AdminChrome, site *content.Site, proposals []content.Proposal, state EditorState) {
+	@adminLayout(a, "Overview", NavOverview) {
+		@pageHeader(nil, "Overview", "The content of the website, which is managed as Markdown and YAML files.") {
+			<div class="page-actions">
+				<a class="button button-small" href={ templ.SafeURL(AdminNewPostPath) }>
+					@icon(iconPlus)
+					<span>New post</span>
+				</a>
+			</div>
+		}
+		@notices(a, state)
+		<div class="stats">
+			<a class="stat" href={ templ.SafeURL(AdminPostsPath) }>
+				<span class="stat-label">
+					@icon(iconNews)
+					<span>Posts</span>
+				</span>
+				<span class="stat-value">{ strconv.Itoa(len(site.Published())) }</span>
+				<span class="stat-detail">published · { plural(len(site.Posts)-len(site.Published()), "draft") }</span>
+			</a>
+			<a class="stat" href={ templ.SafeURL(AdminLinksPath) }>
+				<span class="stat-label">
+					@icon(iconLink)
+					<span>Links</span>
+				</span>
+				<span class="stat-value">{ strconv.Itoa(len(site.Links.References)) }</span>
+				<span class="stat-detail">recommended reads · { plural(len(site.Links.Profiles), "profile") }</span>
+			</a>
+			<div class="stat">
+				<span class="stat-label">
+					@icon(iconPull)
+					<span>Pending</span>
+				</span>
+				<span class="stat-value">{ strconv.Itoa(len(proposals)) }</span>
+				<span class="stat-detail">in review</span>
+			</div>
+			<div class="stat">
+				<span class="stat-label">
+					@icon(iconFile)
+					<span>Revision</span>
+				</span>
+				<span class="stat-value mono">{ shortRevision(site.Revision) }</span>
+				<span class="stat-detail">{ a.storeDescription() }</span>
+			</div>
+		</div>
+		if len(site.Problems) > 0 {
+			<section class="panel">
+				<div class="panel-header">
+					<span class="panel-title">
+						@icon(iconAlert)
+						<span>Problems</span>
+					</span>
+				</div>
+				<div class="panel-body problems">
+					for _, problem := range site.Problems {
+						<div class="alert" role="alert">
+							@icon(iconAlert)
+							<span><span class="mono">{ problem.File }</span>: { problem.Message }</span>
+						</div>
+					}
+				</div>
+			</section>
+		}
+		if len(proposals) > 0 {
+			<section class="panel">
+				<div class="panel-header">
+					<span class="panel-title">
+						@icon(iconPull)
+						<span>Pending changes</span>
+					</span>
+				</div>
+				<div class="table-wrap">
+					<table class="table">
+						<thead>
+							<tr>
+								<th>Entry</th>
+								<th class="shrink">Pull request</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, proposal := range proposals {
+								<tr class="row-link">
+									<td><a class="mono" href={ entryURL(proposal.Entry) }>{ proposal.Entry }</a></td>
+									<td class="shrink">
+										<a class="badge-link" href={ templ.SafeURL(proposal.URL) } target="_blank" rel="noopener">
+											<span class="badge badge-warning">#{ strconv.Itoa(proposal.Number) }</span>
+										</a>
+									</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			</section>
+		}
+	}
+}
+
+// PostsPage lists the posts, including drafts and posts pending review.
+templ PostsPage(a AdminChrome, rows []PostRow, state EditorState) {
+	@adminLayout(a, "Posts", NavPosts) {
+		@pageHeader([]Crumb{{Label: "Overview", Href: AdminPath}}, "Posts", "The posts of the blog, newest first. Drafts are only shown here.") {
+			<div class="page-actions">
+				<a class="button button-small" href={ templ.SafeURL(AdminNewPostPath) }>
+					@icon(iconPlus)
+					<span>New post</span>
+				</a>
+			</div>
+		}
+		@notices(a, state)
+		<section class="panel">
+			if len(rows) == 0 {
+				<div class="empty">
+					<span class="empty-icon">
+						@icon(iconNews)
+					</span>
+					<span class="empty-title">No posts yet</span>
+					<span class="empty-description">Write the first post of the blog.</span>
+				</div>
+			} else {
+				<div class="table-wrap">
+					<table class="table">
+						<thead>
+							<tr>
+								<th>Title</th>
+								<th class="shrink">Status</th>
+								<th class="shrink">Date</th>
+							</tr>
+						</thead>
+						<tbody>
+							for _, row := range rows {
+								<tr class="row-link">
+									<td>
+										<a href={ AdminPostURL(row.Slug) }>{ row.Title }</a>
+										<div class="muted mono">{ row.Slug }</div>
+									</td>
+									<td class="shrink">
+										if row.Proposal != nil {
+											<a class="badge-link" href={ templ.SafeURL(row.Proposal.URL) } target="_blank" rel="noopener">
+												<span class="badge badge-warning">
+													@icon(iconPull)
+													<span>#{ strconv.Itoa(row.Proposal.Number) }</span>
+												</span>
+											</a>
+										}
+										switch {
+											case !row.Published:
+												<span class="badge badge-accent">New</span>
+											case row.Draft:
+												<span class="badge badge-neutral">Draft</span>
+											default:
+												<span class="badge badge-success">Published</span>
+										}
+									</td>
+									<td class="shrink muted">{ row.Date }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</section>
+	}
+}
+
+// markdownEditor edits a Markdown body next to its live preview.
+templ markdownEditor(body string, preview string) {
+	<div class="editor">
+		<section class="panel editor-pane">
+			<div class="panel-header">
+				<span class="panel-title">
+					@icon(iconFile)
+					<span>Markdown</span>
+				</span>
+				<span class="shortcut"><kbd>Ctrl</kbd> <kbd>S</kbd> saves</span>
+			</div>
+			<div class="panel-body editor-pane-source">
+				<label class="sr-only" for="body">Markdown</label>
+				<textarea
+					class="input textarea"
+					id="body"
+					name="body"
+					spellcheck="true"
+					hx-post={ AdminPreviewPath }
+					hx-trigger="input changed delay:400ms"
+					hx-target="#preview"
+					hx-indicator="#preview"
+				>{ body }</textarea>
+			</div>
+		</section>
+		<section class="panel editor-pane">
+			<div class="panel-header">
+				<span class="panel-title">
+					@icon(iconEye)
+					<span>Preview</span>
+				</span>
+			</div>
+			<div class="panel-body preview" id="preview" aria-live="polite">
+				@PreviewFragment(preview)
+			</div>
+		</section>
+	</div>
+}
+
+// PreviewFragment is the rendered Markdown of the preview.
+templ PreviewFragment(html string) {
+	<div class="prose">
+		@templ.Raw(html)
+	</div>
+}
+
+templ saveButton(a AdminChrome) {
+	<button class="button" type="submit" disabled?={ !a.Writable }>
+		if a.Writable && a.Store == "github" {
+			@icon(iconPull)
+			<span>Propose changes</span>
+		} else {
+			@icon(iconSave)
+			<span>Save and publish</span>
+		}
+	</button>
+}
+
+// PostEditorPage edits a post.
+templ PostEditorPage(a AdminChrome, form PostForm, preview string) {
+	@adminLayout(a, form.pageTitle(), NavPosts) {
+		<form class="form" method="post" action={ form.action() } data-editor>
+			@pageHeader([]Crumb{{Label: "Overview", Href: AdminPath}, {Label: "Posts", Href: AdminPostsPath}}, form.pageTitle(), "") {
+				<div class="page-actions">
+					if form.Published && !form.Draft {
+						<a class="button button-small button-ghost" href={ PostURL(form.Slug) } target="_blank" rel="noopener">
+							@icon(iconExternal)
+							<span>View</span>
+						</a>
+					}
+					if !form.New {
+						<button class="button button-small button-danger" type="submit" form="delete" disabled?={ !a.Writable }>
+							@icon(iconTrash)
+							<span>Delete</span>
+						</button>
+					}
+				</div>
+			}
+			@notices(a, form.EditorState)
+			<section class="panel">
+				<div class="panel-body form-grid">
+					<div class="form-field wide">
+						<label class="form-label" for="title">Title</label>
+						<input class="input" id="title" name="title" value={ form.Title } required autocomplete="off"/>
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="slug">Slug</label>
+						if form.New {
+							<input class="input mono" id="slug" name="slug" value={ form.Slug } required pattern="[a-z0-9]+(-[a-z0-9]+)*" maxlength="80" autocomplete="off" data-follow-title/>
+							<span class="form-hint">The URL of the post, which cannot change later.</span>
+						} else {
+							<input class="input mono" id="slug" name="slug" value={ form.Slug } readonly/>
+						}
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="date">Date</label>
+						<input class="input" id="date" name="date" type="date" value={ form.Date } required/>
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="tags">Tags</label>
+						<input class="input mono" id="tags" name="tags" value={ form.Tags } placeholder="go, kubernetes" autocomplete="off"/>
+						<span class="form-hint">Separated by commas.</span>
+					</div>
+					<div class="form-field">
+						<span class="form-label">Visibility</span>
+						<label class="checkbox">
+							<input type="checkbox" name="draft" value="true" checked?={ form.Draft }/>
+							<span>Draft, only shown in the editor</span>
+						</label>
+					</div>
+					<div class="form-field wide">
+						<label class="form-label" for="description">Description</label>
+						<input class="input" id="description" name="description" value={ form.Description } autocomplete="off"/>
+						<span class="form-hint">Shown in the list of posts, the feed and search results.</span>
+					</div>
+				</div>
+			</section>
+			@markdownEditor(form.Body, preview)
+			<div class="form-actions">
+				<span class="form-hint">Posts are stored as <span class="mono">{ content.PostFile(form.Slug) }</span>.</span>
+				@saveButton(a)
+			</div>
+		</form>
+		if !form.New {
+			<form id="delete" method="post" action={ AdminPostURL(form.Slug) + "/delete" } data-confirm={ "Delete the post " + form.Slug + "?" } hidden></form>
+		}
+	}
+}
+
+// HomeEditorPage edits the introduction on the landing page.
+templ HomeEditorPage(a AdminChrome, form HomeForm, preview string) {
+	@adminLayout(a, "Home page", NavHome) {
+		<form class="form" method="post" action={ templ.SafeURL(AdminHomePath) } data-editor>
+			@pageHeader([]Crumb{{Label: "Overview", Href: AdminPath}}, "Home page", "The introduction on the landing page.") {
+				<div class="page-actions">
+					<a class="button button-small button-ghost" href="/" target="_blank" rel="noopener">
+						@icon(iconExternal)
+						<span>View</span>
+					</a>
+				</div>
+			}
+			@notices(a, form.EditorState)
+			<section class="panel">
+				<div class="panel-body form-grid">
+					<div class="form-field">
+						<label class="form-label" for="name">Name</label>
+						<input class="input" id="name" name="name" value={ form.Name } required/>
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="role">Role</label>
+						<input class="input" id="role" name="role" value={ form.Role }/>
+					</div>
+					<div class="form-field wide">
+						<label class="form-label" for="description">Description</label>
+						<input class="input" id="description" name="description" value={ form.Description }/>
+						<span class="form-hint">Describes the website to search engines.</span>
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="avatar">Portrait URL</label>
+						<input class="input" id="avatar" name="avatar" type="url" value={ form.Avatar }/>
+					</div>
+					<div class="form-field">
+						<label class="form-label" for="avatarAlt">Portrait description</label>
+						<input class="input" id="avatarAlt" name="avatarAlt" value={ form.AvatarAlt }/>
+					</div>
+					<div class="form-field wide">
+						<label class="form-label" for="skills">Skills</label>
+						<input class="input mono" id="skills" name="skills" value={ form.Skills }/>
+						<span class="form-hint">Separated by commas, shown as hashtags.</span>
+					</div>
+				</div>
+			</section>
+			@markdownEditor(form.Body, preview)
+			<div class="form-actions">
+				<span class="form-hint">Stored as <span class="mono">{ content.HomeFile }</span>.</span>
+				@saveButton(a)
+			</div>
+		</form>
+	}
+}
+
+// LinksEditorPage edits the links as YAML.
+templ LinksEditorPage(a AdminChrome, form LinksForm) {
+	@adminLayout(a, "Links", NavLinks) {
+		<form class="form" method="post" action={ templ.SafeURL(AdminLinksPath) } data-editor>
+			@pageHeader([]Crumb{{Label: "Overview", Href: AdminPath}}, "Links", "The profiles next to the introduction and the recommended reads on the landing page.") {
+				<div class="page-actions">
+					<a class="button button-small button-ghost" href="/" target="_blank" rel="noopener">
+						@icon(iconExternal)
+						<span>View</span>
+					</a>
+				</div>
+			}
+			@notices(a, form.EditorState)
+			<section class="panel editor-pane">
+				<div class="panel-header">
+					<span class="panel-title">
+						@icon(iconFile)
+						<span class="mono">{ content.LinksFile }</span>
+					</span>
+					<span class="shortcut">Icons: { strings.Join(content.Icons, ", ") }</span>
+				</div>
+				<div class="panel-body editor-pane-source">
+					<label class="sr-only" for="links">YAML</label>
+					<textarea class="input textarea" id="links" name="yaml" spellcheck="false">{ form.YAML }</textarea>
+				</div>
+			</section>
+			<div class="form-actions">
+				<span class="form-hint">The links are checked before they are saved.</span>
+				@saveButton(a)
+			</div>
+		</form>
+	}
+}

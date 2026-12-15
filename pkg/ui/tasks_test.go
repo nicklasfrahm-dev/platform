@@ -414,3 +414,58 @@ func TestTaskStreamRendersChanges(t *testing.T) {
 		t.Fatalf("got events %v after tasks changed, want tasks first", names)
 	}
 }
+
+// The rollouts of TestTaskRollouts: one that planned its commit and one that
+// is queued.
+const (
+	plannedRollout = "019af5d2-3c4e-7a1b-9c2d-000000000003"
+	queuedRollout  = "019af5d2-3c4e-7a1b-9c2d-000000000004"
+	rolledCluster  = "prd-cph02"
+)
+
+// rolloutTask returns a TalosRollout of rolledCluster called name, which
+// rolls out commit unless it is nil.
+func rolloutTask(name string, phase task.TaskPhase, commit *task.TaskCommit) task.Task {
+	return task.Task{
+		Metadata: meta.ObjectMeta{Name: name},
+		Spec:     task.TaskSpec{Type: task.TalosRollout, Application: rolledCluster},
+		Status: task.TaskStatus{
+			Phase: phase, CreatedAt: time.Unix(0, 0), UpdatedAt: time.Unix(0, 0), Commit: commit,
+		},
+	}
+}
+
+func TestTaskRollouts(t *testing.T) {
+	t.Parallel()
+
+	commit := task.TaskCommit{
+		Sha:   "9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4",
+		Title: "feat(config): upgrade prd-cph02 to talos v1.14.8",
+		Url:   "https://github.com/example/platform/commit/9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4",
+	}
+
+	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
+		rolloutTask(plannedRollout, task.TaskPhaseRunning, &commit),
+		rolloutTask(queuedRollout, task.TaskPhaseOpen, nil),
+	}})
+
+	// A rollout is titled by its commit, or by what it does until it
+	// planned one.
+	_, list := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	for _, want := range []string{commit.Title, commit.Url, ">9f2c1e4<", "Roll out " + rolledCluster} {
+		if !strings.Contains(list, want) {
+			t.Errorf("tasks do not contain %q:\n%s", want, list)
+		}
+	}
+
+	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
+	for _, want := range []string{"Commit", commit.Url, `href="/app/clusters/` + rolledCluster + `"`} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("task does not contain %q:\n%s", want, detail)
+		}
+	}
+
+	if strings.Contains(detail, "No pull request") {
+		t.Errorf("task of a rollout mentions a pull request:\n%s", detail)
+	}
+}

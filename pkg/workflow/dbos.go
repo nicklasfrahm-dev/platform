@@ -57,7 +57,14 @@ type DBOS struct {
 	mu        sync.Mutex
 	launched  bool
 	workflows map[string]*dbosWorkflow
-	queues    map[string]dbos.Queue
+	queues    map[string]dbosQueue
+}
+
+// dbosQueue is a registered queue and whether it runs one workflow per
+// partition at a time.
+type dbosQueue struct {
+	queue       dbos.Queue
+	partitioned bool
 }
 
 var _ Engine = (*DBOS)(nil)
@@ -85,7 +92,7 @@ func NewDBOS(ctx context.Context, cfg DBOSConfig) (*DBOS, error) {
 	return &DBOS{
 		ctx:       dbosCtx,
 		workflows: make(map[string]*dbosWorkflow),
-		queues:    make(map[string]dbos.Queue),
+		queues:    make(map[string]dbosQueue),
 	}, nil
 }
 
@@ -209,23 +216,9 @@ func (d *DBOS) Start(ctx context.Context, name string, input json.RawMessage, op
 		return nil, fmt.Errorf("%w: %s", ErrUnknown, name)
 	}
 
-	options := []dbos.WorkflowOption{dbos.WithRunInstance(workflow)}
-
-	if opts.ID != "" {
-		options = append(options, dbos.WithWorkflowID(opts.ID))
-	}
-
-	if opts.Queue != "" {
-		queue, err := d.queue(ctx, opts.Queue)
-		if err != nil {
-			return nil, err
-		}
-
-		options = append(options, dbos.WithQueue(queue))
-	}
-
-	if opts.DeduplicationID != "" {
-		options = append(options, dbos.WithDeduplicationID(opts.DeduplicationID))
+	options, err := d.startOptions(ctx, workflow, opts)
+	if err != nil {
+		return nil, err
 	}
 
 	// The workflow must outlive the request that started it.
@@ -276,23 +269,73 @@ func (d *DBOS) List(ctx context.Context, filter Filter) ([]Status, error) {
 	return statuses, nil
 }
 
+// startOptions returns the options of DBOS that start workflow with opts.
+func (d *DBOS) startOptions(
+	ctx context.Context,
+	workflow *dbosWorkflow,
+	opts StartOptions,
+) ([]dbos.WorkflowOption, error) {
+	err := validateStart(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	options := []dbos.WorkflowOption{dbos.WithRunInstance(workflow)}
+
+	if opts.ID != "" {
+		options = append(options, dbos.WithWorkflowID(opts.ID))
+	}
+
+	if opts.Queue != "" {
+		queue, err := d.queue(ctx, opts.Queue, opts.PartitionKey != "")
+		if err != nil {
+			return nil, err
+		}
+
+		options = append(options, dbos.WithQueue(queue))
+	}
+
+	if opts.PartitionKey != "" {
+		options = append(options, dbos.WithQueuePartitionKey(opts.PartitionKey))
+	}
+
+	if opts.DeduplicationID != "" {
+		options = append(options, dbos.WithDeduplicationID(opts.DeduplicationID))
+	}
+
+	return options, nil
+}
+
 // queue returns the queue called name, which is registered on first use.
+// A partitioned queue runs one workflow per partition key at a time. DBOS
+// records queues in the database, so every replica runs the workflows of a
+// queue once any replica registered it.
 //
 //nolint:ireturn // Queues are defined by DBOS.
-func (d *DBOS) queue(ctx context.Context, name string) (dbos.Queue, error) {
+func (d *DBOS) queue(ctx context.Context, name string, partitioned bool) (dbos.Queue, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	if queue, ok := d.queues[name]; ok {
-		return queue, nil
+	if registered, ok := d.queues[name]; ok {
+		if registered.partitioned != partitioned {
+			return nil, fmt.Errorf("%w: queue %s mixes workflows with and without partition key",
+				ErrInvalidOptions, name)
+		}
+
+		return registered.queue, nil
 	}
 
-	queue, err := dbos.RegisterQueue(dbos.From(d.ctx, ctx), name)
+	var options []dbos.QueueOption
+	if partitioned {
+		options = append(options, dbos.WithPartitionConcurrency(1))
+	}
+
+	queue, err := dbos.RegisterQueue(dbos.From(d.ctx, ctx), name, options...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to register queue %s: %w", name, err)
 	}
 
-	d.queues[name] = queue
+	d.queues[name] = dbosQueue{queue: queue, partitioned: partitioned}
 
 	return queue, nil
 }

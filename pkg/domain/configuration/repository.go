@@ -33,6 +33,8 @@ type Revision struct {
 	Commit string
 	// CommittedAt is the time of the commit.
 	CommittedAt time.Time
+	// Message is the message of the commit, if the snapshot was fetched.
+	Message string
 	// FetchedAt is the time the snapshot was last validated against the remote.
 	FetchedAt time.Time
 }
@@ -153,6 +155,7 @@ func (r *GitRepository) Fetch(ctx context.Context) (*Snapshot, error) {
 			Branch:      r.branch,
 			Commit:      commit.Hash.String(),
 			CommittedAt: commit.Committer.When,
+			Message:     commit.Message,
 		},
 	}, nil
 }

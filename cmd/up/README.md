@@ -229,16 +229,19 @@ Kubernetes certificate authority must be the `certificateAuthority` of the
 with `--force`, as the nodes only accept configs of the bundle they were
 installed with.
 
-`up cluster rollout <cluster>` does what the server does, from the cluster
-directory on disk: it fetches the imported bundle, generates the configs and
-applies them to one node after another. The bundle, the configs and the
+`up cluster rollout <cluster>` applies the configs of a cluster from the
+cluster directory on disk, such as to try changes that are not pushed yet:
+it fetches the imported bundle, generates the configs and applies them to
+one node after another. The bundle, the configs and the
 `talosconfig` only exist in memory and are never written to disk. After every
 node, the rollout waits until
 Talos reports it as running and ready again, which means that the services
 the change restarted are healthy, and it stops at the first node that fails
 or is not ready within 30 minutes, leaving the nodes after it alone. Talos
 applies configs without rebooting, so changes that need a reboot take effect
-with the next one, such as with `up talos apply --reboot`.
+with the next one, such as with `up talos apply --reboot`. Unlike the
+`TalosRollout` [task](#architecture) of the server, it does not upgrade
+Talos.
 
 ### Client configuration
 
@@ -357,6 +360,31 @@ The domains are:
     `version` is released instead of the version in `charts/`, to all
     selected instances that deploy another version, so that a release can
     also roll back.
+  - `TalosRollout` rolls out the cluster named by `application` (its
+    directory in `clusters/`) from the served commit, one node after
+    another, without a pull request, so that a single run can upgrade Talos,
+    upgrade Kubernetes and change settings. It has neither targets nor a
+    version. Its workflow plans the rollout in a step, which records the
+    nodes in order, the pools of the control plane first, so that no kubelet
+    is newer than the API server, and which of them run an older version of
+    Talos than `talosVersion`, with the installer image of their config,
+    which must be tagged with `talosVersion`. Every node is then rolled out
+    in steps: a node that is behind is told to upgrade once all nodes of the
+    cluster are ready, unless it already runs the version, and awaited up to
+    30 minutes until it runs it and is ready again. Then the config of the
+    served commit is applied to it, which also changes its version of
+    Kubernetes (`kubernetesVersion`) and its settings, and it is awaited
+    until it is ready again. An upgraded node drains itself, installs the
+    image and reboots, so the rollout goes on if it drains the replica that
+    runs the workflow, which another replica resumes. Nodes are never
+    downgraded, and nodes that do not respond, such as new nodes in
+    maintenance mode, are only applied. Rollouts of a cluster run one after
+    another: a rollout that is created while another one runs is queued and
+    starts once it ended, while a rollout is not created if one is already
+    queued, which rolls out the commit that is served when it starts. Once
+    planned, its status shows that commit (`status.commit`) in place of a
+    pull request: the commit of the push that queued it or a newer one,
+    whose first line of the message titles the task.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
   to all of its instances from the page of the chart. The CLI takes the
@@ -367,11 +395,12 @@ The domains are:
   up task create --type ChartUpgrade --application dex --targets postgresql
   up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
   up task create --type ChartRelease --application cert-manager --version 1.19.1
+  up task create --type TalosRollout --application prd-cph02
   up task status <id>
   ```
 
-  Tasks are backed by their pull requests, so all replicas see the same tasks
-  and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
+  Tasks other than `TalosRollout` are backed by their pull requests, so all
+  replicas see the same tasks and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
   task in a hidden marker in its description. Every task runs as a durable
   [workflow](#workflows) whose ID is the task's ID. Tasks are listed from
@@ -471,6 +500,10 @@ step whose result is recorded.
   idempotent: an existing branch or pull request of the task is reused.
 - **Deduplication:** Tasks are queued with the deduplication ID
   `<type>/<target>`, so that replicas never run two equal tasks at once.
+  Executed tasks, such as `TalosRollout`, are queued on the queue
+  `executions` with the partition key `<type>/<application>` instead, which
+  runs one workflow per partition key at a time, in the order they were
+  queued (`StartOptions.PartitionKey`).
 - **Tracing:** A workflow started while serving a traced request records the
   trace context with its input and continues the trace when it runs, also on
   another replica or after a restart: starting it, the workflow and every
@@ -589,18 +622,18 @@ accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
 
 ### Cluster rollouts
 
-With `UP_TALOS_ROLLOUT`, one replica rolls out every cluster whose directory
-in `clusters/` a push to `UP_GIT_BRANCH` changes, or every cluster if GitHub
-truncated the push, once the pushed commit is served. Clusters without an
-[imported](#rollout) secret bundle are skipped. The rollout generates the
-configs in memory from the served commit and the bundle and applies them to
-the nodes through their Talos API, one after another, each of which must be
-ready again before the next. A rollout stops at the first node that fails
-and is retried like any other event, which applies the configs to the nodes
-again; nodes ignore configs that they already run. The lease of an event
-bounds a rollout to 5 minutes, so a node that is not ready by then stops the
-rollout, too, until its retry. The rollout is disabled without
-webhooks or a secret provider.
+With `UP_TALOS_ROLLOUT`, one replica queues the `TalosRollout`
+[task](#architecture) of every cluster whose directory in `clusters/` a push
+to `UP_GIT_BRANCH` changes, or of every cluster if GitHub truncated the push,
+once the pushed commit is served. Clusters without an [imported](#rollout)
+secret bundle are skipped. The task generates the configs in memory from the
+served commit and the bundle and rolls out the nodes through their Talos API
+in a durable workflow, as a rollout outlasts the lease of an event and may
+drain the replica that runs it. A rollout stops at the first node that fails
+or is not ready in time, leaving the nodes after it alone, until the next
+rollout of the cluster; nodes ignore configs that they already run. A push
+whose task could not be created is retried like any other event. Rollouts
+are disabled without webhooks or a secret provider.
 
 ### Secrets
 

@@ -2,6 +2,7 @@ package talos
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/cosi-project/runtime/pkg/safe"
@@ -10,6 +11,8 @@ import (
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 )
+
+var errNoVersion = errors.New("node reported no version")
 
 // Node is the Talos API of a node.
 type Node interface {
@@ -20,8 +23,13 @@ type Node interface {
 	MachineStatus(ctx context.Context) (MachineStatus, error)
 	// Reboot reboots the node.
 	Reboot(ctx context.Context) error
-	// Version returns an error unless the Talos API of the node responds.
-	Version(ctx context.Context) error
+	// Upgrade upgrades the node to the Talos of the installer image. The
+	// node cordons and drains itself, installs image and reboots into it,
+	// after the request returned.
+	Upgrade(ctx context.Context, image string) error
+	// Version returns the version of Talos that the node runs, such as
+	// v1.14.8, or an error unless the Talos API of the node responds.
+	Version(ctx context.Context) (string, error)
 	// Close closes the connection to the node.
 	Close() error
 }
@@ -126,13 +134,34 @@ func (n *clientNode) Reboot(ctx context.Context) error {
 	return nil
 }
 
-func (n *clientNode) Version(ctx context.Context) error {
-	_, err := n.client.Version(n.target(ctx))
+// Upgrade uses the upgrade of the machine API, which is deprecated for the
+// lifecycle API. Only the former runs the whole upgrade on the node: the
+// latter leaves draining and rebooting the node to the client, which up
+// cannot finish if it runs on the node that it upgrades.
+func (n *clientNode) Upgrade(ctx context.Context, image string) error {
+	//nolint:staticcheck // See above, the machine API is served until Talos 1.18.
+	_, err := n.client.UpgradeWithOptions(n.target(ctx),
+		client.WithUpgradeImage(image), client.WithUpgradeRebootMode(machineapi.UpgradeRequest_DEFAULT))
 	if err != nil {
-		return fmt.Errorf("failed to get version: %w", err)
+		return fmt.Errorf("failed to upgrade: %w", err)
 	}
 
 	return nil
+}
+
+func (n *clientNode) Version(ctx context.Context) (string, error) {
+	resp, err := n.client.Version(n.target(ctx))
+	if err != nil {
+		return "", fmt.Errorf("failed to get version: %w", err)
+	}
+
+	for _, message := range resp.GetMessages() {
+		if tag := message.GetVersion().GetTag(); tag != "" {
+			return tag, nil
+		}
+	}
+
+	return "", errNoVersion
 }
 
 func (n *clientNode) Close() error {

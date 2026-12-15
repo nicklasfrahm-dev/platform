@@ -1805,32 +1805,39 @@ components:
         What the task does. ChartUpgrade upgrades the dependencies of a chart
         to their latest upstream version and bumps its version.
         ChartRelease deploys the version of a chart in charts/ to its
-        outdated instances.
-      enum: [ChartUpgrade, ChartRelease]
+        outdated instances. TalosRollout rolls out a cluster from the served
+        commit, one node after another, without a pull request: it upgrades
+        the nodes to the version of Talos that its meta.yaml pins and applies
+        their configs, which also change their settings and version of
+        Kubernetes.
+      enum: [ChartUpgrade, ChartRelease, TalosRollout]
     TaskSpec:
       type: object
       required: [type, application]
       description: |
-        What the task changes, in a single pull request. Only one task of a
-        type and application is in progress at a time. ChartUpgrade tasks
+        What the task changes, in a single pull request, unless it is a
+        TalosRollout task. Only one task of a type and application is in
+        progress at a time, while TalosRollout tasks of a cluster are queued
+        and run one after another. ChartUpgrade tasks
         upgrade the dependencies of the chart named by application, those
         their targets name or all of them without targets. ChartRelease tasks
         release the version in charts/ of the chart named by application, to
         the instances of the services their targets name, or to all instances
-        that deploy it without targets.
+        that deploy it without targets. TalosRollout tasks roll out the
+        cluster named by application, and have neither version nor targets.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
         application:
           type: string
-          description: Chart that the task upgrades or releases.
+          description: Chart that the task upgrades or releases, or cluster that it rolls out.
           example: cert-manager
         version:
           type: string
           description: |
             Version of the chart that a ChartRelease task releases instead of
             the version in charts/, to all instances that deploy another
-            version, so that it may also roll back. ChartUpgrade tasks have no
+            version, so that it may also roll back. Other tasks have no
             version.
           example: 1.19.2
         targets:
@@ -1859,10 +1866,11 @@ components:
       type: string
       description: |
         Open tasks have not started yet. Running tasks are opening their pull
-        request or wait for it to be merged. Completed tasks have been merged.
-        Failed tasks could not be planned, such as for a chart that is up to
-        date, could not open their pull request, or it was closed without
-        merging. Canceled tasks were superseded by a change of the
+        request, wait for it to be merged, or execute their plan. Completed
+        tasks have been merged or executed. Failed tasks could not be planned,
+        such as for a chart that is up to date, could not open their pull
+        request, it was closed without merging, or their plan could not be
+        executed. Canceled tasks were superseded by a change of the
         base branch, which already contains what they would change, and their
         pull request was closed.
       enum: [Open, Running, Completed, Failed, Canceled]
@@ -1878,12 +1886,34 @@ components:
         pullRequest:
           $ref: "#/components/schemas/PullRequest"
           x-go-type-skip-optional-pointer: false
+        commit:
+          $ref: "#/components/schemas/TaskCommit"
+          x-go-type-skip-optional-pointer: false
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    TaskCommit:
+      type: object
+      description: |
+        The commit of the configuration that a TalosRollout task rolls out:
+        the commit that was served when it planned, which is the commit of
+        the push that queued it or a newer one.
+      required: [sha]
+      properties:
+        sha:
+          type: string
+          example: 9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4
+        title:
+          type: string
+          description: The first line of the message of the commit.
+          example: "feat(config): upgrade prd-cph02 to talos v1.14.8 (#623)"
+        url:
+          type: string
+          description: Web page of the commit.
+          example: https://github.com/nicklasfrahm-dev/platform/commit/9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4
     PullRequestState:
       type: string
       enum: [open, merged, closed]

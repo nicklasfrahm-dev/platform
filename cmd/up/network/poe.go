@@ -32,6 +32,7 @@ const (
 	sessionLimitHint = "The switch may only allow a single web session. Log out of its web interface or " +
 		"wait a few minutes."
 	loginFailedHint     = "Check the password. The switch locks logins for a while after invalid passwords."
+	lockedHint          = "Wait as long as the switch says before trying again, as every try may extend the lock."
 	sessionExpiredHint  = "The session of the web interface expired. Run the command again."
 	poeDeviceHint       = "Pass the IP address or hostname of the web interface of the switch."
 	maxPoEDeviceArgs    = 1
@@ -119,7 +120,8 @@ func (o *poeOptions) session(
 
 		err := client.Logout(logoutCtx)
 		if err != nil {
-			slog.Warn("Failed to log out of the web interface of the switch", "error", err)
+			slog.Warn("Failed to log out of the web interface of the switch, which may refuse logins until the "+
+				"session expires", "error", err)
 		}
 	}()
 
@@ -242,6 +244,8 @@ func poeError(err error) error {
 		return nil
 	case errors.Is(err, webadmin.ErrSessionLimit):
 		return cli.NewError(err).WithHint(sessionLimitHint)
+	case errors.Is(err, webadmin.ErrLocked):
+		return cli.NewError(err).WithHint(lockedHint)
 	case errors.Is(err, webadmin.ErrLoginFailed):
 		return cli.NewError(err).WithHint(loginFailedHint)
 	case errors.Is(err, webadmin.ErrNotLoggedIn):

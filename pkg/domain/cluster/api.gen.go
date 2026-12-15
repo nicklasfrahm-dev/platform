@@ -173,6 +173,11 @@ type Instance struct {
 
 // Lifecycle Lifecycle of the cluster's Kubernetes version according to endoflife.date.
 type Lifecycle struct {
+	// CompatibleVersion Latest release that the cluster's Talos version supports, according
+	// to the compatibility matrix of Talos. Unknown for Talos versions
+	// that are newer than the matrix.
+	CompatibleVersion string `json:"compatibleVersion,omitempty"`
+
 	// Cycle Release cycle of the version, such as 1.37.
 	Cycle string `json:"cycle,omitempty"`
 
@@ -181,6 +186,9 @@ type Lifecycle struct {
 
 	// LatestPatch Latest patch release of the cycle.
 	LatestPatch string `json:"latestPatch,omitempty"`
+
+	// LatestVersion Latest release of the latest cycle, such as 1.38.1.
+	LatestVersion string `json:"latestVersion,omitempty"`
 
 	// Message Why the phase is unknown, if it is.
 	Message string `json:"message,omitempty"`

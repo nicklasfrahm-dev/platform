@@ -35,10 +35,12 @@ const (
 	// canceledMessage explains the phase of canceled tasks.
 	canceledMessage = "The base branch already contains the change, so the pull request was closed."
 
-	// actionClosed and actionReopened are the actions of GitHub's
-	// pull_request events that change tasks.
-	actionClosed   = "closed"
-	actionReopened = "reopened"
+	// actionClosed, actionReopened and the auto-merge actions are the
+	// actions of GitHub's pull_request events that change tasks.
+	actionClosed            = "closed"
+	actionReopened          = "reopened"
+	actionAutoMergeEnabled  = "auto_merge_enabled"
+	actionAutoMergeDisabled = "auto_merge_disabled"
 )
 
 // EventTypes are the types of all task events.
@@ -103,7 +105,8 @@ func terminalEvent(phase TaskPhase) (string, bool) {
 // PullRequestConverter converts GitHub's pull_request events of the pull
 // requests of tasks in the repository at repositoryURL into task events:
 // closing one completes, fails or cancels its task and reopening one updates
-// it. Other pull requests, repositories and actions are ignored.
+// it, as does enabling or disabling auto-merge. Other pull requests,
+// repositories and actions are ignored.
 func PullRequestConverter(repositoryURL string) (webhook.Converter, error) {
 	owner, repo, err := parseRepository(repositoryURL)
 	if err != nil {
@@ -155,6 +158,8 @@ func pullRequestEvents(action string, task Task, deliveryID string) ([]event.Eve
 		evt, err = NewEvent(eventType, task, "")
 	case actionReopened:
 		evt, err = NewEvent(EventUpdated, task, "reopened:"+deliveryID)
+	case actionAutoMergeEnabled, actionAutoMergeDisabled:
+		evt, err = NewEvent(EventUpdated, task, "auto-merge:"+deliveryID)
 	default:
 		return nil, nil
 	}

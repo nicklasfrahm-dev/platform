@@ -16,7 +16,11 @@ import (
 const (
 	talosPinned = "v1.14.7"
 	talosLatest = "v1.15.2"
-	cilium      = "cilium"
+	// kubernetesLatest is the latest Kubernetes release and
+	// kubernetesCompatible the latest one that talosPinned supports.
+	kubernetesLatest     = "1.38.1"
+	kubernetesCompatible = "1.37.5"
+	cilium               = "cilium"
 )
 
 var errUnavailable = errors.New("unavailable")
@@ -149,7 +153,8 @@ func TestServiceLifecycle(t *testing.T) {
 	t.Parallel()
 
 	cycles := []endoflife.Cycle{
-		{Cycle: "1.37", Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: "1.37.5"},
+		{Cycle: "1.38", Support: day("2027-12-28"), EOL: day("2028-02-28"), Latest: kubernetesLatest},
+		{Cycle: "1.37", Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: kubernetesCompatible},
 		{Cycle: "1.36", Support: day("2027-04-28"), EOL: day("2027-06-28"), Latest: "1.36.3"},
 		{Cycle: "1.35", Support: day("2026-12-28"), EOL: day("2027-02-28"), Latest: "1.35.11"},
 	}
@@ -163,11 +168,15 @@ func TestServiceLifecycle(t *testing.T) {
 		source  staticLifecycles
 		phase   cluster.LifecyclePhase
 		patch   bool
+		latest  string
 	}{
-		{name: "supported with patch", version: "v1.37.3", source: known, phase: cluster.Supported, patch: true},
-		{name: "maintenance", version: "1.36.3", source: known, phase: cluster.Maintenance},
-		{name: "unsupported", version: "v1.35.11", source: known, phase: cluster.Unsupported},
-		{name: "unknown cycle", version: "v1.20.0", source: known, phase: cluster.Unknown},
+		{
+			name: "supported with patch", version: "v1.37.3", source: known,
+			phase: cluster.Supported, patch: true, latest: kubernetesLatest,
+		},
+		{name: "maintenance", version: "1.36.3", source: known, phase: cluster.Maintenance, latest: kubernetesLatest},
+		{name: "unsupported", version: "v1.35.11", source: known, phase: cluster.Unsupported, latest: kubernetesLatest},
+		{name: "unknown cycle", version: "v1.20.0", source: known, phase: cluster.Unknown, latest: kubernetesLatest},
 		{name: "not pinned", version: `""`, source: known, phase: cluster.Unknown},
 		{name: "invalid", version: "latest", source: known, phase: cluster.Unknown},
 		{name: "source unavailable", version: "v1.37.3", source: unavailable, phase: cluster.Unknown},
@@ -189,12 +198,54 @@ func TestServiceLifecycle(t *testing.T) {
 			}
 
 			lifecycle := list.Items[0].Status.Kubernetes
-			if lifecycle.Phase != testCase.phase || lifecycle.PatchAvailable != testCase.patch {
-				t.Fatalf("got %+v, want phase %s and patch %t", lifecycle, testCase.phase, testCase.patch)
+			if lifecycle.Phase != testCase.phase || lifecycle.PatchAvailable != testCase.patch ||
+				lifecycle.LatestVersion != testCase.latest {
+				t.Fatalf("got %+v, want phase %s, patch %t and latest version %q",
+					lifecycle, testCase.phase, testCase.patch, testCase.latest)
 			}
 
 			if lifecycle.Phase == cluster.Unknown && lifecycle.Message == "" {
 				t.Fatal("unknown phase without a message")
+			}
+		})
+	}
+}
+
+func TestServiceKubernetesCompatibility(t *testing.T) {
+	t.Parallel()
+
+	cycles := staticLifecycles{cycles: []endoflife.Cycle{
+		{Cycle: "1.38", Latest: kubernetesLatest},
+		{Cycle: "1.37", Latest: kubernetesCompatible},
+		{Cycle: "1.31", Latest: "1.31.14"},
+	}}
+
+	tests := []struct {
+		name  string
+		talos string
+		want  string
+	}{
+		// Talos 1.14 supports Kubernetes 1.32 to 1.37.
+		{name: "latest supported release", talos: talosPinned, want: kubernetesCompatible},
+		{name: "talos newer than the matrix", talos: talosLatest},
+		{name: "talos not pinned", talos: `""`},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.talos), cycles, staticReleases{})
+
+			got, err := svc.Get(t.Context(), "prd-cph02")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			lifecycle := got.Status.Kubernetes
+			if lifecycle.CompatibleVersion != testCase.want || lifecycle.LatestVersion != kubernetesLatest {
+				t.Fatalf("got compatible version %q and latest version %q, want %q and %s",
+					lifecycle.CompatibleVersion, lifecycle.LatestVersion, testCase.want, kubernetesLatest)
 			}
 		})
 	}

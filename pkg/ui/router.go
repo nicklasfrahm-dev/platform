@@ -207,7 +207,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
-	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges))
+	// The overview lists the tasks without auto-merge among its to dos.
+	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges, r.taskChanges))
 
 	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
 	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList, r.cacheChanges))
@@ -358,12 +359,45 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	links := r.clusterLinks(ctx)
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list clusters", slog.Any("error", err))
+	}
+
+	chores := components.NewChores(components.ChoreSources{
+		Tasks:     r.overviewTasks(ctx),
+		Clusters:  clusters.Items,
+		Charts:    charts.Items,
+		Instances: r.overviewInstances(ctx),
+	})
 
 	return []fragment{{
-		event:     "overview",
-		component: components.Overview(snapshot.Revision, services.Items, charts.Items, links),
+		event: "overview",
+		component: components.Overview(snapshot.Revision, services.Items, charts.Items,
+			components.NewClusterLinks(clusters.Items), chores),
 	}}, nil
+}
+
+// overviewTasks lists the tasks for the to dos of the overview, which still
+// renders without them if they cannot be loaded.
+func (r *Router) overviewTasks(ctx context.Context) []task.Task {
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list tasks", slog.Any("error", err))
+	}
+
+	return tasks.Items
+}
+
+// overviewInstances lists the instances for the to dos of the overview, which
+// still renders without them if they cannot be loaded.
+func (r *Router) overviewInstances(ctx context.Context) []service.Instance {
+	instances, err := r.services.AllInstances(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list instances", slog.Any("error", err))
+	}
+
+	return instances.Items
 }
 
 // releaseNotes renders the changes of up of every release that has any.

@@ -1318,6 +1318,15 @@ components:
         patchAvailable:
           type: boolean
           description: Whether a newer patch release of the cycle exists.
+        latestVersion:
+          type: string
+          description: Latest release of the latest cycle, such as 1.38.1.
+        compatibleVersion:
+          type: string
+          description: |
+            Latest release that the cluster's Talos version supports, according
+            to the compatibility matrix of Talos. Unknown for Talos versions
+            that are newer than the matrix.
         message:
           type: string
           description: Why the phase is unknown, if it is.
@@ -1933,6 +1942,9 @@ components:
           description: Branch the changes were pushed to.
         state:
           $ref: "#/components/schemas/PullRequestState"
+        autoMerge:
+          type: boolean
+          description: Whether the pull request is merged automatically once its checks pass.
     Identity:
       type: object
       required: [apiVersion, kind, metadata, status]

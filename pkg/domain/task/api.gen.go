@@ -125,6 +125,9 @@ type Problem struct {
 
 // PullRequest defines model for PullRequest.
 type PullRequest struct {
+	// AutoMerge Whether the pull request is merged automatically once its checks pass.
+	AutoMerge bool `json:"autoMerge,omitempty"`
+
 	// Branch Branch the changes were pushed to.
 	Branch string           `json:"branch"`
 	Number int              `json:"number"`

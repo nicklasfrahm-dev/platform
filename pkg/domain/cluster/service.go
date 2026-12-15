@@ -15,6 +15,8 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	openapi_types "github.com/oapi-codegen/runtime/types"
+	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"golang.org/x/mod/semver"
 )
 
@@ -220,6 +222,9 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 		return Lifecycle{Phase: Unknown, Cycle: name, Message: "Lifecycle data is unavailable: " + cyclesErr.Error()}
 	}
 
+	latest := latestRelease(cycles)
+	compatible := compatibleRelease(cycles, definition.TalosVersion)
+
 	for _, cycle := range cycles {
 		if cycle.Cycle != name {
 			continue
@@ -227,11 +232,13 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 
 		now := s.now()
 		lifecycle := Lifecycle{
-			Phase:         Supported,
-			Cycle:         name,
-			LatestPatch:   cycle.Latest,
-			SupportEndsAt: date(cycle.Support),
-			EndOfLifeAt:   date(cycle.EOL),
+			Phase:             Supported,
+			Cycle:             name,
+			LatestPatch:       cycle.Latest,
+			LatestVersion:     latest,
+			CompatibleVersion: compatible,
+			SupportEndsAt:     date(cycle.Support),
+			EndOfLifeAt:       date(cycle.EOL),
 		}
 
 		if cycle.Latest != "" {
@@ -248,7 +255,60 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 		return lifecycle
 	}
 
-	return Lifecycle{Phase: Unknown, Cycle: name, Message: "endoflife.date has no data for Kubernetes " + name + "."}
+	return Lifecycle{
+		Phase:             Unknown,
+		Cycle:             name,
+		LatestVersion:     latest,
+		CompatibleVersion: compatible,
+		Message:           "endoflife.date has no data for Kubernetes " + name + ".",
+	}
+}
+
+// latestRelease returns the latest release of all cycles, such as 1.38.1.
+func latestRelease(cycles []endoflife.Cycle) string {
+	latest := ""
+
+	for _, cycle := range cycles {
+		if !semver.IsValid(canonical(cycle.Latest)) {
+			continue
+		}
+
+		if latest == "" || semver.Compare(canonical(cycle.Latest), canonical(latest)) > 0 {
+			latest = cycle.Latest
+		}
+	}
+
+	return latest
+}
+
+// compatibleRelease returns the latest release of all cycles that the Talos
+// version supports, according to the compatibility matrix of Talos, which is
+// what talosctl upgrade-k8s enforces. It is empty if Talos is not pinned or
+// newer than the matrix.
+func compatibleRelease(cycles []endoflife.Cycle, talos string) string {
+	if talos == "" {
+		return ""
+	}
+
+	target, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talos})
+	if err != nil {
+		return ""
+	}
+
+	compatible := ""
+
+	for _, cycle := range cycles {
+		version, err := compatibility.ParseKubernetesVersion(cycle.Latest)
+		if err != nil || version.SupportedWith(target) != nil {
+			continue
+		}
+
+		if compatible == "" || semver.Compare(canonical(cycle.Latest), canonical(compatible)) > 0 {
+			compatible = cycle.Latest
+		}
+	}
+
+	return compatible
 }
 
 func date(milestone endoflife.Milestone) *openapi_types.Date {

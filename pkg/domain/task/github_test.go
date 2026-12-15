@@ -76,7 +76,11 @@ func newFakeGitHub() *fakeGitHub {
 			"GET " + repoPath + "pulls?head=nicklasfrahm-dev:up/tasks/" + taskID: {
 				body: `[{"number":7,"state":"open","body":"` + quote(marker) + `"}]`,
 			},
-			"GET " + repoPath + "pulls": {body: `[]`},
+			// The open pull requests, of which #7 is merged automatically.
+			"GET " + repoPath + "pulls": {body: `[
+				{"number":7,"state":"open","auto_merge":{"merge_method":"squash"}},
+				{"number":3,"state":"open","auto_merge":null}
+			]`},
 		},
 	}
 }
@@ -303,12 +307,8 @@ func TestGitHubList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []struct {
-		id    string
-		phase task.TaskPhase
-		state task.PullRequestState
-	}{
-		{id: taskID, phase: task.TaskPhaseRunning, state: task.PullRequestStateOpen},
+	want := []listedTask{
+		{id: taskID, phase: task.TaskPhaseRunning, state: task.PullRequestStateOpen, autoMerge: true},
 		{id: mergedID, phase: task.TaskPhaseCompleted, state: task.PullRequestStateMerged},
 		{id: closedID, phase: task.TaskPhaseFailed, state: task.PullRequestStateClosed},
 	}
@@ -317,16 +317,33 @@ func TestGitHubList(t *testing.T) {
 		t.Fatalf("got %d tasks, want %d: %+v", len(tasks), len(want), tasks)
 	}
 
-	for i, w := range want {
-		got := tasks[i]
-		if got.Metadata.Name != w.id || got.Status.Phase != w.phase || got.Status.PullRequest.State != w.state {
-			t.Errorf("got %s %s %s, want %s %s %s", got.Metadata.Name, got.Status.Phase,
-				got.Status.PullRequest.State, w.id, w.phase, w.state)
-		}
+	for i, wanted := range want {
+		checkListed(t, tasks[i], wanted)
+	}
+}
 
-		if got.Spec.Type != task.ChartUpgrade || got.Spec.Application != target || len(got.Spec.Targets) != 0 {
-			t.Errorf("got spec %+v, want a ChartUpgrade of %s", got.Spec, target)
-		}
+// listedTask is what a task listed from the fake GitHub API must report.
+type listedTask struct {
+	id        string
+	phase     task.TaskPhase
+	state     task.PullRequestState
+	autoMerge bool
+}
+
+func checkListed(t *testing.T, got task.Task, want listedTask) {
+	t.Helper()
+
+	if got.Metadata.Name != want.id || got.Status.Phase != want.phase || got.Status.PullRequest.State != want.state {
+		t.Errorf("got %s %s %s, want %s %s %s", got.Metadata.Name, got.Status.Phase,
+			got.Status.PullRequest.State, want.id, want.phase, want.state)
+	}
+
+	if got.Status.PullRequest.AutoMerge != want.autoMerge {
+		t.Errorf("got auto-merge %t of %s, want %t", got.Status.PullRequest.AutoMerge, want.id, want.autoMerge)
+	}
+
+	if got.Spec.Type != task.ChartUpgrade || got.Spec.Application != target || len(got.Spec.Targets) != 0 {
+		t.Errorf("got spec %+v, want a ChartUpgrade of %s", got.Spec, target)
 	}
 }
 

@@ -1,0 +1,240 @@
+package components
+
+import (
+	"strings"
+
+	"github.com/a-h/templ"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// Chore is a piece of operational debt, such as a cluster running an outdated
+// version, and where to get rid of it.
+type Chore struct {
+	Icon   atoms.IconName
+	Title  string
+	Detail string
+	Href   templ.SafeURL
+	// External reports whether Href leaves the web interface, such as for a
+	// pull request on GitHub.
+	External bool
+	Badge    string
+	Tone     atoms.Tone
+}
+
+// ChoreSources are the resources whose operational debt the overview lists.
+type ChoreSources struct {
+	Tasks     []task.Task
+	Clusters  []cluster.Cluster
+	Charts    []chart.Chart
+	Instances []service.Instance
+}
+
+// NewChores lists the operational debt of the platform: task pull requests
+// without auto-merge, clusters running outdated Kubernetes or Talos versions,
+// charts with dependency updates and charts that are not released to all of
+// their instances.
+func NewChores(sources ChoreSources) []Chore {
+	return concat(
+		autoMergeChores(sources.Tasks),
+		kubernetesChores(sources.Clusters),
+		talosChores(sources.Clusters),
+		dependencyChores(sources.Charts, sources.Tasks),
+		releaseChores(sources.Charts, sources.Instances, sources.Tasks),
+	)
+}
+
+func concat(lists ...[]Chore) []Chore {
+	chores := []Chore{}
+	for _, list := range lists {
+		chores = append(chores, list...)
+	}
+
+	return chores
+}
+
+// autoMergeChores lists the open pull requests of running tasks that are not
+// merged automatically once their checks pass.
+func autoMergeChores(tasks []task.Task) []Chore {
+	chores := make([]Chore, 0, len(tasks))
+
+	for _, item := range tasks {
+		pull := item.Status.PullRequest
+		if item.Status.Phase != task.TaskPhaseRunning || pull == nil ||
+			pull.State != task.PullRequestStateOpen || pull.AutoMerge {
+			continue
+		}
+
+		chores = append(chores, Chore{
+			Icon:     atoms.IconTasks,
+			Title:    "Enable auto-merge of " + pullRequestLabel(*pull),
+			Detail:   taskTitle(item),
+			Href:     templ.URL(pull.Url),
+			External: true,
+			Badge:    "no auto-merge",
+			Tone:     atoms.ToneWarning,
+		})
+	}
+
+	return chores
+}
+
+// kubernetesChores lists the clusters that do not run the latest Kubernetes
+// release that their Talos version supports. Clusters whose Talos version is
+// newer than the compatibility matrix of Talos are listed without a target.
+func kubernetesChores(clusters []cluster.Cluster) []Chore {
+	chores := make([]Chore, 0, len(clusters))
+
+	for _, resource := range clusters {
+		lifecycle, running := resource.Status.Kubernetes, resource.Spec.KubernetesVersion
+		chore := Chore{
+			Icon:  atoms.IconKubernetes,
+			Href:  ClusterURL(resource.Metadata.Name),
+			Badge: "update",
+			Tone:  atoms.ToneInfo,
+		}
+
+		switch {
+		case helmrepo.Newer(lifecycle.CompatibleVersion, running):
+			chore.Title = "Upgrade Kubernetes of " + resource.Metadata.Name + " to " + lifecycle.CompatibleVersion
+			chore.Detail = "Running " + running + "."
+
+			if helmrepo.Newer(lifecycle.LatestVersion, lifecycle.CompatibleVersion) {
+				chore.Detail += " " + lifecycle.LatestVersion + " needs a newer Talos release."
+			}
+		case lifecycle.CompatibleVersion == "" && helmrepo.Newer(lifecycle.LatestVersion, running):
+			chore.Title = "Upgrade Kubernetes of " + resource.Metadata.Name
+			chore.Detail = "Running " + running + ". " + lifecycle.LatestVersion +
+				" is available, but whether Talos " + resource.Spec.TalosVersion + " supports it is unknown."
+		default:
+			continue
+		}
+
+		if lifecycle.Phase == cluster.Maintenance || lifecycle.Phase == cluster.Unsupported {
+			chore.Detail += " " + lifecycleSummary(lifecycle)
+			chore.Badge, chore.Tone = lifecycleLabel(lifecycle.Phase), lifecycleTone(lifecycle.Phase)
+		}
+
+		chores = append(chores, chore)
+	}
+
+	return chores
+}
+
+// talosChores lists the clusters whose nodes do not run the latest Talos
+// release, and whether that holds back their Kubernetes version.
+func talosChores(clusters []cluster.Cluster) []Chore {
+	chores := make([]Chore, 0, len(clusters))
+
+	for _, resource := range clusters {
+		talos, kubernetes := resource.Status.Talos, resource.Status.Kubernetes
+		if talos.State != cluster.TalosUpdateAvailable {
+			continue
+		}
+
+		detail := "Running " + resource.Spec.TalosVersion + "."
+		if kubernetes.CompatibleVersion != "" && helmrepo.Newer(kubernetes.LatestVersion, kubernetes.CompatibleVersion) {
+			detail += " Kubernetes " + kubernetes.LatestVersion + " is not supported by it."
+		}
+
+		chores = append(chores, Chore{
+			Icon: atoms.IconTalos,
+			Title: "Upgrade Talos of " + plural(resource.Status.Nodes, "node") + " of " + resource.Metadata.Name +
+				" to " + talos.LatestVersion,
+			Detail: detail,
+			Href:   ClusterURL(resource.Metadata.Name),
+			Badge:  talosLabel(talos.State),
+			Tone:   talosTone(talos.State),
+		})
+	}
+
+	return chores
+}
+
+// dependencyChores lists the charts with dependency updates. Charts that a
+// task is upgrading link to it instead.
+func dependencyChores(charts []chart.Chart, tasks []task.Task) []Chore {
+	chores := make([]Chore, 0, len(charts))
+
+	for _, resource := range charts {
+		if resource.Status.Updates == 0 {
+			continue
+		}
+
+		chore := Chore{
+			Icon:   atoms.IconBoxes,
+			Title:  "Upgrade the dependencies of " + resource.Metadata.Name,
+			Detail: dependencyUpdates(resource),
+			Href:   ChartURL(resource.Metadata.Name),
+			Badge:  plural(resource.Status.Updates, "update"),
+			Tone:   atoms.ToneWarning,
+		}
+
+		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name})
+		if len(active) > 0 {
+			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
+		}
+
+		chores = append(chores, chore)
+	}
+
+	return chores
+}
+
+// dependencyUpdates describes the updates of a chart's dependencies, such as
+// "cert-manager 1.18.0 → 1.19.2".
+func dependencyUpdates(c chart.Chart) string {
+	updates := make([]string, 0, c.Status.Updates)
+
+	for _, dep := range c.Status.Dependencies {
+		if dep.UpdateAvailable {
+			updates = append(updates, dep.Name+" "+dep.Version+" → "+dep.LatestVersion)
+		}
+	}
+
+	return strings.Join(updates, ", ")
+}
+
+// releaseChores lists the charts whose version in charts/ is not deployed to
+// all of their instances. Charts that a task is releasing link to it instead.
+func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []task.Task) []Chore {
+	grouped := NewChartInstances(instances)
+
+	chores := make([]Chore, 0, len(charts))
+
+	for _, resource := range charts {
+		var outdated []string
+
+		for _, instance := range grouped[resource.Spec.Name] {
+			if instance.Status.UpdateAvailable {
+				outdated = append(outdated, instance.Metadata.Name)
+			}
+		}
+
+		if len(outdated) == 0 {
+			continue
+		}
+
+		chore := Chore{
+			Icon:   atoms.IconRocket,
+			Title:  "Release " + resource.Spec.Name + " " + resource.Spec.Version + " to " + plural(len(outdated), "instance"),
+			Detail: strings.Join(outdated, ", "),
+			Href:   ChartURL(resource.Metadata.Name),
+			Badge:  "pending release",
+			Tone:   atoms.ToneWarning,
+		}
+
+		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name})
+		if len(active) > 0 {
+			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
+		}
+
+		chores = append(chores, chore)
+	}
+
+	return chores
+}

@@ -51,7 +51,8 @@ const (
 	// nodesHidden marks the nodes tab as inactive.
 	nodesHidden = `data-tab-panel="nodes" hidden`
 	// dexStream is the event stream of the dex service.
-	dexStream = "/app/events/services/dex"
+	dexStream      = "/app/events/services/dex"
+	overviewStream = "/app/events/overview"
 	// instancesStream is the event stream of the instances tab of cph02.
 	instancesStream = "/app/events/clusters/cph02?tab=instances"
 	// registryStream is the event stream of the registry page.
@@ -394,7 +395,7 @@ func TestPages(t *testing.T) {
 		path   string
 		stream string
 	}{
-		{path: "/app/", stream: "/app/events/overview"},
+		{path: "/app/", stream: overviewStream},
 		{path: "/app/services", stream: "/app/events/services"},
 		{path: "/app/services/dex", stream: dexStream + "?tab="},
 		{path: "/app/services/dex?tab=secrets", stream: dexStream + "?tab=secrets"},
@@ -547,7 +548,8 @@ func TestStreams(t *testing.T) {
 		events []string
 		want   string
 	}{
-		{path: "/app/events/overview", events: []string{"overview"}, want: "0123456"},
+		{path: overviewStream, events: []string{"overview"}, want: "0123456"},
+		{path: overviewStream, events: []string{"overview"}, want: "Upgrade Talos of 1 node of cph02 to v1.15.2"},
 		{path: "/app/events/services", events: []string{"services"}, want: `href="/app/clusters/cph02">prd-cph02`},
 		{path: dexStream, events: []string{"service", evServiceDetail}, want: dexVersion},
 		{path: "/app/events/services/nope", events: []string{evError}, want: notFound},

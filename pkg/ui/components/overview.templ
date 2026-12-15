@@ -24,13 +24,22 @@ templ Stat(icon atoms.IconName, label string, value int, hint string, href templ
 }
 
 // Overview summarizes the platform.
-templ Overview(revision configuration.Revision, services []service.Resource, charts []chart.Chart, links ClusterLinks) {
+templ Overview(
+	revision configuration.Revision,
+	services []service.Resource,
+	charts []chart.Chart,
+	links ClusterLinks,
+	chores []Chore,
+) {
 	{{ clusters := clusterSummaries(services) }}
 	<div class="stats">
 		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
 		@Stat(atoms.IconScanBox, "Instances", instanceCount(services), "across clusters", templ.URL("/app/services"))
 		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/"))
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
+	</div>
+	<div class="chores">
+		@Chores(chores)
 	</div>
 	<div class="grid-2">
 		@Panel("Clusters", nil) {
@@ -62,6 +71,43 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 			@Source(revision)
 		}
 	</div>
+}
+
+// Chores lists the operational debt of the platform.
+templ Chores(chores []Chore) {
+	@IconPanel(atoms.IconCheck, "To do", choreCount(chores)) {
+		if len(chores) == 0 {
+			@Empty(atoms.IconCheck, "Nothing to do", "Clusters, charts and tasks are up to date.")
+		} else {
+			<ul class="chore-list">
+				for _, chore := range chores {
+					<li class="chore">
+						<span class="chore-icon">
+							@atoms.Icon(chore.Icon)
+						</span>
+						<span class="chore-text">
+							if chore.External {
+								@atoms.ExternalLink(chore.Href, chore.Title)
+							} else {
+								<a class="link" href={ chore.Href }>{ chore.Title }</a>
+							}
+							if chore.Detail != "" {
+								<span class="muted truncate" title={ chore.Detail }>{ chore.Detail }</span>
+							}
+						</span>
+						@atoms.Badge(chore.Badge, chore.Tone)
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// choreCount counts the open items in the header of the to do list.
+templ choreCount(chores []Chore) {
+	if len(chores) > 0 {
+		@atoms.Badge(strconv.Itoa(len(chores)), atoms.ToneWarning)
+	}
 }
 
 // chartsHint summarizes how many charts have dependency updates.

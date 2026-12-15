@@ -42,14 +42,14 @@ pools:
   - name: pi5
     role: worker
     nodes:
-      - name: elk
+      - name: raspi5-0001
         host: 10.0.20.5
   - name: pi4
     role: worker
     nodes:
-      - name: fox
+      - name: raspi4b-0001
         host: 10.0.20.6
-      - name: genet
+      - name: raspi4b-0002
         host: 10.0.20.7
   - name: odroidc4
     role: worker

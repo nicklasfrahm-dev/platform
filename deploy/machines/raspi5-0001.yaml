@@ -1,11 +1,11 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: fox
+  name: raspi5-0001
 spec:
   hardware:
     vendor: "Raspberry Pi"
-    model: "4B"
+    model: "5"
   interfaces:
     - name: "end0"
-      mac: "dc:a6:32:d6:e0:2d"
+      mac: "88:a2:9e:37:3c:af"

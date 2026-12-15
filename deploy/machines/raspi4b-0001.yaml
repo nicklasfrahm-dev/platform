@@ -1,11 +1,11 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: genet
+  name: raspi4b-0001
 spec:
   hardware:
     vendor: "Raspberry Pi"
     model: "4B"
   interfaces:
     - name: "end0"
-      mac: "e4:5f:01:29:42:02"
+      mac: "dc:a6:32:d6:e0:2d"

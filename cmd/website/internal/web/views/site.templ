@@ -99,16 +99,16 @@ templ BlogPage(c Chrome, posts []content.Post, tags []string, tag string) {
 				<h1>Posts tagged <span class="mono">#{ tag }</span></h1>
 			}
 			<p>{ BlogDescription }</p>
+			if len(tags) > 0 {
+				<nav class="tags page-intro-tags" aria-label="Tags">
+					<a class={ "tag", templ.KV("active", tag == "") } href={ templ.SafeURL(BlogPath) }>all</a>
+					for _, t := range tags {
+						<a class={ "tag", templ.KV("active", t == tag) } href={ TagURL(t) }>#{ t }</a>
+					}
+				</nav>
+			}
 		</section>
-		if len(tags) > 0 {
-			<nav class="tags rise" aria-label="Tags" style="--rise-delay: 80ms">
-				<a class={ "tag", templ.KV("active", tag == "") } href={ templ.SafeURL(BlogPath) }>all</a>
-				for _, t := range tags {
-					<a class={ "tag", templ.KV("active", t == tag) } href={ TagURL(t) }>#{ t }</a>
-				}
-			</nav>
-		}
-		<section class="rise" style="--rise-delay: 160ms">
+		<section class="rise" style="--rise-delay: 120ms">
 			if len(posts) == 0 {
 				<div class="panel">
 					<div class="empty">

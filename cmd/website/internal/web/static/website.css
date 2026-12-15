@@ -545,12 +545,18 @@ a {
   gap: 20px;
 }
 
+/* Text never sits on the board: headings and intros are cards, like the
+   hero and the posts. */
 .section-header {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
   gap: 8px 16px;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
 
 .section-title {
@@ -636,6 +642,14 @@ a {
 .page-intro {
   display: grid;
   gap: 8px;
+  padding: 32px 40px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.page-intro-tags {
+  margin-top: 12px;
 }
 
 .page-intro h1 {
@@ -1831,6 +1845,14 @@ kbd {
 
   .article {
     padding: 28px 22px;
+  }
+
+  .page-intro {
+    padding: 24px 22px;
+  }
+
+  .section-header {
+    padding: 16px 18px;
   }
 
   .site-main {

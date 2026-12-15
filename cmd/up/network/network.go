@@ -5,6 +5,7 @@ package network
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -134,14 +135,69 @@ func (o *switchOptions) addPasswordFlag(cmd *cobra.Command, usage string) {
 	cmd.Flags().StringVarP(&o.password, "password", "p", "", usage)
 }
 
+// nsdpOptions returns the options of the NSDP clients.
+func (o *switchOptions) nsdpOptions() []nsdp.Option {
+	return []nsdp.Option{nsdp.WithTimeout(o.timeout), nsdp.WithRetries(o.retries), nsdp.WithPassword(o.password)}
+}
+
 // client returns the NSDP client of the options.
 func (o *switchOptions) client() (*nsdp.Client, error) {
 	if o.iface == "" {
 		return nil, cli.NewError(errNoInterface).WithHint(noInterfaceHint)
 	}
 
-	return nsdp.NewClient(o.iface, nsdp.WithTimeout(o.timeout), nsdp.WithRetries(o.retries),
-		nsdp.WithPassword(o.password)), nil
+	return nsdp.NewClient(o.iface, o.nsdpOptions()...), nil
+}
+
+// locate uses the network interface through which the target switch responds
+// to an unauthenticated read, unless an interface is given.
+func (o *switchOptions) locate(ctx context.Context, target nsdp.Target) error {
+	if o.iface != "" {
+		return nil
+	}
+
+	ifaces, err := netswitch.Interfaces()
+	if err != nil {
+		return err //nolint:wrapcheck // The error describes the interfaces.
+	}
+
+	if len(ifaces) == 0 {
+		return errNoInterfaces
+	}
+
+	o.iface, err = nsdp.Locate(ctx, ifaces, target, o.nsdpOptions()...)
+
+	return err //nolint:wrapcheck // getError and deviceError add the hints.
+}
+
+// get reads the keys of the target switches. Without an interface, every
+// switch is read through every interface, while a single switch is located
+// first, so that authenticated reads are only sent through one interface.
+func (o *switchOptions) get(ctx context.Context, target nsdp.Target, keys []string) ([]nsdp.Device, error) {
+	if target.All() && o.password != "" {
+		return nil, nsdp.ErrAuthAllDevices
+	}
+
+	if o.iface == "" && target.All() {
+		ifaces, err := netswitch.Interfaces()
+		if err != nil {
+			return nil, err //nolint:wrapcheck // The error describes the interfaces.
+		}
+
+		return nsdp.GetAll(ctx, ifaces, target, keys, o.nsdpOptions()...) //nolint:wrapcheck // Hints are added.
+	}
+
+	err := o.locate(ctx, target)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := o.client()
+	if err != nil {
+		return nil, err
+	}
+
+	return client.Get(ctx, target, keys) //nolint:wrapcheck // getError adds the hints.
 }
 
 // newScanCommand returns the command that discovers the switches.
@@ -218,17 +274,14 @@ func newGetCommand(configPath *string) *cobra.Command {
 		Short: "Read configuration keys of switches",
 		Long: "Read the configuration keys of the switch with the IP or MAC address DEVICE, or of every switch if " +
 			"DEVICE is \"all\". DEVICE may also name a switch stored with `up network switch add`, whose interface " +
-			"and password are used. `up network switch keys` lists the keys. With a password, the reads of a single " +
+			"and password are used. Without an interface, a switch is first located with an unauthenticated read " +
+			"through every interface, while \"all\" is read through every interface. `up network switch keys` lists " +
+			"the keys. With a password, the reads of a single " +
 			"switch are authenticated, which some switches require for keys such as their VLANs and ports. A " +
 			"switch locks itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a key.
 		RunE: func(cmd *cobra.Command, args []string) error {
 			address, err := opts.resolve(args[0])
-			if err != nil {
-				return err
-			}
-
-			nsdpClient, err := opts.client()
 			if err != nil {
 				return err
 			}
@@ -250,7 +303,7 @@ func newGetCommand(configPath *string) *cobra.Command {
 				header[index] = strings.ToUpper(recordTypes[index].Name)
 			}
 
-			devices, err := nsdpClient.Get(cmd.Context(), target, args[1:])
+			devices, err := opts.get(cmd.Context(), target, args[1:])
 			if err != nil {
 				return getError(err, opts.password != "")
 			}
@@ -281,7 +334,9 @@ func newSetCommand(configPath *string) *cobra.Command {
 		Short: "Write configuration keys of a switch",
 		Long: "Write the configuration keys of the switch with the IP or MAC address DEVICE, authenticated with " +
 			"the password of its web interface. DEVICE may also name a switch stored with `up network switch add`, " +
-			"whose interface and password are used. The WRITABLE column of `up network switch keys` shows the keys " +
+			"whose interface and password are used. Without an interface, the switch is first located with an " +
+			"unauthenticated read through every interface, and written through the one it responds on. The " +
+			"WRITABLE column of `up network switch keys` shows the keys " +
 			"that can be written. A switch locks itself for 30 minutes after the third invalid password in a row.",
 		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a value.
 	}
@@ -291,11 +346,6 @@ func newSetCommand(configPath *string) *cobra.Command {
 
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		address, err := opts.resolve(args[0])
-		if err != nil {
-			return err
-		}
-
-		nsdpClient, err := opts.client()
 		if err != nil {
 			return err
 		}
@@ -314,7 +364,7 @@ func newSetCommand(configPath *string) *cobra.Command {
 			return err
 		}
 
-		_, err = nsdpClient.Set(cmd.Context(), target, values)
+		err = opts.set(cmd.Context(), target, values)
 		if err != nil {
 			return deviceError(err)
 		}
@@ -404,6 +454,51 @@ func parseTarget(device string) (nsdp.Target, error) {
 	}
 
 	return target, nil
+}
+
+// set writes the values to the target switch. Without an interface, it is
+// located first, so that the write is only sent through one interface, and
+// invalid writes fail before that.
+func (o *switchOptions) set(ctx context.Context, target nsdp.Target, values map[string]string) error {
+	err := validateWrite(target, values)
+	if err != nil {
+		return err
+	}
+
+	err = o.locate(ctx, target)
+	if err != nil {
+		return err
+	}
+
+	client, err := o.client()
+	if err != nil {
+		return err
+	}
+
+	_, err = client.Set(ctx, target, values)
+
+	return err //nolint:wrapcheck // deviceError adds the hints.
+}
+
+// validateWrite checks that the values can be written to the target.
+func validateWrite(target nsdp.Target, values map[string]string) error {
+	if target.All() {
+		return nsdp.ErrWriteAllDevices
+	}
+
+	for key, text := range values {
+		recordType, err := nsdp.LookupRecordType(key)
+		if err != nil {
+			return err //nolint:wrapcheck // deviceError adds the hints.
+		}
+
+		_, err = recordType.Encode(text)
+		if err != nil {
+			return err //nolint:wrapcheck // deviceError adds the hints.
+		}
+	}
+
+	return nil
 }
 
 // parseValues returns the values of KEY=VALUE arguments by their key in

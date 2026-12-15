@@ -8,14 +8,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch"
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
 )
 
 const (
-	password = "password"
-	keyName  = "name"
-	keyIP    = "ip"
-	keyDHCP  = "dhcp"
+	fakeName     = "gs308e-0001"
+	missingIface = "does-not-exist"
+	password     = "password"
+	keyName      = "name"
+	keyIP        = "ip"
+	keyDHCP      = "dhcp"
 )
 
 // testMAC is the MAC of a GS308E, whose nonce is testNonce.
@@ -95,7 +98,7 @@ func TestDecodeDevice(t *testing.T) {
 		records []nsdp.Record
 		want    string
 	}{
-		{key: keyName, records: []nsdp.Record{{ID: 0x0003, Value: []byte("gs308e-0001")}}, want: "gs308e-0001"},
+		{key: keyName, records: []nsdp.Record{{ID: 0x0003, Value: []byte(fakeName)}}, want: fakeName},
 		{key: keyIP, records: []nsdp.Record{{ID: 0x0006, Value: []byte{172, 16, 0, 1}}}, want: "172.16.0.1"},
 		{key: keyDHCP, records: []nsdp.Record{{ID: 0x000B, Value: []byte{1}}}, want: "true"},
 		{key: "passwordencryption", records: []nsdp.Record{{ID: 0x0014, Value: []byte{0, 0, 0, 0x10}}},
@@ -386,8 +389,32 @@ func TestGetAuthenticated(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(devices) != 1 || devices[0].Name != "gs308e-0001" || portSpeeds.Value(&devices[0]) != "[1:1G 2:Down]" {
+	if len(devices) != 1 || devices[0].Name != fakeName || portSpeeds.Value(&devices[0]) != "[1:1G 2:Down]" {
 		t.Fatalf("got %+v, want the name and port speeds of the fake switch", devices)
+	}
+}
+
+//nolint:paralleltest // The fake switch binds the fixed ports of the protocol.
+func TestLocate(t *testing.T) {
+	serveFakeSwitch(t)
+
+	target := nsdp.Target{IP: net.IPv4(127, 0, 0, 1)}
+	options := []nsdp.Option{nsdp.WithTimeout(200 * time.Millisecond), nsdp.WithRetries(0)}
+
+	iface, err := nsdp.Locate(t.Context(), []string{missingIface, "lo"}, target, options...)
+	if err != nil || iface != "lo" {
+		t.Fatalf("got %q, %v, want the loopback interface", iface, err)
+	}
+
+	devices, err := nsdp.GetAll(t.Context(), []string{missingIface, "lo"}, target, []string{keyName},
+		options...)
+	if err != nil || len(devices) != 1 || devices[0].Name != fakeName {
+		t.Fatalf("got %+v, %v, want the fake switch", devices, err)
+	}
+
+	_, err = nsdp.Locate(t.Context(), []string{missingIface}, target, options...)
+	if !errors.Is(err, netswitch.ErrNoDevicesFound) {
+		t.Fatalf("got %v, want %v", err, netswitch.ErrNoDevicesFound)
 	}
 }
 
@@ -450,7 +477,7 @@ func answerFakeRequest(request nsdp.Message, nonce []byte) nsdp.Message {
 
 	values := map[nsdp.RecordTypeID][]byte{
 		nsdp.RecordMAC:                testMAC,
-		nsdp.RecordName:               []byte("gs308e-0001"),
+		nsdp.RecordName:               []byte(fakeName),
 		nsdp.RecordPasswordEncryption: {0, 0, 0, 0x10},
 	}
 

@@ -111,12 +111,6 @@ func TestGetErrors(t *testing.T) {
 
 	runErrorTests(t, []errorTest{
 		{
-			name:     "without interface",
-			args:     []string{getCmd, nsdp.AllDevices, nameKey},
-			wantErr:  errNoInterface,
-			wantHint: noInterfaceHint,
-		},
-		{
 			name:     "invalid device",
 			args:     []string{getCmd, "switch-0", nameKey, ifaceFlag, "lo"},
 			wantErr:  nsdp.ErrInvalidTarget,
@@ -127,6 +121,12 @@ func TestGetErrors(t *testing.T) {
 			args:     []string{getCmd, nsdp.AllDevices, "bogus", ifaceFlag, "lo"},
 			wantErr:  nsdp.ErrUnknownKey,
 			wantHint: keysHint,
+		},
+		{
+			name:     "authenticated all devices without interface",
+			args:     []string{getCmd, nsdp.AllDevices, nameKey, pwFlag, "x"},
+			wantErr:  nsdp.ErrAuthAllDevices,
+			wantHint: authAllHint,
 		},
 		{
 			name:     "authenticated all devices",
@@ -169,6 +169,14 @@ func TestSetErrors(t *testing.T) {
 			name:    "all devices",
 			args:    []string{setCmd, nsdp.AllDevices, "name=x", ifaceFlag, "lo", pwFlag, "x"},
 			wantErr: nsdp.ErrWriteAllDevices,
+		},
+		// Without an interface, invalid writes fail before the switch is
+		// located on the network.
+		{
+			name:     "read-only key without interface",
+			args:     []string{setCmd, testIP, "portcount=5", pwFlag, "x"},
+			wantErr:  nsdp.ErrNotWritable,
+			wantHint: keysHint,
 		},
 	})
 }

@@ -94,8 +94,8 @@ func ParseTarget(device string) (Target, error) {
 	return Target{MAC: mac}, nil
 }
 
-// all reports whether the target addresses every switch.
-func (t Target) all() bool {
+// All reports whether the target addresses every switch.
+func (t Target) All() bool {
 	return t.MAC == nil && t.IP == nil
 }
 
@@ -157,7 +157,7 @@ func (c *Client) Get(ctx context.Context, target Target, keys []string) ([]Devic
 		return c.read(ctx, target, records, nil)
 	}
 
-	if target.all() {
+	if target.All() {
 		return nil, ErrAuthAllDevices
 	}
 
@@ -172,7 +172,7 @@ func (c *Client) Get(ctx context.Context, target Target, keys []string) ([]Devic
 // Set writes the configuration keys of the target switch, authenticated by
 // the password, and returns its response.
 func (c *Client) Set(ctx context.Context, target Target, values map[string]string) (*Device, error) {
-	if target.all() {
+	if target.All() {
 		return nil, ErrWriteAllDevices
 	}
 

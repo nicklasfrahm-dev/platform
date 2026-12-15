@@ -33,11 +33,11 @@ pools:
         host: 10.0.20.2
       - name: nuc-0003
         host: 10.0.20.3
-  # deer turned off due to noise complaints and low wife acceptance factor.
+  # tower-0001 turned off due to noise complaints and low wife acceptance factor.
   # - name: gpu
   #   role: worker
   #   nodes:
-  #     - name: deer
+  #     - name: tower-0001
   #       host: 10.0.20.4
   - name: pi5
     role: worker

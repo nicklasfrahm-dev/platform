@@ -1,0 +1,171 @@
+package network
+
+import (
+	"bytes"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
+)
+
+// run runs `up network` with the args and returns its output.
+func run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+
+	var out bytes.Buffer
+
+	cmd := RootCommand()
+	cmd.SetArgs(args)
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+
+	err := cmd.Execute()
+
+	return out.String(), err
+}
+
+func TestKeys(t *testing.T) {
+	t.Parallel()
+
+	out, err := run(t, switchCmd, "keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, want := range []string{"ID  ", "0x0003  name", "yes", "0x0C00  portspeeds", "[1:1G 2:Down]"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("got %q, want it to contain %q", out, want)
+		}
+	}
+}
+
+// Arguments of the tests of the errors.
+const (
+	switchCmd = "switch"
+	getCmd    = "get"
+	setCmd    = "set"
+	nameKey   = "name"
+	testIP    = "10.0.0.2"
+	ifaceFlag = "-i"
+	pwFlag    = "-p"
+)
+
+// errorTest is a command that must fail with an error and a hint.
+type errorTest struct {
+	name     string
+	args     []string
+	wantErr  error
+	wantHint string
+}
+
+// runErrorTests runs the commands of the tests and checks their errors.
+func runErrorTests(t *testing.T, tests []errorTest) {
+	t.Helper()
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := run(t, append([]string{switchCmd}, test.args...)...)
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("got %v, want %v", err, test.wantErr)
+			}
+
+			if hint := cli.HintOf(err); hint != test.wantHint {
+				t.Fatalf("got hint %q, want %q", hint, test.wantHint)
+			}
+		})
+	}
+}
+
+func TestScanErrors(t *testing.T) {
+	t.Parallel()
+
+	runErrorTests(t, []errorTest{
+		{name: "without interface", args: []string{"scan"}, wantErr: errNoInterface, wantHint: noInterfaceHint},
+	})
+}
+
+func TestGetErrors(t *testing.T) {
+	t.Parallel()
+
+	runErrorTests(t, []errorTest{
+		{
+			name:     "without interface",
+			args:     []string{getCmd, nsdp.AllDevices, nameKey},
+			wantErr:  errNoInterface,
+			wantHint: noInterfaceHint,
+		},
+		{
+			name:     "invalid device",
+			args:     []string{getCmd, "switch-0", nameKey, ifaceFlag, "lo"},
+			wantErr:  nsdp.ErrInvalidTarget,
+			wantHint: targetHint,
+		},
+		{
+			name:     "unknown key",
+			args:     []string{getCmd, nsdp.AllDevices, "bogus", ifaceFlag, "lo"},
+			wantErr:  nsdp.ErrUnknownKey,
+			wantHint: keysHint,
+		},
+		{
+			name:     "authenticated all devices",
+			args:     []string{getCmd, nsdp.AllDevices, nameKey, ifaceFlag, "lo", pwFlag, "x"},
+			wantErr:  nsdp.ErrAuthAllDevices,
+			wantHint: authAllHint,
+		},
+	})
+}
+
+func TestSetErrors(t *testing.T) {
+	t.Parallel()
+
+	runErrorTests(t, []errorTest{
+		{
+			name:     "without password",
+			args:     []string{setCmd, testIP, "name=x", ifaceFlag, "lo"},
+			wantErr:  errNoPassword,
+			wantHint: noPasswordHint,
+		},
+		{
+			name:     "without equals sign",
+			args:     []string{setCmd, testIP, nameKey, ifaceFlag, "lo", pwFlag, "x"},
+			wantErr:  errInvalidValue,
+			wantHint: invalidValueHint,
+		},
+		{
+			name:     "read-only key",
+			args:     []string{setCmd, testIP, "portcount=5", ifaceFlag, "lo", pwFlag, "x"},
+			wantErr:  nsdp.ErrNotWritable,
+			wantHint: keysHint,
+		},
+		{
+			name:     "invalid value",
+			args:     []string{setCmd, testIP, "ip=switch", ifaceFlag, "lo", pwFlag, "x"},
+			wantErr:  nsdp.ErrInvalidValue,
+			wantHint: invalidValueHint,
+		},
+		{
+			name:    "all devices",
+			args:    []string{setCmd, nsdp.AllDevices, "name=x", ifaceFlag, "lo", pwFlag, "x"},
+			wantErr: nsdp.ErrWriteAllDevices,
+		},
+	})
+}
+
+func TestParseValues(t *testing.T) {
+	t.Parallel()
+
+	values, err := parseValues([]string{"Name=switch-0", "ip=10.0.0.2", "name=a=b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(values) != 2 || values["name"] != "a=b" || values["ip"] != "10.0.0.2" {
+		t.Fatalf("got %v, want name=a=b and ip=10.0.0.2", values)
+	}
+}

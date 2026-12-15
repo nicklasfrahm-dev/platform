@@ -1,0 +1,418 @@
+// Package network provides `up network`, which manages the network devices of
+// the platform, such as its Netgear switches with `up network switch`.
+package network
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/cli"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/nsdp"
+	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/upnp"
+)
+
+// interfacesCommand is the command that lists the network interfaces.
+const interfacesCommand = "up network switch interfaces"
+
+// Hints of the errors of the commands.
+const (
+	keysHint        = "List the configuration keys with `up network switch keys`."
+	timeoutHint     = "Increase --timeout if the switches are slow to respond."
+	targetHint      = "Pass the IP or MAC address of a switch, which `up network switch scan` lists, or \"all\"."
+	noInterfaceHint = "Pass the interface of the network of the switches with --interface, which `" +
+		interfacesCommand + "` lists."
+	noPasswordHint   = "Pass the password of the web interface of the switch with --password."
+	authHint         = "Some switches only answer reads of keys such as their VLANs and ports with --password."
+	authAllHint      = "Pass the IP or MAC address of a single switch to authenticate reads."
+	invalidValueHint = "Pass values such as name=switch-0."
+)
+
+var (
+	errNoInterface  = errors.New("no network interface given")
+	errNoPassword   = errors.New("no password given")
+	errInvalidValue = errors.New("value must be given as KEY=VALUE")
+	errNoInterfaces = errors.New("no network interfaces with an IPv4 address are up")
+)
+
+// RootCommand returns the commands that manage the network devices.
+func RootCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "network",
+		Short: "Manage the network devices of the platform",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+
+	cmd.AddCommand(newSwitchCommand())
+
+	return cmd
+}
+
+// newSwitchCommand returns the commands that discover and configure the
+// Netgear switches.
+func newSwitchCommand() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "switch",
+		Short: "Discover and configure Netgear switches",
+		Long: "Discover Netgear switches via NSDP and UPnP and read and write their configuration via NSDP, the " +
+			"Netgear Switch Discovery Protocol, on the network of a local interface. Every operation is sent " +
+			"--retries more times and the responses are merged, as switches often miss the first request while " +
+			"they resolve the MAC address of the client.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
+	}
+
+	cmd.AddCommand(newScanCommand(), newGetCommand(), newSetCommand(), newKeysCommand(), newInterfacesCommand())
+
+	return cmd
+}
+
+// switchOptions are the flags of the commands that talk to the switches.
+type switchOptions struct {
+	iface    string
+	timeout  time.Duration
+	retries  uint
+	password string
+}
+
+// addFlags adds the flags of the options to the command.
+func (o *switchOptions) addFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVarP(&o.iface, "interface", "i", "", "network interface of the network of the switches")
+	cmd.Flags().DurationVarP(&o.timeout, "timeout", "t", nsdp.DefaultTimeout, "time every attempt waits for responses")
+	cmd.Flags().UintVarP(&o.retries, "retries", "r", nsdp.DefaultRetries, "number of retries of every operation")
+}
+
+// addPasswordFlag adds the flag of the password to the command.
+func (o *switchOptions) addPasswordFlag(cmd *cobra.Command, usage string) {
+	cmd.Flags().StringVarP(&o.password, "password", "p", "", usage)
+}
+
+// client returns the NSDP client of the options.
+func (o *switchOptions) client() (*nsdp.Client, error) {
+	if o.iface == "" {
+		return nil, cli.NewError(errNoInterface).WithHint(noInterfaceHint)
+	}
+
+	return nsdp.NewClient(o.iface, nsdp.WithTimeout(o.timeout), nsdp.WithRetries(o.retries),
+		nsdp.WithPassword(o.password)), nil
+}
+
+// newScanCommand returns the command that discovers the switches.
+func newScanCommand() *cobra.Command {
+	opts := &switchOptions{}
+
+	cmd := &cobra.Command{
+		Use:   "scan",
+		Short: "Discover the switches on the network",
+		Long: "Discover the switches on the network of the interface via NSDP and via UPnP, as newer firmware of " +
+			"some switches, such as the GS308EPP V2, no longer supports NSDP. The DRIVER column shows the " +
+			"protocol that found a switch, and only switches found via NSDP can be configured.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if opts.iface == "" {
+				return cli.NewError(errNoInterface).WithHint(noInterfaceHint)
+			}
+
+			devices, err := netswitch.Scan(cmd.Context(), opts.iface,
+				nsdp.NewDriver(nsdp.WithTimeout(opts.timeout), nsdp.WithRetries(opts.retries)),
+				upnp.NewDriver(upnp.DefaultTimeout),
+			)
+			if err != nil {
+				return deviceError(err)
+			}
+
+			rows := make([][]string, len(devices))
+			for index, device := range devices {
+				dhcp := "-"
+				if device.DHCP != nil {
+					dhcp = strconv.FormatBool(*device.DHCP)
+				}
+
+				rows[index] = []string{device.Driver, orDash(device.Name), orDash(device.Model), device.MAC.String(),
+					device.IP.String(), dhcp, orDash(device.Firmware)}
+			}
+
+			return printTable(cmd.OutOrStdout(), []string{"DRIVER", "NAME", "MODEL", "MAC", "IP", "DHCP", "FIRMWARE"},
+				rows)
+		},
+	}
+
+	opts.addFlags(cmd)
+
+	return cmd
+}
+
+// newGetCommand returns the command that reads configuration keys.
+func newGetCommand() *cobra.Command {
+	opts := &switchOptions{}
+
+	cmd := &cobra.Command{
+		Use:   "get DEVICE KEY...",
+		Short: "Read configuration keys of switches",
+		Long: "Read the configuration keys of the switch with the IP or MAC address DEVICE, or of every switch if " +
+			"DEVICE is \"all\". `up network switch keys` lists the keys. With --password, the reads of a single " +
+			"switch are authenticated, which some switches require for keys such as their VLANs and ports. A " +
+			"switch locks itself for 30 minutes after the third invalid password in a row.",
+		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a key.
+		RunE: func(cmd *cobra.Command, args []string) error {
+			client, err := opts.client()
+			if err != nil {
+				return err
+			}
+
+			target, err := parseTarget(args[0])
+			if err != nil {
+				return err
+			}
+
+			recordTypes := make([]*nsdp.RecordType, len(args)-1)
+			header := make([]string, len(recordTypes))
+
+			for index, key := range args[1:] {
+				recordTypes[index], err = nsdp.LookupRecordType(key)
+				if err != nil {
+					return cli.NewError(err).WithHint(keysHint)
+				}
+
+				header[index] = strings.ToUpper(recordTypes[index].Name)
+			}
+
+			devices, err := client.Get(cmd.Context(), target, args[1:])
+			if err != nil {
+				return getError(err, opts.password != "")
+			}
+
+			rows := make([][]string, len(devices))
+			for i, device := range devices {
+				for _, recordType := range recordTypes {
+					rows[i] = append(rows[i], recordType.Value(&device))
+				}
+			}
+
+			return printTable(cmd.OutOrStdout(), header, rows)
+		},
+	}
+
+	opts.addFlags(cmd)
+	opts.addPasswordFlag(cmd, "password of the web interface of the switch, to authenticate the reads")
+
+	return cmd
+}
+
+// newSetCommand returns the command that writes configuration keys.
+func newSetCommand() *cobra.Command {
+	opts := &switchOptions{}
+
+	cmd := &cobra.Command{
+		Use:   "set DEVICE KEY=VALUE...",
+		Short: "Write configuration keys of a switch",
+		Long: "Write the configuration keys of the switch with the IP or MAC address DEVICE, authenticated with " +
+			"the password of its web interface. The WRITABLE column of `up network switch keys` shows the keys " +
+			"that can be written. A switch locks itself for 30 minutes after the third invalid password in a row.",
+		Args: cobra.MinimumNArgs(2), //nolint:mnd // A device and a value.
+	}
+
+	opts.addFlags(cmd)
+	opts.addPasswordFlag(cmd, "password of the web interface of the switch")
+
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		client, err := opts.client()
+		if err != nil {
+			return err
+		}
+
+		if opts.password == "" {
+			return cli.NewError(errNoPassword).WithHint(noPasswordHint)
+		}
+
+		target, err := parseTarget(args[0])
+		if err != nil {
+			return err
+		}
+
+		values, err := parseValues(args[1:])
+		if err != nil {
+			return err
+		}
+
+		_, err = client.Set(cmd.Context(), target, values)
+		if err != nil {
+			return deviceError(err)
+		}
+
+		keys := slices.Sorted(maps.Keys(values))
+
+		_, err = fmt.Fprintln(cmd.OutOrStdout(),
+			cli.NewStyler(cmd.OutOrStdout()).Success(fmt.Sprintf("Wrote %s to %s.", strings.Join(keys, ", "), args[0])))
+
+		return err //nolint:wrapcheck // Writing to the output only fails with it.
+	}
+
+	return cmd
+}
+
+// newKeysCommand returns the command that lists the configuration keys.
+func newKeysCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:   "keys",
+		Short: "List the configuration keys of the switches",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			recordTypes := nsdp.RecordTypes()
+
+			rows := make([][]string, len(recordTypes))
+			for index, recordType := range recordTypes {
+				writable := "no"
+				if recordType.Writable() {
+					writable = "yes"
+				}
+
+				rows[index] = []string{fmt.Sprintf("0x%04X", uint16(recordType.ID)), recordType.Name, recordType.Example,
+					writable}
+			}
+
+			return printTable(cmd.OutOrStdout(), []string{"ID", "NAME", "EXAMPLE", "WRITABLE"}, rows)
+		},
+	}
+}
+
+// newInterfacesCommand returns the command that lists the network interfaces
+// the other commands can use.
+func newInterfacesCommand() *cobra.Command {
+	return &cobra.Command{
+		Use:     "interfaces",
+		Aliases: []string{"if"},
+		Short:   "List the network interfaces to reach the switches through",
+		Long: "List the network interfaces that are up and have a MAC and an IPv4 address, which the other " +
+			"commands need to reach the switches.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			ifaces, err := net.Interfaces()
+			if err != nil {
+				return fmt.Errorf("list interfaces: %w", err)
+			}
+
+			rows := make([][]string, 0, len(ifaces))
+
+			for _, iface := range ifaces {
+				if len(iface.HardwareAddr) == 0 || iface.Flags&net.FlagUp == 0 {
+					continue
+				}
+
+				ip, err := netswitch.InterfaceIPv4(&iface)
+				if err != nil {
+					continue
+				}
+
+				rows = append(rows, []string{iface.Name, iface.HardwareAddr.String(), ip.String()})
+			}
+
+			if len(rows) == 0 {
+				return errNoInterfaces
+			}
+
+			return printTable(cmd.OutOrStdout(), []string{"INTERFACE", "MAC", "IP"}, rows)
+		},
+	}
+}
+
+// parseTarget returns the target of the DEVICE argument.
+func parseTarget(device string) (nsdp.Target, error) {
+	target, err := nsdp.ParseTarget(device)
+	if err != nil {
+		return nsdp.Target{}, cli.NewError(err).WithHint(targetHint)
+	}
+
+	return target, nil
+}
+
+// parseValues returns the values of KEY=VALUE arguments by their key in
+// lowercase.
+func parseValues(args []string) (map[string]string, error) {
+	values := make(map[string]string, len(args))
+
+	for _, arg := range args {
+		key, value, ok := strings.Cut(arg, "=")
+		if !ok || key == "" {
+			return nil, cli.NewError(fmt.Errorf("%w: %q", errInvalidValue, arg)).WithHint(invalidValueHint)
+		}
+
+		values[strings.ToLower(key)] = value
+	}
+
+	return values, nil
+}
+
+// getError adds hints to the errors of reads, which are authenticated if a
+// password is given.
+func getError(err error, authenticated bool) error {
+	switch {
+	case errors.Is(err, nsdp.ErrAuthAllDevices):
+		return cli.NewError(err).WithHint(authAllHint)
+	case errors.Is(err, nsdp.ErrOperationFailed) && !authenticated:
+		return cli.NewError(err).WithHint(authHint)
+	default:
+		return deviceError(err)
+	}
+}
+
+// deviceError adds hints to the errors of the operations with the switches.
+func deviceError(err error) error {
+	switch {
+	case errors.Is(err, netswitch.ErrNoDevicesFound), errors.Is(err, nsdp.ErrWriteNotAcknowledged):
+		return cli.NewError(err).WithHint(timeoutHint)
+	case errors.Is(err, nsdp.ErrUnknownKey), errors.Is(err, nsdp.ErrNotWritable):
+		return cli.NewError(err).WithHint(keysHint)
+	case errors.Is(err, nsdp.ErrInvalidValue):
+		return cli.NewError(err).WithHint(invalidValueHint)
+	default:
+		return cli.NewError(err)
+	}
+}
+
+// printTable prints the rows below the header as aligned columns. Escape
+// sequences would break the alignment of the columns, so only the aligned
+// header is styled.
+func printTable(out io.Writer, header []string, rows [][]string) error {
+	var buf bytes.Buffer
+
+	table := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	_, _ = fmt.Fprintln(table, strings.Join(header, "\t"))
+
+	for _, row := range rows {
+		_, _ = fmt.Fprintln(table, strings.Join(row, "\t"))
+	}
+
+	_ = table.Flush()
+
+	head, body, _ := strings.Cut(buf.String(), "\n")
+
+	_, err := fmt.Fprintf(out, "%s\n%s", cli.NewStyler(out).Muted(head), body)
+
+	return err //nolint:wrapcheck // Writing to the output only fails with it.
+}
+
+// orDash returns "-" for an empty value.
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+
+	return value
+}

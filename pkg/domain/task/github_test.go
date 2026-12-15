@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -21,7 +22,10 @@ const (
 	taskID        = "019af5d2-3c4e-7a1b-9c2d-3e4f5a6b7c8d"
 	mergedID      = "019af5d2-3c4e-7a1b-9c2d-000000000006"
 	closedID      = "019af5d2-3c4e-7a1b-9c2d-000000000005"
-	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
+	marker        = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","application":"cert-manager"} -->`
+	// legacyMarker is the marker of a task opened by an earlier release,
+	// which had a single target.
+	legacyMarker = `<!-- up:task {"id":"` + taskID + `","type":"ChartUpgrade","target":"cert-manager"} -->`
 )
 
 type staticToken struct{}
@@ -46,7 +50,7 @@ type fakeGitHub struct {
 }
 
 func newFakeGitHub() *fakeGitHub {
-	other := func(id string) string { return quote(strings.ReplaceAll(marker, taskID, id)) }
+	other := func(id, mark string) string { return quote(strings.ReplaceAll(mark, taskID, id)) }
 
 	return &fakeGitHub{
 		bodies: make(map[string]map[string]any),
@@ -63,9 +67,9 @@ func newFakeGitHub() *fakeGitHub {
 			},
 			"GET " + repoPath + "issues": {body: `[
 				{"number":7,"state":"open","body":"x\n\n` + quote(marker) + `","pull_request":{"merged_at":null}},
-				{"number":6,"state":"closed","body":"` + other(mergedID) + `",
+				{"number":6,"state":"closed","body":"` + other(mergedID, legacyMarker) + `",
 					"pull_request":{"merged_at":"2026-01-01T00:00:00Z"}},
-				{"number":5,"state":"closed","body":"` + other(closedID) + `","pull_request":{"merged_at":null}},
+				{"number":5,"state":"closed","body":"` + other(closedID, marker) + `","pull_request":{"merged_at":null}},
 				{"number":4,"state":"open","body":"no marker","pull_request":{}},
 				{"number":3,"state":"open","body":"` + quote(marker) + `"}
 			]`},
@@ -132,7 +136,53 @@ func newGitHub(t *testing.T) (*task.GitHub, *fakeGitHub) {
 }
 
 func newTestTask() task.Task {
-	return task.Task{Spec: task.TaskSpec{Type: task.ChartUpgrade, Target: target}, Metadata: meta.ObjectMeta{Name: taskID}}
+	return task.Task{Spec: upgradeSpec(target), Metadata: meta.ObjectMeta{Name: taskID}}
+}
+
+// openChange is the change the tests open a pull request for.
+func openChange() task.Change {
+	return task.Change{
+		Title:       "feat(charts): upgrade dependencies of cert-manager",
+		Description: "Upgrades.",
+		Base:        baseCommit,
+		Files:       map[string][]byte{"charts/cert-manager/Chart.yaml": []byte("version: 1.0.1\n")},
+	}
+}
+
+// openTask opens the pull request of a task in the steps of its workflow.
+func openTask(ctx context.Context, store *task.GitHub, opened task.Task, change task.Change) (task.PullRequest, error) {
+	commit, err := store.Commit(ctx, change)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to commit: %w", err)
+	}
+
+	err = store.Branch(ctx, opened, commit)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to branch: %w", err)
+	}
+
+	pullRequest, err := store.OpenPullRequest(ctx, opened, change)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to open pull request: %w", err)
+	}
+
+	err = store.Label(ctx, pullRequest)
+	if err != nil {
+		return task.PullRequest{}, fmt.Errorf("failed to label: %w", err)
+	}
+
+	return pullRequest, nil
+}
+
+// openedPullRequest is the pull request the fake GitHub API opens.
+func openedPullRequest() task.PullRequest {
+	return task.PullRequest{
+		Number: 7,
+		Url:    "https://github.com/pr/7",
+		Title:  "t",
+		Branch: "up/tasks/" + taskID,
+		State:  task.PullRequestStateOpen,
+	}
 }
 
 func TestGitHubOpen(t *testing.T) {
@@ -140,24 +190,12 @@ func TestGitHubOpen(t *testing.T) {
 
 	store, fake := newGitHub(t)
 
-	pullRequest, err := store.Open(t.Context(), newTestTask(), task.Change{
-		Title:       "feat(charts): upgrade dependencies of cert-manager",
-		Description: "Upgrades.",
-		Base:        baseCommit,
-		Files:       map[string][]byte{"charts/cert-manager/Chart.yaml": []byte("version: 1.0.1\n")},
-	})
+	pullRequest, err := openTask(t.Context(), store, newTestTask(), openChange())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	want := task.PullRequest{
-		Number: 7,
-		Url:    "https://github.com/pr/7",
-		Title:  "t",
-		Branch: "up/tasks/" + taskID,
-		State:  task.PullRequestStateOpen,
-	}
-	if pullRequest != want {
+	if want := openedPullRequest(); pullRequest != want {
 		t.Fatalf("got %+v, want %+v", pullRequest, want)
 	}
 
@@ -174,7 +212,7 @@ func TestGitHubOpen(t *testing.T) {
 	}
 
 	ref := fake.bodies["POST "+repoPath+"git/refs"]
-	if ref["ref"] != "refs/heads/up/tasks/"+taskID || ref["sha"] != "commit1" {
+	if ref["ref"] != "refs/heads/up/tasks/"+taskID || ref["sha"] != newCommit {
 		t.Fatalf("got ref %v, want the task branch at commit1", ref)
 	}
 
@@ -184,23 +222,74 @@ func TestGitHubOpen(t *testing.T) {
 	}
 }
 
-func TestGitHubOpenDeletesBranchOnFailure(t *testing.T) {
+// unprocessable is GitHub's response to a request it cannot process, such
+// as creating a branch or pull request that already exists.
+func unprocessable() response {
+	return response{status: http.StatusUnprocessableEntity, body: `{"message":"Validation Failed"}`}
+}
+
+func TestGitHubBranchExists(t *testing.T) {
 	t.Parallel()
 
 	store, fake := newGitHub(t)
-	fake.routes["POST "+repoPath+"pulls"] = response{
-		status: http.StatusUnprocessableEntity,
-		body:   `{"message":"Validation Failed"}`,
+	branch := "git/refs/heads/up/tasks/" + taskID
+	fake.routes["POST "+repoPath+"git/refs"] = unprocessable()
+	fake.routes["PATCH "+repoPath+branch] = response{}
+
+	err := store.Branch(t.Context(), newTestTask(), newCommit)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	_, err := store.Open(t.Context(), newTestTask(), task.Change{Title: "t", Base: baseCommit})
+	update := fake.bodies["PATCH "+repoPath+branch]
+	if update["sha"] != newCommit || update["force"] != true {
+		t.Fatalf("got update %v, want the existing branch forced to commit1", update)
+	}
+}
+
+func TestGitHubOpenPullRequestExists(t *testing.T) {
+	t.Parallel()
+
+	store, fake := newGitHub(t)
+	fake.routes["POST "+repoPath+"pulls"] = unprocessable()
+	fake.routes["GET "+repoPath+"pulls?head=nicklasfrahm-dev:up/tasks/"+taskID] = response{
+		body: `[{"number":7,"title":"t","state":"open","html_url":"https://github.com/pr/7"}]`,
+	}
+
+	pullRequest, err := store.OpenPullRequest(t.Context(), newTestTask(), openChange())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := openedPullRequest(); pullRequest != want {
+		t.Fatalf("got %+v, want the open pull request %+v", pullRequest, want)
+	}
+}
+
+func TestGitHubOpenPullRequestFails(t *testing.T) {
+	t.Parallel()
+
+	store, fake := newGitHub(t)
+	fake.routes["POST "+repoPath+"pulls"] = unprocessable()
+	fake.routes["GET "+repoPath+"pulls?head=nicklasfrahm-dev:up/tasks/"+taskID] = response{body: `[]`}
+
+	_, err := store.OpenPullRequest(t.Context(), newTestTask(), task.Change{Title: "t", Base: baseCommit})
 	if !errors.Is(err, task.ErrGitHub) || !strings.Contains(err.Error(), "Validation Failed") {
 		t.Fatalf("got %v, want %v with the message of GitHub", err, task.ErrGitHub)
 	}
+}
 
-	last := fake.requests[len(fake.requests)-1]
-	if last != "DELETE "+repoPath+"git/refs/heads/up/tasks/"+taskID {
-		t.Fatalf("got last request %s, want the branch to be deleted", last)
+func TestGitHubDeleteBranch(t *testing.T) {
+	t.Parallel()
+
+	for _, status := range []int{http.StatusNoContent, http.StatusUnprocessableEntity} {
+		store, fake := newGitHub(t)
+		fake.routes["DELETE "+repoPath+"git/refs/heads/up/tasks/"+taskID] = response{status: status}
+
+		err := store.DeleteBranch(t.Context(), newTestTask())
+		if err != nil {
+			t.Fatalf("got %v for status %d, want the branch to be gone", err, status)
+		}
 	}
 }
 
@@ -235,7 +324,7 @@ func TestGitHubList(t *testing.T) {
 				got.Status.PullRequest.State, w.id, w.phase, w.state)
 		}
 
-		if got.Spec.Type != task.ChartUpgrade || got.Spec.Target != target {
+		if got.Spec.Type != task.ChartUpgrade || got.Spec.Application != target || len(got.Spec.Targets) != 0 {
 			t.Errorf("got spec %+v, want a ChartUpgrade of %s", got.Spec, target)
 		}
 	}

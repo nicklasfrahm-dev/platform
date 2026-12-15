@@ -1,0 +1,38 @@
+# The personal website and blog (cmd/website), deployed with the generic
+# service chart. The image is published by .github/workflows/release.yaml.
+image:
+  repository: "ghcr.io/nicklasfrahm-dev/images/website"
+
+resources:
+  # The content is a ~5MiB in-memory clone of the repository.
+  cpu: 10m
+  memory: 128Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+
+probes:
+  liveness:
+    port: 8080
+    path: /healthz
+  readiness:
+    port: 8080
+    path: /readyz
+  startup:
+    port: 8080
+    # Ready once the repository has been cloned.
+    path: /readyz
+    periodSeconds: 10
+    failureThreshold: 30
+
+env:
+  fromLiterals:
+    # Read the content from the repository and propose edits as pull requests.
+    WEBSITE_CONTENT_STORE: "github"
+    # Dex, where the website is registered as the public client "website".
+    WEBSITE_OIDC_ISSUER_URL: "https://auth.nicklasfrahm.dev"
+    WEBSITE_OIDC_CLIENT_ID: "website"
+    WEBSITE_OIDC_ALLOWED_GROUPS: "nicklasfrahm-dev:platform"
+  # The WEBSITE_GITHUB_APP_* secrets of the service in Infisical let the editor
+  # open pull requests; without them, the content is read-only.

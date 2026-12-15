@@ -1,0 +1,9 @@
+expose:
+  enabled: true
+  host: "nicklasfrahm.dev"
+
+env:
+  fromLiterals:
+    WEBSITE_URL: "https://nicklasfrahm.dev"
+    # Registered for the client "website" in deploy/services/dex/00-base.yml.
+    WEBSITE_OIDC_REDIRECT_URL: "https://nicklasfrahm.dev/admin/"

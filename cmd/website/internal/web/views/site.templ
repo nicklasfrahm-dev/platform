@@ -1,0 +1,200 @@
+package views
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/cmd/website/internal/content"
+)
+
+// HomePage introduces the owner, the latest posts and the recommended reads.
+templ HomePage(c Chrome, site *content.Site, latest []content.Post) {
+	@siteLayout(c, Page{Description: site.Home.Description, Path: "/", Active: NavAbout}) {
+		<section class="hero rise">
+			<div class="hero-text">
+				<div>
+					<h1 class="hero-name">{ site.Home.Name }</h1>
+					if site.Home.Role != "" {
+						<p class="hero-role">{ site.Home.Role }</p>
+					}
+				</div>
+				if site.Home.HTML != "" {
+					<div class="hero-body">
+						@templ.Raw(site.Home.HTML)
+					</div>
+				}
+				if len(site.Home.Skills) > 0 {
+					<ul class="skills" aria-label="Skills">
+						for _, skill := range site.Home.Skills {
+							<li class="skill">#{ strings.ToLower(skill) }</li>
+						}
+					</ul>
+				}
+				if len(site.Links.Profiles) > 0 {
+					<ul class="profiles">
+						for _, profile := range site.Links.Profiles {
+							<li>
+								<a class="profile" href={ templ.SafeURL(profile.URL) } title={ profile.Name } target="_blank" rel="noopener noreferrer me">
+									<span class="sr-only">{ profile.Name }</span>
+									@icon(profileIcon(profile.Icon))
+								</a>
+							</li>
+						}
+					</ul>
+				}
+			</div>
+			if site.Home.Avatar != "" {
+				<div class="portrait">
+					<img src={ site.Home.Avatar } alt={ site.Home.AvatarAlt } width="208" height="208"/>
+				</div>
+			}
+		</section>
+		if len(latest) > 0 {
+			<section class="section rise" style="--rise-delay: 120ms">
+				<div class="section-header">
+					<h2 class="section-title">Latest posts</h2>
+					<a class="section-link" href={ templ.SafeURL(BlogPath) }>
+						<span>All posts</span>
+						@icon(iconArrowR)
+					</a>
+				</div>
+				@postList(latest)
+			</section>
+		}
+		if len(site.Links.References) > 0 {
+			<section class="section rise" style="--rise-delay: 240ms">
+				<div class="section-header">
+					<div>
+						<h2 class="section-title">Recommended reads</h2>
+						<p class="section-description">I can't take credit for these, but they've helped me become a better engineer.</p>
+					</div>
+				</div>
+				<ul class="cards">
+					for _, reference := range site.Links.References {
+						<li>
+							<a class="link-card" href={ templ.SafeURL(reference.URL) } target="_blank" rel="noopener noreferrer">
+								<span class="link-card-title">
+									<span>{ reference.Title }</span>
+									@icon(iconExternal)
+								</span>
+								if reference.Description != "" {
+									<span class="link-card-description">{ reference.Description }</span>
+								}
+							</a>
+						</li>
+					}
+				</ul>
+			</section>
+		}
+	}
+}
+
+// BlogPage lists the published posts, or those with a tag.
+templ BlogPage(c Chrome, posts []content.Post, tags []string, tag string) {
+	@siteLayout(c, blogMeta(tag)) {
+		<section class="page-intro rise">
+			if tag == "" {
+				<h1>Blog</h1>
+			} else {
+				<h1>Posts tagged <span class="mono">#{ tag }</span></h1>
+			}
+			<p>{ BlogDescription }</p>
+		</section>
+		if len(tags) > 0 {
+			<nav class="tags rise" aria-label="Tags" style="--rise-delay: 80ms">
+				<a class={ "tag", templ.KV("active", tag == "") } href={ templ.SafeURL(BlogPath) }>all</a>
+				for _, t := range tags {
+					<a class={ "tag", templ.KV("active", t == tag) } href={ TagURL(t) }>#{ t }</a>
+				}
+			</nav>
+		}
+		<section class="rise" style="--rise-delay: 160ms">
+			if len(posts) == 0 {
+				<div class="panel">
+					<div class="empty">
+						<span class="empty-icon">
+							@icon(iconNews)
+						</span>
+						<span class="empty-title">Nothing here yet</span>
+						<span class="empty-description">There are no posts yet. Subscribe to the feed to read the first one when it is published.</span>
+					</div>
+				</div>
+			} else {
+				@postList(posts)
+			}
+		</section>
+	}
+}
+
+templ postList(posts []content.Post) {
+	<ul class="posts">
+		for _, post := range posts {
+			<li class="post-item">
+				<h3 class="post-item-title">
+					<a href={ PostURL(post.Slug) }>{ post.Title }</a>
+				</h3>
+				if post.Description != "" {
+					<p class="post-item-description">{ post.Description }</p>
+				}
+				@postMeta(post)
+			</li>
+		}
+	</ul>
+}
+
+templ postMeta(post content.Post) {
+	<div class="post-meta">
+		<span class="post-meta-item">
+			@icon(iconCalendar)
+			<time datetime={ post.Date.String() }>{ formatDate(post.Date) }</time>
+		</span>
+		<span class="post-meta-item">
+			@icon(iconClock)
+			<span>{ strconv.Itoa(post.ReadingTime) } min read</span>
+		</span>
+		if len(post.Tags) > 0 {
+			<span class="tags">
+				for _, tag := range post.Tags {
+					<a class="tag" href={ TagURL(tag) }>#{ tag }</a>
+				}
+			</span>
+		}
+	</div>
+}
+
+// PostPage shows a post.
+templ PostPage(c Chrome, post content.Post) {
+	@siteLayout(c, Page{Title: post.Title, Description: post.Description, Path: string(PostURL(post.Slug)), Active: NavBlog, Article: true}) {
+		<article class="article rise">
+			<header class="article-header">
+				<a class="back-link" href={ templ.SafeURL(BlogPath) }>
+					@icon(iconArrowL)
+					<span>All posts</span>
+				</a>
+				<h1 class="article-title">{ post.Title }</h1>
+				if post.Description != "" {
+					<p class="article-description">{ post.Description }</p>
+				}
+				@postMeta(post)
+			</header>
+			<div class="prose">
+				@templ.Raw(post.HTML)
+			</div>
+		</article>
+	}
+}
+
+// ErrorPage explains an error and leads back home.
+templ ErrorPage(code int, title string, message string, exclamation string) {
+	@plainLayout(title) {
+		<div class="card">
+			<p class="error-code">{ strconv.Itoa(code) }</p>
+			<h1>{ title }</h1>
+			<p>{ message }</p>
+			<a class="button" href="/">
+				@icon(iconHouse)
+				<span>{ exclamation }, take me home!</span>
+			</a>
+		</div>
+	}
+}

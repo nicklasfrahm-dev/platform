@@ -1,0 +1,36 @@
+# Hot reload for the website. Run from the repository root with
+# `make watch/website`.
+#
+# air rebuilds and restarts the website whenever Go code, templates or static
+# assets change. Its proxy serves the website at http://localhost:8080 and
+# reloads open pages after every restart, while the website itself listens on
+# :8081. The content is read from cmd/website/content on every request, so it
+# does not need a rebuild.
+root = "."
+tmp_dir = "bin/air"
+
+[build]
+  cmd = "go generate ./cmd/website/... && go build -o ./bin/air/website ./cmd/website"
+  full_bin = "WEBSITE_ADDR=127.0.0.1:8081 ./bin/air/website"
+  include_dir = ["cmd/website", "pkg/auth"]
+  include_ext = ["go", "templ", "css", "js"]
+  # Generated files are written by the build itself and must not trigger it.
+  exclude_regex = ["_test\\.go$", "_templ\\.go$"]
+  exclude_dir = ["bin", "cmd/website/content"]
+  log = "build-errors.log"
+  delay = 200
+  # Keep the last working binary running if a build fails.
+  stop_on_error = true
+  send_interrupt = true
+  kill_delay = "2s"
+
+[proxy]
+  enabled = true
+  proxy_port = 8080
+  app_port = 8081
+
+[screen]
+  clear_on_rebuild = false
+
+[misc]
+  clean_on_exit = true

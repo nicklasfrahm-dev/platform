@@ -1,0 +1,21 @@
+# Profiles are shown as icons next to the introduction. Their icon is one of
+# github, linkedin, mail, rss or link.
+profiles:
+  - name: GitHub
+    url: https://github.com/nicklasfrahm
+    icon: github
+  - name: LinkedIn
+    url: https://www.linkedin.com/in/nicklasfrahm
+    icon: linkedin
+  - name: Blog feed
+    url: https://nicklasfrahm.dev/feed.xml
+    icon: rss
+
+# References are shown as cards under "Recommended reads".
+references:
+  - title: Twelve-Factor App
+    url: https://12factor.net/
+    description: A methodology for building modern, scalable, maintainable software.
+  - title: Conventional Commits
+    url: https://www.conventionalcommits.org/
+    description: A specification for adding human and machine readable meaning to commit messages.

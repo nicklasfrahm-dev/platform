@@ -82,6 +82,9 @@ templ Chores(chores []Chore) {
 			<ul class="chore-list">
 				for _, chore := range chores {
 					<li class="chore">
+						<span title={ "Priority " + chore.Priority.String() }>
+							@atoms.Badge(chore.Priority.String(), chore.Priority.Tone())
+						</span>
 						<span class="chore-icon">
 							@atoms.Icon(chore.Icon)
 						</span>
@@ -103,10 +106,11 @@ templ Chores(chores []Chore) {
 	}
 }
 
-// choreCount counts the open items in the header of the to do list.
+// choreCount counts the open items in the header of the to do list, colored
+// by the most urgent one, which comes first.
 templ choreCount(chores []Chore) {
 	if len(chores) > 0 {
-		@atoms.Badge(strconv.Itoa(len(chores)), atoms.ToneWarning)
+		@atoms.Badge(strconv.Itoa(len(chores)), chores[0].Priority.Tone())
 	}
 }
 

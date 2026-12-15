@@ -1364,7 +1364,7 @@ textarea.settings-input {
 
 .chore {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   padding: 12px 18px;

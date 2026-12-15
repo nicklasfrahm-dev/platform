@@ -1,6 +1,9 @@
 package components
 
 import (
+	"cmp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
@@ -12,13 +15,51 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
+// Priority orders chores, P1 being the most urgent.
+type Priority int
+
+const (
+	// PriorityUrgent is for what runs out of support, such as Kubernetes
+	// past its end of life.
+	PriorityUrgent Priority = iota + 1
+	// PriorityHigh is for work that is done and waits to be released, and
+	// for what is about to run out of support.
+	PriorityHigh
+	// PriorityMedium is for updates of what is still supported.
+	PriorityMedium
+	// PriorityLow is for dependency updates, which start new work.
+	PriorityLow
+)
+
+// String returns the label of the priority, such as P1.
+func (p Priority) String() string {
+	return "P" + strconv.Itoa(int(p))
+}
+
+// Tone colors the priority by its urgency.
+func (p Priority) Tone() atoms.Tone {
+	switch p {
+	case PriorityUrgent:
+		return atoms.ToneDanger
+	case PriorityHigh:
+		return atoms.ToneWarning
+	case PriorityMedium:
+		return atoms.ToneInfo
+	case PriorityLow:
+		return atoms.ToneNeutral
+	default:
+		return atoms.ToneNeutral
+	}
+}
+
 // Chore is a piece of operational debt, such as a cluster running an outdated
 // version, and where to get rid of it.
 type Chore struct {
-	Icon   atoms.IconName
-	Title  string
-	Detail string
-	Href   templ.SafeURL
+	Priority Priority
+	Icon     atoms.IconName
+	Title    string
+	Detail   string
+	Href     templ.SafeURL
 	// External reports whether Href leaves the web interface, such as for a
 	// pull request on GitHub.
 	External bool
@@ -34,18 +75,22 @@ type ChoreSources struct {
 	Instances []service.Instance
 }
 
-// NewChores lists the operational debt of the platform: task pull requests
-// without auto-merge, clusters running outdated Kubernetes or Talos versions,
-// charts with dependency updates and charts that are not released to all of
-// their instances.
+// NewChores lists the operational debt of the platform, the most urgent
+// first: task pull requests without auto-merge, clusters running outdated
+// Kubernetes or Talos versions, charts with dependency updates and charts that
+// are not released to all of their instances.
 func NewChores(sources ChoreSources) []Chore {
-	return concat(
+	chores := concat(
 		autoMergeChores(sources.Tasks),
 		kubernetesChores(sources.Clusters),
 		talosChores(sources.Clusters),
 		dependencyChores(sources.Charts, sources.Tasks),
 		releaseChores(sources.Charts, sources.Instances, sources.Tasks),
 	)
+
+	slices.SortStableFunc(chores, func(a, b Chore) int { return cmp.Compare(a.Priority, b.Priority) })
+
+	return chores
 }
 
 func concat(lists ...[]Chore) []Chore {
@@ -70,6 +115,7 @@ func autoMergeChores(tasks []task.Task) []Chore {
 		}
 
 		chores = append(chores, Chore{
+			Priority: PriorityHigh,
 			Icon:     atoms.IconTasks,
 			Title:    "Review and enable auto-merge of " + pullRequestLabel(*pull) + " to schedule its release",
 			Detail:   taskTitle(item),
@@ -92,10 +138,11 @@ func kubernetesChores(clusters []cluster.Cluster) []Chore {
 	for _, resource := range clusters {
 		lifecycle, running := resource.Status.Kubernetes, resource.Spec.KubernetesVersion
 		chore := Chore{
-			Icon:  atoms.IconKubernetes,
-			Href:  ClusterURL(resource.Metadata.Name),
-			Badge: "update",
-			Tone:  atoms.ToneInfo,
+			Priority: PriorityMedium,
+			Icon:     atoms.IconKubernetes,
+			Href:     ClusterURL(resource.Metadata.Name),
+			Badge:    "update",
+			Tone:     atoms.ToneInfo,
 		}
 
 		switch {
@@ -117,6 +164,11 @@ func kubernetesChores(clusters []cluster.Cluster) []Chore {
 		if lifecycle.Phase == cluster.Maintenance || lifecycle.Phase == cluster.Unsupported {
 			chore.Detail += " " + lifecycleSummary(lifecycle)
 			chore.Badge, chore.Tone = lifecycleLabel(lifecycle.Phase), lifecycleTone(lifecycle.Phase)
+			chore.Priority = PriorityHigh
+		}
+
+		if lifecycle.Phase == cluster.Unsupported {
+			chore.Priority = PriorityUrgent
 		}
 
 		chores = append(chores, chore)
@@ -142,7 +194,8 @@ func talosChores(clusters []cluster.Cluster) []Chore {
 		}
 
 		chores = append(chores, Chore{
-			Icon: atoms.IconTalos,
+			Priority: PriorityMedium,
+			Icon:     atoms.IconTalos,
 			Title: "Upgrade Talos of " + plural(resource.Status.Nodes, "node") + " of " + resource.Metadata.Name +
 				" to " + talos.LatestVersion,
 			Detail: detail,
@@ -166,12 +219,13 @@ func dependencyChores(charts []chart.Chart, tasks []task.Task) []Chore {
 		}
 
 		chore := Chore{
-			Icon:   atoms.IconBoxes,
-			Title:  "Upgrade the dependencies of " + resource.Metadata.Name,
-			Detail: dependencyUpdates(resource),
-			Href:   ChartURL(resource.Metadata.Name),
-			Badge:  plural(resource.Status.Updates, "update"),
-			Tone:   atoms.ToneWarning,
+			Priority: PriorityLow,
+			Icon:     atoms.IconBoxes,
+			Title:    "Upgrade the dependencies of " + resource.Metadata.Name,
+			Detail:   dependencyUpdates(resource),
+			Href:     ChartURL(resource.Metadata.Name),
+			Badge:    plural(resource.Status.Updates, "update"),
+			Tone:     atoms.ToneWarning,
 		}
 
 		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name})
@@ -220,12 +274,13 @@ func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []t
 		}
 
 		chore := Chore{
-			Icon:   atoms.IconRocket,
-			Title:  "Release " + resource.Spec.Name + " " + resource.Spec.Version + " to " + plural(len(outdated), "instance"),
-			Detail: strings.Join(outdated, ", "),
-			Href:   ChartURL(resource.Metadata.Name),
-			Badge:  "pending release",
-			Tone:   atoms.ToneWarning,
+			Priority: PriorityHigh,
+			Icon:     atoms.IconRocket,
+			Title:    "Release " + resource.Spec.Name + " " + resource.Spec.Version + " to " + plural(len(outdated), "instance"),
+			Detail:   strings.Join(outdated, ", "),
+			Href:     ChartURL(resource.Metadata.Name),
+			Badge:    "pending release",
+			Tone:     atoms.ToneWarning,
 		}
 
 		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name})

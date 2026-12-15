@@ -25,7 +25,7 @@ const (
 )
 
 // choreTest are sources and the chores they must result in, as
-// "<title> | <badge> | <href>".
+// "<priority> | <title> | <badge> | <href>".
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -92,7 +92,7 @@ func taskChoreTests() []choreTest {
 			name:    "task without auto-merge",
 			sources: components.ChoreSources{Tasks: []task.Task{runningTask(upgrade, false)}},
 			want: []string{
-				"Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
+				"P2 | Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
 			},
 		},
 		{
@@ -118,7 +118,7 @@ func kubernetesChoreTests() []choreTest {
 		{
 			name:    "kubernetes held back by talos",
 			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", talosPinned, heldBack, cluster.TalosUpToDate)},
-			want:    []string{"Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | update | " + clusterURL},
+			want:    []string{"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | update | " + clusterURL},
 			detail:  kubernetesLatest + " needs a newer Talos release.",
 		},
 		{
@@ -130,7 +130,7 @@ func kubernetesChoreTests() []choreTest {
 		{
 			name:    "kubernetes compatibility unknown",
 			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", "v1.15.2", unknown, cluster.TalosUpToDate)},
-			want:    []string{"Upgrade Kubernetes of cph02 | update | " + clusterURL},
+			want:    []string{"P3 | Upgrade Kubernetes of cph02 | update | " + clusterURL},
 			detail:  "whether Talos v1.15.2 supports it is unknown",
 		},
 		{
@@ -138,7 +138,7 @@ func kubernetesChoreTests() []choreTest {
 			sources: components.ChoreSources{
 				Clusters: testClusters("1.35.11", talosPinned, unsupported, cluster.TalosUpToDate),
 			},
-			want: []string{"Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL},
+			want: []string{"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL},
 		},
 		{
 			name:    "latest kubernetes",
@@ -158,14 +158,14 @@ func talosChoreTests() []choreTest {
 			sources: components.ChoreSources{
 				Clusters: testClusters("", talosPinned, cluster.Lifecycle{Phase: cluster.Unknown}, cluster.TalosUpdateAvailable),
 			},
-			want: []string{"Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
+			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
 		},
 		{
 			name: "talos holding back kubernetes",
 			sources: components.ChoreSources{
 				Clusters: testClusters(kubernetesCompatible, talosPinned, heldBack, cluster.TalosUpdateAvailable),
 			},
-			want:   []string{"Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
+			want:   []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
 			detail: "Kubernetes " + kubernetesLatest + " is not supported by it.",
 		},
 	}
@@ -180,7 +180,7 @@ func chartChoreTests() []choreTest {
 		{
 			name:    "dependency updates",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(1)}},
-			want:    []string{"Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager"},
+			want:    []string{"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager"},
 			detail:  "cert-manager 1.18.0 → 1.19.2",
 		},
 		{
@@ -189,12 +189,12 @@ func chartChoreTests() []choreTest {
 				Charts: []chart.Chart{outdatedChart(1)},
 				Tasks:  []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"Upgrade the dependencies of cert-manager | in progress | /app/tasks/" + choreTaskID},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | in progress | /app/tasks/" + choreTaskID},
 		},
 		{
 			name:    "pending release",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(0)}, Instances: outdated},
-			want:    []string{"Release cert-manager 1.2.0 to 1 instance | pending release | /app/charts/cert-manager"},
+			want:    []string{"P2 | Release cert-manager 1.2.0 to 1 instance | pending release | /app/charts/cert-manager"},
 			detail:  "prd-cph02.platform",
 		},
 		{
@@ -204,15 +204,41 @@ func chartChoreTests() []choreTest {
 				Instances: outdated,
 				Tasks:     []task.Task{runningTask(release, true)},
 			},
-			want: []string{"Release cert-manager 1.2.0 to 1 instance | in progress | /app/tasks/" + choreTaskID},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | in progress | /app/tasks/" + choreTaskID},
 		},
 	}
+}
+
+// orderChoreTests checks that the most urgent chores come first.
+func orderChoreTests() []choreTest {
+	unsupported := cluster.Lifecycle{
+		Phase: cluster.Unsupported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesCompatible,
+	}
+
+	return []choreTest{{
+		name: "most urgent first",
+		sources: components.ChoreSources{
+			Charts:   []chart.Chart{outdatedChart(1)},
+			Clusters: testClusters("1.35.11", talosPinned, unsupported, cluster.TalosUpdateAvailable),
+			Tasks: []task.Task{runningTask(task.TaskSpec{
+				Type: task.ChartRelease, Application: "dex",
+			}, false)},
+		},
+		want: []string{
+			"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL,
+			"P2 | Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
+			"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL,
+			"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager",
+		},
+	}}
 }
 
 func TestNewChores(t *testing.T) {
 	t.Parallel()
 
-	tests := slices.Concat(taskChoreTests(), kubernetesChoreTests(), talosChoreTests(), chartChoreTests())
+	tests := slices.Concat(
+		taskChoreTests(), kubernetesChoreTests(), talosChoreTests(), chartChoreTests(), orderChoreTests(),
+	)
 
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -224,7 +250,7 @@ func TestNewChores(t *testing.T) {
 			details := make([]string, 0, len(chores))
 
 			for _, chore := range chores {
-				got = append(got, chore.Title+" | "+chore.Badge+" | "+string(chore.Href))
+				got = append(got, chore.Priority.String()+" | "+chore.Title+" | "+chore.Badge+" | "+string(chore.Href))
 				details = append(details, chore.Detail)
 			}
 

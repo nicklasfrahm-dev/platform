@@ -20,8 +20,9 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/netswitch/webadmin"
 )
 
-// defaultPoETimeout is how long a request to the web interface may take.
-const defaultPoETimeout = 10 * time.Second
+// defaultPoETimeout is how long a request to the web interface may take, which
+// is slow on switches such as the GS308EPP.
+const defaultPoETimeout = 30 * time.Second
 
 // Hints of the errors of the PoE commands.
 const (

@@ -31,6 +31,11 @@ type fakeSwitch struct {
 	enabled map[int]bool
 	// sessionsFull makes the login report that no session is left.
 	sessionsFull bool
+	// loginPage is the response to a login without a session, if set.
+	loginPage string
+	// logoutCloses makes the switch close the connection of a logout instead
+	// of answering it, and keepSession makes it keep the session then.
+	logoutCloses, keepSession bool
 	// reject is the response to changes instead of SUCCESS, if set.
 	reject string
 	// ignoreChanges makes the switch accept changes without applying them.
@@ -59,7 +64,7 @@ func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	case "/login.cgi":
 		f.serveLogin(writer, req)
 	case "/logout.cgi":
-		f.loggedOut = f.loggedIn(req)
+		f.logout(writer, req)
 	case "/PoEPortConfig.cgi":
 		f.servePoE(writer, req)
 	default:
@@ -67,11 +72,28 @@ func (f *fakeSwitch) ServeHTTP(writer http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// loggedIn reports whether the request has the session.
+// loggedIn reports whether the request has the session and it was not ended.
 func (f *fakeSwitch) loggedIn(req *http.Request) bool {
 	cookie, err := req.Cookie("SID")
 
-	return err == nil && cookie.Value == session
+	return err == nil && cookie.Value == session && !f.loggedOut
+}
+
+// logout ends the session, and closes the connection instead of answering if
+// logoutCloses is set.
+func (f *fakeSwitch) logout(writer http.ResponseWriter, req *http.Request) {
+	if !f.loggedIn(req) {
+		return
+	}
+
+	f.loggedOut = !f.logoutCloses || !f.keepSession
+
+	if f.logoutCloses {
+		conn, _, err := http.NewResponseController(writer).Hijack()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}
 }
 
 // serveLogin serves the login page or logs in.
@@ -107,8 +129,16 @@ func (f *fakeSwitch) login(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
+	if f.loginPage != "" {
+		_, _ = writer.Write([]byte(f.loginPage))
+
+		return
+	}
+
 	if req.PostFormValue("password") == "adfd28ad11f7cbb871bdce45fee17e61" {
 		http.SetCookie(writer, &http.Cookie{Name: "SID", Value: session}) //nolint:gosec // A fake of the switch.
+
+		f.loggedOut = false
 	}
 }
 
@@ -313,5 +343,78 @@ func TestLoginErrors(t *testing.T) {
 	err = client.Login(t.Context(), password)
 	if !errors.Is(err, webadmin.ErrSessionLimit) {
 		t.Fatalf("got %v, want %v", err, webadmin.ErrSessionLimit)
+	}
+}
+
+func TestLoginMessages(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		page    string
+		wantErr error
+		wantMsg string
+	}{
+		{
+			name:    "locked",
+			page:    `<div class="pwdErrStyle">Your account is temporarily locked. Try again in 5 minutes.</div>`,
+			wantErr: webadmin.ErrLocked,
+			wantMsg: "Try again in 5 minutes.",
+		},
+		{
+			name: "invalid password", page: `<input type=hidden id='err_msg' value='Invalid Password'>`,
+			wantErr: webadmin.ErrLoginFailed, wantMsg: "invalid password",
+		},
+		{
+			name: "unknown", page: `<html><head><title>NETGEAR GS308EPP</title></head></html>`,
+			wantErr: webadmin.ErrLoginFailed, wantMsg: `switch said "NETGEAR GS308EPP"`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, client := newFakeSwitch(t)
+			fake.loginPage = test.page
+
+			err := client.Login(t.Context(), password)
+			if !errors.Is(err, test.wantErr) || !strings.Contains(err.Error(), test.wantMsg) {
+				t.Fatalf("got %v, want %v with %q", err, test.wantErr, test.wantMsg)
+			}
+		})
+	}
+}
+
+func TestLogoutClosingConnection(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		keepSession bool
+		wantErr     error
+	}{
+		{name: "ended"},
+		{name: "kept", keepSession: true, wantErr: webadmin.ErrSessionNotEnded},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake, client := newFakeSwitch(t)
+			fake.logoutCloses = true
+			fake.keepSession = test.keepSession
+
+			err := client.Login(t.Context(), password)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = client.Logout(t.Context())
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("got %v, want %v", err, test.wantErr)
+			}
+		})
 	}
 }

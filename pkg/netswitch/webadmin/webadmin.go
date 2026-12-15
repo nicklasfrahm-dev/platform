@@ -8,6 +8,7 @@ package webadmin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/md5" //nolint:gosec // The switch expects an MD5 hash of the password.
 	"encoding/hex"
@@ -33,14 +34,20 @@ const (
 const (
 	// sessionCookie is the cookie of the session of a login.
 	sessionCookie = "SID"
-	// sessionLimitText is the text of the login page if the switch has no
-	// session left, as some only allow a single one.
-	sessionLimitText = "maximum number of sessions"
+	// sessionLimitText, lockedText and invalidPasswordText are the messages
+	// of the login page if the switch has no session left, as some only allow
+	// a single one, if it locks logins after invalid passwords and if the
+	// password is invalid, as in its login.js.
+	sessionLimitText    = "maximum number of sessions"
+	lockedText          = "temporarily locked"
+	invalidPasswordText = "invalid password"
 	// loginRedirect is the title of the page the switch returns instead of
 	// another page if the session is missing or expired.
 	loginRedirect = "<title>Redirect to Login</title>"
 	// success is the response to an applied change.
 	success = "SUCCESS"
+	// inputTag is the tag of the inputs that hold the values of a page.
+	inputTag = "input"
 	// maxBodySize limits the size of the pages that are read.
 	maxBodySize = 1 << 20
 	// maxErrorText limits the response quoted in an error.
@@ -53,6 +60,12 @@ var (
 	ErrLoginFailed = errors.New("login failed")
 	// ErrSessionLimit is returned if the switch has no session left.
 	ErrSessionLimit = errors.New("switch has no web session left")
+	// ErrLocked is returned while the switch locks logins after invalid
+	// passwords.
+	ErrLocked = errors.New("switch temporarily locks logins")
+	// ErrSessionNotEnded is returned if the session is still valid after a
+	// logout.
+	ErrSessionNotEnded = errors.New("switch did not end the session")
 	// ErrNotLoggedIn is returned if the session is missing or expired.
 	ErrNotLoggedIn = errors.New("not logged in")
 	// ErrUnexpectedPage is returned if a page lacks an element it needs.
@@ -131,11 +144,27 @@ func (c *Client) Login(ctx context.Context, password string) error {
 		}
 	}
 
-	if bytes.Contains(body, []byte(sessionLimitText)) {
-		return ErrSessionLimit
-	}
+	return loginError(body)
+}
 
-	return ErrLoginFailed
+// loginError returns the error of a login that started no session, from the
+// message of the switch in its response, which it quotes if it is unknown.
+func loginError(body []byte) error {
+	lower := bytes.ToLower(body)
+	message := pageMessage(body)
+
+	switch {
+	case bytes.Contains(lower, []byte(sessionLimitText)):
+		return ErrSessionLimit
+	case bytes.Contains(lower, []byte(lockedText)):
+		return fmt.Errorf("%w: %q", ErrLocked, message)
+	case bytes.Contains(lower, []byte(invalidPasswordText)):
+		return fmt.Errorf("%w: invalid password", ErrLoginFailed)
+	case message != "":
+		return fmt.Errorf("%w: switch said %q", ErrLoginFailed, message)
+	default:
+		return fmt.Errorf("%w: switch gave no reason", ErrLoginFailed)
+	}
 }
 
 // Logout ends the session, if there is one.
@@ -145,6 +174,22 @@ func (c *Client) Logout(ctx context.Context) error {
 	}
 
 	_, _, err := c.do(ctx, http.MethodPost, logoutPath, nil)
+
+	// Switches may close the connection instead of answering the logout, so
+	// whether the session ended is checked with a page that requires it.
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		_, err = c.get(ctx, poePath)
+
+		switch {
+		case errors.Is(err, ErrNotLoggedIn):
+			err = nil
+		case err == nil:
+			err = ErrSessionNotEnded
+		default:
+			err = fmt.Errorf("check logout: %w", err)
+		}
+	}
+
 	c.session = ""
 
 	return err
@@ -376,7 +421,7 @@ func (p *poeParser) start(token html.Token) {
 	switch {
 	case token.Data == "li" && hasClass(attrs, "poePortSettingListItem"):
 		p.item = make(map[string]string)
-	case token.Data == "input" && p.item != nil:
+	case token.Data == inputTag && p.item != nil:
 		p.item[strings.Fields(attrs["class"] + " -")[0]] = attrs["value"]
 	}
 }
@@ -401,6 +446,49 @@ func newPoEPort(inputs map[string]string) (PoEPort, error) {
 	}, nil
 }
 
+// pageMessage returns the error message a page shows, which is the value of
+// the err_msg input or the text of the pwdErrStyle element, or else its title.
+func pageMessage(page []byte) string {
+	message, ok := findInput(page, func(attrs map[string]string) bool {
+		return attrs["id"] == "err_msg" && attrs["value"] != ""
+	})
+	if ok {
+		return message
+	}
+
+	isError := func(token html.Token) bool { return hasClass(attributes(token), "pwdErrStyle") }
+	isTitle := func(token html.Token) bool { return token.Data == "title" }
+
+	return cmp.Or(elementText(page, isError), elementText(page, isTitle))
+}
+
+// elementText returns the text of the first element of the page that matches,
+// up to its first nested element.
+func elementText(page []byte, match func(html.Token) bool) string {
+	var text strings.Builder
+
+	capturing := false
+	tokenizer := html.NewTokenizer(bytes.NewReader(page))
+
+	for {
+		switch tokenizer.Next() {
+		case html.ErrorToken:
+			return strings.TrimSpace(text.String())
+		case html.StartTagToken:
+			capturing = capturing || match(tokenizer.Token())
+		case html.TextToken:
+			if capturing {
+				text.Write(tokenizer.Text())
+			}
+		case html.EndTagToken:
+			if capturing {
+				return strings.TrimSpace(text.String())
+			}
+		case html.SelfClosingTagToken, html.CommentToken, html.DoctypeToken:
+		}
+	}
+}
+
 // findInput returns the value of the first input of the page that matches.
 func findInput(page []byte, match func(attrs map[string]string) bool) (string, bool) {
 	tokenizer := html.NewTokenizer(bytes.NewReader(page))
@@ -411,7 +499,7 @@ func findInput(page []byte, match func(attrs map[string]string) bool) (string, b
 			return "", false
 		case html.StartTagToken, html.SelfClosingTagToken:
 			token := tokenizer.Token()
-			if attrs := attributes(token); token.Data == "input" && match(attrs) {
+			if attrs := attributes(token); token.Data == inputTag && match(attrs) {
 				return attrs["value"], true
 			}
 		case html.EndTagToken, html.TextToken, html.CommentToken, html.DoctypeToken:

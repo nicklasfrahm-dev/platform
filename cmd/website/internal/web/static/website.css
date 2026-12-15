@@ -393,24 +393,13 @@ a {
   color: var(--accent-text);
 }
 
-/* The content column covers the board, fading out over its side padding,
-   so that text never sits on moving cells. The board shows in the margins. */
 .site-main {
-  --gutter: 24px;
-
   display: grid;
   align-content: start;
   gap: 56px;
   flex: 1;
   padding-top: 56px;
   padding-bottom: 72px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--bg) var(--gutter),
-    var(--bg) calc(100% - var(--gutter)),
-    transparent
-  );
 }
 
 .site-footer {
@@ -1902,10 +1891,6 @@ kbd {
   .site-footer-inner {
     padding-left: 16px;
     padding-right: 16px;
-  }
-
-  .site-main {
-    --gutter: 16px;
   }
 
   .card {

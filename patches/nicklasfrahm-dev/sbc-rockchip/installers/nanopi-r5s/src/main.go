@@ -42,8 +42,9 @@ const (
 	// sbc-rockchip overlay does.
 	partitionOffset = 2048 * 10
 
-	// The board's devicetree compatible string. The eMMC is only touched when
-	// running on the board itself, never on the machine running imager.
+	// The board's devicetree compatible string. Disks other than the install
+	// disk are only touched when running on the board itself, never on the
+	// machine running imager.
 	compatible = "friendlyarm,nanopi-r5s"
 
 	sectorSize = 512
@@ -74,10 +75,15 @@ func main() {
 //   - https://docs.u-boot.org/en/latest/board/rockchip/rockchip.html
 //   - https://github.com/siderolabs/sbc-rockchip/tree/main/installers/nanopi-r5s
 //
-// The RK3568 BootROM loads u-boot from sector 64 of the eMMC (checked before
-// the SD card), but can't boot NVMe. So u-boot lives on the eMMC, which is
-// kept free of any partition table, and boots Talos from the NVMe: its boot
-// order is SD, eMMC, NVMe, so an empty eMMC falls through to the NVMe.
+// The RK3568 BootROM loads u-boot from sector 64 of the eMMC, then the SD card,
+// but can't boot NVMe or USB. u-boot's boot order is SD, eMMC, NVMe, USB. The
+// installer picks the layout from the install disk:
+//
+//   - the eMMC or an SD card (or imager's loop device): single disk. u-boot
+//     goes at sector 64 of the install disk, as upstream does.
+//   - anything else on the board (NVMe, USB): split. The eMMC becomes a u-boot
+//     carrier with no partition table, and an SD card's partition tables are
+//     erased, so u-boot finds nothing to boot before the install disk.
 type NanoPiR5SInstaller struct{}
 
 type nanoPiR5SExtraOptions struct{}
@@ -103,28 +109,17 @@ func (i *NanoPiR5SInstaller) Install(_ context.Context, options overlay.InstallO
 		return err
 	}
 
-	// u-boot on the install disk itself, as upstream does, so the same image
-	// also boots on its own from an SD card or the eMMC.
-	if err := writeAt(options.InstallDisk, image, ubootOffset); err != nil {
-		return err
-	}
-
 	onBoard, err := isBoard()
 	if err != nil {
 		return err
 	}
 
-	if onBoard {
-		emmc, err := findEMMC()
-		if err != nil {
+	if onBoard && !mmcDisk.MatchString(filepath.Base(options.InstallDisk)) {
+		if err := prepareSplitBoot(options.InstallDisk, image); err != nil {
 			return err
 		}
-
-		if emmc != "" && emmc != filepath.Base(options.InstallDisk) {
-			if err := prepareEMMC(filepath.Join(devPath, emmc), image); err != nil {
-				return err
-			}
-		}
+	} else if err := writeAt(options.InstallDisk, image, ubootOffset); err != nil {
+		return err
 	}
 
 	grubDst := filepath.Join(options.MountPrefix, grubEFIDst)
@@ -144,6 +139,35 @@ func (i *NanoPiR5SInstaller) Install(_ context.Context, options overlay.InstallO
 	}
 
 	return copy.File(src, dst)
+}
+
+// prepareSplitBoot readies the MMC disks for booting Talos from installDisk:
+// u-boot on the eMMC, which keeps no partition table, and no partition table
+// on the SD card, which u-boot would otherwise try first.
+func prepareSplitBoot(installDisk string, image []byte) error {
+	emmc, err := findMMC(true)
+	if err != nil {
+		return err
+	}
+
+	if emmc == "" {
+		return fmt.Errorf("%s can't hold u-boot and there is no eMMC to carry it", installDisk)
+	}
+
+	if err := writeRegions(filepath.Join(devPath, emmc), append(gptRegions(), region{data: image, off: ubootOffset})); err != nil {
+		return err
+	}
+
+	sd, err := findMMC(false)
+	if err != nil {
+		return err
+	}
+
+	if sd == "" {
+		return nil
+	}
+
+	return writeRegions(filepath.Join(devPath, sd), gptRegions())
 }
 
 // writeAt writes data to path at off and syncs it. The sync matters for the
@@ -176,9 +200,10 @@ func isBoard() (bool, error) {
 	return slices.Contains(strings.Split(string(data), "\x00"), compatible), nil
 }
 
-// findEMMC returns the block device name of the eMMC (the MMC device with
-// boot0 hardware partitions, which an SD card lacks), or "" if there is none.
-func findEMMC() (string, error) {
+// findMMC returns the block device name of the eMMC (emmc: the MMC device with
+// boot0 hardware partitions) or the SD card (the one without), or "" if there
+// is none.
+func findMMC(emmc bool) (string, error) {
 	entries, err := os.ReadDir(sysBlockPath)
 	if err != nil {
 		return "", err
@@ -192,10 +217,13 @@ func findEMMC() (string, error) {
 			continue
 		}
 
-		if _, err := os.Stat(filepath.Join(sysBlockPath, name+"boot0")); err == nil {
-			found = append(found, name)
-		} else if !errors.Is(err, fs.ErrNotExist) {
+		_, err := os.Stat(filepath.Join(sysBlockPath, name+"boot0"))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", err
+		}
+
+		if (err == nil) == emmc {
+			found = append(found, name)
 		}
 	}
 
@@ -205,19 +233,31 @@ func findEMMC() (string, error) {
 	case 1:
 		return found[0], nil
 	default:
-		return "", fmt.Errorf("found more than one eMMC: %v", found)
+		return "", fmt.Errorf("found more than one MMC device of a kind: %v", found)
 	}
 }
 
-// prepareEMMC turns the eMMC at path into a u-boot carrier: it erases both
-// GPT copies (and the protective MBR), so u-boot finds nothing to boot there
-// and moves on to the NVMe, and writes u-boot at sector 64. Regions that
-// already hold the right contents aren't rewritten, so most upgrades don't
-// write to the eMMC at all.
+// region is data to write at off, or off bytes before the end of the disk if
+// off is negative.
+type region struct {
+	data []byte
+	off  int64
+}
+
+// gptRegions erases both GPT copies and the protective MBR.
+func gptRegions() []region {
+	return []region{
+		{data: make([]byte, primaryGPTSectors*sectorSize), off: 0},
+		{data: make([]byte, backupGPTSectors*sectorSize), off: -backupGPTSectors * sectorSize},
+	}
+}
+
+// writeRegions writes regions to the disk at path. Regions that already hold
+// the right contents aren't rewritten, so most upgrades don't write at all,
+// and a disk that needs writing must not be in use.
 //
-// If a write is interrupted and leaves a broken u-boot, the BootROM falls
-// back to the SD card.
-func prepareEMMC(path string, image []byte) error {
+// If a u-boot write is interrupted, the BootROM falls back to the SD card.
+func writeRegions(path string, regions []region) error {
 	f, err := os.OpenFile(path, os.O_RDWR|unix.O_CLOEXEC, 0o666)
 	if err != nil {
 		return fmt.Errorf("failed to open %s: %w", path, err)
@@ -230,34 +270,67 @@ func prepareEMMC(path string, image []byte) error {
 		return fmt.Errorf("failed to get the size of %s: %w", path, err)
 	}
 
-	if size < ubootOffset+int64(len(image))+backupGPTSectors*sectorSize {
-		return fmt.Errorf("%s is too small for u-boot: %d bytes", path, size)
+	resolved := make([]region, len(regions))
+
+	for i, r := range regions {
+		if r.off < 0 {
+			r.off += size
+		}
+
+		if r.off < 0 || r.off+int64(len(r.data)) > size {
+			return fmt.Errorf("%s is too small: %d bytes", path, size)
+		}
+
+		for _, prev := range resolved[:i] {
+			if r.off < prev.off+int64(len(prev.data)) && prev.off < r.off+int64(len(r.data)) {
+				return fmt.Errorf("%s is too small: %d bytes", path, size)
+			}
+		}
+
+		resolved[i] = r
 	}
 
-	head := make([]byte, primaryGPTSectors*sectorSize)
-	tail := make([]byte, backupGPTSectors*sectorSize)
+	var stale []region
 
-	for _, region := range []struct {
-		data []byte
-		off  int64
-	}{
-		{head, 0},
-		{tail, size - int64(len(tail))},
-		{image, ubootOffset},
-	} {
-		current := make([]byte, len(region.data))
-		if _, err := f.ReadAt(current, region.off); err != nil {
+	for _, r := range resolved {
+		current := make([]byte, len(r.data))
+		if _, err := f.ReadAt(current, r.off); err != nil {
 			return fmt.Errorf("failed to read %s: %w", path, err)
 		}
 
-		if bytes.Equal(current, region.data) {
-			continue
+		if !bytes.Equal(current, r.data) {
+			stale = append(stale, r)
 		}
+	}
 
-		if _, err := f.WriteAt(region.data, region.off); err != nil {
+	if len(stale) == 0 {
+		return nil
+	}
+
+	if err := ensureNotInUse(path); err != nil {
+		return err
+	}
+
+	for _, r := range stale {
+		if _, err := f.WriteAt(r.data, r.off); err != nil {
 			return fmt.Errorf("failed to write %s: %w", path, err)
 		}
 	}
 
 	return f.Sync()
+}
+
+// ensureNotInUse fails if disk or any of its partitions is mounted or
+// otherwise claimed: the kernel refuses an exclusive open of a whole disk
+// while one of its partitions is held. Keeps the installer from rewriting a
+// disk the running system still uses.
+func ensureNotInUse(disk string) error {
+	fd, err := unix.Open(disk, unix.O_RDONLY|unix.O_EXCL|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.EBUSY) {
+		return fmt.Errorf("%s is in use; unmount it or remove it and install again", disk)
+	} else if err != nil {
+		return fmt.Errorf("failed to open %s: %w", disk, err)
+	}
+
+	return unix.Close(fd)
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -58,12 +59,13 @@ func TestIsBoard(t *testing.T) {
 	}
 }
 
-func TestFindEMMC(t *testing.T) {
+func TestFindMMC(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		entries []string
-		want    string
-		wantErr bool
+		name     string
+		entries  []string
+		wantEMMC string
+		wantSD   string
+		wantErr  bool
 	}{
 		{
 			name:    "no mmc",
@@ -72,6 +74,7 @@ func TestFindEMMC(t *testing.T) {
 		{
 			name:    "sd card only",
 			entries: []string{"mmcblk0", "mmcblk0p1"},
+			wantSD:  "mmcblk0",
 		},
 		{
 			name: "sd card and emmc",
@@ -80,7 +83,8 @@ func TestFindEMMC(t *testing.T) {
 				"mmcblk1", "mmcblk1p1", "mmcblk1boot0", "mmcblk1boot1",
 				"nvme0n1",
 			},
-			want: "mmcblk1",
+			wantEMMC: "mmcblk1",
+			wantSD:   "mmcblk0",
 		},
 		{
 			name:    "two emmcs",
@@ -97,19 +101,29 @@ func TestFindEMMC(t *testing.T) {
 				}
 			}
 
-			got, err := findEMMC()
+			gotEMMC, err := findMMC(true)
 			if (err != nil) != tc.wantErr {
-				t.Fatalf("findEMMC() error = %v, wantErr %v", err, tc.wantErr)
+				t.Fatalf("findMMC(true) error = %v, wantErr %v", err, tc.wantErr)
 			}
 
-			if got != tc.want {
-				t.Errorf("findEMMC() = %q, want %q", got, tc.want)
+			if gotEMMC != tc.wantEMMC {
+				t.Errorf("findMMC(true) = %q, want %q", gotEMMC, tc.wantEMMC)
+			}
+
+			gotSD, err := findMMC(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if gotSD != tc.wantSD {
+				t.Errorf("findMMC(false) = %q, want %q", gotSD, tc.wantSD)
 			}
 		})
 	}
 }
 
-func TestPrepareEMMC(t *testing.T) {
+// The regions of a split install's eMMC: both GPTs erased, u-boot at sector 64.
+func TestWriteRegions(t *testing.T) {
 	image := bytes.Repeat([]byte("u-boot"), 1000)
 	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 
@@ -118,7 +132,7 @@ func TestPrepareEMMC(t *testing.T) {
 		// Initial disk contents, built from a zeroed disk of the given size.
 		size  int64
 		setup func(disk []byte)
-		// Whether prepareEMMC is expected to write to the disk.
+		// Whether writeRegions is expected to write to the disk.
 		written bool
 		wantErr bool
 	}{
@@ -165,9 +179,9 @@ func TestPrepareEMMC(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err := prepareEMMC(path, image)
+			err := writeRegions(path, append(gptRegions(), region{data: image, off: ubootOffset}))
 			if (err != nil) != tc.wantErr {
-				t.Fatalf("prepareEMMC() error = %v, wantErr %v", err, tc.wantErr)
+				t.Fatalf("writeRegions() error = %v, wantErr %v", err, tc.wantErr)
 			}
 
 			if tc.wantErr {
@@ -207,24 +221,60 @@ func TestInstall(t *testing.T) {
 		name        string
 		onBoard     bool
 		installDisk string
-		// Whether u-boot is expected on the eMMC.
-		emmcWritten bool
+		// Which of the SD card (mmcblk0) and the eMMC (mmcblk1) exist.
+		withSD, withEMMC bool
+		wantErr          bool
+		// Disks expected to hold u-boot at sector 64, and disks expected to have
+		// lost their partition tables.
+		wantUBoot  []string
+		wantErased []string
 	}{
 		{
 			name:        "imager",
 			installDisk: "loop0",
+			withSD:      true,
+			withEMMC:    true,
+			wantUBoot:   []string{"loop0"},
 		},
 		{
-			name:        "nvme on the board",
-			onBoard:     true,
-			installDisk: "nvme0n1",
-			emmcWritten: true,
-		},
-		{
-			name:        "emmc on the board",
+			name:        "single eMMC",
 			onBoard:     true,
 			installDisk: "mmcblk1",
-			emmcWritten: true,
+			withSD:      true,
+			withEMMC:    true,
+			wantUBoot:   []string{"mmcblk1"},
+		},
+		{
+			name:        "single SD card",
+			onBoard:     true,
+			installDisk: "mmcblk0",
+			withSD:      true,
+			withEMMC:    true,
+			wantUBoot:   []string{"mmcblk0"},
+		},
+		{
+			name:        "NVMe with an SD card",
+			onBoard:     true,
+			installDisk: "nvme0n1",
+			withSD:      true,
+			withEMMC:    true,
+			wantUBoot:   []string{"mmcblk1"},
+			wantErased:  []string{"mmcblk0", "mmcblk1"},
+		},
+		{
+			name:        "NVMe without an SD card",
+			onBoard:     true,
+			installDisk: "nvme0n1",
+			withEMMC:    true,
+			wantUBoot:   []string{"mmcblk1"},
+			wantErased:  []string{"mmcblk1"},
+		},
+		{
+			name:        "NVMe without an eMMC",
+			onBoard:     true,
+			installDisk: "nvme0n1",
+			withSD:      true,
+			wantErr:     true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -235,18 +285,35 @@ func TestInstall(t *testing.T) {
 			artifacts := filepath.Join(root, "artifacts")
 			mountPrefix := filepath.Join(root, "mnt")
 
-			for _, entry := range []string{"mmcblk1", "mmcblk1boot0", tc.installDisk} {
-				if err := os.MkdirAll(filepath.Join(sysBlockPath, entry), 0o755); err != nil {
+			disks := []string{tc.installDisk}
+			if tc.withSD {
+				disks = append(disks, "mmcblk0")
+			}
+
+			if tc.withEMMC {
+				disks = append(disks, "mmcblk1")
+
+				if err := os.MkdirAll(filepath.Join(sysBlockPath, "mmcblk1boot0"), 0o755); err != nil {
 					t.Fatal(err)
 				}
 			}
 
 			files := map[string][]byte{
-				filepath.Join(devPath, "mmcblk1"):          make([]byte, diskSize),
-				filepath.Join(devPath, tc.installDisk):     make([]byte, diskSize),
 				filepath.Join(artifacts, uboot):            ubootImage,
 				filepath.Join(artifacts, grubEFI):          grubImage,
 				filepath.Join(artifacts, "arm64/dtb", dtb): dtbBlob,
+			}
+
+			for _, disk := range disks {
+				if err := os.MkdirAll(filepath.Join(sysBlockPath, disk), 0o755); err != nil {
+					t.Fatal(err)
+				}
+
+				// Stand-ins for a primary and a backup GPT header.
+				contents := make([]byte, diskSize)
+				copy(contents[sectorSize:], "EFI PART")
+				copy(contents[diskSize-sectorSize:], "EFI PART")
+				files[filepath.Join(devPath, disk)] = contents
 			}
 
 			if tc.onBoard {
@@ -263,14 +330,17 @@ func TestInstall(t *testing.T) {
 				}
 			}
 
-			installer := &NanoPiR5SInstaller{}
-
-			if err := installer.Install(context.Background(), overlay.InstallOptions[nanoPiR5SExtraOptions]{
+			err := (&NanoPiR5SInstaller{}).Install(context.Background(), overlay.InstallOptions[nanoPiR5SExtraOptions]{
 				InstallDisk:   filepath.Join(devPath, tc.installDisk),
 				MountPrefix:   mountPrefix,
 				ArtifactsPath: artifacts,
-			}); err != nil {
-				t.Fatal(err)
+			})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Install() error = %v, wantErr %v", err, tc.wantErr)
+			}
+
+			if tc.wantErr {
+				return
 			}
 
 			for path, want := range map[string][]byte{
@@ -287,21 +357,22 @@ func TestInstall(t *testing.T) {
 				}
 			}
 
-			hasUBoot := func(name string) bool {
-				disk, err := os.ReadFile(filepath.Join(devPath, name))
+			for _, disk := range disks {
+				contents, err := os.ReadFile(filepath.Join(devPath, disk))
 				if err != nil {
 					t.Fatal(err)
 				}
 
-				return bytes.Equal(disk[ubootOffset:ubootOffset+int64(len(ubootImage))], ubootImage)
-			}
+				hasUBoot := bytes.Equal(contents[ubootOffset:ubootOffset+int64(len(ubootImage))], ubootImage)
+				if want := slices.Contains(tc.wantUBoot, disk); hasUBoot != want {
+					t.Errorf("u-boot on %s = %v, want %v", disk, hasUBoot, want)
+				}
 
-			if !hasUBoot(tc.installDisk) {
-				t.Error("u-boot not written to the install disk")
-			}
-
-			if got := hasUBoot("mmcblk1"); got != tc.emmcWritten {
-				t.Errorf("u-boot on the eMMC = %v, want %v", got, tc.emmcWritten)
+				erased := !bytes.Contains(contents[:sectorSize*2], []byte("EFI PART")) &&
+					!bytes.Contains(contents[diskSize-sectorSize:], []byte("EFI PART"))
+				if want := slices.Contains(tc.wantErased, disk); erased != want {
+					t.Errorf("%s partition tables erased = %v, want %v", disk, erased, want)
+				}
 			}
 		})
 	}

@@ -59,6 +59,12 @@ dex:
           # listed redirects, so the CLI listens on this fixed port, which
           # differs from `up serve` and kubelogin.
           - "http://localhost:18080/callback"
+      - id: website
+        name: "nicklasfrahm.dev"
+        public: true
+        redirectURIs:
+          - "http://localhost:8080/admin/"
+          - "https://nicklasfrahm.dev/admin/"
   envVars:
     # The credentials of the GitHub OAuth App, synced from the secret store
     # into the Secret dex-secrets and managed with:

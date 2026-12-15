@@ -5,6 +5,9 @@ tenants:
     enabled: true
   llm:
     enabled: true
+  # Personal services of Nicklas Frahm, such as the website.
+  nicklasfrahm:
+    enabled: true
   monitoring-system:
     enabled: true
     # Alloy reads host logs and metrics via hostPath mounts in a privileged

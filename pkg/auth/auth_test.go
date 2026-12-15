@@ -654,3 +654,84 @@ func TestRequirePublicPatterns(t *testing.T) {
 		})
 	}
 }
+
+// TestCustomPaths signs in with the routes and cookies of another service,
+// such as the editor of the website.
+func TestCustomPaths(t *testing.T) {
+	t.Parallel()
+
+	const target = "/admin/"
+
+	prov := newProvider(t)
+	paths := auth.Paths{Login: "/admin/login", Logout: "/admin/logout", Home: "/admin/signin", Target: target}
+
+	authenticator, err := auth.New(t.Context(), auth.Config{
+		IssuerURL:    prov.server.URL,
+		ClientID:     clientID,
+		RedirectURL:  "http://website.test" + target,
+		Paths:        paths,
+		CookiePrefix: "website_",
+	}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mux := http.NewServeMux()
+	authenticator.Register(mux)
+	mux.HandleFunc("/", func(writer http.ResponseWriter, req *http.Request) {
+		identity, _ := auth.FromContext(req.Context())
+		_, _ = io.WriteString(writer, identity.Name)
+	})
+
+	handler := authenticator.Require(mux, "GET "+paths.Home)
+	page := target + "posts/"
+	session := signInWithPaths(t, prov, handler, paths, page)
+
+	if res := serve(handler, http.MethodGet, page, nil, session); res.status != http.StatusOK || res.body != username {
+		t.Fatalf("signed in: got %d %q, want %d %q", res.status, res.body, http.StatusOK, username)
+	}
+
+	upSession := &http.Cookie{
+		Name: "up_session", Value: session.Value, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode,
+	}
+	if res := serve(handler, http.MethodGet, page, nil, upSession); res.status != http.StatusUnauthorized {
+		t.Fatalf("cookie of up: got %d, want %d", res.status, http.StatusUnauthorized)
+	}
+
+	if res := serve(handler, http.MethodGet, paths.Home, nil); res.status != http.StatusOK {
+		t.Fatalf("home: got %d, want %d", res.status, http.StatusOK)
+	}
+
+	res := serve(handler, http.MethodPost, paths.Logout, nil)
+	if res.status != http.StatusSeeOther || res.location() != paths.Home {
+		t.Fatalf("logout: got %d to %q, want %d to %q", res.status, res.location(), http.StatusSeeOther, paths.Home)
+	}
+
+	if cleared := cookie(t, res, "website_session"); cleared.MaxAge >= 0 {
+		t.Fatalf("session cookie not cleared: %+v", cleared)
+	}
+}
+
+// signInWithPaths signs in from page with the routes and cookies of
+// TestCustomPaths and returns the session cookie.
+func signInWithPaths(t *testing.T, prov *provider, handler http.Handler, paths auth.Paths, page string) *http.Cookie {
+	t.Helper()
+
+	login := paths.Login + "?" + url.Values{auth.RedirectParam: {page}}.Encode()
+
+	res := serve(handler, http.MethodGet, page, http.Header{headerAccept: {acceptHTML}})
+	if res.location() != login {
+		t.Fatalf("page: got redirect to %q, want %q", res.location(), login)
+	}
+
+	res = serve(handler, http.MethodGet, paths.Login, nil)
+	state := prov.authorize(t, res.location(), nil)
+	callback := paths.Target + "?" + url.Values{paramCode: {authCode}, paramState: {state}}.Encode()
+
+	res = serve(handler, http.MethodGet, callback, nil, cookie(t, res, "website_login_"))
+	if res.status != http.StatusFound || res.location() != paths.Target {
+		t.Fatalf("callback: got %d to %q, want %d to %q", res.status, res.location(), http.StatusFound, paths.Target)
+	}
+
+	return cookie(t, res, "website_session")
+}

@@ -25,8 +25,9 @@ const (
 	doneProposed       = "proposed"
 	doneDeleted        = "deleted"
 	doneProposedDelete = "proposed-deletion"
-	// commitScope is the scope of the conventional commits of changes.
-	commitScope = "feat(website): "
+	// commitScope prefixes the conventional commits of changes. Content
+	// changes are chores, so that merging them does not cut a release.
+	commitScope = "chore(website): "
 )
 
 var (

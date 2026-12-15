@@ -72,7 +72,7 @@ All commits must follow the **Conventional Commits** specification.
 
 ### Rules
 
-- **Types**: ONLY `feat` (new feature) or `fix` (bug fix). Never `chore` or any other type.
+- **Types**: ONLY `feat` (new feature) or `fix` (bug fix). Never `chore` or any other type, except for automated changes that must not cut a release: image deploys (`chore(deploy)`) and content changes from the website editor (`chore(website)`).
 - **Scope**: Always required. Must be one of:
   - A directory name under `cmd/` (e.g. `cloud`, `nodeprofiler`, `up`, `vllm-bench`)
   - A hardcoded CI scope: `charts`, `ci`, `config`, `deps`, `tools`, `docs`, `llm`

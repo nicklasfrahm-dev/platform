@@ -26,6 +26,9 @@ import (
 // interfacesCommand is the command that lists the network interfaces.
 const interfacesCommand = "up network switch interfaces"
 
+// nameColumn is the header of the column of names of tables.
+const nameColumn = "NAME"
+
 // Hints of the errors of the commands.
 const (
 	keysHint        = "List the configuration keys with `up network switch keys`."
@@ -78,7 +81,8 @@ func newSwitchCommand() *cobra.Command {
 		},
 	}
 
-	cmd.AddCommand(newScanCommand(), newGetCommand(), newSetCommand(), newKeysCommand(), newInterfacesCommand())
+	cmd.AddCommand(newScanCommand(), newGetCommand(), newSetCommand(), newKeysCommand(), newInterfacesCommand(),
+		newPoECommand())
 
 	return cmd
 }
@@ -148,7 +152,7 @@ func newScanCommand() *cobra.Command {
 					device.IP.String(), dhcp, orDash(device.Firmware)}
 			}
 
-			return printTable(cmd.OutOrStdout(), []string{"DRIVER", "NAME", "MODEL", "MAC", "IP", "DHCP", "FIRMWARE"},
+			return printTable(cmd.OutOrStdout(), []string{"DRIVER", nameColumn, "MODEL", "MAC", "IP", "DHCP", "FIRMWARE"},
 				rows)
 		},
 	}
@@ -287,7 +291,7 @@ func newKeysCommand() *cobra.Command {
 					writable}
 			}
 
-			return printTable(cmd.OutOrStdout(), []string{"ID", "NAME", "EXAMPLE", "WRITABLE"}, rows)
+			return printTable(cmd.OutOrStdout(), []string{"ID", nameColumn, "EXAMPLE", "WRITABLE"}, rows)
 		},
 	}
 }

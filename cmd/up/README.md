@@ -174,6 +174,12 @@ discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
 - `up network switch set <device> <key>=<value>... -p <password>` writes keys
   of a switch with the password of its web interface. Three invalid passwords
   in a row lock the switch for 30 minutes.
+- `up network switch poe status|on|off <device> [<port>...] -p <password>`
+  shows or switches the PoE of the ports of a Netgear Plus PoE switch, such as
+  the GS308EPP, through its web interface at the IP address or hostname
+  `<device>`, as its firmware V2 dropped NSDP. Every command logs in and out
+  again, as the switch may only allow a single web session, re-reads the
+  settings before every change and checks that the switch applied it.
 
 Every operation is sent `--retries` more times, waiting `--timeout` for
 responses each time, as switches often miss the first request while they

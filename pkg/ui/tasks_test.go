@@ -150,7 +150,6 @@ type createTaskTest struct {
 	header   http.Header
 	status   int
 	location string
-	refresh  string
 	body     string
 }
 
@@ -161,7 +160,7 @@ func createTaskTests() []createTaskTest {
 	return []createTaskTest{
 		// Starting a task stays on the chart, which then shows the task.
 		{name: "form", form: upgradeDex, status: http.StatusSeeOther, location: "/app/charts/dex"},
-		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK, refresh: "true"},
+		{name: "htmx", form: upgradeDex, header: htmx, status: http.StatusOK},
 		{name: "htmx error", form: taskForm("Unknown"), header: htmx, status: http.StatusOK, body: `role="alert"`},
 		{name: "form error", form: taskForm("Unknown"), status: http.StatusUnprocessableEntity, body: "invalid task"},
 		{
@@ -191,8 +190,9 @@ func TestCreateTask(t *testing.T) {
 				t.Errorf("got Location %q, want %q", got, testCase.location)
 			}
 
-			if got := resp.header.Get("Hx-Refresh"); got != testCase.refresh {
-				t.Errorf("got HX-Refresh %q, want %q", got, testCase.refresh)
+			// The stream swaps in the task; a reload would show the skeletons.
+			if got := resp.header.Get("Hx-Refresh"); got != "" {
+				t.Errorf("got HX-Refresh %q, want none", got)
 			}
 
 			if !strings.Contains(resp.body, testCase.body) {
@@ -292,7 +292,9 @@ func TestTaskPageTitle(t *testing.T) {
 
 	// The ID is shown until the stream sends the title of the task.
 	body := get(t, server.URL+"/app/tasks/"+doneTask)
-	if want := `<span sse-swap="title" data-document-title>` + doneTask + `</span>`; !strings.Contains(body, want) {
+
+	want := `<span sse-swap="title" hx-swap="innerHTML" data-document-title>` + doneTask + `</span>`
+	if !strings.Contains(body, want) {
 		t.Fatalf("page does not contain %s:\n%s", want, body)
 	}
 }

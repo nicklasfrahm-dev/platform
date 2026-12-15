@@ -32,13 +32,13 @@ rook-ceph-cluster:
         # the default value for this option is "false"
         encryptedDevice: "true"
       nodes:
-        - name: alpaca
+        - name: nuc-0001
           devices:
             - name: "sda"
-        - name: bison
+        - name: nuc-0002
           devices:
             - name: "sda"
-        - name: camel
+        - name: nuc-0003
           devices:
             - name: "sda"
 

@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: bison
+  name: nuc-0002
 spec:
   hardware:
     vendor: "KingnovyPC"

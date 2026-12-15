@@ -1,7 +1,7 @@
 apiVersion: cloud.nicklasfrahm.dev/v1
 kind: Machine
 metadata:
-  name: camel
+  name: nuc-0003
 spec:
   hardware:
     vendor: "KingnovyPC"

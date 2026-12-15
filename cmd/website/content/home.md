@@ -1,7 +1,8 @@
 ---
 name: Nicklas Frahm
 role: Director of Platform Engineering at Corti.ai
-description: Nicklas Frahm is Director of Platform Engineering at Corti.ai. Find his blog, talks and profiles.
+description: Nicklas Frahm is Director of Platform Engineering at Corti.ai. Find his
+  blog, talks and profiles.
 avatar: https://cdn.sessionize.com/image/f530-400o400o2-7ThShKNpbXoJSQcLufqqnE.jpg
 avatarAlt: Nicklas Frahm smiling in a dark shirt
 skills:

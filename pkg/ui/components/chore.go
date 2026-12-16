@@ -65,14 +65,28 @@ type Chore struct {
 	External bool
 	Badge    string
 	Tone     atoms.Tone
+	// Action is the task that gets rid of the chore, if one does and it has
+	// not started yet.
+	Action *ChoreAction
+}
+
+// ChoreAction is a task that a button starts, which opens a pull request.
+type ChoreAction struct {
+	Spec task.TaskSpec
+	// Label names the button and Description explains what the task does.
+	Label, Description string
+	// Enabled reports whether tasks can be created, which needs a GitHub App.
+	Enabled bool
 }
 
 // ChoreSources are the resources whose operational debt the overview lists.
 type ChoreSources struct {
-	Tasks     []task.Task
-	Clusters  []cluster.Cluster
-	Charts    []chart.Chart
-	Instances []service.Instance
+	// TasksEnabled reports whether tasks can be created to get rid of chores.
+	TasksEnabled bool
+	Tasks        []task.Task
+	Clusters     []cluster.Cluster
+	Charts       []chart.Chart
+	Instances    []service.Instance
 }
 
 // NewChores lists the operational debt of the platform, the most urgent
@@ -84,8 +98,8 @@ func NewChores(sources ChoreSources) []Chore {
 		autoMergeChores(sources.Tasks),
 		kubernetesChores(sources.Clusters),
 		talosChores(sources.Clusters),
-		dependencyChores(sources.Charts, sources.Tasks),
-		releaseChores(sources.Charts, sources.Instances, sources.Tasks),
+		dependencyChores(sources.Charts, sources.Tasks, sources.TasksEnabled),
+		releaseChores(sources.Charts, sources.Instances, sources.Tasks, sources.TasksEnabled),
 	)
 
 	slices.SortStableFunc(chores, func(a, b Chore) int { return cmp.Compare(a.Priority, b.Priority) })
@@ -208,9 +222,9 @@ func talosChores(clusters []cluster.Cluster) []Chore {
 	return chores
 }
 
-// dependencyChores lists the charts with dependency updates. Charts that a
-// task is upgrading link to it instead.
-func dependencyChores(charts []chart.Chart, tasks []task.Task) []Chore {
+// dependencyChores lists the charts with dependency updates, which a task
+// upgrades. Charts that a task is upgrading link to it instead.
+func dependencyChores(charts []chart.Chart, tasks []task.Task, enabled bool) []Chore {
 	chores := make([]Chore, 0, len(charts))
 
 	for _, resource := range charts {
@@ -228,9 +242,18 @@ func dependencyChores(charts []chart.Chart, tasks []task.Task) []Chore {
 			Tone:     atoms.ToneWarning,
 		}
 
-		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name})
+		spec := task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name}
+
+		active := task.InProgress(tasks, spec)
 		if len(active) > 0 {
 			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
+		} else {
+			chore.Action = &ChoreAction{
+				Spec:        spec,
+				Label:       "Upgrade",
+				Description: "Open a pull request that upgrades the dependencies of " + resource.Metadata.Name + ".",
+				Enabled:     enabled,
+			}
 		}
 
 		chores = append(chores, chore)
@@ -254,8 +277,9 @@ func dependencyUpdates(c chart.Chart) string {
 }
 
 // releaseChores lists the charts whose version in charts/ is not deployed to
-// all of their instances. Charts that a task is releasing link to it instead.
-func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []task.Task) []Chore {
+// all of their instances, which a task releases it to. Charts that a task is
+// releasing link to it instead.
+func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []task.Task, enabled bool) []Chore {
 	grouped := NewChartInstances(instances)
 
 	chores := make([]Chore, 0, len(charts))
@@ -283,9 +307,19 @@ func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []t
 			Tone:     atoms.ToneWarning,
 		}
 
-		active := task.InProgress(tasks, task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name})
+		spec := task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name}
+
+		active := task.InProgress(tasks, spec)
 		if len(active) > 0 {
 			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
+		} else {
+			chore.Action = &ChoreAction{
+				Spec:  spec,
+				Label: "Release",
+				Description: "Open a pull request that releases " + resource.Spec.Name + " " + resource.Spec.Version +
+					" to " + plural(len(outdated), "instance") + ".",
+				Enabled: enabled,
+			}
 		}
 
 		chores = append(chores, chore)

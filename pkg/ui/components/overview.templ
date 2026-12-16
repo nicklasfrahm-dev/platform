@@ -38,38 +38,38 @@ templ Overview(
 		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/"))
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>
-	<div class="chores">
-		@Chores(chores)
-	</div>
 	<div class="grid-2">
-		@Panel("Clusters", nil) {
-			if len(clusters) == 0 {
-				@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
-			} else {
-				<ul class="cluster-list">
-					for _, cluster := range clusters {
-						<li class="cluster">
-							<span class="cluster-icon">
-								@atoms.Icon(atoms.IconKubernetes)
-							</span>
-							<span class="cluster-name">
-								if name, ok := links[cluster.Name]; ok {
-									<a class="mono link" href={ ClusterURL(name) }>{ cluster.Name }</a>
-								} else {
-									<span class="mono">{ cluster.Name }</span>
-								}
-								<span class="muted">{ cluster.Location }</span>
-							</span>
-							@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
-							<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
-						</li>
-					}
-				</ul>
+		@Chores(chores)
+		<div class="overview-aside">
+			@Panel("Clusters", nil) {
+				if len(clusters) == 0 {
+					@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
+				} else {
+					<ul class="cluster-list">
+						for _, cluster := range clusters {
+							<li class="cluster">
+								<span class="cluster-icon">
+									@atoms.Icon(atoms.IconKubernetes)
+								</span>
+								<span class="cluster-name">
+									if name, ok := links[cluster.Name]; ok {
+										<a class="mono link" href={ ClusterURL(name) }>{ cluster.Name }</a>
+									} else {
+										<span class="mono">{ cluster.Name }</span>
+									}
+									<span class="muted">{ cluster.Location }</span>
+								</span>
+								@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
+								<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
+							</li>
+						}
+					</ul>
+				}
 			}
-		}
-		@Panel("Source", nil) {
-			@Source(revision)
-		}
+			@Panel("Source", nil) {
+				@Source(revision)
+			}
+		</div>
 	</div>
 }
 
@@ -98,11 +98,42 @@ templ Chores(chores []Chore) {
 								<span class="muted truncate" title={ chore.Detail }>{ chore.Detail }</span>
 							}
 						</span>
-						@atoms.Badge(chore.Badge, chore.Tone)
+						<span class="chore-end">
+							@atoms.Badge(chore.Badge, chore.Tone)
+							if chore.Action != nil {
+								@choreAction(*chore.Action)
+							}
+						</span>
 					</li>
 				}
 			</ul>
 		}
+	}
+}
+
+// choreAction starts the task of a chore, like the actions of the chart page.
+// Errors are shown above the overview.
+templ choreAction(action ChoreAction) {
+	if action.Enabled {
+		<form
+			method="post"
+			action={ templ.URL(TasksURL) }
+			hx-post={ TasksURL }
+			hx-target={ "#" + TaskErrorID }
+			hx-disabled-elt="find button"
+		>
+			<input type="hidden" name="type" value={ string(action.Spec.Type) }/>
+			<input type="hidden" name="application" value={ action.Spec.Application }/>
+			<button class="button button-small" type="submit" title={ action.Description }>
+				@atoms.Icon(atoms.IconRocket)
+				<span>{ action.Label }</span>
+			</button>
+		</form>
+	} else {
+		<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">
+			@atoms.Icon(atoms.IconRocket)
+			<span>{ action.Label }</span>
+		</button>
 	}
 }
 

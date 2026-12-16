@@ -25,7 +25,8 @@ const (
 )
 
 // choreTest are sources and the chores they must result in, as
-// "<priority> | <title> | <badge> | <href>".
+// "<priority> | <title> | <badge> | <href>", followed by " | <action>" if a
+// button starts a task.
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -180,7 +181,7 @@ func chartChoreTests() []choreTest {
 		{
 			name:    "dependency updates",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(1)}},
-			want:    []string{"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager"},
+			want:    []string{"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager | Upgrade"},
 			detail:  "cert-manager 1.18.0 → 1.19.2",
 		},
 		{
@@ -194,8 +195,10 @@ func chartChoreTests() []choreTest {
 		{
 			name:    "pending release",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(0)}, Instances: outdated},
-			want:    []string{"P2 | Release cert-manager 1.2.0 to 1 instance | pending release | /app/charts/cert-manager"},
-			detail:  "prd-cph02.platform",
+			want: []string{
+				"P2 | Release cert-manager 1.2.0 to 1 instance | pending release | /app/charts/cert-manager | Release",
+			},
+			detail: "prd-cph02.platform",
 		},
 		{
 			name: "release in progress",
@@ -228,7 +231,7 @@ func orderChoreTests() []choreTest {
 			"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL,
 			"P2 | Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
 			"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL,
-			"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager",
+			"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager | Upgrade",
 		},
 	}}
 }
@@ -250,7 +253,12 @@ func TestNewChores(t *testing.T) {
 			details := make([]string, 0, len(chores))
 
 			for _, chore := range chores {
-				got = append(got, chore.Priority.String()+" | "+chore.Title+" | "+chore.Badge+" | "+string(chore.Href))
+				line := chore.Priority.String() + " | " + chore.Title + " | " + chore.Badge + " | " + string(chore.Href)
+				if chore.Action != nil {
+					line += " | " + chore.Action.Label
+				}
+
+				got = append(got, line)
 				details = append(details, chore.Detail)
 			}
 
@@ -277,5 +285,40 @@ func TestChoresEmpty(t *testing.T) {
 
 	if !strings.Contains(html.String(), "Nothing to do") {
 		t.Errorf("empty chore list does not say so:\n%s", html.String())
+	}
+}
+
+func TestChoreActions(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		enabled bool
+		want    string
+	}{
+		{name: "enabled", enabled: true, want: `<input type="hidden" name="application" value="cert-manager">`},
+		{name: "disabled", want: `disabled title="Tasks require a GitHub App."`},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			chores := components.NewChores(components.ChoreSources{
+				TasksEnabled: testCase.enabled,
+				Charts:       []chart.Chart{outdatedChart(1)},
+			})
+
+			var html strings.Builder
+
+			err := components.Chores(chores).Render(t.Context(), &html)
+			if err != nil {
+				t.Fatalf("Render() error = %v", err)
+			}
+
+			if !strings.Contains(html.String(), testCase.want) {
+				t.Errorf("chores do not contain %q:\n%s", testCase.want, html.String())
+			}
+		})
 	}
 }

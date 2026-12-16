@@ -1354,8 +1354,10 @@ textarea.settings-input {
   font-variant-numeric: tabular-nums;
 }
 
-.chores {
-  margin-bottom: 20px;
+.overview-aside {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
 }
 
 .chore-list {
@@ -1393,6 +1395,26 @@ textarea.settings-input {
 
 .chore-text .muted {
   font-size: 12px;
+}
+
+.chore-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* On phones, the badge and the action move below the text. */
+@media (max-width: 640px) {
+  .chore {
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+
+  .chore-end {
+    grid-column: 3;
+    justify-content: flex-start;
+  }
 }
 
 .chore-text .link-external {

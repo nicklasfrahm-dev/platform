@@ -365,10 +365,11 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 	}
 
 	chores := components.NewChores(components.ChoreSources{
-		Tasks:     r.overviewTasks(ctx),
-		Clusters:  clusters.Items,
-		Charts:    charts.Items,
-		Instances: r.overviewInstances(ctx),
+		TasksEnabled: r.tasks.Enabled(),
+		Tasks:        r.overviewTasks(ctx),
+		Clusters:     clusters.Items,
+		Charts:       charts.Items,
+		Instances:    r.overviewInstances(ctx),
 	})
 
 	return []fragment{{

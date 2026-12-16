@@ -15,6 +15,9 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
+// upgradeLabel names the buttons that start upgrades.
+const upgradeLabel = "Upgrade"
+
 // Priority orders chores, P1 being the most urgent.
 type Priority int
 
@@ -63,8 +66,9 @@ type Chore struct {
 	// External reports whether Href leaves the web interface, such as for a
 	// pull request on GitHub.
 	External bool
-	Badge    string
-	Tone     atoms.Tone
+	// InProgress reports whether a task is getting rid of the chore, which
+	// Href links to.
+	InProgress bool
 	// Action is the task that gets rid of the chore, if one does and it has
 	// not started yet.
 	Action *ChoreAction
@@ -96,8 +100,8 @@ type ChoreSources struct {
 func NewChores(sources ChoreSources) []Chore {
 	chores := concat(
 		autoMergeChores(sources.Tasks),
-		kubernetesChores(sources.Clusters),
-		talosChores(sources.Clusters),
+		kubernetesChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
+		talosChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
 		dependencyChores(sources.Charts, sources.Tasks, sources.TasksEnabled),
 		releaseChores(sources.Charts, sources.Instances, sources.Tasks, sources.TasksEnabled),
 	)
@@ -135,8 +139,6 @@ func autoMergeChores(tasks []task.Task) []Chore {
 			Detail:   taskTitle(item),
 			Href:     templ.URL(pull.Url),
 			External: true,
-			Badge:    "no auto-merge",
-			Tone:     atoms.ToneWarning,
 		})
 	}
 
@@ -144,31 +146,33 @@ func autoMergeChores(tasks []task.Task) []Chore {
 }
 
 // kubernetesChores lists the clusters that do not run the latest Kubernetes
-// release that their Talos version supports. Clusters whose Talos version is
-// newer than the compatibility matrix of Talos are listed without a target.
-func kubernetesChores(clusters []cluster.Cluster) []Chore {
+// release that their Talos version supports, which a task upgrades to one
+// minor version at a time. Clusters whose Talos version is newer than the
+// compatibility matrix of Talos are listed without a target or task.
+func kubernetesChores(clusters []cluster.Cluster, tasks []task.Task, enabled bool) []Chore {
 	chores := make([]Chore, 0, len(clusters))
 
 	for _, resource := range clusters {
 		lifecycle, running := resource.Status.Kubernetes, resource.Spec.KubernetesVersion
+		name := resource.Metadata.Name
 		chore := Chore{
-			Priority: PriorityMedium,
+			Priority: lifecyclePriority(lifecycle.Phase),
 			Icon:     atoms.IconKubernetes,
-			Href:     ClusterURL(resource.Metadata.Name),
-			Badge:    "update",
-			Tone:     atoms.ToneInfo,
+			Href:     ClusterURL(name),
 		}
 
 		switch {
-		case helmrepo.Newer(lifecycle.CompatibleVersion, running):
-			chore.Title = "Upgrade Kubernetes of " + resource.Metadata.Name + " to " + lifecycle.CompatibleVersion
-			chore.Detail = "Running " + running + "."
+		case helmrepo.Newer(lifecycle.UpgradeVersion, running):
+			chore.Title = "Upgrade Kubernetes of " + name + " to " + lifecycle.UpgradeVersion
+			chore.Detail = kubernetesStepDetail(lifecycle, running)
 
-			if helmrepo.Newer(lifecycle.LatestVersion, lifecycle.CompatibleVersion) {
-				chore.Detail += " " + lifecycle.LatestVersion + " needs a newer Talos release."
-			}
+			chore = withTask(chore, tasks, task.TaskSpec{Type: task.KubernetesUpgrade, Application: name}, ChoreAction{
+				Label:       upgradeLabel,
+				Description: "Open a pull request that upgrades Kubernetes of " + name + " to " + lifecycle.UpgradeVersion + ".",
+				Enabled:     enabled,
+			})
 		case lifecycle.CompatibleVersion == "" && helmrepo.Newer(lifecycle.LatestVersion, running):
-			chore.Title = "Upgrade Kubernetes of " + resource.Metadata.Name
+			chore.Title = "Upgrade Kubernetes of " + name
 			chore.Detail = "Running " + running + ". " + lifecycle.LatestVersion +
 				" is available, but whether Talos " + resource.Spec.TalosVersion + " supports it is unknown."
 		default:
@@ -177,12 +181,6 @@ func kubernetesChores(clusters []cluster.Cluster) []Chore {
 
 		if lifecycle.Phase == cluster.Maintenance || lifecycle.Phase == cluster.Unsupported {
 			chore.Detail += " " + lifecycleSummary(lifecycle)
-			chore.Badge, chore.Tone = lifecycleLabel(lifecycle.Phase), lifecycleTone(lifecycle.Phase)
-			chore.Priority = PriorityHigh
-		}
-
-		if lifecycle.Phase == cluster.Unsupported {
-			chore.Priority = PriorityUrgent
 		}
 
 		chores = append(chores, chore)
@@ -191,9 +189,41 @@ func kubernetesChores(clusters []cluster.Cluster) []Chore {
 	return chores
 }
 
+// kubernetesStepDetail explains the upgrade step of Kubernetes: how far it
+// goes one minor version at a time and whether Talos holds it back.
+func kubernetesStepDetail(lifecycle cluster.Lifecycle, running string) string {
+	detail := "Running " + running + "."
+
+	if helmrepo.Newer(lifecycle.CompatibleVersion, lifecycle.UpgradeVersion) {
+		detail += " One minor version at a time up to " + lifecycle.CompatibleVersion + "."
+	}
+
+	if helmrepo.Newer(lifecycle.LatestVersion, lifecycle.CompatibleVersion) {
+		detail += " " + lifecycle.LatestVersion + " needs a newer Talos release."
+	}
+
+	return detail
+}
+
+// lifecyclePriority ranks the upgrade of Kubernetes by how long it is
+// supported: urgent past its end of life and high during maintenance.
+func lifecyclePriority(phase cluster.LifecyclePhase) Priority {
+	switch phase {
+	case cluster.Unsupported:
+		return PriorityUrgent
+	case cluster.Maintenance:
+		return PriorityHigh
+	case cluster.Supported, cluster.Unknown:
+		return PriorityMedium
+	default:
+		return PriorityMedium
+	}
+}
+
 // talosChores lists the clusters whose nodes do not run the latest Talos
-// release, and whether that holds back their Kubernetes version.
-func talosChores(clusters []cluster.Cluster) []Chore {
+// release, which a task upgrades to the latest patch of their minor version,
+// or else of the next one, as far as the compatibility matrix of Talos allows.
+func talosChores(clusters []cluster.Cluster, tasks []task.Task, enabled bool) []Chore {
 	chores := make([]Chore, 0, len(clusters))
 
 	for _, resource := range clusters {
@@ -202,24 +232,59 @@ func talosChores(clusters []cluster.Cluster) []Chore {
 			continue
 		}
 
+		name := resource.Metadata.Name
+		target := cmp.Or(talos.UpgradeVersion, talos.LatestVersion)
 		detail := "Running " + resource.Spec.TalosVersion + "."
+
+		if talos.UpgradeVersion != "" && talos.UpgradeVersion != talos.LatestVersion {
+			detail += " " + talos.LatestVersion + " is the latest release."
+		}
+
 		if kubernetes.CompatibleVersion != "" && helmrepo.Newer(kubernetes.LatestVersion, kubernetes.CompatibleVersion) {
 			detail += " Kubernetes " + kubernetes.LatestVersion + " is not supported by it."
 		}
 
-		chores = append(chores, Chore{
+		if talos.UpgradeVersion == "" {
+			detail += " Whether it can upgrade to " + talos.LatestVersion + " with Kubernetes " +
+				resource.Spec.KubernetesVersion + " is unknown or not supported."
+		}
+
+		chore := Chore{
 			Priority: PriorityMedium,
 			Icon:     atoms.IconTalos,
-			Title: "Upgrade Talos of " + plural(resource.Status.Nodes, "node") + " of " + resource.Metadata.Name +
-				" to " + talos.LatestVersion,
-			Detail: detail,
-			Href:   ClusterURL(resource.Metadata.Name),
-			Badge:  talosLabel(talos.State),
-			Tone:   talosTone(talos.State),
-		})
+			Title:    "Upgrade Talos of " + plural(resource.Status.Nodes, "node") + " of " + name + " to " + target,
+			Detail:   detail,
+			Href:     ClusterURL(name),
+		}
+
+		if talos.UpgradeVersion != "" {
+			chore = withTask(chore, tasks, task.TaskSpec{Type: task.TalosUpgrade, Application: name}, ChoreAction{
+				Label:       upgradeLabel,
+				Description: "Open a pull request that upgrades Talos of " + name + " to " + talos.UpgradeVersion + ".",
+				Enabled:     enabled,
+			})
+		}
+
+		chores = append(chores, chore)
 	}
 
 	return chores
+}
+
+// withTask links a chore to the task in progress that gets rid of it, or
+// lets a button start the task with action otherwise.
+func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAction) Chore {
+	active := task.InProgress(tasks, spec)
+	if len(active) > 0 {
+		chore.Href, chore.InProgress = TaskURL(active[0].Metadata.Name), true
+
+		return chore
+	}
+
+	action.Spec = spec
+	chore.Action = &action
+
+	return chore
 }
 
 // dependencyChores lists the charts with dependency updates, which a task
@@ -238,25 +303,14 @@ func dependencyChores(charts []chart.Chart, tasks []task.Task, enabled bool) []C
 			Title:    "Upgrade the dependencies of " + resource.Metadata.Name,
 			Detail:   dependencyUpdates(resource),
 			Href:     ChartURL(resource.Metadata.Name),
-			Badge:    plural(resource.Status.Updates, "update"),
-			Tone:     atoms.ToneWarning,
 		}
 
-		spec := task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name}
-
-		active := task.InProgress(tasks, spec)
-		if len(active) > 0 {
-			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
-		} else {
-			chore.Action = &ChoreAction{
-				Spec:        spec,
-				Label:       "Upgrade",
+		chores = append(chores, withTask(chore, tasks,
+			task.TaskSpec{Type: task.ChartUpgrade, Application: resource.Metadata.Name}, ChoreAction{
+				Label:       upgradeLabel,
 				Description: "Open a pull request that upgrades the dependencies of " + resource.Metadata.Name + ".",
 				Enabled:     enabled,
-			}
-		}
-
-		chores = append(chores, chore)
+			}))
 	}
 
 	return chores
@@ -303,26 +357,15 @@ func releaseChores(charts []chart.Chart, instances []service.Instance, tasks []t
 			Title:    "Release " + resource.Spec.Name + " " + resource.Spec.Version + " to " + plural(len(outdated), "instance"),
 			Detail:   strings.Join(outdated, ", "),
 			Href:     ChartURL(resource.Metadata.Name),
-			Badge:    "pending release",
-			Tone:     atoms.ToneWarning,
 		}
 
-		spec := task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name}
-
-		active := task.InProgress(tasks, spec)
-		if len(active) > 0 {
-			chore.Href, chore.Badge, chore.Tone = TaskURL(active[0].Metadata.Name), "in progress", atoms.ToneInfo
-		} else {
-			chore.Action = &ChoreAction{
-				Spec:  spec,
+		chores = append(chores, withTask(chore, tasks,
+			task.TaskSpec{Type: task.ChartRelease, Application: resource.Spec.Name}, ChoreAction{
 				Label: "Release",
 				Description: "Open a pull request that releases " + resource.Spec.Name + " " + resource.Spec.Version +
 					" to " + plural(len(outdated), "instance") + ".",
 				Enabled: enabled,
-			}
-		}
-
-		chores = append(chores, chore)
+			}))
 	}
 
 	return chores

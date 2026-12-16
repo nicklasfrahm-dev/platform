@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func FormatTargets(targets []TaskTarget) string {
 // validateSpec checks that a task of a supported type can be created as
 // specified.
 func validateSpec(spec TaskSpec) error {
-	if spec.Type != ChartUpgrade && spec.Type != ChartRelease && spec.Type != TalosRollout {
+	if !slices.Contains([]TaskType{ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade}, spec.Type) {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
@@ -68,8 +69,9 @@ func validateSpec(spec TaskSpec) error {
 	}
 
 	// A TalosRollout task rolls out its cluster as the served commit
-	// specifies it.
-	if spec.Type == TalosRollout && len(spec.Targets) > 0 {
+	// specifies it, and the upgrades of a cluster change all of its nodes.
+	if (spec.Type == TalosRollout || spec.Type == KubernetesUpgrade || spec.Type == TalosUpgrade) &&
+		len(spec.Targets) > 0 {
 		return fmt.Errorf("%w: %s tasks have no targets", ErrInvalid, spec.Type)
 	}
 

@@ -15,8 +15,6 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	openapi_types "github.com/oapi-codegen/runtime/types"
-	"github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"golang.org/x/mod/semver"
 )
 
@@ -115,7 +113,7 @@ func (s *Service) external(ctx context.Context) external {
 
 func (s *Service) newCluster(definition Meta, state *State, data external) Cluster {
 	cluster := newCluster(definition, state.Revision.Commit, s.lifecycle(definition, data.cycles, data.cyclesErr))
-	cluster.Status.Talos = talosStatus(definition.TalosVersion, data.talos, data.talosErr)
+	cluster.Status.Talos = talosStatus(definition.TalosVersion, definition.KubernetesVersion, data.talos, data.talosErr)
 	cluster.Status.Deployment = deployment(definition, state.Deployed, state.Charts)
 
 	return cluster
@@ -150,8 +148,9 @@ func deployment(definition Meta, deployed []DeployedCluster, charts map[string]s
 	return nil
 }
 
-// talosStatus compares a Talos version with the released versions.
-func talosStatus(pinned string, tags []string, tagsErr error) TalosStatus {
+// talosStatus compares a Talos version with the released versions and finds
+// the next one to upgrade to, which must support the Kubernetes version.
+func talosStatus(pinned, kubernetes string, tags []string, tagsErr error) TalosStatus {
 	if pinned == "" {
 		return TalosStatus{State: TalosUnknown, Message: "No Talos version is pinned in meta.yaml."}
 	}
@@ -170,7 +169,12 @@ func talosStatus(pinned string, tags []string, tagsErr error) TalosStatus {
 		return TalosStatus{State: TalosUnknown, Message: "No Talos releases were found."}
 	}
 
-	status := TalosStatus{State: TalosUpToDate, LatestVersion: latest, LatestPatch: latestPatch}
+	status := TalosStatus{
+		State:          TalosUpToDate,
+		LatestVersion:  latest,
+		LatestPatch:    latestPatch,
+		UpgradeVersion: talosStep(tags, pinned, kubernetes),
+	}
 	if semver.Compare(latest, version) > 0 {
 		status.State = TalosUpdateAvailable
 	}
@@ -224,6 +228,7 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 
 	latest := latestRelease(cycles)
 	compatible := compatibleRelease(cycles, definition.TalosVersion)
+	step := kubernetesStep(cycles, definition.KubernetesVersion, definition.TalosVersion)
 
 	for _, cycle := range cycles {
 		if cycle.Cycle != name {
@@ -237,6 +242,7 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 			LatestPatch:       cycle.Latest,
 			LatestVersion:     latest,
 			CompatibleVersion: compatible,
+			UpgradeVersion:    step,
 			SupportEndsAt:     date(cycle.Support),
 			EndOfLifeAt:       date(cycle.EOL),
 		}
@@ -260,6 +266,7 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 		Cycle:             name,
 		LatestVersion:     latest,
 		CompatibleVersion: compatible,
+		UpgradeVersion:    step,
 		Message:           "endoflife.date has no data for Kubernetes " + name + ".",
 	}
 }
@@ -286,20 +293,15 @@ func latestRelease(cycles []endoflife.Cycle) string {
 // what talosctl upgrade-k8s enforces. It is empty if Talos is not pinned or
 // newer than the matrix.
 func compatibleRelease(cycles []endoflife.Cycle, talos string) string {
-	if talos == "" {
-		return ""
-	}
-
-	target, err := compatibility.ParseTalosVersion(&machine.VersionInfo{Tag: talos})
-	if err != nil {
+	target, ok := parseTalos(talos)
+	if !ok {
 		return ""
 	}
 
 	compatible := ""
 
 	for _, cycle := range cycles {
-		version, err := compatibility.ParseKubernetesVersion(cycle.Latest)
-		if err != nil || version.SupportedWith(target) != nil {
+		if !supportedBy(cycle.Latest, target) {
 			continue
 		}
 

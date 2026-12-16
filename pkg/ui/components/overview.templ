@@ -98,12 +98,18 @@ templ Chores(chores []Chore) {
 								<span class="muted truncate" title={ chore.Detail }>{ chore.Detail }</span>
 							}
 						</span>
-						<span class="chore-end">
-							@atoms.Badge(chore.Badge, chore.Tone)
-							if chore.Action != nil {
+						if chore.InProgress {
+							<span class="chore-end">
+								<a class="panel-action" href={ chore.Href }>
+									@atoms.Icon(atoms.IconTasks)
+									<span>In progress</span>
+								</a>
+							</span>
+						} else if chore.Action != nil {
+							<span class="chore-end">
 								@choreAction(*chore.Action)
-							}
-						</span>
+							</span>
+						}
 					</li>
 				}
 			</ul>

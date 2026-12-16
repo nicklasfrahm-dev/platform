@@ -410,9 +410,24 @@ The domains are:
     planned, its status shows that commit (`status.commit`) in place of a
     pull request: the commit of the push that queued it or a newer one,
     whose first line of the message titles the task.
+  - `KubernetesUpgrade` and `TalosUpgrade` bump the version of Kubernetes or
+    Talos that the `meta.yaml` of the cluster named by `application` pins by
+    one step, the `upgradeVersion` of the cluster's status, in a pull request.
+    Merging it queues the `TalosRollout` of the cluster, which upgrades the
+    nodes. Kubernetes is upgraded one minor version at a time, to the latest
+    release of the next minor version, or of the current one, that the
+    cluster's Talos version supports. Talos is upgraded to the latest patch of
+    its minor version, or else of the next one, if it can upgrade to it and it
+    supports the cluster's Kubernetes version. Both follow the compatibility
+    matrix of the Talos library in `go.mod`, so releases newer than it are not
+    upgraded to. A `TalosUpgrade` also tags the installer images of the
+    cluster's config patches that are tagged with the old version, which
+    must be published already unless the image factory
+    (`factory.talos.dev`) builds them. Neither has targets nor a version.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
-  to all of its instances from the page of the chart. The CLI takes the
+  to all of its instances from the page of the chart, and these and the
+  upgrades of clusters from the to do list of the overview. The CLI takes the
   targets as a comma-separated list of `service[:key]`:
 
   ```bash
@@ -421,6 +436,8 @@ The domains are:
   up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
   up task create --type ChartRelease --application cert-manager --version 1.19.1
   up task create --type TalosRollout --application prd-cph02
+  up task create --type KubernetesUpgrade --application prd-cph02
+  up task create --type TalosUpgrade --application prd-cph02
   up task status <id>
   ```
 

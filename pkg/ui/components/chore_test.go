@@ -21,12 +21,13 @@ const (
 	kubernetesLatest     = "1.38.1"
 	kubernetesCompatible = "1.37.5"
 	talosPinned          = "v1.14.7"
-	clusterURL           = "/app/clusters/cph02"
+	choreCluster         = "cph02"
+	clusterURL           = "/app/clusters/" + choreCluster
 )
 
 // choreTest are sources and the chores they must result in, as
-// "<priority> | <title> | <badge> | <href>", followed by " | <action>" if a
-// button starts a task.
+// "<priority> | <title> | <href>", followed by " | <action>" if a button
+// starts a task or " | in progress" if one is running.
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -51,16 +52,27 @@ func runningTask(spec task.TaskSpec, autoMerge bool) task.Task {
 	}
 }
 
-func testClusters(kubernetes, talos string, lifecycle cluster.Lifecycle, state cluster.TalosState) []cluster.Cluster {
+func testClusters(kubernetes, talos string, lifecycle cluster.Lifecycle, status cluster.TalosStatus) []cluster.Cluster {
 	return []cluster.Cluster{{
-		Metadata: meta.ObjectMeta{Name: "cph02"},
+		Metadata: meta.ObjectMeta{Name: choreCluster},
 		Spec:     cluster.ClusterSpec{KubernetesVersion: kubernetes, TalosVersion: talos},
 		Status: cluster.ClusterStatus{
 			Nodes:      3,
 			Kubernetes: lifecycle,
-			Talos:      cluster.TalosStatus{State: state, LatestVersion: "v1.15.2"},
+			Talos:      status,
 		},
 	}}
+}
+
+// talosUpdate is the Talos status of a test cluster with an update, which a
+// task upgrades to step, if it is set.
+func talosUpdate(step string) cluster.TalosStatus {
+	return cluster.TalosStatus{State: cluster.TalosUpdateAvailable, LatestVersion: "v1.15.2", UpgradeVersion: step}
+}
+
+// talosUpToDate is the Talos status of a test cluster without updates.
+func talosUpToDate() cluster.TalosStatus {
+	return cluster.TalosStatus{State: cluster.TalosUpToDate}
 }
 
 func outdatedChart(updates int) chart.Chart {
@@ -92,9 +104,7 @@ func taskChoreTests() []choreTest {
 		{
 			name:    "task without auto-merge",
 			sources: components.ChoreSources{Tasks: []task.Task{runningTask(upgrade, false)}},
-			want: []string{
-				"P2 | Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
-			},
+			want:    []string{"P2 | Review and enable auto-merge of #7 to schedule its release | https://github.com/pr/7"},
 		},
 		{
 			name:    "task with auto-merge",
@@ -104,46 +114,80 @@ func taskChoreTests() []choreTest {
 }
 
 func kubernetesChoreTests() []choreTest {
-	latest := cluster.Lifecycle{
-		Phase: cluster.Supported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesLatest,
-	}
 	heldBack := cluster.Lifecycle{
-		Phase: cluster.Supported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesCompatible,
+		Phase: cluster.Supported, LatestVersion: kubernetesLatest,
+		CompatibleVersion: kubernetesCompatible, UpgradeVersion: kubernetesCompatible,
 	}
-	unknown := cluster.Lifecycle{Phase: cluster.Supported, LatestVersion: kubernetesLatest}
-	unsupported := cluster.Lifecycle{
-		Phase: cluster.Unsupported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesCompatible,
+	stepwise := cluster.Lifecycle{
+		Phase: cluster.Supported, LatestVersion: kubernetesLatest,
+		CompatibleVersion: kubernetesCompatible, UpgradeVersion: "1.36.4",
 	}
+	upgrade := task.TaskSpec{Type: task.KubernetesUpgrade, Application: choreCluster}
 
 	return []choreTest{
 		{
 			name:    "kubernetes held back by talos",
-			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", talosPinned, heldBack, cluster.TalosUpToDate)},
-			want:    []string{"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | update | " + clusterURL},
+			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", talosPinned, heldBack, talosUpToDate())},
+			want:    []string{"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + clusterURL + " | Upgrade"},
 			detail:  kubernetesLatest + " needs a newer Talos release.",
 		},
 		{
+			name:    "kubernetes one minor version at a time",
+			sources: components.ChoreSources{Clusters: testClusters("v1.35.11", talosPinned, stepwise, talosUpToDate())},
+			want:    []string{"P3 | Upgrade Kubernetes of cph02 to 1.36.4 | " + clusterURL + " | Upgrade"},
+			detail:  "One minor version at a time up to " + kubernetesCompatible + ".",
+		},
+		{
+			name: "kubernetes upgrade in progress",
+			sources: components.ChoreSources{
+				Clusters: testClusters("v1.37.3", talosPinned, heldBack, talosUpToDate()),
+				Tasks:    []task.Task{runningTask(upgrade, true)},
+			},
+			want: []string{
+				"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | /app/tasks/" + choreTaskID + " | in progress",
+			},
+		},
+	}
+}
+
+func kubernetesLifecycleChoreTests() []choreTest {
+	heldBack := cluster.Lifecycle{
+		Phase: cluster.Supported, LatestVersion: kubernetesLatest,
+		CompatibleVersion: kubernetesCompatible, UpgradeVersion: kubernetesCompatible,
+	}
+	latest := cluster.Lifecycle{
+		Phase: cluster.Supported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesLatest,
+	}
+	unknown := cluster.Lifecycle{Phase: cluster.Supported, LatestVersion: kubernetesLatest}
+	unsupported := cluster.Lifecycle{
+		Phase: cluster.Unsupported, LatestVersion: kubernetesLatest,
+		CompatibleVersion: kubernetesCompatible, UpgradeVersion: "1.36.4",
+	}
+
+	return []choreTest{
+		{
 			name: "latest kubernetes supported by talos",
 			sources: components.ChoreSources{
-				Clusters: testClusters(kubernetesCompatible, talosPinned, heldBack, cluster.TalosUpToDate),
+				Clusters: testClusters(kubernetesCompatible, talosPinned, heldBack, talosUpToDate()),
 			},
 		},
 		{
 			name:    "kubernetes compatibility unknown",
-			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", "v1.15.2", unknown, cluster.TalosUpToDate)},
-			want:    []string{"P3 | Upgrade Kubernetes of cph02 | update | " + clusterURL},
+			sources: components.ChoreSources{Clusters: testClusters("v1.37.3", "v1.15.2", unknown, talosUpToDate())},
+			want:    []string{"P3 | Upgrade Kubernetes of cph02 | " + clusterURL},
 			detail:  "whether Talos v1.15.2 supports it is unknown",
 		},
 		{
 			name: "kubernetes past its end of life",
 			sources: components.ChoreSources{
-				Clusters: testClusters("1.35.11", talosPinned, unsupported, cluster.TalosUpToDate),
+				Clusters: testClusters("1.35.11", talosPinned, unsupported, talosUpToDate()),
 			},
-			want: []string{"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL},
+			want:   []string{"P1 | Upgrade Kubernetes of cph02 to 1.36.4 | " + clusterURL + " | Upgrade"},
+			detail: "Out of support since",
 		},
 		{
 			name:    "latest kubernetes",
-			sources: components.ChoreSources{Clusters: testClusters("v"+kubernetesLatest, "", latest, cluster.TalosUnknown)},
+			sources: components.ChoreSources{Clusters: testClusters("v"+kubernetesLatest, "", latest, talosUpToDate())},
 		},
 	}
 }
@@ -152,21 +196,36 @@ func talosChoreTests() []choreTest {
 	heldBack := cluster.Lifecycle{
 		Phase: cluster.Supported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesCompatible,
 	}
+	unknown := cluster.Lifecycle{Phase: cluster.Unknown}
+	upgrade := task.TaskSpec{Type: task.TalosUpgrade, Application: choreCluster}
 
 	return []choreTest{
 		{
-			name: "outdated talos",
+			name:    "outdated talos",
+			sources: components.ChoreSources{Clusters: testClusters("", talosPinned, unknown, talosUpdate("v1.14.9"))},
+			want:    []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + clusterURL + " | Upgrade"},
+			detail:  "v1.15.2 is the latest release.",
+		},
+		{
+			name: "talos upgrade in progress",
 			sources: components.ChoreSources{
-				Clusters: testClusters("", talosPinned, cluster.Lifecycle{Phase: cluster.Unknown}, cluster.TalosUpdateAvailable),
+				Clusters: testClusters("", talosPinned, unknown, talosUpdate("v1.14.9")),
+				Tasks:    []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
+			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | /app/tasks/" + choreTaskID + " | in progress"},
+		},
+		{
+			name:    "talos without a supported upgrade",
+			sources: components.ChoreSources{Clusters: testClusters("v1.31.0", talosPinned, unknown, talosUpdate(""))},
+			want:    []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | " + clusterURL},
+			detail:  "is unknown or not supported.",
 		},
 		{
 			name: "talos holding back kubernetes",
 			sources: components.ChoreSources{
-				Clusters: testClusters(kubernetesCompatible, talosPinned, heldBack, cluster.TalosUpdateAvailable),
+				Clusters: testClusters(kubernetesCompatible, talosPinned, heldBack, talosUpdate("v1.14.9")),
 			},
-			want:   []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL},
+			want:   []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + clusterURL + " | Upgrade"},
 			detail: "Kubernetes " + kubernetesLatest + " is not supported by it.",
 		},
 	}
@@ -181,7 +240,7 @@ func chartChoreTests() []choreTest {
 		{
 			name:    "dependency updates",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(1)}},
-			want:    []string{"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager | Upgrade"},
+			want:    []string{"P4 | Upgrade the dependencies of cert-manager | /app/charts/cert-manager | Upgrade"},
 			detail:  "cert-manager 1.18.0 → 1.19.2",
 		},
 		{
@@ -190,15 +249,13 @@ func chartChoreTests() []choreTest {
 				Charts: []chart.Chart{outdatedChart(1)},
 				Tasks:  []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P4 | Upgrade the dependencies of cert-manager | in progress | /app/tasks/" + choreTaskID},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | /app/tasks/" + choreTaskID + " | in progress"},
 		},
 		{
 			name:    "pending release",
 			sources: components.ChoreSources{Charts: []chart.Chart{outdatedChart(0)}, Instances: outdated},
-			want: []string{
-				"P2 | Release cert-manager 1.2.0 to 1 instance | pending release | /app/charts/cert-manager | Release",
-			},
-			detail: "prd-cph02.platform",
+			want:    []string{"P2 | Release cert-manager 1.2.0 to 1 instance | /app/charts/cert-manager | Release"},
+			detail:  "prd-cph02.platform",
 		},
 		{
 			name: "release in progress",
@@ -207,7 +264,7 @@ func chartChoreTests() []choreTest {
 				Instances: outdated,
 				Tasks:     []task.Task{runningTask(release, true)},
 			},
-			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | in progress | /app/tasks/" + choreTaskID},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | /app/tasks/" + choreTaskID + " | in progress"},
 		},
 	}
 }
@@ -215,23 +272,24 @@ func chartChoreTests() []choreTest {
 // orderChoreTests checks that the most urgent chores come first.
 func orderChoreTests() []choreTest {
 	unsupported := cluster.Lifecycle{
-		Phase: cluster.Unsupported, LatestVersion: kubernetesLatest, CompatibleVersion: kubernetesCompatible,
+		Phase: cluster.Unsupported, LatestVersion: kubernetesLatest,
+		CompatibleVersion: kubernetesCompatible, UpgradeVersion: kubernetesCompatible,
 	}
 
 	return []choreTest{{
 		name: "most urgent first",
 		sources: components.ChoreSources{
 			Charts:   []chart.Chart{outdatedChart(1)},
-			Clusters: testClusters("1.35.11", talosPinned, unsupported, cluster.TalosUpdateAvailable),
+			Clusters: testClusters("1.36.3", talosPinned, unsupported, talosUpdate("v1.14.9")),
 			Tasks: []task.Task{runningTask(task.TaskSpec{
 				Type: task.ChartRelease, Application: "dex",
 			}, false)},
 		},
 		want: []string{
-			"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | End of life | " + clusterURL,
-			"P2 | Review and enable auto-merge of #7 to schedule its release | no auto-merge | https://github.com/pr/7",
-			"P3 | Upgrade Talos of 3 nodes of cph02 to v1.15.2 | update | " + clusterURL,
-			"P4 | Upgrade the dependencies of cert-manager | 1 update | /app/charts/cert-manager | Upgrade",
+			"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + clusterURL + " | Upgrade",
+			"P2 | Review and enable auto-merge of #7 to schedule its release | https://github.com/pr/7",
+			"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + clusterURL + " | Upgrade",
+			"P4 | Upgrade the dependencies of cert-manager | /app/charts/cert-manager | Upgrade",
 		},
 	}}
 }
@@ -240,7 +298,8 @@ func TestNewChores(t *testing.T) {
 	t.Parallel()
 
 	tests := slices.Concat(
-		taskChoreTests(), kubernetesChoreTests(), talosChoreTests(), chartChoreTests(), orderChoreTests(),
+		taskChoreTests(), kubernetesChoreTests(), kubernetesLifecycleChoreTests(), talosChoreTests(),
+		chartChoreTests(), orderChoreTests(),
 	)
 
 	for _, testCase := range tests {
@@ -253,8 +312,12 @@ func TestNewChores(t *testing.T) {
 			details := make([]string, 0, len(chores))
 
 			for _, chore := range chores {
-				line := chore.Priority.String() + " | " + chore.Title + " | " + chore.Badge + " | " + string(chore.Href)
-				if chore.Action != nil {
+				line := chore.Priority.String() + " | " + chore.Title + " | " + string(chore.Href)
+
+				switch {
+				case chore.InProgress:
+					line += " | in progress"
+				case chore.Action != nil:
 					line += " | " + chore.Action.Label
 				}
 

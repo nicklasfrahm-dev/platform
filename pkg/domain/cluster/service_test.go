@@ -20,7 +20,17 @@ const (
 	// kubernetesCompatible the latest one that talosPinned supports.
 	kubernetesLatest     = "1.38.1"
 	kubernetesCompatible = "1.37.5"
-	cilium               = "cilium"
+	// kubernetesPinned is the Kubernetes version that most test clusters
+	// pin and kubernetesStepped the release they upgrade to.
+	kubernetesPinned  = "v1.37.3"
+	kubernetesStepped = "v1.37.5"
+	// cycleLatest is the latest Kubernetes cycle and cycleCompatible the
+	// latest one that talosPinned supports.
+	cycleLatest     = "1.38"
+	cycleCompatible = "1.37"
+	// talosPatch is the latest patch of the minor version of talosPinned.
+	talosPatch = "v1.14.9"
+	cilium     = "cilium"
 )
 
 var errUnavailable = errors.New("unavailable")
@@ -127,7 +137,7 @@ func newServiceWith(
 func TestServiceGet(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
+	got, err := newService(kubernetesPinned, staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +153,7 @@ func TestServiceGet(t *testing.T) {
 		t.Fatalf("unexpected pool: %+v", worker)
 	}
 
-	_, err = newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "empty")
+	_, err = newService(kubernetesPinned, staticLifecycles{}).Get(t.Context(), "empty")
 	if !errors.Is(err, cluster.ErrNotFound) {
 		t.Fatalf("got error %v, want %v", err, cluster.ErrNotFound)
 	}
@@ -153,8 +163,8 @@ func TestServiceLifecycle(t *testing.T) {
 	t.Parallel()
 
 	cycles := []endoflife.Cycle{
-		{Cycle: "1.38", Support: day("2027-12-28"), EOL: day("2028-02-28"), Latest: kubernetesLatest},
-		{Cycle: "1.37", Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: kubernetesCompatible},
+		{Cycle: cycleLatest, Support: day("2027-12-28"), EOL: day("2028-02-28"), Latest: kubernetesLatest},
+		{Cycle: cycleCompatible, Support: day("2027-08-28"), EOL: day("2027-10-28"), Latest: kubernetesCompatible},
 		{Cycle: "1.36", Support: day("2027-04-28"), EOL: day("2027-06-28"), Latest: "1.36.3"},
 		{Cycle: "1.35", Support: day("2026-12-28"), EOL: day("2027-02-28"), Latest: "1.35.11"},
 	}
@@ -171,7 +181,7 @@ func TestServiceLifecycle(t *testing.T) {
 		latest  string
 	}{
 		{
-			name: "supported with patch", version: "v1.37.3", source: known,
+			name: "supported with patch", version: kubernetesPinned, source: known,
 			phase: cluster.Supported, patch: true, latest: kubernetesLatest,
 		},
 		{name: "maintenance", version: "1.36.3", source: known, phase: cluster.Maintenance, latest: kubernetesLatest},
@@ -179,7 +189,7 @@ func TestServiceLifecycle(t *testing.T) {
 		{name: "unknown cycle", version: "v1.20.0", source: known, phase: cluster.Unknown, latest: kubernetesLatest},
 		{name: "not pinned", version: `""`, source: known, phase: cluster.Unknown},
 		{name: "invalid", version: "latest", source: known, phase: cluster.Unknown},
-		{name: "source unavailable", version: "v1.37.3", source: unavailable, phase: cluster.Unknown},
+		{name: "source unavailable", version: kubernetesPinned, source: unavailable, phase: cluster.Unknown},
 	}
 
 	for _, testCase := range tests {
@@ -215,8 +225,8 @@ func TestServiceKubernetesCompatibility(t *testing.T) {
 	t.Parallel()
 
 	cycles := staticLifecycles{cycles: []endoflife.Cycle{
-		{Cycle: "1.38", Latest: kubernetesLatest},
-		{Cycle: "1.37", Latest: kubernetesCompatible},
+		{Cycle: cycleLatest, Latest: kubernetesLatest},
+		{Cycle: cycleCompatible, Latest: kubernetesCompatible},
 		{Cycle: "1.31", Latest: "1.31.14"},
 	}}
 
@@ -235,7 +245,7 @@ func TestServiceKubernetesCompatibility(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.talos), cycles, staticReleases{})
+			svc := newServiceWith(metaWithTalos(kubernetesPinned, testCase.talos), cycles, staticReleases{})
 
 			got, err := svc.Get(t.Context(), "prd-cph02")
 			if err != nil {
@@ -254,7 +264,7 @@ func TestServiceKubernetesCompatibility(t *testing.T) {
 func TestServiceDeployment(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
+	got, err := newService(kubernetesPinned, staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +284,7 @@ func TestServiceDeployment(t *testing.T) {
 func TestServiceInstanceUpdates(t *testing.T) {
 	t.Parallel()
 
-	got, err := newService("v1.37.3", staticLifecycles{}).Get(t.Context(), "prd-cph02")
+	got, err := newService(kubernetesPinned, staticLifecycles{}).Get(t.Context(), "prd-cph02")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,7 +318,7 @@ func TestServiceInstanceUpdates(t *testing.T) {
 func TestServiceTalos(t *testing.T) {
 	t.Parallel()
 
-	tags := []string{"v1.13.7", talosPinned, "v1.14.9", talosLatest, "v1.16.0-alpha.1", "pkg/v1.99.0"}
+	tags := []string{"v1.13.7", talosPinned, talosPatch, talosLatest, "v1.16.0-alpha.1", "pkg/v1.99.0"}
 	known := staticReleases{tags: tags}
 
 	tests := []struct {
@@ -320,7 +330,7 @@ func TestServiceTalos(t *testing.T) {
 		patch    string
 	}{
 		{name: "update available", pinned: talosPinned, releases: known,
-			state: cluster.TalosUpdateAvailable, latest: talosLatest, patch: "v1.14.9"},
+			state: cluster.TalosUpdateAvailable, latest: talosLatest, patch: talosPatch},
 		{name: "up to date", pinned: talosLatest, releases: known,
 			state: cluster.TalosUpToDate, latest: talosLatest, patch: talosLatest},
 		{name: "not pinned", pinned: `""`, releases: known, state: cluster.TalosUnknown},
@@ -336,7 +346,7 @@ func TestServiceTalos(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			svc := newServiceWith(metaWithTalos("v1.37.3", testCase.pinned), staticLifecycles{}, testCase.releases)
+			svc := newServiceWith(metaWithTalos(kubernetesPinned, testCase.pinned), staticLifecycles{}, testCase.releases)
 
 			got, err := svc.Get(t.Context(), "prd-cph02")
 			if err != nil {

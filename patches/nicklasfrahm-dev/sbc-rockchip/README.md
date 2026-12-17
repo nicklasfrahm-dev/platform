@@ -90,10 +90,13 @@ A board booted from `metal-arm64-nanopi-r5s.raw` counts as installed on its
 SD card (Talos finds its META partition there), so it provisions the card and
 never installs to the NVMe, whatever the machine config's disk selector says.
 The first install to the NVMe therefore boots from the installer SD instead:
-u-boot at sector 64 and one ESP with GRUB, Talos' kernel and initramfs, the
-DTB and a `grub.cfg` with the overlay's kernel args, but no META partition.
-Talos runs from the initramfs in maintenance mode, not installed, like a PXE
-boot.
+u-boot at sector 64 and one FAT partition with Talos' kernel and initramfs,
+the DTB and an `extlinux.conf` with the overlay's kernel args, but no META
+partition. Talos runs from the initramfs in maintenance mode, not installed,
+like a PXE boot. u-boot boots the kernel directly (`booti`), not through EFI:
+Talos' installer picks systemd-boot whenever `/sys/firmware/efi` exists, which
+fails without writable EFI variables, and GRUB otherwise. Since `booti` can't
+load the EFI zboot kernel Talos ships, `buildImage` unpacks its raw `Image`.
 
 1. Write the installer SD to a card and boot the board from it:
    `dd if=_out/nanopi-r5s-installer-sd.img of=/dev/sdX bs=4M conv=fsync`.
@@ -110,7 +113,9 @@ boot.
    bootloader.
 
 If the installer finds the card in use, the install fails without writing
-anything to it. To set the disks up by hand instead, write the carrier with
+anything to it. If an install fails after partitioning the NVMe, wipe it
+(`talosctl reset --wipe-mode all`) before booting the installer SD again:
+Talos counts a disk with a META partition as installed. To set the disks up by hand instead, write the carrier with
 `nanopi-r5s-flash-carrier /dev/sdX` (the `flashCarrier` output) and `dd`
 `metal-arm64-nanopi-r5s.raw` to the NVMe (e.g. in a USB enclosure).
 

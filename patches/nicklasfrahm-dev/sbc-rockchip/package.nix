@@ -178,10 +178,13 @@ in
   # and runs the install from the machine config. That's how Talos first gets
   # onto the NVMe: a node booted from the Talos image counts as installed on its
   # SD card and never installs elsewhere. The installer then turns the card into
-  # the u-boot carrier. The card holds u-boot at sector 64 and one ESP with the
-  # label-search GRUB, which finds no BOOT filesystem and so loads its own
-  # grub.cfg, the kernel and initramfs from imager with the overlay's kernel
-  # args, and the DTB.
+  # the u-boot carrier. The card holds u-boot at sector 64 and one FAT partition
+  # with an extlinux.conf, the kernel and initramfs from imager with the
+  # overlay's kernel args, and the DTB. u-boot boots the kernel with booti, not
+  # through EFI: Talos' installer picks systemd-boot whenever
+  # /sys/firmware/efi exists, which needs writable EFI variables u-boot doesn't
+  # have, and GRUB otherwise. booti can't load the EFI zboot kernel imager
+  # ships, so the raw Image is unpacked from its zstd payload.
   buildImage = writeShellApplication {
     name = "nanopi-r5s-build-image";
     runtimeInputs = [
@@ -233,18 +236,32 @@ in
       zstd -d -q -f "$sd/kernel-arm64.zst" -o "$sd/vmlinuz"
       zstd -d -q -f "$sd/initramfs-metal-arm64.xz.zst" -o "$sd/initramfs.xz"
 
+      # Unpack the raw Image from the EFI zboot kernel: its header holds the
+      # magic "zimg" at 4, the payload offset at 8 and size at 12, and the
+      # compression at 24.
+      if [ "$(head -c 8 "$sd/vmlinuz" | tail -c 4)" != "zimg" ] ||
+        [ "$(head -c 28 "$sd/vmlinuz" | tail -c 4)" != "zstd" ]; then
+        echo "kernel-arm64 is not a zstd EFI zboot image" >&2
+        exit 1
+      fi
+      payload_offset="$(od -An -tu4 -j8 -N4 "$sd/vmlinuz" | tr -d ' ')"
+      payload_size="$(od -An -tu4 -j12 -N4 "$sd/vmlinuz" | tr -d ' ')"
+      dd if="$sd/vmlinuz" bs=1M iflag=skip_bytes,count_bytes skip="$payload_offset" count="$payload_size" status=none |
+        zstd -d -q -o "$sd/Image"
+
       kernel_container="$(docker create --platform linux/arm64 "ghcr.io/siderolabs/kernel:${pkgsVersion}" /none)"
       docker cp "$kernel_container:/dtb/rockchip/rk3568-nanopi-r5s.dtb" "$sd/rk3568-nanopi-r5s.dtb"
       docker rm "$kernel_container" >/dev/null
 
       printf '%s\n' \
-        "set default=0" \
-        "set timeout=0" \
-        "menuentry \"Talos installer\" {" \
-        "  linux /vmlinuz $(cat "$sd/cmdline")" \
+        "default talos" \
+        "timeout 0" \
+        "label talos" \
+        "  kernel /Image" \
         "  initrd /initramfs.xz" \
-        "}" \
-        >"$sd/grub.cfg"
+        "  fdt /dtb/rockchip/rk3568-nanopi-r5s.dtb" \
+        "  append $(cat "$sd/cmdline")" \
+        >"$sd/extlinux.conf"
 
       # u-boot at sector 64 (up to ~9.2 MiB), the ESP from 16 MiB.
       img="$out_dir/nanopi-r5s-installer-sd.img"
@@ -258,10 +275,9 @@ in
         | sfdisk --quiet "$img"
       mkfs.vfat -F 32 -n TALOSINST --offset "$esp_start" "$img" "$esp_kib" >/dev/null
       esp="$img@@$(( esp_start * 512 ))"
-      mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/grub ::/dtb ::/dtb/rockchip
-      mcopy -i "$esp" ${grubEfi}/BOOTAA64.efi ::/EFI/BOOT/BOOTAA64.EFI
-      mcopy -i "$esp" "$sd/grub.cfg" ::/grub/grub.cfg
-      mcopy -i "$esp" "$sd/vmlinuz" ::/vmlinuz
+      mmd -i "$esp" ::/extlinux ::/dtb ::/dtb/rockchip
+      mcopy -i "$esp" "$sd/extlinux.conf" ::/extlinux/extlinux.conf
+      mcopy -i "$esp" "$sd/Image" ::/Image
       mcopy -i "$esp" "$sd/initramfs.xz" ::/initramfs.xz
       mcopy -i "$esp" "$sd/rk3568-nanopi-r5s.dtb" ::/dtb/rockchip/rk3568-nanopi-r5s.dtb
       dd if=${uboot}/u-boot-rockchip.bin of="$img" bs=512 seek=64 conv=notrunc status=none

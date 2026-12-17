@@ -1121,6 +1121,20 @@ a.release-log-tag:hover {
   overflow-wrap: anywhere;
 }
 
+/* The asset label of a machine as it is printed: black on white in both
+   themes, scaled without smoothing its pixels. */
+.asset-label {
+  display: block;
+  width: calc(100% - 36px);
+  max-width: 320px;
+  height: auto;
+  margin: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: #fff;
+  image-rendering: pixelated;
+}
+
 /* ==========================================================================
    Stats
    ========================================================================== */

@@ -139,6 +139,9 @@ type Services struct {
 	// Caches is optional; without it, pages only show refreshed resources
 	// once the configuration changes.
 	Caches CacheService
+	// LabelContact is optional; its lines, such as an email address, are
+	// printed on the asset labels of machines.
+	LabelContact []string
 }
 
 // Router serves the web interface.
@@ -154,6 +157,8 @@ type Router struct {
 	secrets   SecretService
 	releases  ReleaseService
 	caches    CacheService
+	// contact are the lines printed on the asset labels of machines.
+	contact   []string
 	logger    *slog.Logger
 	heartbeat time.Duration
 	closed    chan struct{}
@@ -174,6 +179,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		secrets:   services.Secrets,
 		releases:  services.Releases,
 		caches:    services.Caches,
+		contact:   services.LabelContact,
 		logger:    logger,
 		heartbeat: heartbeat,
 		closed:    make(chan struct{}),
@@ -226,6 +232,7 @@ func (r *Router) Register(mux *http.ServeMux) {
 		return pages.Machine(req.PathValue("name"))
 	}))
 	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
+	mux.HandleFunc("GET /app/machines/{name}/label.png", r.machineLabel)
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
 	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList, r.cacheChanges))

@@ -92,6 +92,20 @@ func TestLoadConfigOverrides(t *testing.T) {
 	}
 }
 
+func TestLoadConfigLabelContact(t *testing.T) {
+	t.Parallel()
+
+	cfg, err := loadConfig(lookup(map[string]string{"UP_LABEL_CONTACT": "admin@example.com, +45 00 00 00 00"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"admin@example.com", "+45 00 00 00 00"}
+	if !reflect.DeepEqual(cfg.LabelContact, want) {
+		t.Fatalf("got label contact %q, want %q", cfg.LabelContact, want)
+	}
+}
+
 func TestLoadConfigWebhookSecret(t *testing.T) {
 	t.Parallel()
 

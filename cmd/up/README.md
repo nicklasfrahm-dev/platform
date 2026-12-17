@@ -778,6 +778,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_ARGOCD_TOKEN_FILE`                        |                                                    | Token for the webhooks of ArgoCD. Omit to not notify it.  |
 | `UP_TALOS_ROLLOUT`                            | `false`                                            | Roll out the clusters that pushes change.                 |
 | `UP_ENDOFLIFE_URL`                            | `https://endoflife.date`                           | endoflife.date API for Kubernetes lifecycles.             |
+| `UP_LABEL_CONTACT`                            |                                                    | Comma-separated lines on the asset labels of machines.    |
 | `UP_DATABASE_URL`                             |                                                    | PostgreSQL database of the cache. Required.               |
 | `UP_OIDC_ISSUER_URL`                          | `https://auth.nicklasfrahm.dev`                    | OpenID Connect issuer.                                    |
 | `UP_OIDC_CLIENT_ID`                           | `up`                                               | Client registered with the issuer.                        |

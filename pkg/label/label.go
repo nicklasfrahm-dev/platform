@@ -1,0 +1,198 @@
+// Package label renders asset labels for NIIMBOT label printers: a QR code
+// followed by lines of text, in black and white.
+package label
+
+import (
+	"errors"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"sync"
+
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+	"rsc.io/qr"
+)
+
+const (
+	// Width is the length of a 40x12 mm label in pixels at the 203 dpi of a
+	// NIIMBOT D11.
+	Width = 320
+	// Height is the width of a 40x12 mm label in pixels, which is the 96 dot
+	// printhead of a NIIMBOT D11.
+	Height = 96
+
+	// marginX keeps the content off the rounded ends of the label.
+	marginX = 12
+	// marginY keeps the content off the edges of the printhead.
+	marginY = 4
+	// gap separates the QR code from the text.
+	gap = 8
+	// minModule is the smallest module of the QR code in pixels, as modules
+	// of a single dot are too small to scan.
+	minModule = 2
+
+	maxFontSize = 24
+	minFontSize = 8
+	// pointsPerInch makes font sizes pixels.
+	pointsPerInch = 72
+	// threshold is the gray level below which anti-aliased text is black.
+	threshold = 128
+)
+
+var (
+	// ErrEmpty is returned for a label without a URL and without lines.
+	ErrEmpty = errors.New("label has neither a URL nor lines")
+	// ErrTooLong is returned if the URL or the lines do not fit on the label.
+	ErrTooLong = errors.New("content does not fit on the label")
+)
+
+// Label is the content of a label.
+type Label struct {
+	// URL is encoded as a QR code at the start of the label. The QR code is
+	// omitted if the URL is empty.
+	URL string
+	// Lines are printed next to the QR code, in the largest font size that
+	// fits all of them.
+	Lines []string
+}
+
+var regular = sync.OnceValues(func() (*opentype.Font, error) { //nolint:gochecknoglobals // Parsed once.
+	return opentype.Parse(goregular.TTF)
+})
+
+// Render draws the label in black and white, Width by Height pixels.
+func Render(label Label) (*image.Paletted, error) {
+	if label.URL == "" && len(label.Lines) == 0 {
+		return nil, ErrEmpty
+	}
+
+	img := image.NewPaletted(image.Rect(0, 0, Width, Height), color.Palette{color.White, color.Black})
+	left := marginX
+
+	if label.URL != "" {
+		size, err := drawQR(img, label.URL, left)
+		if err != nil {
+			return nil, err
+		}
+
+		left += size + gap
+	}
+
+	if len(label.Lines) > 0 {
+		err := drawLines(img, image.Rect(left, marginY, Width-marginX, Height-marginY), label.Lines)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	return img, nil
+}
+
+// drawQR draws the URL as a QR code at the left edge, scaled to the height of
+// the label, and returns its width.
+func drawQR(img *image.Paletted, url string, left int) (int, error) {
+	code, err := qr.Encode(url, qr.L)
+	if err != nil {
+		return 0, fmt.Errorf("failed to encode QR code: %w", err)
+	}
+
+	scale := (Height - 2*marginY) / code.Size
+	if scale < minModule {
+		return 0, fmt.Errorf("%w: QR code of %d modules", ErrTooLong, code.Size)
+	}
+
+	size := code.Size * scale
+	top := center(Height, size)
+
+	for row := range code.Size {
+		for col := range code.Size {
+			if !code.Black(col, row) {
+				continue
+			}
+
+			module := image.Rect(left+col*scale, top+row*scale, left+(col+1)*scale, top+(row+1)*scale)
+			draw.Draw(img, module, image.NewUniform(color.Black), image.Point{}, draw.Src)
+		}
+	}
+
+	return size, nil
+}
+
+// drawLines draws the lines vertically centered in area, in the largest font
+// size that fits all of them.
+func drawLines(img *image.Paletted, area image.Rectangle, lines []string) error {
+	goFont, err := regular()
+	if err != nil {
+		return fmt.Errorf("failed to parse font: %w", err)
+	}
+
+	for size := maxFontSize; size >= minFontSize; size-- {
+		face, err := opentype.NewFace(goFont, &opentype.FaceOptions{
+			Size:    float64(size),
+			DPI:     pointsPerInch,
+			Hinting: font.HintingFull,
+		})
+		if err != nil {
+			return fmt.Errorf("failed to create font face: %w", err)
+		}
+
+		drawn := drawFace(img, area, lines, face)
+
+		_ = face.Close()
+
+		if drawn {
+			return nil
+		}
+	}
+
+	return fmt.Errorf("%w: %d lines", ErrTooLong, len(lines))
+}
+
+// drawFace draws the lines in face if they fit into area and reports whether
+// they did.
+func drawFace(img *image.Paletted, area image.Rectangle, lines []string, face font.Face) bool {
+	metrics := face.Metrics()
+	lineHeight := metrics.Height.Ceil()
+
+	if len(lines)*lineHeight > area.Dy() {
+		return false
+	}
+
+	for _, line := range lines {
+		if font.MeasureString(face, line).Ceil() > area.Dx() {
+			return false
+		}
+	}
+
+	// The text is anti-aliased on gray and then thresholded, as the printer
+	// only prints black and white.
+	gray := image.NewGray(area)
+	draw.Draw(gray, area, image.White, image.Point{}, draw.Src)
+
+	top := area.Min.Y + center(area.Dy(), len(lines)*lineHeight)
+	drawer := font.Drawer{Dst: gray, Src: image.Black, Face: face}
+
+	for i, line := range lines {
+		drawer.Dot = fixed.P(area.Min.X, top+i*lineHeight+metrics.Ascent.Ceil())
+		drawer.DrawString(line)
+	}
+
+	for y := area.Min.Y; y < area.Max.Y; y++ {
+		for x := area.Min.X; x < area.Max.X; x++ {
+			if gray.GrayAt(x, y).Y < threshold {
+				img.SetColorIndex(x, y, 1)
+			}
+		}
+	}
+
+	return true
+}
+
+// center returns the offset that centers size in space.
+func center(space, size int) int {
+	return (space - size) / 2 //nolint:mnd // Half of the remaining space.
+}

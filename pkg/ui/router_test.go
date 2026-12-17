@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -240,7 +241,7 @@ func (fakeMachines) List(ctx context.Context) (machine.MachineList, error) {
 
 func (fakeMachines) Get(_ context.Context, name string) (machine.Machine, error) {
 	if name != alpaca {
-		return machine.Machine{}, errNotFound
+		return machine.Machine{}, fmt.Errorf("%w: %s", machine.ErrNotFound, name)
 	}
 
 	return machine.Machine{

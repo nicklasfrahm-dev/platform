@@ -1,0 +1,469 @@
+// Prints asset labels on a NIIMBOT D11 label printer via Web Bluetooth. The
+// server renders each label as a black and white PNG; this script only sends
+// it to the printer. The protocol follows niimbluelib, the reverse engineered
+// client of NIIMBOT printers: https://github.com/MultiMote/niimbluelib.
+(function () {
+  "use strict";
+
+  var SERVICE = "e7810a71-73ae-499d-8c15-faa9aef0c3f2";
+
+  // The printhead of the D11 is 96 dots wide, so each printed row is 12
+  // bytes. Labels are rendered landscape and printed rotated by 90°.
+  var PRINTHEAD = 96;
+  // The D11 prints with a density from 1 to 3.
+  var DENSITY = 2;
+  // Labels are separated by gaps, which the printer feeds to.
+  var LABEL_WITH_GAPS = 1;
+
+  // The printer drops packets that are written too quickly.
+  var PACKET_INTERVAL = 10;
+  var TIMEOUT = 1000;
+  var PAGE_TIMEOUT = 10000;
+  var FINISH_TIMEOUT = 5000;
+  var STATUS_INTERVAL = 300;
+
+  var CMD = {
+    printStart: 0x01,
+    pageStart: 0x03,
+    setPageSize: 0x13,
+    printQuantity: 0x15,
+    printClear: 0x20,
+    setDensity: 0x21,
+    setLabelType: 0x23,
+    printBitmapRowIndexed: 0x83,
+    printEmptyRow: 0x84,
+    printBitmapRow: 0x85,
+    printStatus: 0xa3,
+    connect: 0xc1,
+    pageEnd: 0xe3,
+    printEnd: 0xf3,
+  };
+
+  // Responses that are not replies to a request.
+  var NOT_SUPPORTED = 0x00;
+  var PRINT_ERROR = 0xdb;
+  var PAGE_INDEX = 0xe0;
+
+  // A D11 that answers the connect request with this state uses the protocol
+  // of the D110, which reports its progress only when it is polled.
+  var CONNECTED_NEW = 2;
+
+  var PRINT_ERRORS = {
+    1: "the cover is open",
+    2: "the printer is out of labels",
+    3: "the battery is low",
+    6: "the printer rejected the data",
+    9: "the printer is busy",
+  };
+
+  function sleep(ms) {
+    return new Promise(function (resolve) {
+      setTimeout(resolve, ms);
+    });
+  }
+
+  function u16(value) {
+    return [(value >> 8) & 0xff, value & 0xff];
+  }
+
+  // packet frames a command as 55 55 <command> <length> <data> <checksum>
+  // aa aa, where the checksum is the XOR of the command, the length and the
+  // data. The connect request is prefixed with 03.
+  function packet(command, data) {
+    var bytes = [0x55, 0x55, command, data.length];
+    var checksum = command ^ data.length;
+
+    data.forEach(function (value) {
+      bytes.push(value);
+      checksum ^= value;
+    });
+
+    bytes.push(checksum, 0xaa, 0xaa);
+    if (command === CMD.connect) {
+      bytes.unshift(0x03);
+    }
+
+    return new Uint8Array(bytes);
+  }
+
+  // Printer is a connection to a printer that sends requests one at a time
+  // and matches the responses by their command.
+  function Printer(device) {
+    this.device = device;
+    this.characteristic = null;
+    this.buffer = [];
+    this.waiters = [];
+    this.pageIndex = 0;
+    this.onValue = this.receive.bind(this);
+  }
+
+  Printer.prototype.connect = async function () {
+    var server = await this.device.gatt.connect();
+    var service = await server.getPrimaryService(SERVICE);
+    var characteristics = await service.getCharacteristics();
+
+    this.characteristic = characteristics.find(function (c) {
+      return c.properties.notify && c.properties.writeWithoutResponse;
+    });
+    if (!this.characteristic) {
+      throw new Error("the printer has no characteristic to print with");
+    }
+
+    this.characteristic.addEventListener("characteristicvaluechanged", this.onValue);
+    await this.characteristic.startNotifications();
+
+    var state = await this.request(CMD.connect, [1], 0xc2, TIMEOUT);
+    this.polled = state[0] === CONNECTED_NEW;
+  };
+
+  Printer.prototype.connected = function () {
+    return this.characteristic !== null && this.device.gatt.connected;
+  };
+
+  Printer.prototype.disconnect = function () {
+    if (this.characteristic) {
+      this.characteristic.removeEventListener("characteristicvaluechanged", this.onValue);
+      this.characteristic = null;
+    }
+
+    this.device.gatt.disconnect();
+  };
+
+  // receive reassembles the packets of notifications, which may be split
+  // over several notifications or carry several packets.
+  Printer.prototype.receive = function (event) {
+    var view = event.target.value;
+    for (var i = 0; i < view.byteLength; i++) {
+      this.buffer.push(view.getUint8(i));
+    }
+
+    while (this.buffer.length >= 2) {
+      if (this.buffer[0] !== 0x55 || this.buffer[1] !== 0x55) {
+        this.buffer = [];
+
+        return;
+      }
+
+      if (this.buffer.length < 4) {
+        return;
+      }
+
+      var size = this.buffer[3] + 7;
+      if (this.buffer.length < size) {
+        return;
+      }
+
+      var bytes = this.buffer.splice(0, size);
+      this.dispatch(bytes[2], bytes.slice(4, size - 3));
+    }
+  };
+
+  Printer.prototype.dispatch = function (command, data) {
+    if (command === PAGE_INDEX && data.length === 2) {
+      this.pageIndex = (data[0] << 8) | data[1];
+    }
+
+    var error = null;
+    if (command === PRINT_ERROR) {
+      error = new Error(PRINT_ERRORS[data[0]] || "the printer reported error " + data[0]);
+    } else if (command === NOT_SUPPORTED) {
+      error = new Error("the printer does not support a request");
+    }
+
+    this.waiters.slice().forEach(function (waiter) {
+      if (error) {
+        waiter.reject(error);
+      } else if (waiter.command === command) {
+        waiter.resolve(data);
+      }
+    });
+  };
+
+  // expect resolves with the data of the next response with the command.
+  Printer.prototype.expect = function (command, timeout) {
+    var printer = this;
+
+    return new Promise(function (resolve, reject) {
+      var waiter = { command: command };
+      var timer = setTimeout(function () {
+        done();
+        reject(new Error("the printer did not respond"));
+      }, timeout);
+
+      function done() {
+        clearTimeout(timer);
+        printer.waiters.splice(printer.waiters.indexOf(waiter), 1);
+      }
+
+      waiter.resolve = function (data) {
+        done();
+        resolve(data);
+      };
+      waiter.reject = function (error) {
+        done();
+        reject(error);
+      };
+
+      printer.waiters.push(waiter);
+    });
+  };
+
+  Printer.prototype.write = async function (bytes) {
+    await sleep(PACKET_INTERVAL);
+    await this.characteristic.writeValueWithoutResponse(bytes);
+  };
+
+  // request sends a command and resolves with the data of its response. The
+  // response is expected before the request is sent, so that it is not
+  // missed.
+  Printer.prototype.request = async function (command, data, response, timeout) {
+    var reply = this.expect(response, timeout);
+
+    try {
+      await this.write(packet(command, data));
+    } catch (error) {
+      reply.catch(function () {});
+      throw error;
+    }
+
+    return reply;
+  };
+
+  // waitPrinted waits until the page was printed. The D11 reports it by
+  // itself, the protocol of the D110 has to be polled.
+  Printer.prototype.waitPrinted = async function () {
+    var deadline = Date.now() + FINISH_TIMEOUT;
+
+    while (Date.now() < deadline) {
+      if (this.polled) {
+        var status = await this.request(CMD.printStatus, [1], 0xb3, FINISH_TIMEOUT);
+        if (status.length === 10 && status[2] !== 0) {
+          throw new Error(PRINT_ERRORS[status[2]] || "the printer reported error " + status[2]);
+        }
+
+        if (status.length >= 2 && ((status[0] << 8) | status[1]) >= 1) {
+          return;
+        }
+      } else if (this.pageIndex >= 1) {
+        return;
+      }
+
+      await sleep(STATUS_INTERVAL);
+    }
+
+    throw new Error("the printer did not finish the label");
+  };
+
+  // print prints a single copy of a label, rendered landscape.
+  Printer.prototype.print = async function (image) {
+    var rows = encodeRows(image);
+    var size = this.polled ? u16(image.width).concat(u16(PRINTHEAD)) : u16(image.width);
+
+    this.pageIndex = 0;
+
+    await this.request(CMD.setDensity, [DENSITY], 0x31, TIMEOUT);
+    await this.request(CMD.setLabelType, [LABEL_WITH_GAPS], 0x33, TIMEOUT);
+    await this.request(CMD.printStart, [1], 0x02, TIMEOUT);
+    await this.request(CMD.printClear, [1], 0x30, PAGE_TIMEOUT);
+    await this.request(CMD.pageStart, [1], 0x04, PAGE_TIMEOUT);
+    await this.request(CMD.setPageSize, size, 0x14, PAGE_TIMEOUT);
+    await this.request(CMD.printQuantity, u16(1), 0x16, PAGE_TIMEOUT);
+
+    for (var i = 0; i < rows.length; i++) {
+      await this.write(rows[i]);
+    }
+
+    await this.request(CMD.pageEnd, [1], 0xe4, PAGE_TIMEOUT);
+    await this.waitPrinted();
+    await this.request(CMD.printEnd, [1], 0xf4, TIMEOUT);
+  };
+
+  // encodeRows rotates the landscape image by 90° clockwise, so that each
+  // column of the image is a row of the printhead, and encodes the rows as
+  // packets. Identical consecutive rows are sent once with a repeat count.
+  function encodeRows(image) {
+    if (image.height !== PRINTHEAD) {
+      throw new Error("the label must be " + PRINTHEAD + " pixels high");
+    }
+
+    var runs = [];
+    for (var row = 0; row < image.width; row++) {
+      var bytes = new Array(PRINTHEAD / 8).fill(0);
+      var black = [];
+
+      for (var col = 0; col < PRINTHEAD; col++) {
+        var i = ((image.height - 1 - col) * image.width + row) * 4;
+        var luminance = (image.data[i] + image.data[i + 1] + image.data[i + 2]) / 3;
+        if (image.data[i + 3] > 127 && luminance < 128) {
+          bytes[col >> 3] |= 0x80 >> (col & 7);
+          black.push(col);
+        }
+      }
+
+      var last = runs[runs.length - 1];
+      if (last && last.repeat < 255 && last.bytes.join() === bytes.join()) {
+        last.repeat++;
+      } else {
+        runs.push({ row: row, bytes: bytes, black: black, repeat: 1 });
+      }
+    }
+
+    return runs.map(encodeRun);
+  }
+
+  // popcount counts the black dots in each third of a row, which the printer
+  // expects in front of the row.
+  function popcount(bytes) {
+    var counts = [0, 0, 0];
+    var chunk = bytes.length / 3;
+
+    bytes.forEach(function (value, i) {
+      for (; value; value &= value - 1) {
+        counts[Math.floor(i / chunk)]++;
+      }
+    });
+
+    return counts;
+  }
+
+  function encodeRun(run) {
+    var header = u16(run.row);
+
+    if (run.black.length === 0) {
+      return packet(CMD.printEmptyRow, header.concat([run.repeat]));
+    }
+
+    header = header.concat(popcount(run.bytes), [run.repeat]);
+
+    // Rows with few black dots are sent as the indexes of the dots.
+    if (run.black.length <= 6) {
+      var indexes = [];
+      run.black.forEach(function (col) {
+        indexes = indexes.concat(u16(col));
+      });
+
+      return packet(CMD.printBitmapRowIndexed, header.concat(indexes));
+    }
+
+    return packet(CMD.printBitmapRow, header.concat(run.bytes));
+  }
+
+  async function loadImage(url) {
+    var response = await fetch(url, { credentials: "same-origin" });
+    if (!response.ok) {
+      throw new Error((await response.text()).trim() || "the label could not be rendered");
+    }
+
+    var bitmap = await createImageBitmap(await response.blob());
+    var canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+
+    var context = canvas.getContext("2d");
+    context.drawImage(bitmap, 0, 0);
+
+    return context.getImageData(0, 0, canvas.width, canvas.height);
+  }
+
+  // The printer stays connected between labels, so that the browser only
+  // asks to choose it once.
+  var printer = null;
+
+  async function connectPrinter() {
+    if (printer && printer.connected()) {
+      return printer;
+    }
+
+    if (!printer) {
+      var device = await navigator.bluetooth.requestDevice({
+        filters: [{ namePrefix: "D11" }, { services: [SERVICE] }],
+        optionalServices: [SERVICE],
+      });
+      printer = new Printer(device);
+    }
+
+    try {
+      await printer.connect();
+    } catch (error) {
+      printer.disconnect();
+      printer = null;
+      throw error;
+    }
+
+    return printer;
+  }
+
+  // printLabel chooses the printer first, as browsers only show the chooser
+  // right after a click.
+  async function printLabel(url, setStatus) {
+    setStatus("Connecting…");
+    var connected = await connectPrinter();
+    var image = await loadImage(url);
+
+    setStatus("Printing…");
+    try {
+      await connected.print(image);
+    } catch (error) {
+      // A failed job may leave the printer in an unknown state.
+      connected.disconnect();
+      printer = null;
+      throw error;
+    }
+  }
+
+  var UNSUPPORTED = "Printing requires Web Bluetooth, such as in Chrome or Edge.";
+
+  // Buttons are swapped in by the server, so they are disabled whenever the
+  // browser cannot print.
+  function syncButtons() {
+    if (navigator.bluetooth) {
+      return;
+    }
+
+    document.querySelectorAll("[data-print-label]").forEach(function (button) {
+      button.disabled = true;
+      button.title = UNSUPPORTED;
+    });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-print-label]");
+    if (!button || button.disabled) {
+      return;
+    }
+
+    var status = button.querySelector("[data-print-status]");
+    var label = status.textContent;
+    var setStatus = function (text) {
+      status.textContent = text;
+    };
+
+    button.disabled = true;
+    clearTimeout(button.printTimeout);
+
+    printLabel(button.dataset.printLabel, setStatus)
+      .then(function () {
+        setStatus("Printed");
+      })
+      .catch(function (error) {
+        // Closing the chooser of the browser is not an error.
+        if (error.name === "NotFoundError") {
+          setStatus(label);
+
+          return;
+        }
+
+        console.error("Failed to print label", error);
+        setStatus("Failed: " + error.message);
+      })
+      .finally(function () {
+        button.disabled = false;
+        button.printTimeout = setTimeout(function () {
+          setStatus(label);
+        }, 4000);
+      });
+  });
+
+  document.addEventListener("htmx:sseMessage", syncButtons);
+  syncButtons();
+})();

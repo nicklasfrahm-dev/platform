@@ -88,6 +88,9 @@ type config struct {
 	// secrets of services to, such as infisical, which reads its own
 	// UP_SECRET_MANAGER_<PROVIDER>_* variables. Without it, secret management is disabled.
 	SecretProvider string
+	// LabelContact are the lines, such as an email address and a phone
+	// number, printed on the asset labels of machines.
+	LabelContact []string
 }
 
 type gitHubAppConfig struct {
@@ -117,6 +120,7 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		DatabaseURL:     getenv("UP_DATABASE_URL"),
 		SecretProvider:  getenv("UP_SECRET_MANAGER_PROVIDER"),
 		ArgoCDTokenFile: getenv("UP_ARGOCD_TOKEN_FILE"),
+		LabelContact:    splitList(getenv("UP_LABEL_CONTACT")),
 	}
 
 	if cfg.DatabaseURL == "" {

@@ -76,14 +76,16 @@ func main() {
 //   - https://github.com/siderolabs/sbc-rockchip/tree/main/installers/nanopi-r5s
 //
 // The RK3568 BootROM loads u-boot from sector 64 of the eMMC, then the SD card,
-// but can't boot NVMe or USB. u-boot's boot order is SD, eMMC, NVMe, USB. The
-// installer picks the layout from the install disk:
+// but can't boot NVMe or USB. This overlay's u-boot boots the SD card, then
+// NVMe, then USB, skipping the eMMC. The installer picks the layout from the
+// install disk:
 //
-//   - the eMMC or an SD card (or imager's loop device): single disk. u-boot
-//     goes at sector 64 of the install disk, as upstream does.
-//   - anything else on the board (NVMe, USB): split. The eMMC becomes a u-boot
-//     carrier with no partition table, and an SD card's partition tables are
-//     erased, so u-boot finds nothing to boot before the install disk.
+//   - an SD card (or imager's loop device): single disk. u-boot goes at
+//     sector 64 of the install disk, as upstream does.
+//   - anything else on the board (NVMe, USB): split. The SD card becomes a
+//     u-boot carrier with no partition table.
+//
+// The eMMC is never touched, and refused as an install disk.
 type NanoPiR5SInstaller struct{}
 
 type nanoPiR5SExtraOptions struct{}
@@ -114,6 +116,17 @@ func (i *NanoPiR5SInstaller) Install(_ context.Context, options overlay.InstallO
 		return err
 	}
 
+	if onBoard {
+		emmc, err := findMMC(true)
+		if err != nil {
+			return err
+		}
+
+		if emmc != "" && emmc == filepath.Base(options.InstallDisk) {
+			return fmt.Errorf("%s is the eMMC, which this overlay's u-boot doesn't boot; install to the SD card or NVMe", options.InstallDisk)
+		}
+	}
+
 	if onBoard && !mmcDisk.MatchString(filepath.Base(options.InstallDisk)) {
 		if err := prepareSplitBoot(options.InstallDisk, image); err != nil {
 			return err
@@ -141,33 +154,21 @@ func (i *NanoPiR5SInstaller) Install(_ context.Context, options overlay.InstallO
 	return copy.File(src, dst)
 }
 
-// prepareSplitBoot readies the MMC disks for booting Talos from installDisk:
-// u-boot on the eMMC, which keeps no partition table, and no partition table
-// on the SD card, which u-boot would otherwise try first.
+// prepareSplitBoot makes the SD card a u-boot carrier for booting Talos from
+// installDisk: u-boot at sector 64 and no partition table, so u-boot finds
+// nothing to boot on it (such as the Talos it may have booted from) and moves
+// on. The eMMC is left alone; u-boot skips it (see package.nix).
 func prepareSplitBoot(installDisk string, image []byte) error {
-	emmc, err := findMMC(true)
-	if err != nil {
-		return err
-	}
-
-	if emmc == "" {
-		return fmt.Errorf("%s can't hold u-boot and there is no eMMC to carry it", installDisk)
-	}
-
-	if err := writeRegions(filepath.Join(devPath, emmc), append(gptRegions(), region{data: image, off: ubootOffset})); err != nil {
-		return err
-	}
-
 	sd, err := findMMC(false)
 	if err != nil {
 		return err
 	}
 
 	if sd == "" {
-		return nil
+		return fmt.Errorf("%s can't hold u-boot and there is no SD card to carry it", installDisk)
 	}
 
-	return writeRegions(filepath.Join(devPath, sd), gptRegions())
+	return writeRegions(filepath.Join(devPath, sd), append(gptRegions(), region{data: image, off: ubootOffset}))
 }
 
 // writeAt writes data to path at off and syncs it. The sync matters for the
@@ -256,7 +257,7 @@ func gptRegions() []region {
 // the right contents aren't rewritten, so most upgrades don't write at all,
 // and a disk that needs writing must not be in use.
 //
-// If a u-boot write is interrupted, the BootROM falls back to the SD card.
+// If a u-boot write is interrupted, the SD card needs reflashing by hand.
 func writeRegions(path string, regions []region) error {
 	f, err := os.OpenFile(path, os.O_RDWR|unix.O_CLOEXEC, 0o666)
 	if err != nil {

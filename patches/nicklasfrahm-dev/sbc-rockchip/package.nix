@@ -56,7 +56,7 @@ let
       inherit version;
 
       src = ./installers/nanopi-r5s/src;
-      vendorHash = "sha256-9I93UUBj+AB59npSvZ/Lj7VGMXcigVVGkah0BnjZRjk=";
+      vendorHash = "sha256-DcEn3lHpA7iLEDcCfw6rjWmEbtsC8IThiJXVaLB+s8E=";
 
       env.CGO_ENABLED = 0;
 
@@ -76,14 +76,19 @@ let
     arm64 = mkInstaller "arm64";
   };
 
-  # Mainline u-boot, as nixpkgs' ubootNanoPiR5S, plus the PCIe 3.0 PHY: the
-  # M.2 slot hangs off pcie3x2, and without the PHY driver u-boot can't see
-  # the NVMe it has to boot from. u-boot-rockchip.bin is idbloader.img and
-  # u-boot.itb in one image, written at sector 64.
+  # Mainline u-boot, as nixpkgs' ubootNanoPiR5S, plus:
+  #   - the PCIe 3.0 PHY: the M.2 slot hangs off pcie3x2, and without the PHY
+  #     driver u-boot can't see the NVMe it has to boot from.
+  #   - a boot order of SD card (mmc1), NVMe, USB, skipping the eMMC (mmc0), so
+  #     whatever the eMMC holds never boots ahead of the NVMe.
+  # u-boot-rockchip.bin is idbloader.img and u-boot.itb in one image, written at
+  # sector 64.
   uboot = pkgsCross.aarch64-multiplatform.buildUBoot {
     defconfig = "nanopi-r5s-rk3568_defconfig";
     extraConfig = ''
       CONFIG_PHY_ROCKCHIP_SNPS_PCIE3=y
+      CONFIG_USE_PREBOOT=y
+      CONFIG_PREBOOT="setenv boot_targets mmc1 nvme usb"
     '';
     env = {
       BL31 = "${rkbin}/bin/rk35/rk3568_bl31_v1.46.elf";
@@ -98,10 +103,10 @@ let
   # from the NVMe.
   grubEfi = callPackage ../sbc-amlogic/grub/grub.nix { };
 
-  # A u-boot carrier for the eMMC: u-boot at sector 64 and no partition table,
-  # so u-boot finds nothing to boot on the eMMC and moves on to the NVMe. The
-  # overlay installer lays out the eMMC the same way; this is the fallback for
-  # writing it by hand (flashCarrier).
+  # A u-boot carrier for the SD card: u-boot at sector 64 and no partition
+  # table, so u-boot finds nothing to boot on the card and moves on to the NVMe.
+  # The overlay installer lays out the SD card the same way; this is the
+  # fallback for writing it by hand (flashCarrier).
   carrierImage = runCommand "nanopi-r5s-u-boot-carrier.img" { } ''
     truncate -s 16M "$out"
     dd if=${uboot}/u-boot-rockchip.bin of="$out" bs=512 seek=64 conv=notrunc
@@ -161,10 +166,10 @@ in
   installerAmd64 = installers.amd64;
   installerArm64 = installers.arm64;
 
-  # Produces the Talos disk image and a copy of the eMMC u-boot carrier image.
-  # The disk image carries u-boot at sector 64 like upstream's, so it also
-  # boots on its own from an SD card; on the board, its installer moves u-boot
-  # to the eMMC once Talos is installed to the NVMe.
+  # Produces the Talos disk image and a copy of the SD card u-boot carrier
+  # image. The disk image carries u-boot at sector 64 like upstream's, so it
+  # boots on its own from an SD card; on the board, its installer turns that
+  # card into the u-boot carrier once Talos is installed to the NVMe.
   buildImage = writeShellApplication {
     name = "nanopi-r5s-build-image";
     runtimeInputs = [ xz ];
@@ -195,11 +200,11 @@ in
       echo
       echo "Done:"
       echo "  Talos:  $out_dir/metal-arm64-nanopi-r5s.raw          (SD card or NVMe)"
-      echo "  u-boot: $out_dir/nanopi-r5s-u-boot-carrier.img       (eMMC u-boot carrier; flash with nanopi-r5s-flash-carrier)"
+      echo "  u-boot: $out_dir/nanopi-r5s-u-boot-carrier.img       (SD card u-boot carrier; flash with nanopi-r5s-flash-carrier)"
     '';
   };
 
-  # Writes the u-boot carrier (carrierImage) to the eMMC by hand, for when the
+  # Writes the u-boot carrier (carrierImage) to an SD card by hand, for when the
   # overlay installer can't do it: erases every partition table signature
   # first (including the backup GPT at the end, which the carrier doesn't
   # cover), so u-boot finds nothing to boot there and falls through to NVMe.
@@ -212,7 +217,7 @@ in
     text = ''
       if [ "$#" -ne 1 ]; then
         echo "usage: nanopi-r5s-flash-carrier <device>" >&2
-        echo "  <device> the eMMC, e.g. /dev/mmcblk1 (its partition tables are erased)" >&2
+        echo "  <device> the SD card, e.g. /dev/sdX (its partition tables are erased)" >&2
         exit 2
       fi
 

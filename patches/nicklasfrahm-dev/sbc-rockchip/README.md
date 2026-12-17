@@ -1,25 +1,25 @@
 # nicklasfrahm-dev/sbc-rockchip
 
 A Talos SBC overlay for the FriendlyElec NanoPi R5S (Rockchip RK3568) that
-can run Talos from an NVMe SSD, with u-boot on the eMMC, as well as from the
-eMMC or an SD card alone. Upstream's
+can run Talos from an NVMe SSD with u-boot on the SD card, as well as from an
+SD card alone. Upstream's
 [siderolabs/sbc-rockchip](https://github.com/siderolabs/sbc-rockchip) has a
 `nanopi-r5s` overlay, but it can only boot from the disk Talos is installed on.
 The BootROM can't load u-boot from NVMe, and upstream's u-boot and GRUB can't
-boot Talos from it either. This overlay fixes both.
+boot Talos from it either. This overlay fixes both. It leaves the eMMC alone.
 
 The installer picks the layout from the install disk:
 
-- **The eMMC or an SD card: one disk.** u-boot goes at sector 64 of the
-  install disk, as upstream does.
-- **Anything else on the board, i.e. NVMe or USB: split.** The eMMC becomes a
-  u-boot carrier, and an SD card's partition tables are erased.
+- **An SD card: one disk.** u-boot goes at sector 64 of the install disk, as
+  upstream does.
+- **Anything else on the board, i.e. NVMe or USB: split.** The SD card becomes
+  a u-boot carrier: u-boot at sector 64 and no partition table.
 
 The split boot chain:
 
 ```
-BootROM -> eMMC sector 64: u-boot (no partition table on the eMMC)
-        -> boot order mmc1 (SD) -> mmc0 (eMMC, nothing to boot) -> nvme
+BootROM -> SD card sector 64: u-boot (no partition table on the card)
+        -> boot order mmc1 (SD, nothing to boot) -> nvme -> usb
         -> GRUB from the NVMe ESP -> search --label BOOT -> Talos on the NVMe
 ```
 
@@ -28,16 +28,17 @@ Three things make that work:
 - **u-boot sees the NVMe.** The M.2 slot is wired to `pcie3x2`, whose PHY
   (`CONFIG_PHY_ROCKCHIP_SNPS_PCIE3`) mainline's `nanopi-r5s-rk3568_defconfig`
   leaves out. `uboot` adds it.
+- **Nothing bootable comes before the NVMe.** u-boot tries the SD card first.
+  So on a split install the overlay installer erases both GPT copies on the
+  card, removing the Talos the node may have booted from, and writes u-boot at
+  sector 64. It does this on every install and upgrade, only writes the regions
+  that differ, and refuses to touch a card with a mounted partition. `uboot`
+  also sets the boot order to `mmc1 nvme usb` (SD card, NVMe, USB), so u-boot
+  never boots whatever the eMMC (`mmc0`) holds.
 - **GRUB finds its partition.** Talos' `grub-install` hardcodes
-  `(hd0,gpt3)`, and u-boot lists the eMMC before the NVMe. The overlay
+  `(hd0,gpt3)`, and u-boot lists the MMC disks before the NVMe. The overlay
   installer copies the label-search GRUB from `../sbc-amlogic/grub` over it
   (the same fix the ODROID-C4 USB layout needed).
-- **Nothing bootable comes before the NVMe.** u-boot tries the SD card and the
-  eMMC first. So on a split install the overlay installer erases both GPT
-  copies on the eMMC and writes u-boot at sector 64, and erases the SD card's
-  GPTs, removing a Talos SD card the node may have booted from. It does this on
-  every install and upgrade, only writes the regions that differ, and refuses
-  to touch a disk with a mounted partition.
 
 Unlike the ODROID-C4, no GPT relocation is needed: the RK3568 BootROM reads
 u-boot from sector 64 (32 KiB), past the GPT's 34 sectors.
@@ -45,20 +46,22 @@ u-boot from sector 64 (32 KiB), past the GPT's 34 sectors.
 `package.nix` has these outputs:
 
 - `installerAmd64` / `installerArm64`: the overlay installer
-  (`installers/nanopi-r5s/src`), on the same overlay API and `go.mod` as
-  `sbc-amlogic`. It uses upstream's 10 MiB partition offset and puts the DTB
+  (`installers/nanopi-r5s/src`), on the same overlay API and
+  `talos/pkg/machinery` version as `sbc-amlogic`. It uses upstream's 10 MiB partition offset and puts the DTB
   on the ESP, plus the label-search GRUB. On a single-disk install it writes
   u-boot at sector 64 of the install disk, as upstream does. On a split one it
-  prepares the eMMC and SD card as above. It only touches disks other than the
-  install disk on a NanoPi R5S (devicetree `compatible`), so never under
-  `imager`.
+  prepares the SD card as above. It only touches disks other than the install
+  disk on a NanoPi R5S (devicetree `compatible`), so never under `imager`. It
+  never touches the eMMC and refuses it as an install disk, since u-boot
+  doesn't boot from it.
 - `uboot`: mainline u-boot (nixpkgs' default version), configured like
-  nixpkgs' `ubootNanoPiR5S` plus the PCIe 3.0 PHY, built with Rockchip's TPL
-  and BL31 from [rkbin](https://github.com/rockchip-linux/rkbin). Installs
+  nixpkgs' `ubootNanoPiR5S` plus the PCIe 3.0 PHY and the boot order above,
+  built with Rockchip's TPL and BL31 from
+  [rkbin](https://github.com/rockchip-linux/rkbin). Installs
   `u-boot-rockchip.bin`.
 - `grubEfi`: `sbc-amlogic`'s label-search GRUB, unchanged.
-- `carrierImage`: a 16 MiB eMMC image with u-boot at sector 64 and no
-  partition table, for writing the eMMC by hand (`flashCarrier`).
+- `carrierImage`: a 16 MiB SD card image with u-boot at sector 64 and no
+  partition table, for writing the carrier by hand (`flashCarrier`).
 - `buildImage` / `publishInstaller`: like `sbc-amlogic`'s. They drive Docker
   and Talos' `imager` to produce `metal-arm64-nanopi-r5s.raw` and push the
   installer image.
@@ -76,34 +79,30 @@ nix-build -A buildImage -E '
 Output in `$OUT_DIR` (default `./_out`):
 
 - `metal-arm64-nanopi-r5s.raw`: the Talos image. It carries u-boot at sector
-  64, so `dd` it to an SD card to boot from that alone, or straight to the
-  NVMe.
-- `nanopi-r5s-u-boot-carrier.img`: the eMMC u-boot carrier.
+  64, so `dd` it to an SD card to boot from that alone.
+- `nanopi-r5s-u-boot-carrier.img`: the SD card u-boot carrier.
 
-## Moving a node to eMMC u-boot + NVMe Talos
+## Moving a node to SD card u-boot + NVMe Talos
 
-Start from a node booted off an SD card (any Talos image, in maintenance mode)
-with the installer image published (see Upgrading).
+Start from a node booted off any Talos SD card (e.g. one written with
+`metal-arm64-nanopi-r5s.raw`, or an Image Factory `nanopi-r5s` image) in
+maintenance mode, with the installer image published (see Upgrading).
 
 1. Apply a machine config that installs to the NVMe with this overlay's
    installer, e.g. an `UnattendedInstallConfig` with
    `installer.image: ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:1.14.8`
    and `provisioning.diskSelector.match: disk.transport == "nvme"`. Talos
    overwrites the NVMe's partition table. The overlay installer writes Talos
-   to the NVMe, erases the eMMC's partition tables and writes u-boot to it, and
-   erases the SD card's partition tables.
-2. The node reboots. The BootROM loads u-boot from the eMMC, which finds
-   nothing on the SD card or the eMMC and boots Talos from the NVMe. Verify
-   with `talosctl get systemdisk` (`nvme0n1`). The SD card can stay in or come
-   out.
+   to the NVMe and turns the SD card into the u-boot carrier.
+2. The node reboots. The BootROM loads u-boot from the SD card, which finds
+   nothing to boot on the card and boots Talos from the NVMe. Verify with
+   `talosctl get systemdisk` (`nvme0n1`). Keep the card in: it is the
+   bootloader.
 
 If the installer finds the SD card in use, the install fails without writing
-anything to the SD card or the eMMC; remove the card and install again.
-
-If the installer can't write the eMMC (for example, because the node doesn't
-boot), write it from any Linux on the board with
-`nanopi-r5s-flash-carrier /dev/mmcblk1` (the `flashCarrier` output). It erases
-the eMMC's partition tables and writes the carrier.
+anything to it; install again from a card that isn't mounted, or write the
+carrier by hand with `nanopi-r5s-flash-carrier /dev/sdX` (the `flashCarrier`
+output) and `dd` the Talos image to the NVMe.
 
 ## Upgrading
 
@@ -117,27 +116,28 @@ talosctl upgrade --nodes <node-ip> \
 ```
 
 Override the destination with `NANOPI_R5S_INSTALLER_IMAGE`. Every upgrade
-runs the overlay installer, which keeps the eMMC's u-boot in sync with the
+runs the overlay installer, which keeps the SD card's u-boot in sync with the
 installer image. It skips the write when nothing changed. Upgrading with
 upstream's Image Factory installer would put the stock `(hd0,gpt3)` GRUB
 back and break the NVMe boot.
 
 ## Known issues / limitations
 
-- **Not yet booted on hardware.** The installer's eMMC and GRUB handling is
+- **Not yet booted on hardware.** The installer's SD card and GRUB handling is
   covered by `go test`. u-boot's NVMe boot through `pcie3x2` is untested on
   the board.
+- **A bootloader on the eMMC wins.** The RK3568 BootROM checks the eMMC before
+  the SD card, so if the eMMC holds a loader at sector 64, it runs instead of
+  this u-boot. The overlay never writes the eMMC; if that happens, clear the
+  eMMC's sector 64 by hand.
 - **Debugging needs a UART adapter.** u-boot logs only to the 3-pin debug
   header (`ttyS2`, 1500000 baud).
-- **A split install takes over the eMMC and the SD card.** The installer
-  erases their partition tables whenever Talos goes on the NVMe (or USB), so
-  anything stored there is lost. A single-disk install leaves the other disks
-  alone, but the BootROM still tries the eMMC first, so a bootable eMMC wins
-  over an SD-card install.
+- **A split install takes over the SD card.** The installer erases its
+  partition tables whenever Talos goes on the NVMe (or USB), so anything stored
+  there is lost.
 - **u-boot isn't covered by Talos' A/B rollback.** A rollback returns Talos to
-  the old version, but u-boot on the eMMC stays new. If an eMMC write is
-  interrupted, the BootROM falls back to the SD card, so a Talos SD card
-  recovers the board.
+  the old version, but u-boot on the SD card stays new. If an SD card write is
+  interrupted, reflash the carrier by hand.
 - **The rkbin blobs are Rockchip proprietary** (nixpkgs labels the repo
   `unfreeRedistributableFirmware`). They're fetched directly, so `ci.nix`
   builds `uboot` without `allowUnfree`. Keep that in mind before publishing

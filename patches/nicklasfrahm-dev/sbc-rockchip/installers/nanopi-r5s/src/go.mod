@@ -4,7 +4,7 @@ go 1.26.5
 
 require (
 	github.com/siderolabs/go-copy v0.1.0
-	github.com/siderolabs/talos/pkg/machinery v1.14.5
+	github.com/siderolabs/talos/pkg/machinery v1.14.8
 	golang.org/x/sys v0.49.0
 )
 

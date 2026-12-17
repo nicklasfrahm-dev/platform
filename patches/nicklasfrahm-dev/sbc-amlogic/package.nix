@@ -55,7 +55,7 @@ let
       inherit version;
 
       src = ./installers/odroid-c4/src;
-      vendorHash = "sha256-S5hoexMqBAPek9tPURRT8i3ac2EVzQCK0mmPd5g5cZQ=";
+      vendorHash = "sha256-F3jk93BfSlQTOPH5XwBcVEHiEEEewvAZoKW4bFq7iaA=";
 
       env.CGO_ENABLED = 0;
 

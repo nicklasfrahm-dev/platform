@@ -15,8 +15,8 @@ The layout follows siderolabs' own `sbc-*` repositories, which it started
 from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 
 - `installers/odroid-c4/src` — the overlay installer, on the current overlay
-  API (`context` arguments, `talos/pkg/machinery` v1.14.5, the same
-  `go.mod`/`go.sum` as `sbc-allwinner`'s `pine64` installer). Every disk gets
+  API (`context` arguments, `talos/pkg/machinery` matching the Talos release
+  in `package.nix`, started from `sbc-allwinner`'s `pine64` installer). Every disk gets
   the single-microSD partition offset and the `gpt` kernel arg (Talos fixes
   those before the installer sees the install disk). The installer then picks
   the layout from the install disk:

@@ -122,7 +122,7 @@ func TestFindMMC(t *testing.T) {
 	}
 }
 
-// The regions of a split install's eMMC: both GPTs erased, u-boot at sector 64.
+// The regions of a split install's SD card: both GPTs erased, u-boot at sector 64.
 func TestWriteRegions(t *testing.T) {
 	image := bytes.Repeat([]byte("u-boot"), 1000)
 	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -170,7 +170,7 @@ func TestWriteRegions(t *testing.T) {
 				tc.setup(disk)
 			}
 
-			path := filepath.Join(t.TempDir(), "mmcblk1")
+			path := filepath.Join(t.TempDir(), "mmcblk0")
 			if err := os.WriteFile(path, disk, 0o644); err != nil {
 				t.Fatal(err)
 			}
@@ -237,12 +237,12 @@ func TestInstall(t *testing.T) {
 			wantUBoot:   []string{"loop0"},
 		},
 		{
-			name:        "single eMMC",
+			name:        "eMMC refused",
 			onBoard:     true,
 			installDisk: "mmcblk1",
 			withSD:      true,
 			withEMMC:    true,
-			wantUBoot:   []string{"mmcblk1"},
+			wantErr:     true,
 		},
 		{
 			name:        "single SD card",
@@ -253,27 +253,27 @@ func TestInstall(t *testing.T) {
 			wantUBoot:   []string{"mmcblk0"},
 		},
 		{
-			name:        "NVMe with an SD card",
+			name:        "NVMe leaves the eMMC alone",
 			onBoard:     true,
 			installDisk: "nvme0n1",
 			withSD:      true,
 			withEMMC:    true,
-			wantUBoot:   []string{"mmcblk1"},
-			wantErased:  []string{"mmcblk0", "mmcblk1"},
-		},
-		{
-			name:        "NVMe without an SD card",
-			onBoard:     true,
-			installDisk: "nvme0n1",
-			withEMMC:    true,
-			wantUBoot:   []string{"mmcblk1"},
-			wantErased:  []string{"mmcblk1"},
+			wantUBoot:   []string{"mmcblk0"},
+			wantErased:  []string{"mmcblk0"},
 		},
 		{
 			name:        "NVMe without an eMMC",
 			onBoard:     true,
 			installDisk: "nvme0n1",
 			withSD:      true,
+			wantUBoot:   []string{"mmcblk0"},
+			wantErased:  []string{"mmcblk0"},
+		},
+		{
+			name:        "NVMe without an SD card",
+			onBoard:     true,
+			installDisk: "nvme0n1",
+			withEMMC:    true,
 			wantErr:     true,
 		},
 	} {

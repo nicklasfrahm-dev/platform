@@ -26,9 +26,9 @@ const (
 	Height = 96
 
 	// marginX keeps the content off the rounded ends of the label.
-	marginX = 12
+	marginX = 2
 	// marginY keeps the content off the edges of the printhead.
-	marginY = 4
+	marginY = 1
 	// gap separates the QR code from the text.
 	gap = 6
 	// minModule is the smallest module of the QR code in pixels, as modules

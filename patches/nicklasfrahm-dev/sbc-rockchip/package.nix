@@ -8,8 +8,11 @@
   runCommand,
   writeShellApplication,
   coreutils,
+  dosfstools,
+  mtools,
   util-linux,
   xz,
+  zstd,
 }:
 
 # See README.md in this directory for why each of these exists.
@@ -168,11 +171,27 @@ in
 
   # Produces the Talos disk image and a copy of the SD card u-boot carrier
   # image. The disk image carries u-boot at sector 64 like upstream's, so it
-  # boots on its own from an SD card; on the board, its installer turns that
-  # card into the u-boot carrier once Talos is installed to the NVMe.
+  # boots on its own from an SD card.
+  #
+  # It also produces the installer SD: Talos booting from its kernel and
+  # initramfs alone, with no META partition, so Talos counts as not installed
+  # and runs the install from the machine config. That's how Talos first gets
+  # onto the NVMe: a node booted from the Talos image counts as installed on its
+  # SD card and never installs elsewhere. The installer then turns the card into
+  # the u-boot carrier. The card holds u-boot at sector 64 and one ESP with the
+  # label-search GRUB, which finds no BOOT filesystem and so loads its own
+  # grub.cfg, the kernel and initramfs from imager with the overlay's kernel
+  # args, and the DTB.
   buildImage = writeShellApplication {
     name = "nanopi-r5s-build-image";
-    runtimeInputs = [ xz ];
+    runtimeInputs = [
+      coreutils
+      dosfstools
+      mtools
+      util-linux
+      xz
+      zstd
+    ];
     text = ''
       talos_version="''${TALOS_VERSION:-${talosVersion}}"
       out_dir="$(mkdir -p "''${OUT_DIR:-$PWD/_out}" && cd "''${OUT_DIR:-$PWD/_out}" && pwd)"
@@ -197,10 +216,61 @@ in
 
       install -m 0644 ${carrierImage} "$out_dir/nanopi-r5s-u-boot-carrier.img"
 
+      echo "==> Building the installer SD"
+      sd="$workdir/installer-sd"
+      mkdir -p "$sd"
+      for kind in cmdline kernel initramfs; do
+        docker run --rm -t --network host \
+          -v "$sd:/out" \
+          "ghcr.io/siderolabs/imager:$talos_version" \
+          metal \
+          --arch arm64 \
+          --output-kind "$kind" \
+          --overlay-image "$overlay_image" \
+          --overlay-name=nanopi-r5s
+      done
+      zstd -d -q -f "$sd/cmdline-metal-arm64.zst" -o "$sd/cmdline"
+      zstd -d -q -f "$sd/kernel-arm64.zst" -o "$sd/vmlinuz"
+      zstd -d -q -f "$sd/initramfs-metal-arm64.xz.zst" -o "$sd/initramfs.xz"
+
+      kernel_container="$(docker create --platform linux/arm64 "ghcr.io/siderolabs/kernel:${pkgsVersion}" /none)"
+      docker cp "$kernel_container:/dtb/rockchip/rk3568-nanopi-r5s.dtb" "$sd/rk3568-nanopi-r5s.dtb"
+      docker rm "$kernel_container" >/dev/null
+
+      printf '%s\n' \
+        "set default=0" \
+        "set timeout=0" \
+        "menuentry \"Talos installer\" {" \
+        "  linux /vmlinuz $(cat "$sd/cmdline")" \
+        "  initrd /initramfs.xz" \
+        "}" \
+        >"$sd/grub.cfg"
+
+      # u-boot at sector 64 (up to ~9.2 MiB), the ESP from 16 MiB.
+      img="$out_dir/nanopi-r5s-installer-sd.img"
+      esp_start=32768
+      esp_kib=262144
+      rm -f "$img"
+      truncate -s $(( (esp_start / 2 + esp_kib + 1024) * 1024 )) "$img"
+      printf '%s\n' \
+        "label: gpt" \
+        "start=$esp_start, size=$(( esp_kib * 2 )), type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B, name=\"EFI\"" \
+        | sfdisk --quiet "$img"
+      mkfs.vfat -F 32 -n TALOSINST --offset "$esp_start" "$img" "$esp_kib" >/dev/null
+      esp="$img@@$(( esp_start * 512 ))"
+      mmd -i "$esp" ::/EFI ::/EFI/BOOT ::/grub ::/dtb ::/dtb/rockchip
+      mcopy -i "$esp" ${grubEfi}/BOOTAA64.efi ::/EFI/BOOT/BOOTAA64.EFI
+      mcopy -i "$esp" "$sd/grub.cfg" ::/grub/grub.cfg
+      mcopy -i "$esp" "$sd/vmlinuz" ::/vmlinuz
+      mcopy -i "$esp" "$sd/initramfs.xz" ::/initramfs.xz
+      mcopy -i "$esp" "$sd/rk3568-nanopi-r5s.dtb" ::/dtb/rockchip/rk3568-nanopi-r5s.dtb
+      dd if=${uboot}/u-boot-rockchip.bin of="$img" bs=512 seek=64 conv=notrunc status=none
+
       echo
       echo "Done:"
-      echo "  Talos:  $out_dir/metal-arm64-nanopi-r5s.raw          (SD card or NVMe)"
-      echo "  u-boot: $out_dir/nanopi-r5s-u-boot-carrier.img       (SD card u-boot carrier; flash with nanopi-r5s-flash-carrier)"
+      echo "  Talos:     $out_dir/metal-arm64-nanopi-r5s.raw          (SD card; boots Talos from the card itself)"
+      echo "  Installer: $out_dir/nanopi-r5s-installer-sd.img         (SD card; installs Talos to the NVMe and becomes the u-boot carrier)"
+      echo "  u-boot:    $out_dir/nanopi-r5s-u-boot-carrier.img       (SD card u-boot carrier; flash with nanopi-r5s-flash-carrier)"
     '';
   };
 

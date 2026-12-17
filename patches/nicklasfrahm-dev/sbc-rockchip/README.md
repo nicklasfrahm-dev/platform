@@ -63,8 +63,8 @@ u-boot from sector 64 (32 KiB), past the GPT's 34 sectors.
 - `carrierImage`: a 16 MiB SD card image with u-boot at sector 64 and no
   partition table, for writing the carrier by hand (`flashCarrier`).
 - `buildImage` / `publishInstaller`: like `sbc-amlogic`'s. They drive Docker
-  and Talos' `imager` to produce `metal-arm64-nanopi-r5s.raw` and push the
-  installer image.
+  and Talos' `imager` to produce `metal-arm64-nanopi-r5s.raw` and the installer
+  SD (see below), and push the installer image.
 
 ## Quickstart
 
@@ -79,30 +79,40 @@ nix-build -A buildImage -E '
 Output in `$OUT_DIR` (default `./_out`):
 
 - `metal-arm64-nanopi-r5s.raw`: the Talos image. It carries u-boot at sector
-  64, so `dd` it to an SD card to boot from that alone.
+  64, so `dd` it to an SD card to run Talos from that card alone.
+- `nanopi-r5s-installer-sd.img`: the installer SD, for putting Talos on the
+  NVMe (see below).
 - `nanopi-r5s-u-boot-carrier.img`: the SD card u-boot carrier.
 
 ## Moving a node to SD card u-boot + NVMe Talos
 
-Start from a node booted off any Talos SD card (e.g. one written with
-`metal-arm64-nanopi-r5s.raw`, or an Image Factory `nanopi-r5s` image) in
-maintenance mode, with the installer image published (see Upgrading).
+A board booted from `metal-arm64-nanopi-r5s.raw` counts as installed on its
+SD card (Talos finds its META partition there), so it provisions the card and
+never installs to the NVMe, whatever the machine config's disk selector says.
+The first install to the NVMe therefore boots from the installer SD instead:
+u-boot at sector 64 and one ESP with GRUB, Talos' kernel and initramfs, the
+DTB and a `grub.cfg` with the overlay's kernel args, but no META partition.
+Talos runs from the initramfs in maintenance mode, not installed, like a PXE
+boot.
 
-1. Apply a machine config that installs to the NVMe with this overlay's
+1. Write the installer SD to a card and boot the board from it:
+   `dd if=_out/nanopi-r5s-installer-sd.img of=/dev/sdX bs=4M conv=fsync`.
+2. Apply a machine config that installs to the NVMe with this overlay's
    installer, e.g. an `UnattendedInstallConfig` with
    `installer.image: ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:1.14.8`
    and `provisioning.diskSelector.match: disk.transport == "nvme"`. Talos
-   overwrites the NVMe's partition table. The overlay installer writes Talos
-   to the NVMe and turns the SD card into the u-boot carrier.
-2. The node reboots. The BootROM loads u-boot from the SD card, which finds
-   nothing to boot on the card and boots Talos from the NVMe. Verify with
+   overwrites the NVMe's partition table and installs to it. The overlay
+   installer then erases the card's partition tables, keeping u-boot at
+   sector 64, which makes the installer SD the u-boot carrier.
+3. The node reboots. The BootROM loads u-boot from the card, which finds
+   nothing to boot on it and boots Talos from the NVMe. Verify with
    `talosctl get systemdisk` (`nvme0n1`). Keep the card in: it is the
    bootloader.
 
-If the installer finds the SD card in use, the install fails without writing
-anything to it; install again from a card that isn't mounted, or write the
-carrier by hand with `nanopi-r5s-flash-carrier /dev/sdX` (the `flashCarrier`
-output) and `dd` the Talos image to the NVMe.
+If the installer finds the card in use, the install fails without writing
+anything to it. To set the disks up by hand instead, write the carrier with
+`nanopi-r5s-flash-carrier /dev/sdX` (the `flashCarrier` output) and `dd`
+`metal-arm64-nanopi-r5s.raw` to the NVMe (e.g. in a USB enclosure).
 
 ## Upgrading
 

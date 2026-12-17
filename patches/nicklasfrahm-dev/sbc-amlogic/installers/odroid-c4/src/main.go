@@ -62,61 +62,71 @@ func main() {
 //   - https://docs.u-boot.org/en/latest/board/amlogic/boot-flow.html
 //
 // The BootROM reads the FIP from sector 1 of the main eMMC area or SD card,
-// which is where the GPT header lives, so u-boot can't share a disk with
-// Talos. It's written to the eMMC boot0/boot1 hardware partitions instead
-// (checked after the main area), or lives on a separate SD card.
+// which is where the GPT header lives, and can't boot USB. The installer picks
+// the layout from the install disk:
+//
+//   - an SD card or eMMC (or imager's loop device): single disk. The FIP goes
+//     at sector 1 of the install disk with the GPT relocated clear of it (and,
+//     on an eMMC, into its boot0/boot1 hardware partitions too).
+//   - anything else on the board (USB): split. The install disk keeps a plain
+//     GPT and the microSD card becomes a u-boot carrier (carrier.go), replacing
+//     any Talos it held, which would otherwise boot first.
 type OdroidC4Installer struct{}
 
-// modeUSB selects the layout where the install disk is the Talos system disk
-// (e.g. a USB SSD) and u-boot boots from elsewhere - a separate microSD or the
-// eMMC boot0 partition. The disk carries no FIP, so it is a plain standard GPT:
-// no partition offset, no `gpt` kernel arg, no header relocation. The default
-// (empty or "sd") is the single-microSD layout where the FIP shares the disk.
-const modeUSB = "usb"
+type odroidC4ExtraOptions struct{}
 
-type odroidC4ExtraOptions struct {
-	// Mode is "sd" (default) for the single-microSD layout or "usb" for a
-	// USB (or other) system disk whose bootloader lives off-disk.
-	Mode string `yaml:"mode,omitempty"`
-}
-
-func (i *OdroidC4Installer) GetOptions(_ context.Context, extra odroidC4ExtraOptions) (overlay.Options, error) {
-	opts := overlay.Options{
+// GetOptions can't see the install disk, so every disk gets the single-microSD
+// partition offset (entries at LBA 4097, first partition at 3 MiB) and the
+// `gpt` kernel arg. On a split install's USB disk the primary header simply
+// stays at LBA 1, a standard GPT whose entries start later. See gpt.go.
+func (i *OdroidC4Installer) GetOptions(_ context.Context, _ odroidC4ExtraOptions) (overlay.Options, error) {
+	return overlay.Options{
 		Name: "odroid-c4",
 		KernelArgs: []string{
 			"console=tty0",
 			"console=ttyAML0,115200",
 			"sysctl.kernel.kexec_load_disabled=1",
 			"talos.dashboard.disabled=1",
+			"gpt",
 		},
-	}
-
-	if extra.Mode != modeUSB {
-		// Single-microSD: the FIP overwrites the primary GPT header at LBA 1, so
-		// leave room for it (partition entries at LBA 4097, first partition at
-		// 3 MiB) and tell the kernel to read the backup header. See gpt.go.
-		opts.KernelArgs = append(opts.KernelArgs, "gpt")
-		opts.PartitionOptions.Offset = partitionOffset
-	}
-
-	return opts, nil
+		PartitionOptions: overlay.PartitionOptions{
+			Offset: partitionOffset,
+		},
+	}, nil
 }
 
 func (i *OdroidC4Installer) Install(_ context.Context, options overlay.InstallOptions[odroidC4ExtraOptions]) error {
 	fipPath := filepath.Join(options.ArtifactsPath, fip)
 
-	// Write u-boot to the eMMC boot partitions if the install disk has them, so
-	// the eMMC-boot0 layout keeps working.
-	if err := writeEMMCBootPartitions(options.InstallDisk, fipPath); err != nil {
+	stub, err := os.ReadFile(fipPath)
+	if err != nil {
 		return err
 	}
 
-	// Single-microSD only: lay out the FIP at sector 1 and relocate the GPT clear
-	// of it. In USB mode the install disk is a plain standard GPT and the FIP
-	// lives off-disk, so it must be left untouched. See gpt.go.
-	if options.ExtraOptions.Mode != modeUSB {
-		stub, err := os.ReadFile(fipPath)
+	onBoard, err := isBoard()
+	if err != nil {
+		return err
+	}
+
+	if onBoard && !isMMC(options.InstallDisk) {
+		// Split: u-boot boots from a microSD carrier, Talos from the install disk.
+		sd, err := findSD()
 		if err != nil {
+			return err
+		}
+
+		if sd == "" {
+			return fmt.Errorf("%s can't hold u-boot and there is no microSD card to carry it", options.InstallDisk)
+		}
+
+		if err := convertToCarrier(filepath.Join(devPath, sd), stub); err != nil {
+			return err
+		}
+	} else {
+		// Single disk: write u-boot to the eMMC boot partitions if the install
+		// disk has them, then lay out the FIP at sector 1 and relocate the GPT
+		// clear of it. See gpt.go.
+		if err := writeEMMCBootPartitions(options.InstallDisk, fipPath); err != nil {
 			return err
 		}
 
@@ -125,8 +135,8 @@ func (i *OdroidC4Installer) Install(_ context.Context, options overlay.InstallOp
 		}
 	}
 
-	// Replace Talos' grub-install output with the backup-GPT-aware GRUB, so it
-	// can find (hd0,gpt3) once the FIP occupies the primary header.
+	// Replace Talos' grub-install output with the label-search GRUB, which finds
+	// BOOT through the backup GPT header and on whichever disk it lives on.
 	grubDst := filepath.Join(options.MountPrefix, grubEFIDst)
 	if err := os.MkdirAll(filepath.Dir(grubDst), 0o700); err != nil {
 		return err

@@ -3,7 +3,7 @@ kind: UnattendedInstallConfig
 installer:
   # Self-built sbc-amlogic ODROID-C4 overlay installer, published by CI from
   # patches/nicklasfrahm-dev/sbc-amlogic; it keeps the microSD as u-boot carrier.
-  image: ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.7
+  image: ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.8
 provisioning:
   diskSelector:
     # Install on the USB system disk; the microSD holds only u-boot (the carrier),

@@ -3,6 +3,7 @@
 package label
 
 import (
+	_ "embed"
 	"errors"
 	"fmt"
 	"image"
@@ -11,7 +12,6 @@ import (
 	"sync"
 
 	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/goregular"
 	"golang.org/x/image/font/opentype"
 	"golang.org/x/image/math/fixed"
 	"rsc.io/qr"
@@ -30,15 +30,18 @@ const (
 	// marginY keeps the content off the edges of the printhead.
 	marginY = 4
 	// gap separates the QR code from the text.
-	gap = 8
+	gap = 6
 	// minModule is the smallest module of the QR code in pixels, as modules
 	// of a single dot are too small to scan.
 	minModule = 2
 
-	maxFontSize = 24
-	minFontSize = 8
-	// pointsPerInch makes font sizes pixels.
-	pointsPerInch = 72
+	// dpi is the resolution of the printhead of a NIIMBOT D11.
+	dpi = 203
+	// fontSize is the size of the text in points, which shrinks in steps of
+	// fontStep down to minFontSize if a line does not fit.
+	fontSize    = 6.5
+	minFontSize = 4
+	fontStep    = 0.25
 	// threshold is the gray level below which anti-aliased text is black.
 	threshold = 128
 )
@@ -60,8 +63,14 @@ type Label struct {
 	Lines []string
 }
 
-var regular = sync.OnceValues(func() (*opentype.Font, error) { //nolint:gochecknoglobals // Parsed once.
-	return opentype.Parse(goregular.TTF)
+// martianMono is Martian Mono at its condensed width and bold weight, subset
+// to Latin, under the SIL Open Font License in LICENSE.martian-mono.
+//
+//go:embed MartianMono-CondensedBold.ttf
+var martianMono []byte
+
+var bold = sync.OnceValues(func() (*opentype.Font, error) { //nolint:gochecknoglobals // Parsed once.
+	return opentype.Parse(martianMono)
 })
 
 // Render draws the label in black and white, Width by Height pixels.
@@ -125,15 +134,15 @@ func drawQR(img *image.Paletted, url string, left int) (int, error) {
 // drawLines draws the lines vertically centered in area, in the largest font
 // size that fits all of them.
 func drawLines(img *image.Paletted, area image.Rectangle, lines []string) error {
-	goFont, err := regular()
+	textFont, err := bold()
 	if err != nil {
 		return fmt.Errorf("failed to parse font: %w", err)
 	}
 
-	for size := maxFontSize; size >= minFontSize; size-- {
-		face, err := opentype.NewFace(goFont, &opentype.FaceOptions{
-			Size:    float64(size),
-			DPI:     pointsPerInch,
+	for size := fontSize; size >= minFontSize; size -= fontStep {
+		face, err := opentype.NewFace(textFont, &opentype.FaceOptions{
+			Size:    size,
+			DPI:     dpi,
 			Hinting: font.HintingFull,
 		})
 		if err != nil {

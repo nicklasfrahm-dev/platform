@@ -1,0 +1,31 @@
+package components
+
+// LabelSettings edits the settings of asset labels. They are personal and
+// labels are printed from the browser, so the browser stores them.
+templ LabelSettings() {
+	<form class="settings" data-label-settings>
+		<label class="settings-field">
+			<span class="settings-label">Contact</span>
+			<textarea
+				class="settings-input"
+				name="contact"
+				rows="3"
+				spellcheck="false"
+				placeholder={ "admin@example.com\n+45 00 00 00 00" }
+			></textarea>
+			<span class="settings-hint">Printed below the name and MAC address of a machine, one line per line.</span>
+		</label>
+		<label class="settings-field">
+			<span class="settings-label">Print density</span>
+			<select class="settings-input" name="density">
+				<option value="1">Light</option>
+				<option value="2" selected>Normal</option>
+				<option value="3">Dark</option>
+			</select>
+		</label>
+		<div class="settings-actions">
+			<button class="button button-small" type="submit">Save</button>
+			<span class="settings-status" role="status" data-settings-status></span>
+		</div>
+	</form>
+}

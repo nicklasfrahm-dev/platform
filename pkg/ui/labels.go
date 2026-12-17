@@ -6,15 +6,30 @@ import (
 	"image/png"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
 	"github.com/nicklasfrahm-dev/platform/pkg/label"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
+// maxLabelForm limits the contact lines posted for a label.
+const maxLabelForm = 4 << 10
+
 // machineLabel renders the asset label of a machine as a black and white PNG,
-// which the browser prints on a NIIMBOT label printer via Web Bluetooth.
+// which the browser prints on a NIIMBOT label printer via Web Bluetooth. The
+// contact lines, which the browser stores in its settings, are posted as
+// "line" values, so that they are not part of the URL.
 func (r *Router) machineLabel(writer http.ResponseWriter, req *http.Request) {
+	req.Body = http.MaxBytesReader(writer, req.Body, maxLabelForm)
+
+	err := req.ParseForm()
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusBadRequest)
+
+		return
+	}
+
 	item, err := r.machines.Get(req.Context(), req.PathValue("name"))
 	if errors.Is(err, machine.ErrNotFound) {
 		http.NotFound(writer, req)
@@ -29,7 +44,7 @@ func (r *Router) machineLabel(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	img, err := label.Render(newMachineLabel(item, baseURL(req), r.contact))
+	img, err := label.Render(newMachineLabel(item, baseURL(req), contactLines(req.PostForm["line"])))
 	if err != nil {
 		r.logger.WarnContext(req.Context(), "Failed to render label", slog.Any("error", err))
 		http.Error(writer, err.Error(), http.StatusUnprocessableEntity)
@@ -63,4 +78,17 @@ func newMachineLabel(item machine.Machine, base string, contact []string) label.
 		URL:   base + string(components.MachineURL(item.Metadata.Name)),
 		Lines: append(lines, contact...),
 	}
+}
+
+// contactLines drops the empty lines of the contact.
+func contactLines(lines []string) []string {
+	contact := make([]string, 0, len(lines))
+
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			contact = append(contact, line)
+		}
+	}
+
+	return contact
 }

@@ -225,7 +225,14 @@ templ MachineDetail(m machine.Machine) {
 				}
 			}
 			@IconPanel(atoms.IconPrinter, "Asset label", MachineLabelAction(m.Metadata.Name)) {
-				<img class="asset-label" src={ MachineLabelURL(m.Metadata.Name) } alt={ "Asset label of " + m.Metadata.Name } width="320" height="96"/>
+				<img
+					class="asset-label"
+					src={ MachineLabelURL(m.Metadata.Name) }
+					alt={ "Asset label of " + m.Metadata.Name }
+					width="320"
+					height="96"
+					data-label-preview={ string(MachineLabelURL(m.Metadata.Name)) }
+				/>
 			}
 		</aside>
 	</div>

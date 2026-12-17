@@ -1,6 +1,7 @@
 // Prints asset labels on a NIIMBOT D11 label printer via Web Bluetooth. The
 // server renders each label as a black and white PNG; this script only sends
-// it to the printer. The protocol follows niimbluelib, the reverse engineered
+// it to the printer. The settings of labels, such as the contact lines, are
+// personal, so they are stored in the browser. The protocol follows niimbluelib, the reverse engineered
 // client of NIIMBOT printers: https://github.com/MultiMote/niimbluelib.
 (function () {
   "use strict";
@@ -11,7 +12,8 @@
   // bytes. Labels are rendered landscape and printed rotated by 90°.
   var PRINTHEAD = 96;
   // The D11 prints with a density from 1 to 3.
-  var DENSITY = 2;
+  var DENSITIES = [1, 2, 3];
+  var DEFAULT_DENSITY = 2;
   // Labels are separated by gaps, which the printer feeds to.
   var LABEL_WITH_GAPS = 1;
 
@@ -255,13 +257,13 @@
   };
 
   // print prints a single copy of a label, rendered landscape.
-  Printer.prototype.print = async function (image) {
+  Printer.prototype.print = async function (image, density) {
     var rows = encodeRows(image);
     var size = this.polled ? u16(image.width).concat(u16(PRINTHEAD)) : u16(image.width);
 
     this.pageIndex = 0;
 
-    await this.request(CMD.setDensity, [DENSITY], 0x31, TIMEOUT);
+    await this.request(CMD.setDensity, [density], 0x31, TIMEOUT);
     await this.request(CMD.setLabelType, [LABEL_WITH_GAPS], 0x33, TIMEOUT);
     await this.request(CMD.printStart, [1], 0x02, TIMEOUT);
     await this.request(CMD.printClear, [1], 0x30, PAGE_TIMEOUT);
@@ -348,13 +350,49 @@
     return packet(CMD.printBitmapRow, header.concat(run.bytes));
   }
 
-  async function loadImage(url) {
-    var response = await fetch(url, { credentials: "same-origin" });
+  var SETTINGS_KEY = "up.labels";
+
+  // loadSettings returns the stored settings, or the defaults if there are
+  // none or the browser blocks the storage.
+  function loadSettings() {
+    var settings = { contact: [], density: DEFAULT_DENSITY };
+
+    try {
+      var stored = JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
+      if (Array.isArray(stored.contact)) {
+        settings.contact = stored.contact.filter(function (line) {
+          return typeof line === "string" && line.trim() !== "";
+        });
+      }
+
+      if (DENSITIES.indexOf(stored.density) !== -1) {
+        settings.density = stored.density;
+      }
+    } catch (error) {
+      // The defaults are used.
+    }
+
+    return settings;
+  }
+
+  // fetchLabel renders a label with the contact lines of the settings, which
+  // are posted to not be part of the URL.
+  async function fetchLabel(url) {
+    var body = new URLSearchParams();
+    loadSettings().contact.forEach(function (line) {
+      body.append("line", line);
+    });
+
+    var response = await fetch(url, { method: "POST", credentials: "same-origin", body: body });
     if (!response.ok) {
       throw new Error((await response.text()).trim() || "the label could not be rendered");
     }
 
-    var bitmap = await createImageBitmap(await response.blob());
+    return response.blob();
+  }
+
+  async function loadImage(url) {
+    var bitmap = await createImageBitmap(await fetchLabel(url));
     var canvas = document.createElement("canvas");
     canvas.width = bitmap.width;
     canvas.height = bitmap.height;
@@ -402,7 +440,7 @@
 
     setStatus("Printing…");
     try {
-      await connected.print(image);
+      await connected.print(image, loadSettings().density);
     } catch (error) {
       // A failed job may leave the printer in an unknown state.
       connected.disconnect();
@@ -411,7 +449,11 @@
     }
   }
 
-  var UNSUPPORTED = "Printing requires Web Bluetooth, such as in Chrome or Edge.";
+  // Chrome and Edge support Web Bluetooth, but on Linux only with the flag
+  // below.
+  var UNSUPPORTED =
+    "Printing requires Web Bluetooth. Use Chrome or Edge; on Linux, enable " +
+    "chrome://flags/#enable-experimental-web-platform-features.";
 
   // Buttons are swapped in by the server, so they are disabled whenever the
   // browser cannot print.
@@ -464,6 +506,80 @@
       });
   });
 
-  document.addEventListener("htmx:sseMessage", syncButtons);
-  syncButtons();
+  // The server previews labels without the contact lines, which are only
+  // known to the browser, so previews are replaced once they are rendered
+  // with them. They are kept, as the server swaps in the preview again.
+  var previews = {};
+
+  function syncPreviews() {
+    var contact = loadSettings().contact;
+    if (contact.length === 0) {
+      return;
+    }
+
+    document.querySelectorAll("img[data-label-preview]").forEach(function (img) {
+      var key = img.dataset.labelPreview + "\n" + contact.join("\n");
+      if (!previews[key]) {
+        previews[key] = fetchLabel(img.dataset.labelPreview).then(function (blob) {
+          return URL.createObjectURL(blob);
+        });
+        previews[key].catch(function () {
+          delete previews[key];
+        });
+      }
+
+      previews[key]
+        .then(function (src) {
+          if (img.src !== src) {
+            img.src = src;
+          }
+        })
+        .catch(function () {});
+    });
+  }
+
+  function syncSettings() {
+    document.querySelectorAll("[data-label-settings]:not([data-loaded])").forEach(function (form) {
+      var settings = loadSettings();
+      form.elements.contact.value = settings.contact.join("\n");
+      form.elements.density.value = String(settings.density);
+      form.dataset.loaded = "";
+    });
+  }
+
+  document.addEventListener("submit", function (event) {
+    var form = event.target.closest("[data-label-settings]");
+    if (!form) {
+      return;
+    }
+
+    event.preventDefault();
+
+    var status = form.querySelector("[data-settings-status]");
+    var settings = {
+      contact: form.elements.contact.value
+        .split("\n")
+        .map(function (line) {
+          return line.trim();
+        })
+        .filter(Boolean),
+      density: Number(form.elements.density.value),
+    };
+
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      status.textContent = "Saved";
+    } catch (error) {
+      status.textContent = "Not saved, as this browser blocks storing settings.";
+    }
+  });
+
+  function sync() {
+    syncButtons();
+    syncPreviews();
+    syncSettings();
+  }
+
+  document.addEventListener("htmx:sseMessage", sync);
+  sync();
 })();

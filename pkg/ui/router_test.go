@@ -403,6 +403,7 @@ func TestPages(t *testing.T) {
 		{path: "/app/clusters/cph02?tab=instances", stream: instancesStream},
 		{path: "/app/machines", stream: "/app/events/machines"},
 		{path: "/app/machines/alpaca", stream: "/app/events/machines/alpaca"},
+		{path: "/app/settings", stream: "/app/events/settings"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
 		{path: "/app/registry", stream: registryStream},

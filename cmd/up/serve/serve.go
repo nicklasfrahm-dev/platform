@@ -224,7 +224,6 @@ func newMux(
 		Secrets:       secretService,
 		Releases:      newReleases(),
 		Caches:        domains.refreshes,
-		LabelContact:  cfg.LabelContact,
 	}, logger, ui.DefaultHeartbeat)
 	uiRouter.Register(mux)
 	discovery.Register(mux, clientConfiguration(cfg))

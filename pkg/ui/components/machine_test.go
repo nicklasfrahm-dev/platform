@@ -24,6 +24,7 @@ func TestMachineDetailAssetLabel(t *testing.T) {
 	for _, want := range []string{
 		`src="/app/machines/nuc-0001/label.png"`,
 		`data-print-label="/app/machines/nuc-0001/label.png"`,
+		`data-label-preview="/app/machines/nuc-0001/label.png"`,
 	} {
 		if !strings.Contains(html.String(), want) {
 			t.Errorf("got no %s in %s", want, html.String())

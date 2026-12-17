@@ -58,3 +58,10 @@ pools:
         host: 10.0.20.8
       - name: odroidc4-0002
         host: 10.0.20.9
+  - name: nanopir5s
+    role: worker
+    nodes:
+      - name: nanopir5s-0001
+        host: 10.0.20.10
+      - name: nanopir5s-0002
+        host: 10.0.20.11

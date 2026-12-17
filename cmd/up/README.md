@@ -65,6 +65,8 @@ the file given with `--config`.
 | `up logout [name]`                | Delete the stored credentials of a server.              |
 | `up whoami [name]`                | Show who a server authenticates you as.                 |
 | `up secret ...`                   | Manage the [secrets](#secrets) of a service.            |
+| `up task create ...`              | Create a [task](#architecture), such as a chart release. |
+| `up task status <id>`             | Show the phase and pull request of a task.              |
 | `up talos gen <name>`             | Generate the Talos configs of a cluster.                |
 | `up talos apply <name>`           | Apply the Talos configs of a cluster to its nodes.      |
 | `up cluster list`                 | List the clusters of the server in use.                 |
@@ -150,6 +152,68 @@ rebooted and must be ready in Kubernetes, using the current context of the
 kubeconfig, before the next one is applied. Failed nodes do not stop the
 others.
 
+### Network switches
+
+`up network switch` discovers and configures Netgear smart switches on the
+network of a local interface, ported from
+[`netadm`](https://github.com/nicklasfrahm/netadm). The protocols live in
+[`pkg/netswitch`](../../pkg/netswitch): NSDP, the Netgear Switch Discovery
+Protocol, reads and writes the configuration of the switches, while UPnP only
+discovers the switches whose firmware dropped NSDP, such as the GS308EPP V2.
+
+- `up network switch interfaces` lists the interfaces that are up and have an
+  IPv4 address, which the other commands take as `--interface`.
+- `up network switch scan [-i <interface>]` lists the switches found via NSDP
+  and UPnP on the interface, or on every listed interface in parallel. On
+  Linux, the NSDP sockets are bound to their interface, so that the broadcasts
+  leave through it instead of the interface of the default route.
+- `up network switch keys` lists the configuration keys and whether they are
+  writable.
+- `up network switch get <device> <key>...` reads keys of the switch with the
+  IP or MAC address `<device>`, or of every switch with `all`. With
+  `-p <password>`, the reads of a single switch are authenticated like
+  writes, with the encrypted password as the first record.
+- `up network switch set <device> <key>=<value>... -p <password>` writes keys
+  of a switch with the password of its web interface. Three invalid passwords
+  in a row lock the switch for 30 minutes.
+- Without `-i`, `get` and `set` first locate a single switch with an
+  unauthenticated read of its MAC address through every interface in
+  parallel, and then read or write only through the interface it responds on,
+  so that writes and authenticated reads are never sent twice. `get all` reads
+  through every interface and merges the switches.
+- `up network switch poe status|on|off <device> [<port>...] -p <password>`
+  shows or switches the PoE of the ports of a Netgear Plus PoE switch, such as
+  the GS308EPP, through its web interface at the IP address or hostname
+  `<device>`, as its firmware V2 dropped NSDP. As the switch may only allow a
+  single web session and does not reliably end one on logout, the commands
+  reuse the session of a stored switch and only log in again once the switch
+  expired it; for an address, they log in and out again. Every change re-reads
+  the settings first and checks that the switch applied it.
+
+`up network switch add <name> --address <address> [-i <interface>]` stores a
+switch in the client configuration and prompts for its password, or reads it
+from stdin, so that it never shows up in the shell history. The password is
+stored in `credentials/switches/<name>.json` next to the configuration, which
+only the user may read. `get`, `set` and `poe` then take `<name>` in the place
+of the address and use the stored interface and password unless `--interface`
+or `--password` are given. With a stored password, `get` authenticates its
+reads, so a wrong one counts towards the lockout of the switch.
+`up network switch list` lists the stored switches and
+`up network switch remove <name>` removes one with its password. The session
+of the web interface of a stored switch is stored with its password, and
+`up network switch logout <name>` ends it, such as to use the web interface
+in a browser.
+
+Every operation is sent `--retries` more times, waiting `--timeout` for
+responses each time, as switches often miss the first request while they
+resolve the MAC address of the client. The GS308E with firmware 1.00.11
+rejects unauthenticated reads of keys such as its VLANs (`vlanengine`,
+`vlans802q`, `pvids`) and ports (`portspeeds`, `portmetrics`) with result code
+`0x0F00`. Switches with hash encryption replace their nonce on every read, so
+every authenticated attempt hashes the password with a fresh nonce. In
+`vlans802q`, such as `1t1u2+3`, the ports after `t` are tagged and those after
+`u` untagged members of the VLAN.
+
 ### Rollout
 
 Once the secret bundle of a cluster is imported, the server
@@ -165,16 +229,19 @@ Kubernetes certificate authority must be the `certificateAuthority` of the
 with `--force`, as the nodes only accept configs of the bundle they were
 installed with.
 
-`up cluster rollout <cluster>` does what the server does, from the cluster
-directory on disk: it fetches the imported bundle, generates the configs and
-applies them to one node after another. The bundle, the configs and the
+`up cluster rollout <cluster>` applies the configs of a cluster from the
+cluster directory on disk, such as to try changes that are not pushed yet:
+it fetches the imported bundle, generates the configs and applies them to
+one node after another. The bundle, the configs and the
 `talosconfig` only exist in memory and are never written to disk. After every
 node, the rollout waits until
 Talos reports it as running and ready again, which means that the services
 the change restarted are healthy, and it stops at the first node that fails
 or is not ready within 30 minutes, leaving the nodes after it alone. Talos
 applies configs without rebooting, so changes that need a reboot take effect
-with the next one, such as with `up talos apply --reboot`.
+with the next one, such as with `up talos apply --reboot`. Unlike the
+`TalosRollout` [task](#architecture) of the server, it does not upgrade
+Talos.
 
 ### Client configuration
 
@@ -262,30 +329,93 @@ The domains are:
   and `up whoami`.
 - **task**: Changes to the repository that are proposed as pull requests,
   listed under **Tasks** in the web interface. Each task has an ID, which is
-  a UUID v7 that sorts by creation time, a `type`, a `target` and a phase:
+  a UUID v7 that sorts by creation time, a `type`, an `application` (the
+  chart it changes), optional `targets`, and a phase:
 
   | Phase       | Meaning                                                        |
   | ----------- | -------------------------------------------------------------- |
   | `Open`      | Created, but not started yet.                                  |
   | `Running`   | Opening its pull request, or waiting for it to be merged.      |
   | `Completed` | Its pull request was merged.                                   |
-  | `Failed`    | It could not open its pull request, or it was closed unmerged. |
+  | `Failed`    | It could not be planned or open its pull request, or it was closed unmerged. |
   | `Canceled`  | The base branch already contains its change, so it was closed. |
 
-  The only type is `ChartUpgrade`, started from the page of a chart with
-  outdated dependencies. It upgrades all dependencies of the chart to their
-  latest upstream version in `Chart.yaml`, bumps the chart's version by the
-  largest change of any dependency (major, minor or patch) and moves
-  `appVersion` along if it was the version of an upgraded dependency. Only the
-  values are replaced, so comments and formatting are kept.
+  A task changes its application in a single pull request, and only one
+  task of a type and application is in progress at a time. Each target is a
+  `service` with an optional `key`, whose meaning depends on the type:
 
-  Tasks are backed by their pull requests, so all replicas see the same tasks
-  and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
+  - `ChartUpgrade` upgrades the dependencies of the chart named by
+    `application` (its directory in `charts/`) to their latest upstream
+    version in `Chart.yaml`: those whose names its targets give, or all of
+    them without targets. Its targets have no key. It bumps the chart's
+    version by the largest change of any upgraded dependency (major, minor or
+    patch) and moves `appVersion` along if it was the version of an upgraded
+    dependency. Only the values are replaced, so comments and formatting are
+    kept.
+  - `ChartRelease` releases the version in `charts/` of the chart named by
+    `application` to the outdated instances of the services its targets name,
+    or to all instances that deploy it without targets. The `key` of a target
+    is the dotted path of the value in the release files that holds the
+    version, `chart.tag` by default, such as `image.tag`. An optional
+    `version` is released instead of the version in `charts/`, to all
+    selected instances that deploy another version, so that a release can
+    also roll back.
+  - `TalosRollout` rolls out the cluster named by `application` (its
+    directory in `clusters/`) from the served commit, one node after
+    another, without a pull request, so that a single run can upgrade Talos,
+    upgrade Kubernetes and change settings. It has neither targets nor a
+    version. Its workflow plans the rollout in a step, which records the
+    nodes in order, the pools of the control plane first, so that no kubelet
+    is newer than the API server, and which of them run an older version of
+    Talos than `talosVersion`, with the installer image of their config,
+    which must be tagged with `talosVersion`. Every node is then rolled out
+    in steps: a node that is behind is told to upgrade once all nodes of the
+    cluster are ready, unless it already runs the version, and awaited up to
+    30 minutes until it runs it and is ready again. Then the config of the
+    served commit is applied to it, which also changes its version of
+    Kubernetes (`kubernetesVersion`) and its settings, and it is awaited
+    until it is ready again. An upgraded node drains itself, installs the
+    image and reboots, so the rollout goes on if it drains the replica that
+    runs the workflow, which another replica resumes. Nodes are never
+    downgraded, and nodes that do not respond, such as new nodes in
+    maintenance mode, are only applied. Rollouts of a cluster run one after
+    another: a rollout that is created while another one runs is queued and
+    starts once it ended, while a rollout is not created if one is already
+    queued, which rolls out the commit that is served when it starts. Once
+    planned, its status shows that commit (`status.commit`) in place of a
+    pull request: the commit of the push that queued it or a newer one,
+    whose first line of the message titles the task.
+
+  The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
+  to all of its instances from the page of the chart. The CLI takes the
+  targets as a comma-separated list of `service[:key]`:
+
+  ```bash
+  up task create --type ChartUpgrade --application dex
+  up task create --type ChartUpgrade --application dex --targets postgresql
+  up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
+  up task create --type ChartRelease --application cert-manager --version 1.19.1
+  up task create --type TalosRollout --application prd-cph02
+  up task status <id>
+  ```
+
+  Tasks other than `TalosRollout` are backed by their pull requests, so all
+  replicas see the same tasks and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
-  task in a hidden marker in its description. Tasks are listed from the
-  labelled pull requests, cached for 30 seconds. A task only lives in the
-  memory of the replica that runs it until its pull request is open, and if
-  it fails before that. Tasks require the GitHub App, which needs read and
+  task in a hidden marker in its description. Every task runs as a durable
+  [workflow](#workflows) whose ID is the task's ID. Tasks are listed from
+  the table `tasks` in the database, which all replicas share, so listing
+  them makes no request to GitHub. Their workflows record their transitions
+  in it, the events of their pull requests record changes, such as merges,
+  right away, and every replica reconciles it with the labelled pull requests
+  and the workflows of the last 24 hours once a minute, which catches changes
+  that no event reported, such as without a webhook. A record is only
+  replaced by a state that was updated at the same time or later, so the
+  delayed list of GitHub does not undo a change. Creating a task (`POST /api/v1/tasks`) returns `201` with
+  the `Open` task as soon as its workflow is queued; its progress, such as
+  its pull request or why it failed, shows in its status subresource
+  (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
+  such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled.
@@ -353,6 +483,54 @@ The schema is migrated on startup with [goose](https://github.com/pressly/goose)
 from the migrations in [`pkg/cache/migrations`](../../pkg/cache/migrations).
 up does not start without the database.
 
+### Workflows
+
+Tasks run as durable workflows (`pkg/workflow`) with
+[DBOS Transact](https://github.com/dbos-inc/dbos-transact-golang), which
+records them in the same database, in the `dbos` schema that DBOS migrates
+on startup. A task plans its change, checks for an equal task, commits the
+change, creates its branch, opens its pull request and labels it, each in a
+step whose result is recorded.
+
+- **Resuming:** Every replica resumes the workflows that are in flight when
+  it starts, after their last completed step, so that a restart neither
+  loses a task nor leaves a branch without a pull request or a pull request
+  without its label. Steps are retried and may run twice, such as when a
+  replica resumes a workflow during a rolling restart, so they are
+  idempotent: an existing branch or pull request of the task is reused.
+- **Deduplication:** Tasks are queued with the deduplication ID
+  `<type>/<target>`, so that replicas never run two equal tasks at once.
+  Executed tasks, such as `TalosRollout`, are queued on the queue
+  `executions` with the partition key `<type>/<application>` instead, which
+  runs one workflow per partition key at a time, in the order they were
+  queued (`StartOptions.PartitionKey`).
+- **Tracing:** A workflow started while serving a traced request records the
+  trace context with its input and continues the trace when it runs, also on
+  another replica or after a restart: starting it, the workflow and every
+  step that runs get spans, and the GitHub requests and events of the steps
+  join the trace. Workflows started outside of a trace run without spans.
+- **Changing workflows:** Workflows in flight resume with the code of the
+  release that runs them, which replays the steps they recorded, so their
+  steps must not change under them. Replicas only resume the workflows of
+  their application version, which is the major version of up, with or
+  without the prefix `v`, or `0` for builds without a semantic version, such
+  as `dev` (`workflowAppVersion` in
+  [`serve`](./serve/serve.go)). A major release therefore leaves the
+  workflows in flight of the previous one behind. Within a major version:
+  - Small changes are patches: `if patched, _ := ctx.Patched("name"); patched`
+    takes the new path in workflows that had not passed this point before
+    the release, while the others keep the old one. Once none takes the old
+    path, replace the branch with `ctx.DeprecatePatch("name")`, and remove
+    that once no workflow that recorded the patch runs anymore.
+  - Larger changes are a new version of the workflow, added to its
+    `workflow.Versions`, such as `{1: runV1, 2: run}`. Every version is
+    registered as `<name>/v<version>`, such as `task/v2`, and runs side by
+    side with the others: the workflows in flight finish with the version
+    they started, while every new workflow starts the latest version. Keep
+    a version as it is until none of its workflows is queued or running
+    anymore, then remove it. Versions share their input and output types,
+    so a new version may only add fields to them.
+
 ### Events
 
 Replicas and API clients learn about changes from events (`pkg/eventbus`),
@@ -392,7 +570,7 @@ and payloads are described by the AsyncAPI document
   closed or reopened pull requests of tasks and published container
   packages linked to the repository right away. Tasks publish their
   transitions; without a webhook, merged and closed pull requests are noticed
-  when the tasks are listed again.
+  when the tasks are reconciled with their pull requests.
 - **Consumers:** When a new commit is announced, every replica serves it
   right away and reloads the tasks, one replica fills the caches from it and
   one replica rebases the pull requests of all running tasks onto it: their
@@ -401,8 +579,7 @@ and payloads are described by the AsyncAPI document
   are canceled: their pull request is labelled `up-task-canceled`, closed
   with a comment and its branch deleted. Branches that hold commits the task
   did not make, such as fixes pushed by hand, are not rebased. When a task
-  changes, every replica reloads the tasks and renders the pages showing
-  them again. When a version of an artifact is published, one replica
+  changes, every replica records it and renders the pages showing it again. When a version of an artifact is published, one replica
   rebuilds the artifacts in the cache unless they were refreshed after the
   publication, which coalesces the packages of a release, and every replica
   renders the pages of the registry again once they were rebuilt.
@@ -445,18 +622,18 @@ accepts the pushes with `ARGOCD_WEBHOOK_ALLOW_UNAUTHENTICATED`.
 
 ### Cluster rollouts
 
-With `UP_TALOS_ROLLOUT`, one replica rolls out every cluster whose directory
-in `clusters/` a push to `UP_GIT_BRANCH` changes, or every cluster if GitHub
-truncated the push, once the pushed commit is served. Clusters without an
-[imported](#rollout) secret bundle are skipped. The rollout generates the
-configs in memory from the served commit and the bundle and applies them to
-the nodes through their Talos API, one after another, each of which must be
-ready again before the next. A rollout stops at the first node that fails
-and is retried like any other event, which applies the configs to the nodes
-again; nodes ignore configs that they already run. The lease of an event
-bounds a rollout to 5 minutes, so a node that is not ready by then stops the
-rollout, too, until its retry. The rollout is disabled without
-webhooks or a secret provider.
+With `UP_TALOS_ROLLOUT`, one replica queues the `TalosRollout`
+[task](#architecture) of every cluster whose directory in `clusters/` a push
+to `UP_GIT_BRANCH` changes, or of every cluster if GitHub truncated the push,
+once the pushed commit is served. Clusters without an [imported](#rollout)
+secret bundle are skipped. The task generates the configs in memory from the
+served commit and the bundle and rolls out the nodes through their Talos API
+in a durable workflow, as a rollout outlasts the lease of an event and may
+drain the replica that runs it. A rollout stops at the first node that fails
+or is not ready in time, leaving the nodes after it alone, until the next
+rollout of the cluster; nodes ignore configs that they already run. A push
+whose task could not be created is retried like any other event. Rollouts
+are disabled without webhooks or a secret provider.
 
 ### Secrets
 

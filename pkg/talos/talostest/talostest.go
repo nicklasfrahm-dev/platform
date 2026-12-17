@@ -2,9 +2,11 @@
 package talostest
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
@@ -19,8 +21,13 @@ var (
 	ErrDown = errors.New("node is down")
 )
 
-// UnmetCondition is why a node that is not ready is not ready.
-const UnmetCondition = "etcd: service not healthy"
+const (
+	// UnmetCondition is why a node that is not ready is not ready.
+	UnmetCondition = "etcd: service not healthy"
+	// Version is the version of Talos that nodes run, unless Versions sets
+	// another.
+	Version = "v1.14.7"
+)
 
 // Nodes simulates the Talos API of nodes by their host. Its fields script
 // the nodes and must be set before it is used.
@@ -35,6 +42,13 @@ type Nodes struct {
 	Unready map[string]bool
 	// Down is how many calls of Version fail before the nodes respond.
 	Down int
+	// Versions are the versions of Talos that the hosts run, or Version if
+	// missing. An upgrade installs the version of the tag of its image,
+	// without a suffix such as -sd.
+	Versions map[string]string
+	// Stuck are the hosts whose upgrades fail on the node, so that they keep
+	// running their version.
+	Stuck map[string]bool
 
 	mu      sync.Mutex
 	applied map[string][]byte
@@ -153,7 +167,33 @@ func (c *node) Reboot(context.Context) error {
 	return nil
 }
 
-func (c *node) Version(context.Context) error {
+func (c *node) Upgrade(_ context.Context, image string) error {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	nodes.record(c.host, "upgrade "+image)
+
+	if nodes.Reject[c.host] {
+		return ErrRejected
+	}
+
+	if nodes.Stuck[c.host] {
+		return nil
+	}
+
+	if nodes.Versions == nil {
+		nodes.Versions = map[string]string{}
+	}
+
+	version, _, _ := strings.Cut(image[strings.LastIndex(image, ":")+1:], "-")
+	nodes.Versions[c.host] = "v" + strings.TrimPrefix(version, "v")
+
+	return nil
+}
+
+func (c *node) Version(context.Context) (string, error) {
 	nodes := c.nodes
 
 	nodes.mu.Lock()
@@ -164,10 +204,10 @@ func (c *node) Version(context.Context) error {
 	if nodes.Down > 0 {
 		nodes.Down--
 
-		return ErrDown
+		return "", ErrDown
 	}
 
-	return nil
+	return cmp.Or(nodes.Versions[c.host], Version), nil
 }
 
 func (*node) Close() error {

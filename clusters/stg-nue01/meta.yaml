@@ -27,9 +27,9 @@ pools:
   - name: controlplane
     role: controlplane
     nodes:
-      - name: ncp-nue01-k8s0001
+      - name: ncp-nue01-k8s-0001
         host: 89.58.10.235
-      - name: ncp-nue01-k8s0002
+      - name: ncp-nue01-k8s-0002
         host: 89.58.56.113
-      - name: ncp-nue01-k8s0003
+      - name: ncp-nue01-k8s-0003
         host: 89.58.58.184

@@ -1,0 +1,11 @@
+apiVersion: cloud.nicklasfrahm.dev/v1
+kind: Machine
+metadata:
+  name: seeedcm4-0001
+spec:
+  hardware:
+    vendor: "Raspberry Pi"
+    model: "CM4"
+  interfaces:
+    - mac: "2c:f7:f1:1b:e8:4e"
+    - mac: "e4:5f:01:2b:6d:12"

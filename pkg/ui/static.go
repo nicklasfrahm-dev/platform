@@ -33,7 +33,9 @@ const (
 // where it is referenced, and update its checksum:
 //
 //   - htmx.org@2.0.4/dist/htmx.min.js (sha256 e209dda5c8235479f3166defc7750e1dbcd5a5c1808b7792fc2e6733768fb447)
-//   - htmx-ext-sse@2.2.2/sse.js (sha256 83eca6fa0611fe2b0bf1700b424b88b5eced38ef448ef9760a2ea08fbc875611)
+//   - htmx-ext-sse@2.2.4/sse.js (sha256 3b5992a541619babefc4c169505af474df5c3039da51e59b96ccf9241ecd61d2)
+//   - idiomorph@0.8.0/dist/idiomorph-ext.min.js
+//     (sha256 5811b9a7eda14878b7dab4378bf60432e1bb6f11fcfb970cc26540642650181e)
 //   - @fontsource-variable/inter@5.1.1/files/inter-latin-wght-normal.woff2
 //     (sha256 f052ee44c3728dfd23aba8a4567150bc314d23903026fbb6ad089422c2df56af)
 //   - @fontsource-variable/jetbrains-mono@5.1.2/files/jetbrains-mono-latin-wght-normal.woff2

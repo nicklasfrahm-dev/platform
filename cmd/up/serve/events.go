@@ -52,7 +52,7 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //     request does not have to wait for them.
 //   - One replica rebases the pull requests of running tasks onto the new
 //     commit, or cancels the tasks it supersedes.
-//   - Every replica shows a task as the event reports it when one changed,
+//   - Every replica records a task as the event reports it when one changed,
 //     even before the GitHub API lists the change, and reloads the tasks.
 //   - Every replica renders the secrets again when one changed.
 //   - Every replica renders the cached resources again when any replica
@@ -214,10 +214,10 @@ func artifactSubscriptions(artifacts *registry.Cache) []eventbus.Subscription {
 	}
 }
 
-// observeTasks returns a handler that shows the task an event reports. An
+// observeTasks returns a handler that records the task an event reports. An
 // event that cannot be decoded still reloads the tasks.
 func observeTasks(taskService *task.Service) eventbus.Handler {
-	return func(_ context.Context, evt event.Event) error {
+	return func(ctx context.Context, evt event.Event) error {
 		changed, err := task.FromEvent(evt)
 		if err != nil {
 			taskService.Invalidate()
@@ -225,7 +225,10 @@ func observeTasks(taskService *task.Service) eventbus.Handler {
 			return fmt.Errorf("failed to observe task: %w", err)
 		}
 
-		taskService.Observe(changed)
+		err = taskService.Observe(ctx, changed)
+		if err != nil {
+			return fmt.Errorf("failed to record task: %w", err)
+		}
 
 		return nil
 	}
@@ -331,7 +334,7 @@ func startBus(
 ) (func(), error) {
 	warmers := domains.warmers()
 	argoCD := newArgoCDNotifier(cfg, configService, logger)
-	rollouts := newRolloutHandler(cfg, configService, secretService, logger)
+	rollouts := newRolloutHandler(cfg, configService, secretService, taskService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
 		domains.refreshes, domains.scans, argoCD, rollouts)

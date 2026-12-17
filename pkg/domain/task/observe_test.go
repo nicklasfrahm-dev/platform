@@ -2,6 +2,7 @@ package task_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -20,17 +21,21 @@ const (
 // reported returns the task with reportedID in phase, whose pull request is
 // titled title.
 func reported(phase task.TaskPhase, title string) task.Task {
-	now := time.Now()
+	return reportedAt(phase, title, time.Now())
+}
 
+// reportedAt returns the task with reportedID in phase, whose pull request
+// is titled title, updated at the given time.
+func reportedAt(phase task.TaskPhase, title string, updatedAt time.Time) task.Task {
 	return task.Task{
 		APIVersion: meta.APIVersion,
 		Kind:       task.KindTask,
 		Metadata:   meta.ObjectMeta{Name: reportedID},
-		Spec:       task.TaskSpec{Type: task.ChartUpgrade, Target: target},
+		Spec:       upgradeSpec(target),
 		Status: task.TaskStatus{
 			Phase:     phase,
-			CreatedAt: now,
-			UpdatedAt: now,
+			CreatedAt: updatedAt.Add(-time.Hour),
+			UpdatedAt: updatedAt,
 			PullRequest: &task.PullRequest{
 				Number: 1,
 				Title:  title,
@@ -43,50 +48,35 @@ func reported(phase task.TaskPhase, title string) task.Task {
 
 type observeTest struct {
 	name     string
-	stored   []task.Task
+	recorded []task.Task
 	observed task.Task
-	// elapsed is the time that passed since the event was observed.
-	elapsed   time.Duration
-	wantPhase task.TaskPhase
-	wantTitle string
+	want     task.TaskPhase
+	notified bool
 }
 
 func observeTests() []observeTest {
+	now := time.Now()
+
 	return []observeTest{
 		{
-			name:      "store does not list the task yet",
-			observed:  reported(task.TaskPhaseRunning, observedTitle),
-			wantPhase: task.TaskPhaseRunning,
-			wantTitle: observedTitle,
+			name:     "new task",
+			observed: reportedAt(task.TaskPhaseRunning, observedTitle, now),
+			want:     task.TaskPhaseRunning,
+			notified: true,
 		},
 		{
-			name:      "store does not list the merge yet",
-			stored:    []task.Task{reported(task.TaskPhaseRunning, observedTitle)},
-			observed:  reported(task.TaskPhaseCompleted, observedTitle),
-			wantPhase: task.TaskPhaseCompleted,
-			wantTitle: observedTitle,
+			name:     "merged",
+			recorded: []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute))},
+			observed: reportedAt(task.TaskPhaseCompleted, observedTitle, now),
+			want:     task.TaskPhaseCompleted,
+			notified: true,
 		},
 		{
-			name:      "store does not list the rebase yet",
-			stored:    []task.Task{reported(task.TaskPhaseRunning, "stored")},
-			observed:  reported(task.TaskPhaseRunning, observedTitle),
-			wantPhase: task.TaskPhaseRunning,
-			wantTitle: observedTitle,
-		},
-		{
-			name:      "store does not list the reopening yet",
-			stored:    []task.Task{reported(task.TaskPhaseFailed, observedTitle)},
-			observed:  reported(task.TaskPhaseRunning, observedTitle),
-			wantPhase: task.TaskPhaseRunning,
-			wantTitle: observedTitle,
-		},
-		{
-			name:      "event expired",
-			stored:    []task.Task{reported(task.TaskPhaseRunning, "stored")},
-			observed:  reported(task.TaskPhaseRunning, observedTitle),
-			elapsed:   time.Hour,
-			wantPhase: task.TaskPhaseRunning,
-			wantTitle: "stored",
+			name:     "older event",
+			recorded: []task.Task{reportedAt(task.TaskPhaseCompleted, observedTitle, now)},
+			observed: reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute)),
+			want:     task.TaskPhaseCompleted,
+			notified: false,
 		},
 	}
 }
@@ -98,47 +88,51 @@ func TestObserve(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			service := newService(&fakeStore{tasks: testCase.stored}, fakeDriver{})
+			records := recordsOf(t, testCase.recorded...)
+			service := newRecordingService(t, &fakeStore{}, records, fakeDriver{})
+
 			changes, unsubscribe := service.Subscribe()
 			t.Cleanup(unsubscribe)
 
-			service.Observe(testCase.observed)
-
-			select {
-			case <-changes:
-			default:
-				t.Fatal("got no change, want the subscribers notified")
+			err := service.Observe(t.Context(), testCase.observed)
+			if err != nil {
+				t.Fatal(err)
 			}
 
-			service.SetClock(func() time.Time { return time.Now().Add(testCase.elapsed) })
+			if got := notified(changes); got != testCase.notified {
+				t.Fatalf("got notified %t, want %t", got, testCase.notified)
+			}
 
-			got := onlyTask(t, service)
-			if got.Status.Phase != testCase.wantPhase || got.Status.PullRequest.Title != testCase.wantTitle {
-				t.Fatalf("got %s task titled %q, want %s task titled %q",
-					got.Status.Phase, got.Status.PullRequest.Title, testCase.wantPhase, testCase.wantTitle)
+			if got := onlyTask(t, service); got.Status.Phase != testCase.want {
+				t.Fatalf("got phase %s, want %s", got.Status.Phase, testCase.want)
 			}
 		})
 	}
 }
 
-func TestObserveUntilStoreCaughtUp(t *testing.T) {
-	t.Parallel()
+// recordsOf returns records of the tasks.
+func recordsOf(t *testing.T, tasks ...task.Task) *task.MemoryRecords {
+	t.Helper()
 
-	store := &fakeStore{tasks: []task.Task{reported(task.TaskPhaseRunning, observedTitle)}}
-	service := newService(store, fakeDriver{})
+	records := task.NewMemoryRecords()
 
-	service.Observe(reported(task.TaskPhaseRunning, observedTitle))
-	onlyTask(t, service)
+	for _, recorded := range tasks {
+		_, err := records.Put(t.Context(), recorded)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 
-	// The store listed the task as reported, so later changes of the store
-	// show up right away, such as an edited title.
-	store.mu.Lock()
-	store.tasks[0].Status.PullRequest = &task.PullRequest{Number: 1, Title: "edited"}
-	store.mu.Unlock()
-	service.Invalidate()
+	return records
+}
 
-	if got := onlyTask(t, service); got.Status.PullRequest.Title != "edited" {
-		t.Fatalf("got task titled %q, want %q", got.Status.PullRequest.Title, "edited")
+// notified reports whether changes received a notification.
+func notified(changes <-chan struct{}) bool {
+	select {
+	case <-changes:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -159,72 +153,99 @@ func onlyTask(t *testing.T, service *task.Service) task.Task {
 }
 
 type syncTest struct {
-	name string
-	// change changes the store after the first sync.
-	change func(store *fakeStore)
-	want   bool
+	name     string
+	recorded []task.Task
+	listed   task.Task
+	want     task.TaskPhase
+	events   []string
 }
 
 func syncTests() []syncTest {
+	now := time.Now()
+
 	return []syncTest{
 		{
-			name:   "unchanged",
-			change: func(*fakeStore) {},
-			want:   false,
+			name:   "backfill",
+			listed: reportedAt(task.TaskPhaseRunning, observedTitle, now),
+			want:   task.TaskPhaseRunning,
 		},
 		{
-			name: "merged without an event",
-			change: func(store *fakeStore) {
-				store.tasks[0].Status.Phase = task.TaskPhaseCompleted
-			},
-			want: true,
+			name:     "merged without an event",
+			recorded: []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute))},
+			listed:   reportedAt(task.TaskPhaseCompleted, observedTitle, now),
+			want:     task.TaskPhaseCompleted,
+			events:   []string{task.EventCompleted + " " + reportedID + ":completed"},
+		},
+		{
+			name:     "delayed list",
+			recorded: []task.Task{reportedAt(task.TaskPhaseCompleted, observedTitle, now)},
+			listed:   reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute)),
+			want:     task.TaskPhaseCompleted,
 		},
 	}
 }
 
-func TestSyncNotifiesChanges(t *testing.T) {
+func TestSync(t *testing.T) {
 	t.Parallel()
 
 	for _, testCase := range syncTests() {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			store := &fakeStore{tasks: []task.Task{reported(task.TaskPhaseRunning, "stored")}}
-			service := newService(store, fakeDriver{})
+			publisher := &fakePublisher{}
+			store := &fakeStore{tasks: []task.Task{testCase.listed}}
+			service := newRecordingService(t, store, recordsOf(t, testCase.recorded...), fakeDriver{},
+				task.WithPublisher(publisher))
 
 			err := service.Sync(t.Context())
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			store.mu.Lock()
-			testCase.change(store)
-			store.mu.Unlock()
-
-			changes, unsubscribe := service.Subscribe()
-			t.Cleanup(unsubscribe)
-
-			// Expire the cached tasks, which notifies the subscribers, too.
-			service.Invalidate()
-			<-changes
-
-			err = service.Sync(t.Context())
-			if err != nil {
-				t.Fatal(err)
+			if got := onlyTask(t, service); got.Status.Phase != testCase.want {
+				t.Fatalf("got phase %s, want %s", got.Status.Phase, testCase.want)
 			}
 
-			var got bool
-
-			select {
-			case <-changes:
-				got = true
-			default:
-			}
-
-			if got != testCase.want {
-				t.Fatalf("got notified %t, want %t", got, testCase.want)
+			if got := publisher.published(); !slices.Equal(got, testCase.events) {
+				t.Fatalf("got events %v, want %v", got, testCase.events)
 			}
 		})
+	}
+}
+
+func TestSyncInterval(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	store := &fakeStore{tasks: []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now)}}
+	service := newService(t, store, fakeDriver{})
+	service.SetClock(func() time.Time { return now })
+
+	err := service.Sync(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store.mu.Lock()
+	store.tasks[0] = reportedAt(task.TaskPhaseCompleted, observedTitle, now.Add(time.Second))
+	store.mu.Unlock()
+
+	for _, elapsed := range []time.Duration{time.Second, time.Hour} {
+		service.SetClock(func() time.Time { return now.Add(elapsed) })
+
+		err = service.Sync(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		want := task.TaskPhaseCompleted
+		if elapsed < time.Minute {
+			want = task.TaskPhaseRunning
+		}
+
+		if got := onlyTask(t, service); got.Status.Phase != want {
+			t.Fatalf("got phase %s %s after the first sync, want %s", got.Status.Phase, elapsed, want)
+		}
 	}
 }
 

@@ -6,9 +6,9 @@ cilium:
     - "--log-opt=format=json-ts"
     - "--log-opt=level=warn"
 
-  # Allow running Cilium on a single node cluster.
+  # Survive the loss of a node; the bootstrap install sets 1 until more nodes join.
   operator:
-    replicas: 1
+    replicas: 2
     # Restart the operator when cilium-config changes, e.g. when ArgoCD
     # applies cluster values on top of the bootstrap install.
     rollOutPods: true

@@ -1,0 +1,204 @@
+package views
+
+import "strconv"
+
+// fonts are the web fonts of website.css, which every page preloads so that
+// they are ready before the first paint, like in up.
+var fonts = []string{
+	"/static/vendor/fonts/inter-5.1.1-latin-wght-normal.woff2",
+	"/static/vendor/fonts/jetbrains-mono-5.1.2-latin-wght-normal.woff2",
+}
+
+// head renders the elements of the head that every page shares.
+templ head(title string) {
+	<meta charset="utf-8"/>
+	<meta name="viewport" content="width=device-width, initial-scale=1"/>
+	<meta name="color-scheme" content="light dark"/>
+	<meta name="theme-color" content="#e91e63"/>
+	<title>{ title }</title>
+	for _, font := range fonts {
+		<link rel="preload" href={ font } as="font" type="font/woff2" crossorigin/>
+	}
+	<link rel="stylesheet" href={ HighlightPath }/>
+	<link rel="stylesheet" href="/static/website.css"/>
+	<link rel="icon" type="image/svg+xml" href="/static/favicon.svg"/>
+}
+
+// mark renders the monogram of the favicon: "nf" in pixels on a tile of the
+// theme color.
+templ mark() {
+	<svg class="mark" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+		<rect class="mark-tile" width="16" height="16" rx="3"></rect>
+		<path class="mark-glyph" d="M3 7h3v1h-3zM3 8h1v4h-1zM6 8h1v4h-1zM10 5h2v1h-2zM9 6h1v1h-1zM8 7h4v1h-4zM9 8h1v4h-1z"></path>
+	</svg>
+}
+
+// siteLayout is the frame of the public pages: a header with the navigation
+// and a footer around the content, on a Game of Life board like the plain
+// pages of up.
+templ siteLayout(c Chrome, p Page) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			@head(c.title(p))
+			if p.Description != "" {
+				<meta name="description" content={ p.Description }/>
+				<meta property="og:description" content={ p.Description }/>
+			}
+			<meta property="og:title" content={ c.title(p) }/>
+			<meta property="og:type" content={ p.ogType() }/>
+			<meta property="og:url" content={ c.BaseURL + p.Path }/>
+			<link rel="canonical" href={ c.BaseURL + p.Path }/>
+			<link rel="alternate" type="application/atom+xml" title={ c.Brand } href={ FeedPath }/>
+			<script src="/static/life.js" defer></script>
+			<script src="/static/site.js" defer></script>
+		</head>
+		<body>
+			<canvas class="life" aria-hidden="true"></canvas>
+			<div class="site">
+				<header class="site-header">
+					<div class="site-header-inner">
+						<a class="brand" href="/">
+							@mark()
+							<span class="brand-name">{ c.Brand }</span>
+							<span class="brand-cursor" aria-hidden="true"></span>
+						</a>
+						<nav class="site-nav" aria-label="Main">
+							@siteNavItem("/", "About", p.Active == NavAbout)
+							@siteNavItem(BlogPath, "Blog", p.Active == NavBlog)
+						</nav>
+					</div>
+				</header>
+				<main class="site-main">
+					{ children... }
+				</main>
+				<footer class="site-footer">
+					<div class="site-footer-inner">
+						<span>© { strconv.Itoa(c.Year) } { c.Owner }</span>
+						<span>
+							<a href={ templ.SafeURL(FeedPath) }>Feed</a>
+							· Built with Go, templ and htmx
+						</span>
+					</div>
+				</footer>
+			</div>
+		</body>
+	</html>
+}
+
+templ siteNavItem(href string, label string, active bool) {
+	<a
+		class={ "site-nav-item", templ.KV("active", active) }
+		href={ templ.SafeURL(href) }
+		if active {
+			aria-current="page"
+		}
+	>{ label }</a>
+}
+
+// plainLayout is the frame of pages outside of the site and the editor, such
+// as signing in and errors: a card on a Game of Life board, like the plain
+// pages of up.
+templ plainLayout(title string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			@head(title)
+			<meta name="robots" content="noindex"/>
+			<script src="/static/life.js" defer></script>
+		</head>
+		<body>
+			<main class="plain">
+				<canvas class="life" aria-hidden="true"></canvas>
+				<div class="plain-content">
+					<a href="/" aria-label="Home">
+						@mark()
+					</a>
+					{ children... }
+				</div>
+			</main>
+		</body>
+	</html>
+}
+
+// adminLayout is the frame of the editor: a sidebar with the navigation, the
+// store and the account next to the content, like the shell of up.
+templ adminLayout(a AdminChrome, title string, active string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			@head(title + " · Editor")
+			<meta name="robots" content="noindex"/>
+			<script src="/static/vendor/htmx-2.0.4.min.js"></script>
+			<script src="/static/admin.js" defer></script>
+		</head>
+		<body class="admin">
+			<div class="shell">
+				<aside class="sidebar">
+					<a class="brand" href={ templ.SafeURL(AdminPath) }>
+						@mark()
+						<span class="brand-meta">
+							<span class="brand-name">{ a.Brand }</span>
+							<span class="brand-tagline">editor</span>
+						</span>
+					</a>
+					<nav class="nav" aria-label="Editor">
+						<span class="nav-section">Content</span>
+						@adminNavItem(AdminPath, iconGrid, "Overview", active == NavOverview, -1)
+						@adminNavItem(AdminPostsPath, iconNews, "Posts", active == NavPosts, a.Posts)
+						@adminNavItem(AdminHomePath, iconHouse, "Home page", active == NavHome, -1)
+						@adminNavItem(AdminLinksPath, iconLink, "Links", active == NavLinks, -1)
+						<span class="nav-section">Website</span>
+						<a class="nav-item" href="/" target="_blank" rel="noopener">
+							@icon(iconExternal)
+							<span>View site</span>
+						</a>
+					</nav>
+					<div class="sidebar-footer">
+						<div class="store" title={ a.storeDescription() }>
+							<span class={ "store-dot", templ.KV("read-only", !a.Writable) }></span>
+							<span>{ a.storeLabel() }</span>
+						</div>
+						<div class="account">
+							if a.Identity.Picture != "" {
+								<img class="avatar" src={ a.Identity.Picture } alt="" width="30" height="30"/>
+							}
+							<span class="account-text">
+								<span class="account-name">{ a.Identity.Name }</span>
+								if a.Identity.Email != "" && a.Identity.Email != a.Identity.Name {
+									<span class="account-email">{ a.Identity.Email }</span>
+								}
+							</span>
+							<form method="post" action={ templ.SafeURL(AdminLogoutPath) }>
+								<button class="icon-button" type="submit" title="Sign out" aria-label="Sign out">
+									@icon(iconLogOut)
+								</button>
+							</form>
+						</div>
+					</div>
+				</aside>
+				<main class="main">
+					<div class="content">
+						{ children... }
+					</div>
+				</main>
+			</div>
+		</body>
+	</html>
+}
+
+templ adminNavItem(href string, name iconName, label string, active bool, count int) {
+	<a
+		class={ "nav-item", templ.KV("active", active) }
+		href={ templ.SafeURL(href) }
+		if active {
+			aria-current="page"
+		}
+	>
+		@icon(name)
+		<span>{ label }</span>
+		if count >= 0 {
+			<span class="nav-count">{ strconv.Itoa(count) }</span>
+		}
+	</a>
+}

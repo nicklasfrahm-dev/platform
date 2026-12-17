@@ -13,7 +13,8 @@ templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) 
 
 // StreamedPageHeader is a PageHeader whose title is streamed as the given
 // event, such as the title of a pull request. The placeholder is shown until
-// the stream connects. The client also uses the title for the document.
+// the stream connects. The client also uses the title for the document. The
+// title is text, which morphing drops, so it is swapped as is.
 templ StreamedPageHeader(trail []Crumb, icon atoms.IconName, event, placeholder string) {
 	@pageHeader(trail, icon, streamedPageTitle(event, placeholder), "") {
 		{ children... }
@@ -25,7 +26,7 @@ templ pageTitle(title string) {
 }
 
 templ streamedPageTitle(event, placeholder string) {
-	<span sse-swap={ event } data-document-title>{ placeholder }</span>
+	<span sse-swap={ event } hx-swap="innerHTML" data-document-title>{ placeholder }</span>
 }
 
 templ pageHeader(trail []Crumb, icon atoms.IconName, title templ.Component, description string) {

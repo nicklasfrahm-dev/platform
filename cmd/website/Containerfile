@@ -1,0 +1,30 @@
+# Build natively and cross-compile, which is much faster than emulation.
+FROM --platform=$BUILDPLATFORM docker.io/library/golang:1.27-trixie AS build
+
+ARG TARGETOS
+ARG TARGETARCH
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+# The git tag of the release, which is shown in the logs.
+ARG VERSION
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+  go build -trimpath \
+  -ldflags="-s -w -X github.com/nicklasfrahm-dev/platform/pkg/version.tag=${VERSION}" \
+  -o /out/website ./cmd/website
+
+FROM gcr.io/distroless/static-debian13:nonroot
+
+COPY --from=build /out/website /website
+
+# The image has no checkout, so it reads the content from GitHub.
+ENV WEBSITE_CONTENT_STORE=github
+
+EXPOSE 8080
+USER nonroot:nonroot
+ENTRYPOINT ["/website"]

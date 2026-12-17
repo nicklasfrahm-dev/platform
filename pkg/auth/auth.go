@@ -50,8 +50,11 @@ const (
 	// ReasonDenied means that the user is not a member of an allowed group.
 	ReasonDenied = "denied"
 
-	sessionCookie     = "up_session"
-	loginCookiePrefix = "up_login_"
+	// DefaultCookiePrefix prefixes the names of the cookies of up.
+	DefaultCookiePrefix = "up_"
+
+	sessionCookie     = "session"
+	loginCookiePrefix = "login_"
 	loginTimeout      = 10 * time.Minute
 	// maxCookieSize is the size above which browsers may drop a cookie,
 	// which would send users into a sign in loop.
@@ -96,6 +99,37 @@ type Config struct {
 	// AllowedGroups restricts access to members of these groups. Any
 	// authenticated user is allowed if it is empty.
 	AllowedGroups []string
+	// Paths are the routes of the sign in, which default to those of up.
+	Paths Paths
+	// CookiePrefix prefixes the names of the cookies, DefaultCookiePrefix by
+	// default. Services sharing a host, such as localhost, need different
+	// prefixes to keep their sessions apart.
+	CookiePrefix string
+}
+
+// Paths are the routes of the sign in. Empty fields fall back to the routes
+// of up.
+type Paths struct {
+	// Login starts the sign in, LoginPath by default.
+	Login string
+	// Logout ends the session, LogoutPath by default.
+	Logout string
+	// Home is where users end up after signing out or a failed sign in,
+	// HomePath by default. Its ReasonParam explains a failed sign in.
+	Home string
+	// Target is where users end up after signing in without a redirect,
+	// /app/ by default.
+	Target string
+}
+
+// withDefaults returns the paths with the routes of up for empty fields.
+func (p Paths) withDefaults() Paths {
+	return Paths{
+		Login:  cmp.Or(p.Login, LoginPath),
+		Logout: cmp.Or(p.Logout, LogoutPath),
+		Home:   cmp.Or(p.Home, HomePath),
+		Target: cmp.Or(p.Target, defaultTarget),
+	}
 }
 
 // Scopes returns the scopes to request, which carry the claims of the
@@ -162,6 +196,8 @@ func FromContext(ctx context.Context) (Identity, bool) {
 // Authenticator signs users in and authenticates requests.
 type Authenticator struct {
 	callbackPath string
+	paths        Paths
+	cookiePrefix string
 	oauth        *oauth2.Config
 	verifier     *oidc.IDTokenVerifier
 	allowed      []string
@@ -197,6 +233,8 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 
 	return &Authenticator{
 		callbackPath: cmp.Or(redirect.Path, "/"),
+		paths:        cfg.Paths.withDefaults(),
+		cookiePrefix: cmp.Or(cfg.CookiePrefix, DefaultCookiePrefix),
 		oauth: &oauth2.Config{
 			ClientID:    cfg.ClientID,
 			Endpoint:    endpoint,
@@ -213,8 +251,8 @@ func New(ctx context.Context, cfg Config, logger *slog.Logger) (*Authenticator, 
 
 // Register registers the sign in and sign out routes on mux.
 func (a *Authenticator) Register(mux *http.ServeMux) {
-	mux.HandleFunc("GET "+LoginPath, a.login)
-	mux.HandleFunc("POST "+LogoutPath, a.logout)
+	mux.HandleFunc("GET "+a.paths.Login, a.login)
+	mux.HandleFunc("POST "+a.paths.Logout, a.logout)
 }
 
 // Require only passes authenticated requests to next. Requests matching one
@@ -228,7 +266,7 @@ func (a *Authenticator) Register(mux *http.ServeMux) {
 // ends with the session, which also ends long-lived event streams.
 func (a *Authenticator) Require(next http.Handler, public ...string) http.Handler {
 	publicMux := http.NewServeMux()
-	for _, pattern := range slices.Concat(public, []string{LoginPath, LogoutPath}) {
+	for _, pattern := range slices.Concat(public, []string{a.paths.Login, a.paths.Logout}) {
 		publicMux.Handle(pattern, next)
 	}
 
@@ -268,7 +306,7 @@ func (a *Authenticator) Require(next http.Handler, public ...string) http.Handle
 func (a *Authenticator) authenticate(req *http.Request) (Identity, error) {
 	raw, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		cookie, err := req.Cookie(sessionCookie)
+		cookie, err := req.Cookie(a.cookiePrefix + sessionCookie)
 		if err != nil {
 			return Identity{}, errUnauthenticated
 		}
@@ -335,9 +373,9 @@ func (a *Authenticator) reject(writer http.ResponseWriter, req *http.Request, er
 
 	switch {
 	case navigation && forbidden:
-		http.Redirect(writer, req, homeWithReason(ReasonDenied), http.StatusFound)
+		http.Redirect(writer, req, a.homeWithReason(ReasonDenied), http.StatusFound)
 	case navigation:
-		target := LoginPath + "?" + url.Values{RedirectParam: {req.URL.RequestURI()}}.Encode()
+		target := a.paths.Login + "?" + url.Values{RedirectParam: {req.URL.RequestURI()}}.Encode()
 		http.Redirect(writer, req, target, http.StatusFound)
 	case forbidden:
 		problem.Write(writer, http.StatusForbidden, err.Error())
@@ -354,7 +392,7 @@ func (a *Authenticator) login(writer http.ResponseWriter, req *http.Request) {
 	flow := loginFlow{
 		Verifier: oauth2.GenerateVerifier(),
 		Nonce:    rand.Text(),
-		Redirect: localPath(req.URL.Query().Get(RedirectParam)),
+		Redirect: localPath(req.URL.Query().Get(RedirectParam), a.paths.Target),
 	}
 
 	value, err := json.Marshal(flow)
@@ -364,7 +402,8 @@ func (a *Authenticator) login(writer http.ResponseWriter, req *http.Request) {
 		return
 	}
 
-	a.setCookie(writer, loginCookiePrefix+state, base64.RawURLEncoding.EncodeToString(value), a.callbackPath, loginTimeout)
+	a.setCookie(writer, a.cookiePrefix+loginCookiePrefix+state, base64.RawURLEncoding.EncodeToString(value),
+		a.callbackPath, loginTimeout)
 
 	target := a.oauth.AuthCodeURL(state, oidc.Nonce(flow.Nonce), oauth2.S256ChallengeOption(flow.Verifier))
 	http.Redirect(writer, req, target, http.StatusFound)
@@ -389,12 +428,12 @@ func (a *Authenticator) complete(writer http.ResponseWriter, req *http.Request) 
 		}
 
 		a.logger.WarnContext(req.Context(), "Failed to sign in", slog.Any("error", err))
-		http.Redirect(writer, req, homeWithReason(reason), http.StatusFound)
+		http.Redirect(writer, req, a.homeWithReason(reason), http.StatusFound)
 
 		return
 	}
 
-	a.setCookie(writer, sessionCookie, signedIn.token, "/", time.Until(signedIn.expiry))
+	a.setCookie(writer, a.cookiePrefix+sessionCookie, signedIn.token, "/", time.Until(signedIn.expiry))
 	http.Redirect(writer, req, signedIn.redirect, http.StatusFound)
 }
 
@@ -452,7 +491,7 @@ func (a *Authenticator) exchange(writer http.ResponseWriter, req *http.Request) 
 
 // takeFlow reads and clears the cookie of the sign in with the given state.
 func (a *Authenticator) takeFlow(writer http.ResponseWriter, req *http.Request, state string) (loginFlow, error) {
-	cookie, err := req.Cookie(loginCookiePrefix + state)
+	cookie, err := req.Cookie(a.cookiePrefix + loginCookiePrefix + state)
 	if state == "" || err != nil {
 		return loginFlow{}, errLoginExpired
 	}
@@ -477,13 +516,13 @@ func (a *Authenticator) takeFlow(writer http.ResponseWriter, req *http.Request, 
 // logout clears the session. The issuer's session is left alone, so signing
 // in again may not ask for credentials.
 func (a *Authenticator) logout(writer http.ResponseWriter, req *http.Request) {
-	a.setCookie(writer, sessionCookie, "", "/", 0)
-	http.Redirect(writer, req, HomePath, http.StatusSeeOther)
+	a.setCookie(writer, a.cookiePrefix+sessionCookie, "", "/", 0)
+	http.Redirect(writer, req, a.paths.Home, http.StatusSeeOther)
 }
 
 // homeWithReason returns the landing page explaining why a sign in failed.
-func homeWithReason(reason string) string {
-	return HomePath + "?" + url.Values{ReasonParam: {reason}}.Encode()
+func (a *Authenticator) homeWithReason(reason string) string {
+	return a.paths.Home + "?" + url.Values{ReasonParam: {reason}}.Encode()
 }
 
 // setCookie sets a cookie for maxAge, or deletes it if maxAge is not positive.
@@ -509,12 +548,12 @@ func (a *Authenticator) setCookie(writer http.ResponseWriter, name, value, path 
 }
 
 // localPath returns target if it is a path on this server, which prevents
-// open redirects, and the overview otherwise.
-func localPath(target string) string {
+// open redirects, and fallback otherwise.
+func localPath(target, fallback string) string {
 	parsed, err := url.Parse(target)
 	if err != nil || parsed.Scheme != "" || parsed.Host != "" ||
 		!strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") || strings.Contains(target, "\\") {
-		return defaultTarget
+		return fallback
 	}
 
 	return target

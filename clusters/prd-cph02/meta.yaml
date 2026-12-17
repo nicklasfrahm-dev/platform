@@ -27,34 +27,34 @@ pools:
   - name: controlplane
     role: controlplane
     nodes:
-      - name: alpaca
+      - name: nuc-0001
         host: 10.0.20.1
-      - name: bison
+      - name: nuc-0002
         host: 10.0.20.2
-      - name: camel
+      - name: nuc-0003
         host: 10.0.20.3
-  # deer turned off due to noise complaints and low wife acceptance factor.
+  # tower-0001 turned off due to noise complaints and low wife acceptance factor.
   # - name: gpu
   #   role: worker
   #   nodes:
-  #     - name: deer
+  #     - name: tower-0001
   #       host: 10.0.20.4
   - name: pi5
     role: worker
     nodes:
-      - name: elk
+      - name: raspi5-0001
         host: 10.0.20.5
   - name: pi4
     role: worker
     nodes:
-      - name: fox
+      - name: raspi4b-0001
         host: 10.0.20.6
-      - name: genet
+      - name: raspi4b-0002
         host: 10.0.20.7
   - name: odroidc4
     role: worker
     nodes:
-      - name: hyena
+      - name: odroidc4-0001
         host: 10.0.20.8
-      - name: ibis
+      - name: odroidc4-0002
         host: 10.0.20.9

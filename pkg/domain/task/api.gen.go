@@ -64,6 +64,30 @@ func (e TaskPhase) Valid() bool {
 	}
 }
 
+// Defines values for TaskStepPhase.
+const (
+	TaskStepPhaseFailed    TaskStepPhase = "Failed"
+	TaskStepPhasePending   TaskStepPhase = "Pending"
+	TaskStepPhaseRunning   TaskStepPhase = "Running"
+	TaskStepPhaseSucceeded TaskStepPhase = "Succeeded"
+)
+
+// Valid indicates whether the value is a known member of the TaskStepPhase enum.
+func (e TaskStepPhase) Valid() bool {
+	switch e {
+	case TaskStepPhaseFailed:
+		return true
+	case TaskStepPhasePending:
+		return true
+	case TaskStepPhaseRunning:
+		return true
+	case TaskStepPhaseSucceeded:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TaskType.
 const (
 	ChartRelease      TaskType = "ChartRelease"
@@ -284,8 +308,39 @@ type TaskStatus struct {
 	// pull request was closed.
 	Phase       TaskPhase    `json:"phase"`
 	PullRequest *PullRequest `json:"pullRequest,omitempty"`
-	UpdatedAt   time.Time    `json:"updatedAt"`
+
+	// Steps The steps that a task executes its plan in, in order, with their
+	// progress. Tasks that open a pull request have no steps.
+	Steps     []TaskStep `json:"steps,omitempty"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
+
+// TaskStep A step that a task executes its plan in.
+type TaskStep struct {
+	CompletedAt *time.Time `json:"completedAt,omitempty"`
+
+	// Name What the step does, in PascalCase. TalosRollout tasks upgrade a
+	// node with UpgradeTalos, wait for it with WaitForUpgrade and apply
+	// its config with ApplyConfig.
+	//
+	//
+	// Example: ApplyConfig
+	Name string `json:"name"`
+
+	// Phase Pending steps have not started yet. Running steps are in progress.
+	// Succeeded steps are done. Failed steps failed the task.
+	Phase     TaskStepPhase `json:"phase"`
+	StartedAt *time.Time    `json:"startedAt,omitempty"`
+
+	// Target What the step acts on, such as the name of a node.
+	//
+	// Example: nuc-0001
+	Target string `json:"target"`
+}
+
+// TaskStepPhase Pending steps have not started yet. Running steps are in progress.
+// Succeeded steps are done. Failed steps failed the task.
+type TaskStepPhase string
 
 // TaskTarget defines model for TaskTarget.
 type TaskTarget struct {

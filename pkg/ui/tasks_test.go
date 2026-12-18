@@ -469,3 +469,45 @@ func TestTaskRollouts(t *testing.T) {
 		t.Errorf("task of a rollout mentions a pull request:\n%s", detail)
 	}
 }
+
+func TestTaskSteps(t *testing.T) {
+	t.Parallel()
+
+	const node = "seeedcm4-0001"
+
+	started := time.Date(2026, 12, 18, 16, 18, 25, 0, time.UTC)
+	upgraded := started.Add(41 * time.Second)
+
+	running := rolloutTask(plannedRollout, task.TaskPhaseRunning, nil)
+	running.Status.Steps = []task.TaskStep{
+		{
+			Name: "UpgradeTalos", Target: node, Phase: task.TaskStepPhaseSucceeded,
+			StartedAt: &started, CompletedAt: &upgraded,
+		},
+		{Name: "WaitForUpgrade", Target: node, Phase: task.TaskStepPhaseRunning, StartedAt: &upgraded},
+		{Name: "ApplyConfig", Target: node, Phase: task.TaskStepPhasePending},
+	}
+
+	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
+		running,
+		rolloutTask(queuedRollout, task.TaskPhaseOpen, nil),
+	}})
+
+	// A running task shows its steps, how far it got and how long the
+	// completed steps took.
+	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
+	for _, want := range []string{
+		"Steps", ">1/3<", "UpgradeTalos", "WaitForUpgrade", "ApplyConfig", node, ">41s<",
+		`class="spinner"`, "step-pending", `datetime="2026-12-18T16:19:06Z"`,
+	} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("task does not contain %q:\n%s", want, detail)
+		}
+	}
+
+	// Tasks without steps show none.
+	_, queued := openStream(t, server.URL+"/app/events/tasks/"+queuedRollout).next(t, 4)
+	if strings.Contains(queued, `class="steps"`) {
+		t.Errorf("task without steps shows steps:\n%s", queued)
+	}
+}

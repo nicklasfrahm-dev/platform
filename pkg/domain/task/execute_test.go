@@ -16,8 +16,8 @@ import (
 
 var errExecute = errors.New("node did not come back")
 
-// fakeExecutor returns plan or planErr and executes plans in a step, which
-// fails with executeErr.
+// fakeExecutor returns plan or planErr and executes plans in the steps of
+// plannedSteps, of which the last fails with executeErr.
 type fakeExecutor struct {
 	plan       json.RawMessage
 	planErr    error
@@ -34,14 +34,44 @@ var plannedCommit = task.TaskCommit{ //nolint:gochecknoglobals // A fixture of t
 	Url:   "https://github.com/example/platform/commit/9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4",
 }
 
+// executedNode is the node that the plans of fakeExecutor roll out.
+const executedNode = "alpaca"
+
+// plannedSteps are the steps of the plans of fakeExecutor.
+func plannedSteps() []task.TaskStep {
+	return []task.TaskStep{
+		{Name: "UpgradeTalos", Target: executedNode, Phase: task.TaskStepPhasePending},
+		{Name: "ApplyConfig", Target: executedNode, Phase: task.TaskStepPhasePending},
+	}
+}
+
 func (e *fakeExecutor) Plan(context.Context, task.TaskSpec) (task.Plan, error) {
 	commit := plannedCommit
 
-	return task.Plan{Commit: &commit, Data: e.plan}, e.planErr
+	return task.Plan{Commit: &commit, Steps: plannedSteps(), Data: e.plan}, e.planErr
 }
 
-func (e *fakeExecutor) Execute(ctx workflow.Context, _ task.TaskSpec, plan json.RawMessage) error {
-	_, err := ctx.Step("execute", func(context.Context) (json.RawMessage, error) {
+func (e *fakeExecutor) Execute(
+	ctx workflow.Context, _ task.TaskSpec, plan json.RawMessage, progress task.Progress,
+) error {
+	err := progress.Start(ctx, 0)
+	if err != nil {
+		return err //nolint:wrapcheck // The test compares the error.
+	}
+
+	_, err = ctx.Step("upgrade", func(context.Context) (json.RawMessage, error) {
+		return nil, nil
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // The test compares the error of the step.
+	}
+
+	err = progress.Start(ctx, 1)
+	if err != nil {
+		return err //nolint:wrapcheck // The test compares the error.
+	}
+
+	_, err = ctx.Step("execute", func(context.Context) (json.RawMessage, error) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 
@@ -68,6 +98,8 @@ type executedTest struct {
 	wantPhase    task.TaskPhase
 	wantMessage  string
 	wantExecuted int
+	// wantSteps are the phases that the planned steps end in.
+	wantSteps []task.TaskStepPhase
 }
 
 func executedTests() []executedTest {
@@ -79,6 +111,7 @@ func executedTests() []executedTest {
 			executor:     &fakeExecutor{plan: json.RawMessage(plan)},
 			wantPhase:    task.TaskPhaseCompleted,
 			wantExecuted: 1,
+			wantSteps:    []task.TaskStepPhase{task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded},
 		},
 		{
 			name:        "nothing to do",
@@ -92,7 +125,27 @@ func executedTests() []executedTest {
 			wantPhase:    task.TaskPhaseFailed,
 			wantMessage:  "failed to execute task: " + errExecute.Error(),
 			wantExecuted: 1,
+			wantSteps:    []task.TaskStepPhase{task.TaskStepPhaseSucceeded, task.TaskStepPhaseFailed},
 		},
+	}
+}
+
+// assertSteps checks that the steps of a task ended in the phases of
+// wantSteps, each started and completed.
+func (test executedTest) assertSteps(t *testing.T, got []task.TaskStep) {
+	t.Helper()
+
+	if len(got) != len(test.wantSteps) {
+		t.Fatalf("got steps %+v, want phases %q", got, test.wantSteps)
+	}
+
+	for i, step := range got {
+		want := plannedSteps()[i]
+		if step.Name != want.Name || step.Target != want.Target || step.Phase != test.wantSteps[i] ||
+			step.StartedAt == nil || step.CompletedAt == nil || step.CompletedAt.Before(*step.StartedAt) {
+			t.Fatalf("got step %d %+v, want %s %s %s, started and completed",
+				i, step, want.Name, want.Target, test.wantSteps[i])
+		}
 	}
 }
 
@@ -126,6 +179,7 @@ func TestCreateExecuted(t *testing.T) {
 				t.Fatalf("got commit %+v, want %+v if planned", got.Status.Commit, plannedCommit)
 			}
 
+			test.assertSteps(t, got.Status.Steps)
 			test.assertExecuted(t, store)
 		})
 	}
@@ -205,18 +259,25 @@ func TestToWorkflowTaskExecuted(t *testing.T) {
 	}
 }
 
-// gatedExecutor executes plans in a step that waits until its gate is
+// gatedExecutor executes plans in a single step that waits until its gate is
 // closed.
 type gatedExecutor struct {
 	gate chan struct{}
 }
 
 func (*gatedExecutor) Plan(context.Context, task.TaskSpec) (task.Plan, error) {
-	return task.Plan{Data: json.RawMessage(`{}`)}, nil
+	return task.Plan{Steps: plannedSteps()[:1], Data: json.RawMessage(`{}`)}, nil
 }
 
-func (e *gatedExecutor) Execute(ctx workflow.Context, _ task.TaskSpec, _ json.RawMessage) error {
-	_, err := ctx.Step("execute", func(ctx context.Context) (json.RawMessage, error) {
+func (e *gatedExecutor) Execute(
+	ctx workflow.Context, _ task.TaskSpec, _ json.RawMessage, progress task.Progress,
+) error {
+	err := progress.Start(ctx, 0)
+	if err != nil {
+		return err //nolint:wrapcheck // The test compares the error.
+	}
+
+	_, err = ctx.Step("execute", func(ctx context.Context) (json.RawMessage, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -243,8 +304,10 @@ func TestCreateExecutedQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The task shows the step that it executes while it runs.
 	waitForTask(t, service, first.Metadata.Name, func(got task.Task) bool {
-		return got.Status.Phase == task.TaskPhaseRunning
+		return got.Status.Phase == task.TaskPhaseRunning && len(got.Status.Steps) == 1 &&
+			got.Status.Steps[0].Phase == task.TaskStepPhaseRunning && got.Status.Steps[0].StartedAt != nil
 	})
 
 	second, err := service.Create(t.Context(), talosSpec())

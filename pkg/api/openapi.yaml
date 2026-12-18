@@ -1917,12 +1917,51 @@ components:
         commit:
           $ref: "#/components/schemas/TaskCommit"
           x-go-type-skip-optional-pointer: false
+        steps:
+          type: array
+          description: |
+            The steps that a task executes its plan in, in order, with their
+            progress. Tasks that open a pull request have no steps.
+          items:
+            $ref: "#/components/schemas/TaskStep"
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    TaskStepPhase:
+      type: string
+      description: |
+        Pending steps have not started yet. Running steps are in progress.
+        Succeeded steps are done. Failed steps failed the task.
+      enum: [Pending, Running, Succeeded, Failed]
+    TaskStep:
+      type: object
+      description: A step that a task executes its plan in.
+      required: [name, target, phase]
+      properties:
+        name:
+          type: string
+          description: |
+            What the step does, in PascalCase. TalosRollout tasks upgrade a
+            node with UpgradeTalos, wait for it with WaitForUpgrade and apply
+            its config with ApplyConfig.
+          example: ApplyConfig
+        target:
+          type: string
+          description: What the step acts on, such as the name of a node.
+          example: nuc-0001
+        phase:
+          $ref: "#/components/schemas/TaskStepPhase"
+        startedAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
+        completedAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
     TaskCommit:
       type: object
       description: |

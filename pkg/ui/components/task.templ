@@ -3,6 +3,7 @@ package components
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -127,6 +128,9 @@ templ TaskDetail(t task.Task) {
 			} else {
 				@pullRequestPanel(t)
 			}
+			if len(t.Status.Steps) > 0 {
+				@taskSteps(t.Status.Steps)
+			}
 		</div>
 		<aside class="detail-aside">
 			@IconPanel(atoms.IconInfo, "Details", nil) {
@@ -172,6 +176,53 @@ templ rolloutCommit(t task.Task) {
 		} else {
 			@Empty(atoms.IconCommit, "No commit", "The rollout has not planned its commit yet.")
 		}
+	}
+}
+
+// taskSteps shows the steps of an executed task in the order it runs them,
+// with how many of them succeeded.
+templ taskSteps(steps []task.TaskStep) {
+	@IconPanel(atoms.IconTasks, "Steps", atoms.Badge(stepCount(steps), stepsTone(steps))) {
+		<ol class="steps">
+			for _, step := range steps {
+				<li class={ "step", "step-" + strings.ToLower(string(step.Phase)) }>
+					<span class="step-marker" title={ string(step.Phase) }>
+						@stepMarker(step.Phase)
+					</span>
+					<span class="step-body">
+						<span class="step-name">{ step.Name }</span>
+						<span class="mono step-target">{ step.Target }</span>
+					</span>
+					<span class="step-time">
+						@stepTime(step)
+					</span>
+				</li>
+			}
+		</ol>
+	}
+}
+
+// stepMarker shows the phase of a step.
+templ stepMarker(phase task.TaskStepPhase) {
+	switch phase {
+		case task.TaskStepPhaseRunning:
+			@atoms.Spinner()
+		case task.TaskStepPhaseSucceeded:
+			@atoms.Icon(atoms.IconCheck)
+		case task.TaskStepPhaseFailed:
+			@atoms.Icon(atoms.IconAlert)
+		default:
+			<span class="step-dot"></span>
+	}
+}
+
+// stepTime shows how long a step took, or since when it runs.
+templ stepTime(step task.TaskStep) {
+	if step.StartedAt != nil && step.CompletedAt != nil {
+		{ formatDuration(step.CompletedAt.Sub(*step.StartedAt)) }
+	} else if step.StartedAt != nil {
+		{ "started " }
+		@atoms.Timestamp(*step.StartedAt)
 	}
 }
 
@@ -328,6 +379,46 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 	default:
 		return atoms.ToneNeutral
 	}
+}
+
+// stepCount counts the steps that succeeded of all steps, such as 2/6.
+func stepCount(steps []task.TaskStep) string {
+	succeeded := 0
+
+	for _, step := range steps {
+		if step.Phase == task.TaskStepPhaseSucceeded {
+			succeeded++
+		}
+	}
+
+	return strconv.Itoa(succeeded) + "/" + strconv.Itoa(len(steps))
+}
+
+// stepsTone is the tone of the progress of steps: danger once one failed,
+// success once all succeeded.
+func stepsTone(steps []task.TaskStep) atoms.Tone {
+	succeeded := 0
+
+	for _, step := range steps {
+		switch step.Phase {
+		case task.TaskStepPhaseFailed:
+			return atoms.ToneDanger
+		case task.TaskStepPhaseSucceeded:
+			succeeded++
+		case task.TaskStepPhasePending, task.TaskStepPhaseRunning:
+		}
+	}
+
+	if succeeded == len(steps) {
+		return atoms.ToneSuccess
+	}
+
+	return atoms.ToneInfo
+}
+
+// formatDuration formats how long a step took to the second, such as 3m12s.
+func formatDuration(d time.Duration) string {
+	return d.Round(time.Second).String()
 }
 
 // TaskTargetURL returns the UI page of the object a task changes, or the page

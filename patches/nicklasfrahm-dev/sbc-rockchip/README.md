@@ -6,7 +6,8 @@ SD card alone. Upstream's
 [siderolabs/sbc-rockchip](https://github.com/siderolabs/sbc-rockchip) has a
 `nanopi-r5s` overlay, but it can only boot from the disk Talos is installed on.
 The BootROM can't load u-boot from NVMe, and upstream's u-boot and GRUB can't
-boot Talos from it either. This overlay fixes both. It leaves the eMMC alone.
+boot Talos from it either. This overlay fixes both. It doesn't use the eMMC,
+apart from clearing any bootloader on it (see below).
 
 The installer picks the layout from the install disk:
 
@@ -35,6 +36,12 @@ Three things make that work:
   that differ, and refuses to touch a card with a mounted partition. `uboot`
   also sets the boot order to `mmc1 nvme usb` (SD card, NVMe, USB), so u-boot
   never boots whatever the eMMC (`mmc0`) holds.
+- **Our u-boot runs at all.** The BootROM checks the eMMC before the SD card,
+  so a bootloader on the eMMC (e.g. from a vendor or Ubuntu image) runs
+  instead of the SD card's u-boot. So a split install also zeroes the eMMC from
+  sector 64 up to its first partition (at most 16 MiB), which holds the
+  idbloader and u-boot.itb. The eMMC's partition tables and partitions are
+  left alone.
 - **GRUB finds its partition.** Talos' `grub-install` hardcodes
   `(hd0,gpt3)`, and u-boot lists the MMC disks before the NVMe. The overlay
   installer copies the label-search GRUB from `../sbc-amlogic/grub` over it
@@ -51,9 +58,9 @@ u-boot from sector 64 (32 KiB), past the GPT's 34 sectors.
   on the ESP, plus the label-search GRUB. On a single-disk install it writes
   u-boot at sector 64 of the install disk, as upstream does. On a split one it
   prepares the SD card as above. It only touches disks other than the install
-  disk on a NanoPi R5S (devicetree `compatible`), so never under `imager`. It
-  never touches the eMMC and refuses it as an install disk, since u-boot
-  doesn't boot from it.
+  disk on a NanoPi R5S (devicetree `compatible`), so never under `imager`. On
+  the eMMC it only clears the bootloader area, and it refuses the eMMC as an
+  install disk, since u-boot doesn't boot from it.
 - `uboot`: mainline u-boot (nixpkgs' default version), configured like
   nixpkgs' `ubootNanoPiR5S` plus the PCIe 3.0 PHY and the boot order above,
   built with Rockchip's TPL and BL31 from
@@ -141,10 +148,12 @@ back and break the NVMe boot.
 - **Not yet booted on hardware.** The installer's SD card and GRUB handling is
   covered by `go test`. u-boot's NVMe boot through `pcie3x2` is untested on
   the board.
-- **A bootloader on the eMMC wins.** The RK3568 BootROM checks the eMMC before
-  the SD card, so if the eMMC holds a loader at sector 64, it runs instead of
-  this u-boot. The overlay never writes the eMMC; if that happens, clear the
-  eMMC's sector 64 by hand.
+- **A bootloader on the eMMC wins until a split install clears it.** The RK3568
+  BootROM checks the eMMC before the SD card, so a board with a bootloader on
+  its eMMC runs that one, not this u-boot, even when booting the installer SD
+  (it usually boots the card's contents anyway, which hides this). The
+  installer clears it during the split install, so the reboot after it is the
+  first to run this u-boot.
 - **Debugging needs a UART adapter.** u-boot logs only to the 3-pin debug
   header (`ttyS2`, 1500000 baud).
 - **A split install takes over the SD card.** The installer erases its

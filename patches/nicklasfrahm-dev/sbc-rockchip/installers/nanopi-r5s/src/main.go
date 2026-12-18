@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/siderolabs/go-copy/copy"
@@ -48,6 +49,9 @@ const (
 	compatible = "friendlyarm,nanopi-r5s"
 
 	sectorSize = 512
+	// Where a bootloader on the eMMC ends at the latest: idbloader at sector 64
+	// and u-boot.itb at 8 MiB, before the first partition at 16 MiB.
+	loaderAreaEnd = 16 * 1024 * 1024
 	// Protective MBR, primary GPT header and 32 sectors of partition entries.
 	primaryGPTSectors = 34
 	// Backup partition entries and backup GPT header at the end of the disk.
@@ -85,7 +89,9 @@ func main() {
 //   - anything else on the board (NVMe, USB): split. The SD card becomes a
 //     u-boot carrier with no partition table.
 //
-// The eMMC is never touched, and refused as an install disk.
+// The eMMC is refused as an install disk. On a split install its bootloader
+// area is cleared, since the BootROM would run a bootloader there before the
+// SD card's; its partitions are left alone.
 type NanoPiR5SInstaller struct{}
 
 type nanoPiR5SExtraOptions struct{}
@@ -157,7 +163,8 @@ func (i *NanoPiR5SInstaller) Install(_ context.Context, options overlay.InstallO
 // prepareSplitBoot makes the SD card a u-boot carrier for booting Talos from
 // installDisk: u-boot at sector 64 and no partition table, so u-boot finds
 // nothing to boot on it (such as the Talos it may have booted from) and moves
-// on. The eMMC is left alone; u-boot skips it (see package.nix).
+// on. On the eMMC only the bootloader area is cleared (emmcLoaderRegions); u-boot
+// skips the eMMC (see package.nix).
 func prepareSplitBoot(installDisk string, image []byte) error {
 	sd, err := findMMC(false)
 	if err != nil {
@@ -168,7 +175,74 @@ func prepareSplitBoot(installDisk string, image []byte) error {
 		return fmt.Errorf("%s can't hold u-boot and there is no SD card to carry it", installDisk)
 	}
 
-	return writeRegions(filepath.Join(devPath, sd), append(gptRegions(), region{data: image, off: ubootOffset}))
+	if err := writeRegions(filepath.Join(devPath, sd), append(gptRegions(), region{data: image, off: ubootOffset})); err != nil {
+		return err
+	}
+
+	emmc, err := findMMC(true)
+	if err != nil {
+		return err
+	}
+
+	if emmc == "" {
+		return nil
+	}
+
+	loader, err := emmcLoaderRegions(emmc)
+	if err != nil {
+		return err
+	}
+
+	return writeRegions(filepath.Join(devPath, emmc), loader)
+}
+
+// emmcLoaderRegions returns the zeroes that clear any bootloader from the eMMC
+// named emmc: everything from sector 64 up to its first partition, at most
+// loaderAreaEnd, and never the GPT at either end. There's nothing to clear if
+// a partition starts at sector 64 or before, as no bootloader fits there. The BootROM checks the eMMC
+// before the SD card, so a bootloader left there (such as the one a vendor or
+// Ubuntu image installs) would run instead of the SD card's u-boot. The
+// eMMC's partitions are left alone.
+func emmcLoaderRegions(emmc string) ([]region, error) {
+	end := int64(loaderAreaEnd)
+
+	partitions, err := filepath.Glob(filepath.Join(sysBlockPath, emmc, emmc+"p*", "start"))
+	if err != nil {
+		return nil, err
+	}
+
+	for _, path := range partitions {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+
+		start, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse %s: %w", path, err)
+		}
+
+		end = min(end, start*sectorSize)
+	}
+
+	f, err := os.Open(filepath.Join(devPath, emmc))
+	if err != nil {
+		return nil, err
+	}
+
+	defer f.Close() //nolint:errcheck
+
+	size, err := f.Seek(0, io.SeekEnd)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get the size of %s: %w", emmc, err)
+	}
+
+	end = min(end, size-backupGPTSectors*sectorSize)
+	if end <= ubootOffset {
+		return nil, nil
+	}
+
+	return []region{{data: make([]byte, end-ubootOffset), off: ubootOffset}}, nil
 }
 
 // writeAt writes data to path at off and syncs it. The sync matters for the

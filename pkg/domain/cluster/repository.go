@@ -102,6 +102,8 @@ type releaseFile struct {
 // State is the raw cluster configuration at a single revision.
 type State struct {
 	Revision configuration.Revision
+	// FS holds the files of the revision.
+	FS       fs.FS
 	Clusters []Meta
 	Deployed []DeployedCluster
 	// Charts maps the charts in charts/ to their versions.
@@ -141,7 +143,13 @@ func (r *Repository) Load(ctx context.Context) (*State, error) {
 		return nil, fmt.Errorf("failed to read chart versions: %w", err)
 	}
 
-	return &State{Revision: snapshot.Revision, Clusters: clusters, Deployed: deployed, Charts: charts}, nil
+	return &State{
+		Revision: snapshot.Revision,
+		FS:       snapshot.FS,
+		Clusters: clusters,
+		Deployed: deployed,
+		Charts:   charts,
+	}, nil
 }
 
 // ReadMetas reads the meta.yaml of every cluster in fsys, sorted by directory.

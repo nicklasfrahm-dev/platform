@@ -347,6 +347,20 @@ func createErrorTests() []createErrorTest {
 			spec:  task.TaskSpec{Type: task.ChartUpgrade, Application: target, Version: pinnedVersion},
 			err:   task.ErrInvalid,
 		},
+		{
+			name:  "cluster upgrade with targets",
+			store: &fakeStore{},
+			spec: task.TaskSpec{
+				Type: task.KubernetesUpgrade, Application: clusterName, Targets: []task.TaskTarget{{Service: target}},
+			},
+			err: task.ErrInvalid,
+		},
+		{
+			name:  "cluster upgrade with version",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.TalosUpgrade, Application: clusterName, Version: pinnedVersion},
+			err:   task.ErrInvalid,
+		},
 	}
 }
 

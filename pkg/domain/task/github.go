@@ -148,6 +148,9 @@ type pullRequest struct {
 	UpdatedAt time.Time  `json:"updated_at"` //nolint:tagliatelle // Defined by the GitHub API.
 	MergedAt  *time.Time `json:"merged_at"`  //nolint:tagliatelle // Defined by the GitHub API.
 	Labels    []label    `json:"labels"`
+	// AutoMerge is set if the pull request is merged automatically. GitHub's
+	// issue resources do not have it.
+	AutoMerge *struct{} `json:"auto_merge"` //nolint:tagliatelle // Defined by the GitHub API.
 }
 
 // label is a label of an issue or pull request.
@@ -186,6 +189,11 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		return nil, err
 	}
 
+	autoMerge, err := g.autoMerge(ctx)
+	if err != nil {
+		return nil, err
+	}
+
 	tasks := make([]Task, 0, len(issues))
 
 	for _, item := range issues {
@@ -194,6 +202,9 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		}
 
 		item.MergedAt = item.PullRequest.MergedAt
+		if autoMerge[item.Number] {
+			item.AutoMerge = &struct{}{}
+		}
 
 		if task, ok := toTask(item.pullRequest); ok {
 			tasks = append(tasks, task)
@@ -431,6 +442,34 @@ func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
 	return nil
 }
 
+// autoMerge returns the numbers of the most recent open pull requests that
+// are merged automatically, which GitHub's issue resources do not tell.
+func (g *GitHub) autoMerge(ctx context.Context) (map[int]bool, error) {
+	query := url.Values{
+		keyState:    {"open"},
+		"sort":      {"created"},
+		"direction": {"desc"},
+		"per_page":  {strconv.Itoa(listLimit)},
+	}
+
+	var pulls []pullRequest
+
+	err := g.do(ctx, http.MethodGet, g.repoPath("pulls")+"?"+query.Encode(), nil, &pulls)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list open pull requests: %w", err)
+	}
+
+	enabled := make(map[int]bool, len(pulls))
+
+	for _, pull := range pulls {
+		if pull.AutoMerge != nil {
+			enabled[pull.Number] = true
+		}
+	}
+
+	return enabled, nil
+}
+
 // openPullRequest returns the open pull request of a branch, if any.
 func (g *GitHub) openPullRequest(ctx context.Context, branch string) (pullRequest, bool, error) {
 	query := url.Values{
@@ -549,11 +588,12 @@ func toTask(pull pullRequest) (Task, bool) {
 		CreatedAt: pull.CreatedAt,
 		UpdatedAt: pull.UpdatedAt,
 		PullRequest: &PullRequest{
-			Number: pull.Number,
-			Url:    pull.HTMLURL,
-			Title:  pull.Title,
-			Branch: BranchPrefix + mark.ID,
-			State:  PullRequestStateOpen,
+			Number:    pull.Number,
+			Url:       pull.HTMLURL,
+			Title:     pull.Title,
+			Branch:    BranchPrefix + mark.ID,
+			State:     PullRequestStateOpen,
+			AutoMerge: pull.AutoMerge != nil,
 		},
 	}
 

@@ -127,26 +127,33 @@ partition table through the backup GPT header. See Motivation for the mechanism
 and `validation/` for what's checked in QEMU. **Booted on a real ODROID-C4** -
 see Known issues.
 
+A node booted from a Talos image counts as installed on that disk (Talos finds
+its META partition there), so it provisions that disk and never installs to
+another one, whatever the machine config's disk selector says. So the layouts
+below that keep Talos off the microSD start by writing Talos to its disk
+directly; the installer then maintains the layout on every upgrade. (The
+`sbc-rockchip` overlay's installer SD, which boots Talos without a META
+partition so it does install elsewhere, could do the same here.)
+
 ### u-boot in eMMC boot0, Talos on the eMMC (needs an eMMC module)
 
 The BootROM checks the eMMC's main area, then its boot0 partition, before
-the microSD card. Boot any Talos microSD card (single-microSD above), then
-install to the eMMC (`diskSelector: disk.transport == "mmc"` and the eMMC's
-size, or its path). The installer lays the eMMC out as one disk: the FIP at
-sector 1 of the main area with the GPT relocated, and u-boot in the boot1 and
-boot0 partitions. Remove the microSD card before the node reboots. Later
-upgrades update both again whenever u-boot changes. Not yet tried on hardware.
+the microSD card. boot0 can't be written from a USB eMMC adapter, so the first
+boot borrows a u-boot carrier:
+
+1. Write `metal-arm64-odroid-c4.raw` to the eMMC module (e.g. with
+   Hardkernel's USB adapter), and the u-boot carrier to a microSD card with
+   `odroid-c4-flash-carrier /dev/sdX`.
+2. Boot with both inserted; u-boot from the microSD boots Talos from the
+   eMMC. Apply the machine config.
+3. Run `talosctl upgrade` once with the installer image (see Upgrading), even
+   for the same Talos version. With the eMMC as the install disk, the installer
+   lays it out as one disk: the FIP at sector 1 of the main area with the GPT
+   relocated, and u-boot in the boot1 and boot0 partitions.
+4. Remove the microSD card. Later upgrades update both again whenever u-boot
+   changes. Not yet tried on hardware.
 
 ### u-boot on microSD, Talos on USB (USB is the system disk)
-
-Boot the single-microSD card above, then install to the USB disk (the pool's
-`diskSelector: disk.transport == "usb"`). The installer writes Talos to the USB
-disk and turns the microSD card it booted from into the u-boot carrier,
-removing the Talos on it, which would otherwise boot first. The card's
-partitions mustn't be mounted, as they aren't in maintenance mode. Upgrades
-refresh the carrier's FIP whenever u-boot changes.
-
-To prepare the disks by hand instead:
 
 ```bash
 odroid-c4-flash-carrier /dev/sdX                                            # microSD: u-boot carrier
@@ -156,7 +163,13 @@ dd if=_out/metal-arm64-odroid-c4.raw of=/dev/sdY bs=4M conv=fsync status=progres
 The USB disk keeps a **standard GPT** (primary header at LBA 1; its entries
 just start at LBA 4097) because the FIP isn't on it; it lives on the microSD.
 The BootROM can't boot from USB itself, so u-boot comes up from the microSD,
-scans the USB drive and boots Talos from it.
+scans the USB drive and boots Talos from it, in maintenance mode on first
+boot; apply the machine config (the pool's
+`diskSelector: disk.transport == "usb"`). Every upgrade runs the installer with
+the USB disk as the install disk, which keeps the microSD a carrier: it
+refreshes the FIP whenever u-boot changes, and replaces a card that holds
+anything else (such as a Talos install, which u-boot would boot first) with a
+fresh carrier, unless one of its partitions is mounted.
 
 Override `TALOS_VERSION`, `OUT_DIR`, or `REGISTRY_PORT` as environment
 variables if you need a different pin than `package.nix`'s defaults.

@@ -167,6 +167,16 @@ func pullRequestTests(t *testing.T) []pullRequestTest {
 			payload: pullRequestPayload(t, "reopened", repository, "open", "null", task.Label),
 			want:    task.EventUpdated + " " + taskID + ":updated:reopened:delivery-1",
 		},
+		{
+			name:    "auto-merge enabled",
+			payload: pullRequestPayload(t, "auto_merge_enabled", repository, "open", "null", task.Label),
+			want:    task.EventUpdated + " " + taskID + ":updated:auto-merge:delivery-1",
+		},
+		{
+			name:    "auto-merge disabled",
+			payload: pullRequestPayload(t, "auto_merge_disabled", repository, "open", "null", task.Label),
+			want:    task.EventUpdated + " " + taskID + ":updated:auto-merge:delivery-1",
+		},
 		{name: "opened", payload: pullRequestPayload(t, "opened", repository, "open", "null", task.Label)},
 		{name: "without label", payload: pullRequestPayload(t, "closed", repository, "closed", "null")},
 		{

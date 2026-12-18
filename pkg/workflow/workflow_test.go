@@ -515,9 +515,12 @@ func checkListed(t *testing.T, status workflow.Status, before time.Time) {
 func testCancelledResult(t *testing.T, fix fixture) {
 	t.Helper()
 
-	greeter := fix.greeter
+	// The workflow waits until the result was cancelled, as the result of a
+	// workflow that already ended is returned.
+	key := uuid.NewString()
+	release := hold(key)
 
-	run, err := greeter.Start(t.Context(), greeting{Name: "impatient"}, workflow.StartOptions{Queue: testQueue})
+	run, err := fix.blocker.Start(t.Context(), key, workflow.StartOptions{Queue: testQueue})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,9 +533,16 @@ func testCancelledResult(t *testing.T, fix fixture) {
 		t.Fatalf("got %v, want %v", err, context.Canceled)
 	}
 
-	_, err = run.Result(waitContext(t))
+	release()
+
+	got, err := run.Result(waitContext(t))
+	if err != nil || got != key {
+		t.Fatalf("got %q, %v, want the workflow to keep running", got, err)
+	}
+
+	_, err = run.Result(ctx)
 	if err != nil {
-		t.Fatalf("got %v, want the workflow to keep running", err)
+		t.Fatalf("got %v, want the result of the ended workflow despite the cancelled context", err)
 	}
 }
 

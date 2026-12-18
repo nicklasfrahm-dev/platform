@@ -24,7 +24,13 @@ templ Stat(icon atoms.IconName, label string, value int, hint string, href templ
 }
 
 // Overview summarizes the platform.
-templ Overview(revision configuration.Revision, services []service.Resource, charts []chart.Chart, links ClusterLinks) {
+templ Overview(
+	revision configuration.Revision,
+	services []service.Resource,
+	charts []chart.Chart,
+	links ClusterLinks,
+	chores []Chore,
+) {
 	{{ clusters := clusterSummaries(services) }}
 	<div class="stats">
 		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
@@ -33,35 +39,148 @@ templ Overview(revision configuration.Revision, services []service.Resource, cha
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>
 	<div class="grid-2">
-		@Panel("Clusters", nil) {
-			if len(clusters) == 0 {
-				@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
-			} else {
-				<ul class="cluster-list">
-					for _, cluster := range clusters {
-						<li class="cluster">
-							<span class="cluster-icon">
-								@atoms.Icon(atoms.IconKubernetes)
-							</span>
-							<span class="cluster-name">
-								if name, ok := links[cluster.Name]; ok {
-									<a class="mono link" href={ ClusterURL(name) }>{ cluster.Name }</a>
-								} else {
-									<span class="mono">{ cluster.Name }</span>
-								}
-								<span class="muted">{ cluster.Location }</span>
-							</span>
-							@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
-							<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
-						</li>
-					}
-				</ul>
+		@Chores(chores)
+		<div class="overview-aside">
+			@Panel("Clusters", nil) {
+				if len(clusters) == 0 {
+					@Empty(atoms.IconKubernetes, "No clusters", "No release files were found in deploy/clusters.")
+				} else {
+					<ul class="cluster-list">
+						for _, cluster := range clusters {
+							<li class="cluster">
+								<span class="cluster-icon">
+									@atoms.Icon(atoms.IconKubernetes)
+								</span>
+								<span class="cluster-name">
+									if name, ok := links[cluster.Name]; ok {
+										<a class="mono link" href={ ClusterURL(name) }>{ cluster.Name }</a>
+									} else {
+										<span class="mono">{ cluster.Name }</span>
+									}
+									<span class="muted">{ cluster.Location }</span>
+								</span>
+								@atoms.Badge(cluster.Environment, environmentTone(cluster.Environment))
+								<span class="cluster-count">{ plural(cluster.Services, "service") }</span>
+							</li>
+						}
+					</ul>
+				}
 			}
-		}
-		@Panel("Source", nil) {
-			@Source(revision)
-		}
+			@Panel("Source", nil) {
+				@Source(revision)
+			}
+		</div>
 	</div>
+}
+
+// Chores lists the operational debt of the platform.
+templ Chores(chores []Chore) {
+	@IconPanel(atoms.IconCheck, "To do", choreCount(chores)) {
+		if len(chores) == 0 {
+			@Empty(atoms.IconCheck, "Nothing to do", "Clusters, charts and tasks are up to date.")
+		} else {
+			<ul class="chore-list">
+				for _, chore := range chores {
+					<li class="chore">
+						<span title={ "Priority " + chore.Priority.String() }>
+							@atoms.Badge(chore.Priority.String(), chore.Priority.Tone())
+						</span>
+						<span class="chore-icon">
+							@atoms.Icon(chore.Icon)
+						</span>
+						<span class="chore-text">
+							<a class="link" href={ chore.Href }>{ chore.Title }</a>
+							if chore.Detail != "" {
+								<span class="muted truncate" title={ chore.Detail }>{ chore.Detail }</span>
+							}
+						</span>
+						@choreState(chore)
+					</li>
+				}
+			</ul>
+		}
+	}
+}
+
+// choreState shows how far the task of a chore is, or the button that starts
+// it: a spinner while the task opens its pull request or the pull request is
+// merged once its checks pass, and the pull request to review and merge
+// automatically, which schedules the change.
+templ choreState(chore Chore) {
+	switch  {
+		case chore.State == ChoreMerging && chore.PullRequest != nil:
+			<span class="chore-end">
+				<a
+					class="panel-action"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					role="status"
+					title="The pull request is merged once its checks pass."
+				>
+					@atoms.Spinner()
+					<span>{ chore.Progress() }</span>
+				</a>
+			</span>
+		case chore.Progress() != "":
+			<span class="chore-end">
+				<a class="panel-action" href={ chore.Href } role="status">
+					@atoms.Spinner()
+					<span>{ chore.Progress() }</span>
+				</a>
+			</span>
+		case chore.State == ChoreReview && chore.PullRequest != nil:
+			<span class="chore-end">
+				<a
+					class="button button-small"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					title="Review the pull request and enable auto-merge to schedule it."
+				>
+					@atoms.Icon(atoms.IconExternal)
+					<span>Review { pullRequestLabel(*chore.PullRequest) }</span>
+				</a>
+			</span>
+		case chore.Action != nil:
+			<span class="chore-end">
+				@choreAction(*chore.Action)
+			</span>
+	}
+}
+
+// choreAction starts the task of a chore, like the actions of the chart page.
+// Errors are shown above the overview.
+templ choreAction(action ChoreAction) {
+	if action.Enabled {
+		<form
+			method="post"
+			action={ templ.URL(TasksURL) }
+			hx-post={ TasksURL }
+			hx-target={ "#" + TaskErrorID }
+			hx-disabled-elt="find button"
+		>
+			<input type="hidden" name="type" value={ string(action.Spec.Type) }/>
+			<input type="hidden" name="application" value={ action.Spec.Application }/>
+			<button class="button button-small" type="submit" title={ action.Description }>
+				@atoms.Icon(atoms.IconRocket)
+				<span>{ action.Label }</span>
+			</button>
+		</form>
+	} else {
+		<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">
+			@atoms.Icon(atoms.IconRocket)
+			<span>{ action.Label }</span>
+		</button>
+	}
+}
+
+// choreCount counts the open items in the header of the to do list, colored
+// by the most urgent one, which comes first.
+templ choreCount(chores []Chore) {
+	if len(chores) > 0 {
+		@atoms.Badge(strconv.Itoa(len(chores)), chores[0].Priority.Tone())
+	}
 }
 
 // chartsHint summarizes how many charts have dependency updates.

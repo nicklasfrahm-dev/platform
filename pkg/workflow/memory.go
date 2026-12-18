@@ -218,12 +218,18 @@ func (h memoryHandle) ID() string {
 	return h.workflow.status.ID
 }
 
-// Result implements Handle.
+// Result implements Handle. Like DBOS, it returns the output of a workflow
+// that already ended, also if ctx ended too, as select picks a ready case at
+// random.
 func (h memoryHandle) Result(ctx context.Context) (json.RawMessage, error) {
 	select {
-	case <-ctx.Done():
-		return nil, fmt.Errorf("failed to wait for workflow %s: %w", h.workflow.status.ID, ctx.Err())
 	case <-h.workflow.done:
+	default:
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("failed to wait for workflow %s: %w", h.workflow.status.ID, ctx.Err())
+		case <-h.workflow.done:
+		}
 	}
 
 	h.memory.mu.Lock()

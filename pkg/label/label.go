@@ -63,14 +63,14 @@ type Label struct {
 	Lines []string
 }
 
-// martianMono is Martian Mono at its condensed width and bold weight, subset
-// to Latin, under the SIL Open Font License in LICENSE.martian-mono.
+// latoBold is Lato Bold under the SIL Open Font License in LICENSE.lato. It is
+// embedded unmodified, as the license reserves its name for the original.
 //
-//go:embed MartianMono-CondensedBold.ttf
-var martianMono []byte
+//go:embed Lato-Bold.ttf
+var latoBold []byte
 
 var bold = sync.OnceValues(func() (*opentype.Font, error) { //nolint:gochecknoglobals // Parsed once.
-	return opentype.Parse(martianMono)
+	return opentype.Parse(latoBold)
 })
 
 // Render draws the label in black and white, Width by Height pixels.

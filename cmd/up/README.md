@@ -581,16 +581,16 @@ whose `data` is the API resource they are about. The event types, channels
 and payloads are described by the AsyncAPI document
 [`pkg/eventbus/asyncapi.yaml`](../../pkg/eventbus/asyncapi.yaml).
 
-| Type                                        | Published when                                       |
-| ------------------------------------------- | ---------------------------------------------------- |
-| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.             |
-| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.               |
-| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased or reopened.  |
-| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.               |
-| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.        |
-| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                   |
-| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged. |
-| `dev.nicklasfrahm.up.scan.completed.v1`     | The vulnerability scans of an artifact changed.      |
+| Type                                        | Published when                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------- |
+| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.                                    |
+| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.                                      |
+| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased, reopened or its auto-merge changed. |
+| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.                                      |
+| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.                               |
+| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                                          |
+| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged.                        |
+| `dev.nicklasfrahm.up.scan.completed.v1`     | The vulnerability scans of an artifact changed.                             |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.
@@ -609,9 +609,10 @@ and payloads are described by the AsyncAPI document
 - **Producers:** A replica publishes every commit it loads, and with
   `UP_GITHUB_WEBHOOK_SECRET`, the webhook of the GitHub App at
   `POST /api/v1/webhooks/github` publishes pushes to `UP_GIT_BRANCH`,
-  closed or reopened pull requests of tasks and published container
-  packages linked to the repository right away. Tasks publish their
-  transitions; without a webhook, merged and closed pull requests are noticed
+  closed or reopened pull requests of tasks, auto-merge being enabled or
+  disabled on them, and published container packages linked to the
+  repository right away. Tasks publish their transitions; without a webhook,
+  merged and closed pull requests and changes of their auto-merge are noticed
   when the tasks are reconciled with their pull requests.
 - **Consumers:** When a new commit is announced, every replica serves it
   right away and reloads the tasks, one replica fills the caches from it and

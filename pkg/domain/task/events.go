@@ -18,7 +18,7 @@ const (
 	EventCreated = eventbus.TypePrefix + "task.created.v1"
 	// EventUpdated is published when the pull request of a running task
 	// changed, such as when it was rebased onto a new commit of the base
-	// branch or reopened.
+	// branch, reopened or auto-merge was enabled or disabled on it.
 	EventUpdated = eventbus.TypePrefix + "task.updated.v1"
 	// EventCompleted is published when the pull request of a task was merged.
 	EventCompleted = eventbus.TypePrefix + "task.completed.v1"

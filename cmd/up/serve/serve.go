@@ -262,6 +262,9 @@ type caches struct {
 	// serviceService plans chart releases, which need the current release
 	// files instead of the cached instances.
 	serviceService *service.Service
+	// clusterService plans the upgrades of clusters, which need their current
+	// meta.yaml and config patches instead of the cached clusters.
+	clusterService *cluster.Service
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
 	artifacts registry.Watcher
@@ -348,17 +351,19 @@ func newCaches(
 	)
 
 	serviceService := service.NewService(service.NewRepository(configService))
+	clusterService := cluster.NewService(
+		cluster.NewRepository(configService),
+		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
+		releases.NewTags(releases.DefaultTTL),
+	)
 
 	return caches{
-		services:       service.NewCache(serviceService, opts),
-		charts:         chart.NewCache(chartService, opts),
-		chartService:   chartService,
-		serviceService: serviceService,
-		clusters: cluster.NewCache(cluster.NewService(
-			cluster.NewRepository(configService),
-			endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
-			releases.NewTags(releases.DefaultTTL),
-		), opts),
+		services:          service.NewCache(serviceService, opts),
+		charts:            chart.NewCache(chartService, opts),
+		chartService:      chartService,
+		serviceService:    serviceService,
+		clusterService:    clusterService,
+		clusters:          cluster.NewCache(clusterService, opts),
 		machines:          machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
 		artifacts:         artifacts,
 		artifactVersions:  artifactVersions,
@@ -653,8 +658,7 @@ func newGitHubApp(cfg *config) (*configuration.GitHubApp, error) {
 func newTaskService(
 	cfg *config,
 	app *configuration.GitHubApp,
-	chartService *chart.Service,
-	serviceService *service.Service,
+	domains caches,
 	engine workflow.Engine,
 	records task.Records,
 	executors task.Executors,
@@ -662,8 +666,11 @@ func newTaskService(
 	publisher eventbus.Publisher,
 ) (*task.Service, error) {
 	drivers := task.Drivers{
-		task.ChartUpgrade: task.NewChartUpgradeDriver(chartService),
-		task.ChartRelease: task.NewChartReleaseDriver(serviceService),
+		task.ChartUpgrade:      task.NewChartUpgradeDriver(domains.chartService),
+		task.ChartRelease:      task.NewChartReleaseDriver(domains.serviceService),
+		task.KubernetesUpgrade: task.NewKubernetesUpgradeDriver(domains.clusterService),
+		task.TalosUpgrade: task.NewTalosUpgradeDriver(domains.clusterService,
+			helmrepo.NewOCIDriver(telemetry.NewHTTPClient(registryTimeout))),
 	}
 
 	var store task.Store
@@ -718,8 +725,7 @@ func newWorkflowServices(
 	executors := rolloutExecutors(cfg, configService, secretService, logger)
 
 	//nolint:contextcheck // Registering the workflows does not run them.
-	taskService, err := newTaskService(cfg, app, domains.chartService, domains.serviceService, engine, records,
-		executors, logger, publisher)
+	taskService, err := newTaskService(cfg, app, domains, engine, records, executors, logger, publisher)
 	if err != nil {
 		return nil, nil, nil, err
 	}

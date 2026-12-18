@@ -29,6 +29,7 @@ templ Base(title string, stream string, active string) {
 			<script src="/app/static/vendor/htmx-ext-sse-2.2.4.js"></script>
 			<script src="/app/static/vendor/idiomorph-ext-0.8.0.min.js"></script>
 			<script src="/app/static/app.js" defer></script>
+			<script src="/app/static/niimbot.js" defer></script>
 		</head>
 		<body hx-ext="sse, morph" hx-swap="morph:innerHTML" sse-connect={ stream } data-connection="connecting">
 			<div class="shell">

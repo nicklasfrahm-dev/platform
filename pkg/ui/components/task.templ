@@ -293,7 +293,7 @@ templ taskTarget(t task.Task) {
 				<span>{ targetsLabel(t.Spec.Type) }</span>
 				<span class="mono">{ task.FormatTargets(t.Spec.Targets) }</span>
 			}
-		case task.TalosRollout:
+		case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 			<a class="link" href={ ClusterURL(t.Spec.Application) }>{ t.Spec.Application }</a>
 		default:
 			<span class="mono">{ t.Spec.Application }</span>
@@ -336,7 +336,7 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 	switch t.Spec.Type {
 	case task.ChartUpgrade, task.ChartRelease:
 		return ChartURL(t.Spec.Application)
-	case task.TalosRollout:
+	case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 		return ClusterURL(t.Spec.Application)
 	default:
 		return TaskURL(t.Metadata.Name)
@@ -394,6 +394,10 @@ func taskSummary(t task.Task) string {
 		return "Release " + releaseName(t.Spec) + " to " + strings.Join(services, ", ")
 	case t.Spec.Type == task.TalosRollout:
 		return "Roll out " + t.Spec.Application
+	case t.Spec.Type == task.KubernetesUpgrade:
+		return "Upgrade Kubernetes of " + t.Spec.Application
+	case t.Spec.Type == task.TalosUpgrade:
+		return "Upgrade Talos of " + t.Spec.Application
 	default:
 		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}

@@ -1,0 +1,18 @@
+package pages
+
+import (
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
+)
+
+// Settings edits the settings that the browser stores, such as the contact
+// lines of asset labels.
+templ Settings() {
+	@layouts.Base("Settings", streamURL("settings"), "settings") {
+		@components.PageHeader(components.Trail("settings", ""), atoms.IconSettings, "Settings", "Stored in this browser.")
+		@components.IconPanel(atoms.IconPrinter, "Asset labels", nil) {
+			@components.LabelSettings()
+		}
+	}
+}

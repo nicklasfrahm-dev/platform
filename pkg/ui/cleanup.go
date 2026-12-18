@@ -49,11 +49,6 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 		protect.Handler(http.HandlerFunc(r.deleteCleanupPolicy)))
 }
 
-// noFragments renders nothing, for pages that stream no data.
-func noFragments(context.Context, *http.Request) ([]fragment, error) {
-	return nil, nil
-}
-
 // policyChanges subscribes to changes of the cleanup policies.
 func (r *Router) policyChanges() (<-chan struct{}, func()) {
 	if r.policies == nil {

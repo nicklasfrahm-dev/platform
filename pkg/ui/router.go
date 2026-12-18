@@ -212,7 +212,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
-	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges))
+	// The overview lists the tasks without auto-merge among its to dos.
+	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges, r.taskChanges))
 
 	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
 	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList, r.cacheChanges))
@@ -227,10 +228,12 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
 	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList, r.cacheChanges))
 
-	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
-		return pages.Machine(req.PathValue("name"))
-	}))
-	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
+	r.registerMachine(mux)
+
+	// The settings are stored in the browser, so their stream only keeps the
+	// revision in the sidebar current.
+	mux.HandleFunc("GET /app/settings", page(func(*http.Request) templ.Component { return pages.Settings() }))
+	mux.HandleFunc("GET /app/events/settings", r.stream(noFragments))
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
 	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList, r.cacheChanges))
@@ -271,6 +274,18 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/value",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.secretValue)))
+}
+
+// registerMachine registers the page of a machine and its asset label, which
+// is posted to with the contact lines that the browser stores.
+func (r *Router) registerMachine(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Machine(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
+	mux.HandleFunc("GET /app/machines/{name}/label.png", r.machineLabel)
+	mux.Handle("POST /app/machines/{name}/label.png",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.machineLabel)))
 }
 
 // registerCluster registers the page of a cluster. Its secret bundle is
@@ -353,12 +368,46 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	links := r.clusterLinks(ctx)
+	clusters, err := r.clusters.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list clusters", slog.Any("error", err))
+	}
+
+	chores := components.NewChores(components.ChoreSources{
+		TasksEnabled: r.tasks.Enabled(),
+		Tasks:        r.overviewTasks(ctx),
+		Clusters:     clusters.Items,
+		Charts:       charts.Items,
+		Instances:    r.overviewInstances(ctx),
+	})
 
 	return []fragment{{
-		event:     "overview",
-		component: components.Overview(snapshot.Revision, services.Items, charts.Items, links),
+		event: "overview",
+		component: components.Overview(snapshot.Revision, services.Items, charts.Items,
+			components.NewClusterLinks(clusters.Items), chores),
 	}}, nil
+}
+
+// overviewTasks lists the tasks for the to dos of the overview, which still
+// renders without them if they cannot be loaded.
+func (r *Router) overviewTasks(ctx context.Context) []task.Task {
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list tasks", slog.Any("error", err))
+	}
+
+	return tasks.Items
+}
+
+// overviewInstances lists the instances for the to dos of the overview, which
+// still renders without them if they cannot be loaded.
+func (r *Router) overviewInstances(ctx context.Context) []service.Instance {
+	instances, err := r.services.AllInstances(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list instances", slog.Any("error", err))
+	}
+
+	return instances.Items
 }
 
 // releaseNotes renders the changes of up of every release that has any.
@@ -891,4 +940,8 @@ func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragme
 	}
 
 	return []fragment{{event: "entries", component: components.EntryTable(entries.Items)}}, nil
+}
+
+func noFragments(context.Context, *http.Request) ([]fragment, error) {
+	return nil, nil
 }

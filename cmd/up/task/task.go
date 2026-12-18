@@ -49,6 +49,29 @@ type createOptions struct {
 	targets     string
 }
 
+// createLong describes the types of tasks that the create command creates.
+const createLong = "Create a task, which plans its change and opens its pull request in the background, " +
+	"or executes its plan for TalosRollout tasks. " +
+	"Only one task of a type and application is in progress at a time, while TalosRollout tasks " +
+	"of a cluster are queued and run one after another. " +
+	"Targets are separated by commas, each a service with an optional key after a colon.\n\n" +
+	"ChartUpgrade tasks upgrade the dependencies of the chart named by --application, " +
+	"those its targets name or all of them without targets.\n\n" +
+	"ChartRelease tasks release the version in charts/ of the chart named by --application " +
+	"to the instances of the services their targets name, or to all of its instances " +
+	"without targets. The key of a target is the value of the release files that holds " +
+	"the version, chart.tag by default. With --version, it releases that version instead " +
+	"of the one in charts/ to all instances that deploy another one, so that it can also roll back.\n\n" +
+	"TalosRollout tasks roll out the cluster named by --application from the served commit, " +
+	"one node after another, without a pull request: nodes that run an older version of Talos " +
+	"than its talosVersion are upgraded, then their configs are applied, which also changes their " +
+	"settings and version of Kubernetes. The server creates them when a push changes the cluster.\n\n" +
+	"KubernetesUpgrade and TalosUpgrade tasks bump the version of Kubernetes or Talos that the " +
+	"meta.yaml of the cluster named by --application pins by one step, which the TalosRollout of the " +
+	"merged pull request rolls out: Kubernetes to the latest release of its next minor version, or of " +
+	"its current one, that Talos supports, and Talos to the latest patch of its minor version, or else " +
+	"of the next one, which also tags the installer images of the config patches with it."
+
 // newCreateCommand returns the command that creates a task.
 func newCreateCommand(configPath *string) *cobra.Command {
 	opts := &createOptions{}
@@ -56,29 +79,16 @@ func newCreateCommand(configPath *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a task",
-		Long: "Create a task, which plans its change and opens its pull request in the background, " +
-			"or executes its plan for TalosRollout tasks. " +
-			"Only one task of a type and application is in progress at a time, while TalosRollout tasks " +
-			"of a cluster are queued and run one after another. " +
-			"Targets are separated by commas, each a service with an optional key after a colon.\n\n" +
-			"ChartUpgrade tasks upgrade the dependencies of the chart named by --application, " +
-			"those its targets name or all of them without targets.\n\n" +
-			"ChartRelease tasks release the version in charts/ of the chart named by --application " +
-			"to the instances of the services their targets name, or to all of its instances " +
-			"without targets. The key of a target is the value of the release files that holds " +
-			"the version, chart.tag by default. With --version, it releases that version instead " +
-			"of the one in charts/ to all instances that deploy another one, so that it can also roll back.\n\n" +
-			"TalosRollout tasks roll out the cluster named by --application from the served commit, " +
-			"one node after another, without a pull request: nodes that run an older version of Talos " +
-			"than its talosVersion are upgraded, then their configs are applied, which also changes their " +
-			"settings and version of Kubernetes. The server creates them when a push changes the cluster.",
+		Long:  createLong,
 		Example: "  up task create --type ChartUpgrade --application dex\n" +
 			"  up task create --type ChartUpgrade --application dex --targets postgresql\n" +
 			"  up task create --type ChartRelease --application envoy-gateway\n" +
 			"  up task create --type ChartRelease --application cert-manager " +
 			"--targets cert-manager,envoy-gateway:image.tag\n" +
 			"  up task create --type ChartRelease --application cert-manager --version 1.19.1\n" +
-			"  up task create --type TalosRollout --application prd-cph02",
+			"  up task create --type TalosRollout --application prd-cph02\n" +
+			"  up task create --type KubernetesUpgrade --application prd-cph02\n" +
+			"  up task create --type TalosUpgrade --application prd-cph02",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			targets, err := domain.ParseTargets(opts.targets)
@@ -100,9 +110,9 @@ func newCreateCommand(configPath *string) *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.taskType, "type", "t", "",
-		"type of the task, ChartUpgrade, ChartRelease or TalosRollout (required)")
+		"type of the task, ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade or TalosUpgrade (required)")
 	flags.StringVarP(&opts.application, "application", "a", "",
-		"chart that the task upgrades or releases, or cluster it rolls out (required)")
+		"chart that the task upgrades or releases, or cluster it rolls out or upgrades (required)")
 	flags.StringVar(&opts.version, "version", "",
 		"version that a ChartRelease task releases instead of the one in charts/")
 	flags.StringVar(&opts.targets, "targets", "", "targets, such as cert-manager,envoy-gateway:image.tag")

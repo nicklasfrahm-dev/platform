@@ -66,9 +66,11 @@ func (e TaskPhase) Valid() bool {
 
 // Defines values for TaskType.
 const (
-	ChartRelease TaskType = "ChartRelease"
-	ChartUpgrade TaskType = "ChartUpgrade"
-	TalosRollout TaskType = "TalosRollout"
+	ChartRelease      TaskType = "ChartRelease"
+	ChartUpgrade      TaskType = "ChartUpgrade"
+	KubernetesUpgrade TaskType = "KubernetesUpgrade"
+	TalosRollout      TaskType = "TalosRollout"
+	TalosUpgrade      TaskType = "TalosUpgrade"
 )
 
 // Valid indicates whether the value is a known member of the TaskType enum.
@@ -78,7 +80,11 @@ func (e TaskType) Valid() bool {
 		return true
 	case ChartUpgrade:
 		return true
+	case KubernetesUpgrade:
+		return true
 	case TalosRollout:
+		return true
+	case TalosUpgrade:
 		return true
 	default:
 		return false
@@ -97,6 +103,9 @@ type CreateTaskRequest struct {
 	// the instances of the services their targets name, or to all instances
 	// that deploy it without targets. TalosRollout tasks roll out the
 	// cluster named by application, and have neither version nor targets.
+	// KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
+	// application to the upgradeVersion of its status, and have neither
+	// version nor targets either.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -125,6 +134,9 @@ type Problem struct {
 
 // PullRequest defines model for PullRequest.
 type PullRequest struct {
+	// AutoMerge Whether the pull request is merged automatically once its checks pass.
+	AutoMerge bool `json:"autoMerge,omitempty"`
+
 	// Branch Branch the changes were pushed to.
 	Branch string           `json:"branch"`
 	Number int              `json:"number"`
@@ -159,6 +171,9 @@ type Task struct {
 	// the instances of the services their targets name, or to all instances
 	// that deploy it without targets. TalosRollout tasks roll out the
 	// cluster named by application, and have neither version nor targets.
+	// KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
+	// application to the upgradeVersion of its status, and have neither
+	// version nor targets either.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -214,8 +229,11 @@ type TaskPhase string
 // the instances of the services their targets name, or to all instances
 // that deploy it without targets. TalosRollout tasks roll out the
 // cluster named by application, and have neither version nor targets.
+// KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
+// application to the upgradeVersion of its status, and have neither
+// version nor targets either.
 type TaskSpec struct {
-	// Application Chart that the task upgrades or releases, or cluster that it rolls out.
+	// Application Chart that the task upgrades or releases, or cluster that it rolls out or upgrades.
 	//
 	// Example: cert-manager
 	Application string `json:"application"`
@@ -230,7 +248,9 @@ type TaskSpec struct {
 	// commit, one node after another, without a pull request: it upgrades
 	// the nodes to the version of Talos that its meta.yaml pins and applies
 	// their configs, which also change their settings and version of
-	// Kubernetes.
+	// Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
+	// Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
+	// which the TalosRollout of the merged pull request rolls out.
 	Type TaskType `json:"type"`
 
 	// Version Version of the chart that a ChartRelease task releases instead of
@@ -292,7 +312,9 @@ type TaskTarget struct {
 // commit, one node after another, without a pull request: it upgrades
 // the nodes to the version of Talos that its meta.yaml pins and applies
 // their configs, which also change their settings and version of
-// Kubernetes.
+// Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
+// Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
+// which the TalosRollout of the merged pull request rolls out.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

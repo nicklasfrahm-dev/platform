@@ -143,32 +143,19 @@ func TestWriteEMMCBootPartitions(t *testing.T) {
 	}
 }
 
-func TestGetOptionsMode(t *testing.T) {
-	inst := &OdroidC4Installer{}
+// Every install disk gets the single-microSD geometry, since GetOptions can't
+// tell which one it is.
+func TestGetOptions(t *testing.T) {
+	opts, err := (&OdroidC4Installer{}).GetOptions(context.Background(), odroidC4ExtraOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	for _, tc := range []struct {
-		name       string
-		mode       string
-		wantGPTArg bool
-		wantOffset uint64
-	}{
-		{name: "default is single-sd", mode: "", wantGPTArg: true, wantOffset: partitionOffset},
-		{name: "explicit sd", mode: "sd", wantGPTArg: true, wantOffset: partitionOffset},
-		{name: "usb is plain gpt", mode: "usb", wantGPTArg: false, wantOffset: 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			opts, err := inst.GetOptions(context.Background(), odroidC4ExtraOptions{Mode: tc.mode})
-			if err != nil {
-				t.Fatal(err)
-			}
+	if !slices.Contains(opts.KernelArgs, "gpt") {
+		t.Error("gpt kernel arg missing")
+	}
 
-			if got := slices.Contains(opts.KernelArgs, "gpt"); got != tc.wantGPTArg {
-				t.Errorf("gpt kernel arg = %v, want %v", got, tc.wantGPTArg)
-			}
-
-			if opts.PartitionOptions.Offset != tc.wantOffset {
-				t.Errorf("offset = %d, want %d", opts.PartitionOptions.Offset, tc.wantOffset)
-			}
-		})
+	if opts.PartitionOptions.Offset != partitionOffset {
+		t.Errorf("offset = %d, want %d", opts.PartitionOptions.Offset, partitionOffset)
 	}
 }

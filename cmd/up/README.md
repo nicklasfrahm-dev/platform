@@ -410,9 +410,24 @@ The domains are:
     planned, its status shows that commit (`status.commit`) in place of a
     pull request: the commit of the push that queued it or a newer one,
     whose first line of the message titles the task.
+  - `KubernetesUpgrade` and `TalosUpgrade` bump the version of Kubernetes or
+    Talos that the `meta.yaml` of the cluster named by `application` pins by
+    one step, the `upgradeVersion` of the cluster's status, in a pull request.
+    Merging it queues the `TalosRollout` of the cluster, which upgrades the
+    nodes. Kubernetes is upgraded one minor version at a time, to the latest
+    release of the next minor version, or of the current one, that the
+    cluster's Talos version supports. Talos is upgraded to the latest patch of
+    its minor version, or else of the next one, if it can upgrade to it and it
+    supports the cluster's Kubernetes version. Both follow the compatibility
+    matrix of the Talos library in `go.mod`, so releases newer than it are not
+    upgraded to. A `TalosUpgrade` also tags the installer images of the
+    cluster's config patches that are tagged with the old version, which
+    must be published already unless the image factory
+    (`factory.talos.dev`) builds them. Neither has targets nor a version.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
-  to all of its instances from the page of the chart. The CLI takes the
+  to all of its instances from the page of the chart, and these and the
+  upgrades of clusters from the to do list of the overview. The CLI takes the
   targets as a comma-separated list of `service[:key]`:
 
   ```bash
@@ -421,6 +436,8 @@ The domains are:
   up task create --type ChartRelease --application cert-manager --targets cert-manager,envoy-gateway:image.tag
   up task create --type ChartRelease --application cert-manager --version 1.19.1
   up task create --type TalosRollout --application prd-cph02
+  up task create --type KubernetesUpgrade --application prd-cph02
+  up task create --type TalosUpgrade --application prd-cph02
   up task status <id>
   ```
 
@@ -564,16 +581,16 @@ whose `data` is the API resource they are about. The event types, channels
 and payloads are described by the AsyncAPI document
 [`pkg/eventbus/asyncapi.yaml`](../../pkg/eventbus/asyncapi.yaml).
 
-| Type                                        | Published when                                       |
-| ------------------------------------------- | ---------------------------------------------------- |
-| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.             |
-| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.               |
-| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased or reopened.  |
-| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.               |
-| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.        |
-| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                   |
-| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged. |
-| `dev.nicklasfrahm.up.scan.completed.v1`     | The vulnerability scans of an artifact changed.      |
+| Type                                        | Published when                                                              |
+| ------------------------------------------- | --------------------------------------------------------------------------- |
+| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.                                    |
+| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.                                      |
+| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased, reopened or its auto-merge changed. |
+| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.                                      |
+| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.                               |
+| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                                          |
+| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged.                        |
+| `dev.nicklasfrahm.up.scan.completed.v1`     | The vulnerability scans of an artifact changed.                             |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.
@@ -592,9 +609,10 @@ and payloads are described by the AsyncAPI document
 - **Producers:** A replica publishes every commit it loads, and with
   `UP_GITHUB_WEBHOOK_SECRET`, the webhook of the GitHub App at
   `POST /api/v1/webhooks/github` publishes pushes to `UP_GIT_BRANCH`,
-  closed or reopened pull requests of tasks and published container
-  packages linked to the repository right away. Tasks publish their
-  transitions; without a webhook, merged and closed pull requests are noticed
+  closed or reopened pull requests of tasks, auto-merge being enabled or
+  disabled on them, and published container packages linked to the
+  repository right away. Tasks publish their transitions; without a webhook,
+  merged and closed pull requests and changes of their auto-merge are noticed
   when the tasks are reconciled with their pull requests.
 - **Consumers:** When a new commit is announced, every replica serves it
   right away and reloads the tasks, one replica fills the caches from it and

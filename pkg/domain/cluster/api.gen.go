@@ -173,6 +173,11 @@ type Instance struct {
 
 // Lifecycle Lifecycle of the cluster's Kubernetes version according to endoflife.date.
 type Lifecycle struct {
+	// CompatibleVersion Latest release that the cluster's Talos version supports, according
+	// to the compatibility matrix of Talos. Unknown for Talos versions
+	// that are newer than the matrix.
+	CompatibleVersion string `json:"compatibleVersion,omitempty"`
+
 	// Cycle Release cycle of the version, such as 1.37.
 	Cycle string `json:"cycle,omitempty"`
 
@@ -181,6 +186,9 @@ type Lifecycle struct {
 
 	// LatestPatch Latest patch release of the cycle.
 	LatestPatch string `json:"latestPatch,omitempty"`
+
+	// LatestVersion Latest release of the latest cycle, such as 1.38.1.
+	LatestVersion string `json:"latestVersion,omitempty"`
 
 	// Message Why the phase is unknown, if it is.
 	Message string `json:"message,omitempty"`
@@ -195,6 +203,12 @@ type Lifecycle struct {
 
 	// SupportEndsAt End of active support. Only critical fixes are made afterwards.
 	SupportEndsAt *openapi_types.Date `json:"supportEndsAt,omitempty"`
+
+	// UpgradeVersion Version that a KubernetesUpgrade task upgrades to: the latest patch
+	// of the next cycle, or of the current one, that the cluster's Talos
+	// version supports, as Kubernetes is upgraded one minor version at a
+	// time. Empty if there is none or compatibility is unknown.
+	UpgradeVersion string `json:"upgradeVersion,omitempty"`
 }
 
 // LifecyclePhase supported: in active support. maintenance: only critical fixes until
@@ -272,6 +286,12 @@ type TalosStatus struct {
 	// State upToDate: the latest stable release. updateAvailable: a later release
 	// exists. unknown: no version pinned or no release data available.
 	State TalosState `json:"state"`
+
+	// UpgradeVersion Version that a TalosUpgrade task upgrades to: the latest patch of
+	// the current minor version, or else of the next one, if Talos can
+	// upgrade to it and it supports the cluster's Kubernetes version,
+	// according to the compatibility matrix of Talos. Empty otherwise.
+	UpgradeVersion string `json:"upgradeVersion,omitempty"`
 }
 
 // ServerInterface represents all server handlers.

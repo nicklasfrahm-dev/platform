@@ -33,6 +33,9 @@ const (
 	databaseTimeout       = 30 * time.Second
 	// releasesTimeout bounds listing the releases for the release notes.
 	releasesTimeout = 10 * time.Second
+	// registryTimeout bounds the requests of a TalosUpgrade task that check
+	// that its installer images are published.
+	registryTimeout = 10 * time.Second
 )
 
 var (

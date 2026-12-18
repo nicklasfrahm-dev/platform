@@ -113,7 +113,7 @@ func (s *Service) external(ctx context.Context) external {
 
 func (s *Service) newCluster(definition Meta, state *State, data external) Cluster {
 	cluster := newCluster(definition, state.Revision.Commit, s.lifecycle(definition, data.cycles, data.cyclesErr))
-	cluster.Status.Talos = talosStatus(definition.TalosVersion, data.talos, data.talosErr)
+	cluster.Status.Talos = talosStatus(definition.TalosVersion, definition.KubernetesVersion, data.talos, data.talosErr)
 	cluster.Status.Deployment = deployment(definition, state.Deployed, state.Charts)
 
 	return cluster
@@ -148,8 +148,9 @@ func deployment(definition Meta, deployed []DeployedCluster, charts map[string]s
 	return nil
 }
 
-// talosStatus compares a Talos version with the released versions.
-func talosStatus(pinned string, tags []string, tagsErr error) TalosStatus {
+// talosStatus compares a Talos version with the released versions and finds
+// the next one to upgrade to, which must support the Kubernetes version.
+func talosStatus(pinned, kubernetes string, tags []string, tagsErr error) TalosStatus {
 	if pinned == "" {
 		return TalosStatus{State: TalosUnknown, Message: "No Talos version is pinned in meta.yaml."}
 	}
@@ -168,7 +169,12 @@ func talosStatus(pinned string, tags []string, tagsErr error) TalosStatus {
 		return TalosStatus{State: TalosUnknown, Message: "No Talos releases were found."}
 	}
 
-	status := TalosStatus{State: TalosUpToDate, LatestVersion: latest, LatestPatch: latestPatch}
+	status := TalosStatus{
+		State:          TalosUpToDate,
+		LatestVersion:  latest,
+		LatestPatch:    latestPatch,
+		UpgradeVersion: talosStep(tags, pinned, kubernetes),
+	}
 	if semver.Compare(latest, version) > 0 {
 		status.State = TalosUpdateAvailable
 	}
@@ -220,6 +226,10 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 		return Lifecycle{Phase: Unknown, Cycle: name, Message: "Lifecycle data is unavailable: " + cyclesErr.Error()}
 	}
 
+	latest := latestRelease(cycles)
+	compatible := compatibleRelease(cycles, definition.TalosVersion)
+	step := kubernetesStep(cycles, definition.KubernetesVersion, definition.TalosVersion)
+
 	for _, cycle := range cycles {
 		if cycle.Cycle != name {
 			continue
@@ -227,11 +237,14 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 
 		now := s.now()
 		lifecycle := Lifecycle{
-			Phase:         Supported,
-			Cycle:         name,
-			LatestPatch:   cycle.Latest,
-			SupportEndsAt: date(cycle.Support),
-			EndOfLifeAt:   date(cycle.EOL),
+			Phase:             Supported,
+			Cycle:             name,
+			LatestPatch:       cycle.Latest,
+			LatestVersion:     latest,
+			CompatibleVersion: compatible,
+			UpgradeVersion:    step,
+			SupportEndsAt:     date(cycle.Support),
+			EndOfLifeAt:       date(cycle.EOL),
 		}
 
 		if cycle.Latest != "" {
@@ -248,7 +261,56 @@ func (s *Service) lifecycle(definition Meta, cycles []endoflife.Cycle, cyclesErr
 		return lifecycle
 	}
 
-	return Lifecycle{Phase: Unknown, Cycle: name, Message: "endoflife.date has no data for Kubernetes " + name + "."}
+	return Lifecycle{
+		Phase:             Unknown,
+		Cycle:             name,
+		LatestVersion:     latest,
+		CompatibleVersion: compatible,
+		UpgradeVersion:    step,
+		Message:           "endoflife.date has no data for Kubernetes " + name + ".",
+	}
+}
+
+// latestRelease returns the latest release of all cycles, such as 1.38.1.
+func latestRelease(cycles []endoflife.Cycle) string {
+	latest := ""
+
+	for _, cycle := range cycles {
+		if !semver.IsValid(canonical(cycle.Latest)) {
+			continue
+		}
+
+		if latest == "" || semver.Compare(canonical(cycle.Latest), canonical(latest)) > 0 {
+			latest = cycle.Latest
+		}
+	}
+
+	return latest
+}
+
+// compatibleRelease returns the latest release of all cycles that the Talos
+// version supports, according to the compatibility matrix of Talos, which is
+// what talosctl upgrade-k8s enforces. It is empty if Talos is not pinned or
+// newer than the matrix.
+func compatibleRelease(cycles []endoflife.Cycle, talos string) string {
+	target, ok := parseTalos(talos)
+	if !ok {
+		return ""
+	}
+
+	compatible := ""
+
+	for _, cycle := range cycles {
+		if !supportedBy(cycle.Latest, target) {
+			continue
+		}
+
+		if compatible == "" || semver.Compare(canonical(cycle.Latest), canonical(compatible)) > 0 {
+			compatible = cycle.Latest
+		}
+	}
+
+	return compatible
 }
 
 func date(milestone endoflife.Milestone) *openapi_types.Date {

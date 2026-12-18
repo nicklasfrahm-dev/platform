@@ -294,7 +294,8 @@ operations:
     title: Receive GitHub webhook
     summary: |
       Converts pushes to the served branch into revision.updated events and,
-      if ArgoCD is notified, push.received events, closed or reopened pull requests of tasks into task events and
+      if ArgoCD is notified, push.received events, closed or reopened pull
+      requests of tasks and changes of their auto-merge into task events and
       published or updated container packages linked to the repository into
       artifact.published events. Other deliveries are accepted and ignored.
     security:
@@ -390,7 +391,9 @@ components:
       summary: |
         The pull request of a running task changed: it was rebased onto a new
         commit of the base branch, with the ID <task>:updated:rebased:<commit>,
-        or reopened, with the ID <task>:updated:reopened:<delivery>.
+        reopened, with the ID <task>:updated:reopened:<delivery>, or auto-merge
+        was enabled or disabled on it, with the ID
+        <task>:updated:auto-merge:<delivery>.
       payload:
         $ref: "#/components/schemas/TaskEvent"
     TaskCompleted:

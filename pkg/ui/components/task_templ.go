@@ -1248,7 +1248,7 @@ func taskTarget(t task.Task) templ.Component {
 					return templ_7745c5c3_Err
 				}
 			}
-		case task.TalosRollout:
+		case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 59, "<a class=\"link\" href=\"")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -1386,7 +1386,7 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 	switch t.Spec.Type {
 	case task.ChartUpgrade, task.ChartRelease:
 		return ChartURL(t.Spec.Application)
-	case task.TalosRollout:
+	case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 		return ClusterURL(t.Spec.Application)
 	default:
 		return TaskURL(t.Metadata.Name)
@@ -1444,6 +1444,10 @@ func taskSummary(t task.Task) string {
 		return "Release " + releaseName(t.Spec) + " to " + strings.Join(services, ", ")
 	case t.Spec.Type == task.TalosRollout:
 		return "Roll out " + t.Spec.Application
+	case t.Spec.Type == task.KubernetesUpgrade:
+		return "Upgrade Kubernetes of " + t.Spec.Application
+	case t.Spec.Type == task.TalosUpgrade:
+		return "Upgrade Talos of " + t.Spec.Application
 	default:
 		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}

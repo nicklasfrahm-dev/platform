@@ -1,0 +1,179 @@
+package components
+
+import (
+	"strings"
+
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+)
+
+// SearchURL serves the entries of the search palette.
+const SearchURL = "/app/search"
+
+// SearchIndex holds the resources that the search palette finds besides the
+// pages of the app.
+type SearchIndex struct {
+	Services  []service.Resource
+	Charts    []chart.Chart
+	Clusters  []cluster.Cluster
+	Machines  []machine.Machine
+	Artifacts []registry.Artifact
+	Tasks     []task.Task
+}
+
+// searchEntry is an entry of the search palette.
+type searchEntry struct {
+	Title  string
+	Detail string
+	Group  string
+	Href   templ.SafeURL
+	Icon   atoms.IconName
+	// Keywords are matched by the search, but not shown.
+	Keywords []string
+}
+
+// text is what the search matches against.
+func (e searchEntry) text() string {
+	return strings.ToLower(strings.Join(append([]string{e.Title, e.Detail, e.Group}, e.Keywords...), " "))
+}
+
+// searchPages lists the pages of the main navigation, the settings and the
+// API reference.
+func searchPages() []searchEntry {
+	entries := []searchEntry{}
+
+	for _, section := range navSections() {
+		for _, item := range section.Items {
+			entries = append(entries, searchEntry{
+				Title: item.Label, Group: "Page", Href: templ.URL(item.Href), Icon: item.Icon,
+				Keywords: []string{section.Title},
+			})
+		}
+	}
+
+	return append(entries,
+		searchEntry{Title: "Release notes", Group: "Page", Href: "/app/release-notes", Icon: atoms.IconScrollText},
+		searchEntry{Title: "Settings", Group: "Page", Href: "/app/settings", Icon: atoms.IconSettings},
+		searchEntry{Title: "API reference", Group: "Page", Href: DocsURL, Icon: atoms.IconBook},
+	)
+}
+
+// searchEntries lists the pages of the app, followed by the resources of
+// index.
+func searchEntries(index SearchIndex) []searchEntry {
+	entries := searchPages()
+
+	for _, svc := range index.Services {
+		entries = append(entries, searchEntry{
+			Title: svc.Metadata.Name, Detail: strings.Join(svc.Status.Clusters, ", "), Group: "Service",
+			Href: ServiceURL(svc.Metadata.Name), Icon: atoms.IconBox,
+		})
+	}
+
+	for _, c := range index.Charts {
+		entries = append(entries, searchEntry{
+			Title: c.Metadata.Name, Detail: c.Spec.Description, Group: "Chart",
+			Href: ChartURL(c.Metadata.Name), Icon: atoms.IconHelm,
+		})
+	}
+
+	for _, c := range index.Clusters {
+		entries = append(entries, searchEntry{
+			Title: c.Metadata.Name, Detail: c.Spec.Endpoint, Group: "Cluster",
+			Href: ClusterURL(c.Metadata.Name), Icon: atoms.IconKubernetes, Keywords: []string{c.Spec.Domain},
+		})
+	}
+
+	for _, m := range index.Machines {
+		keywords := []string{}
+		for _, node := range m.Status.Nodes {
+			keywords = append(keywords, node.Cluster, node.Hostname)
+		}
+
+		entries = append(entries, searchEntry{
+			Title: m.Metadata.Name, Detail: hardwareLabel(m.Spec.Hardware), Group: "Machine",
+			Href: MachineURL(m.Metadata.Name), Icon: atoms.IconServer, Keywords: keywords,
+		})
+	}
+
+	for _, a := range index.Artifacts {
+		entries = append(entries, searchEntry{
+			Title: a.Metadata.Name, Detail: a.Spec.Reference, Group: "Artifact",
+			Href: ArtifactURL(a.Metadata.Name), Icon: ArtifactIcon(a.Metadata.Name),
+		})
+	}
+
+	for _, t := range index.Tasks {
+		entries = append(entries, searchEntry{
+			Title: taskTitle(t), Detail: t.Metadata.Name, Group: "Task",
+			Href: TaskURL(t.Metadata.Name), Icon: atoms.IconTasks, Keywords: []string{t.Spec.Application},
+		})
+	}
+
+	return entries
+}
+
+// SearchResults renders the entries of the search palette: the pages of the
+// app and the resources of index.
+templ SearchResults(index SearchIndex) {
+	for _, entry := range searchEntries(index) {
+		<li role="option">
+			<a
+				class="palette-result"
+				href={ entry.Href }
+				data-search-result
+				data-title={ strings.ToLower(entry.Title) }
+				data-search={ entry.text() }
+			>
+				@atoms.Icon(entry.Icon)
+				<span class="palette-text">
+					<span class="palette-title">{ entry.Title }</span>
+					if entry.Detail != "" {
+						<span class="palette-detail">{ entry.Detail }</span>
+					}
+				</span>
+				<span class="palette-group">{ entry.Group }</span>
+			</a>
+		</li>
+	}
+}
+
+// Search opens a palette that finds the pages and resources of the app, also
+// with ⌘K or Ctrl+K. It lists the pages right away and loads the resources
+// from SearchURL whenever it is opened, which it filters in the browser.
+templ Search() {
+	<div class="topbar">
+		<button class="search search-trigger" type="button" data-search-open aria-haspopup="dialog">
+			@atoms.Icon(atoms.IconSearch)
+			<span class="search-placeholder">Search</span>
+			<kbd class="kbd" data-search-shortcut>⌘K</kbd>
+		</button>
+	</div>
+	<dialog class="palette" aria-label="Search" data-search-palette data-search-url={ SearchURL }>
+		<label class="search palette-search">
+			@atoms.Icon(atoms.IconSearch)
+			<input
+				type="search"
+				placeholder="Search pages and resources"
+				aria-label="Search pages and resources"
+				autocomplete="off"
+				spellcheck="false"
+				data-search-input
+			/>
+			<kbd class="kbd">esc</kbd>
+		</label>
+		<ul class="palette-results" role="listbox" data-search-results>
+			@SearchResults(SearchIndex{})
+		</ul>
+		<p class="palette-empty" data-search-empty hidden>Nothing matches your search.</p>
+		<footer class="palette-footer">
+			<span><kbd class="kbd">↑</kbd><kbd class="kbd">↓</kbd> to navigate</span>
+			<span><kbd class="kbd">↵</kbd> to open</span>
+		</footer>
+	</dialog>
+}

@@ -82,6 +82,8 @@ type ChoreState string
 const (
 	// ChoreOpen chores have no task, which their action starts, if any.
 	ChoreOpen ChoreState = ""
+	// ChoreQueued chores have a task that has not started yet.
+	ChoreQueued ChoreState = "queued"
 	// ChoreStarted chores have a task that is opening its pull request.
 	ChoreStarted ChoreState = "started"
 	// ChoreReview chores have a pull request that waits to be reviewed and
@@ -292,6 +294,27 @@ func talosChores(clusters []cluster.Cluster, tasks []task.Task, enabled bool) []
 	return chores
 }
 
+// Progress says what happens in the background while the chore waits for its
+// task, or is empty if nothing does.
+func (c Chore) Progress() string {
+	switch c.State {
+	case ChoreQueued:
+		return "Queued"
+	case ChoreStarted:
+		return "Opening pull request"
+	case ChoreMerging:
+		if c.PullRequest != nil {
+			return "Merging " + pullRequestLabel(*c.PullRequest)
+		}
+
+		return "Merging"
+	case ChoreOpen, ChoreReview:
+		return ""
+	default:
+		return ""
+	}
+}
+
 // withTask links a chore to the task in progress that gets rid of it, in the
 // state of its pull request, or lets a button start the task with action
 // otherwise. A pull request that waits for its review is work that is done,
@@ -311,6 +334,8 @@ func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAc
 	pull := active[0].Status.PullRequest
 
 	switch {
+	case active[0].Status.Phase == task.TaskPhaseOpen:
+		chore.State = ChoreQueued
 	case pull == nil || pull.State != task.PullRequestStateOpen:
 		chore.State = ChoreStarted
 	case pull.AutoMerge:

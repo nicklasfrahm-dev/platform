@@ -29,9 +29,8 @@ const (
 
 // choreTest are sources and the chores they must result in, as
 // "<priority> | <title> | <href>", followed by " | <action>" if a button
-// starts a task, " | in progress" if a task is opening its pull request,
-// " | review #7" if the pull request waits for its review and
-// " | auto-merge #7" if it is merged automatically.
+// starts a task, " | review #7" if the pull request of its task waits for
+// its review, or " | <progress>" while its task works in the background.
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -63,6 +62,14 @@ func startedTask(spec task.TaskSpec) task.Task {
 		Spec:     spec,
 		Status:   task.TaskStatus{Phase: task.TaskPhaseRunning},
 	}
+}
+
+// queuedTask is a task whose workflow has not started yet.
+func queuedTask(spec task.TaskSpec) task.Task {
+	queued := startedTask(spec)
+	queued.Status.Phase = task.TaskPhaseOpen
+
+	return queued
 }
 
 func testClusters(kubernetes, talos string, lifecycle cluster.Lifecycle, status cluster.TalosStatus) []cluster.Cluster {
@@ -157,7 +164,7 @@ func kubernetesChoreTests() []choreTest {
 				Tasks:    []task.Task{runningTask(upgrade, true)},
 			},
 			want: []string{
-				"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + taskURL + " | auto-merge #7",
+				"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + taskURL + " | Merging #7",
 			},
 		},
 	}
@@ -225,7 +232,7 @@ func talosChoreTests() []choreTest {
 				Clusters: testClusters("", talosPinned, unknown, talosUpdate("v1.14.9")),
 				Tasks:    []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + taskURL + " | auto-merge #7"},
+			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + taskURL + " | Merging #7"},
 		},
 		{
 			name:    "talos without a supported upgrade",
@@ -262,7 +269,7 @@ func chartChoreTests() []choreTest {
 				Charts: []chart.Chart{outdatedChart(1)},
 				Tasks:  []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P4 | Upgrade the dependencies of cert-manager | " + taskURL + " | auto-merge #7"},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | " + taskURL + " | Merging #7"},
 		},
 		{
 			name:    "pending release",
@@ -277,7 +284,7 @@ func chartChoreTests() []choreTest {
 				Instances: outdated,
 				Tasks:     []task.Task{runningTask(release, true)},
 			},
-			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | auto-merge #7"},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | Merging #7"},
 		},
 	}
 }
@@ -308,13 +315,22 @@ func reviewChoreTests() []choreTest {
 			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | review #7"},
 		},
 		{
+			name: "release queued",
+			sources: components.ChoreSources{
+				Charts:    []chart.Chart{outdatedChart(0)},
+				Instances: outdated,
+				Tasks:     []task.Task{queuedTask(release)},
+			},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | Queued"},
+		},
+		{
 			name: "release started",
 			sources: components.ChoreSources{
 				Charts:    []chart.Chart{outdatedChart(0)},
 				Instances: outdated,
 				Tasks:     []task.Task{startedTask(release)},
 			},
-			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | in progress"},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | Opening pull request"},
 		},
 	}
 }
@@ -365,12 +381,10 @@ func TestNewChores(t *testing.T) {
 				line := chore.Priority.String() + " | " + chore.Title + " | " + string(chore.Href)
 
 				switch {
-				case chore.State == components.ChoreStarted:
-					line += " | in progress"
+				case chore.Progress() != "":
+					line += " | " + chore.Progress()
 				case chore.State == components.ChoreReview:
 					line += " | review #" + strconv.Itoa(chore.PullRequest.Number)
-				case chore.State == components.ChoreMerging:
-					line += " | auto-merge #" + strconv.Itoa(chore.PullRequest.Number)
 				case chore.Action != nil:
 					line += " | " + chore.Action.Label
 				}

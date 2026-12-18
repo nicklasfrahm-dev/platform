@@ -103,15 +103,30 @@ templ Chores(chores []Chore) {
 }
 
 // choreState shows how far the task of a chore is, or the button that starts
-// it: the pull request to review and merge automatically, which schedules the
-// change, and whether it is merged once its checks pass.
+// it: a spinner while the task opens its pull request or the pull request is
+// merged once its checks pass, and the pull request to review and merge
+// automatically, which schedules the change.
 templ choreState(chore Chore) {
 	switch  {
-		case chore.State == ChoreStarted:
+		case chore.State == ChoreMerging && chore.PullRequest != nil:
 			<span class="chore-end">
-				<a class="panel-action" href={ chore.Href }>
-					@atoms.Icon(atoms.IconTasks)
-					<span>In progress</span>
+				<a
+					class="panel-action"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					role="status"
+					title="The pull request is merged once its checks pass."
+				>
+					@atoms.Spinner()
+					<span>{ chore.Progress() }</span>
+				</a>
+			</span>
+		case chore.Progress() != "":
+			<span class="chore-end">
+				<a class="panel-action" href={ chore.Href } role="status">
+					@atoms.Spinner()
+					<span>{ chore.Progress() }</span>
 				</a>
 			</span>
 		case chore.State == ChoreReview && chore.PullRequest != nil:
@@ -125,19 +140,6 @@ templ choreState(chore Chore) {
 				>
 					@atoms.Icon(atoms.IconExternal)
 					<span>Review { pullRequestLabel(*chore.PullRequest) }</span>
-				</a>
-			</span>
-		case chore.State == ChoreMerging && chore.PullRequest != nil:
-			<span class="chore-end">
-				<a
-					class="panel-action"
-					href={ templ.URL(chore.PullRequest.Url) }
-					target="_blank"
-					rel="noopener noreferrer"
-					title="The pull request is merged once its checks pass."
-				>
-					@atoms.Icon(atoms.IconCheck)
-					<span>Auto-merge { pullRequestLabel(*chore.PullRequest) }</span>
 				</a>
 			</span>
 		case chore.Action != nil:

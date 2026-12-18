@@ -1,7 +1,7 @@
 name: prd-cph02
 endpoint: https://prd-cph02.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
-kubernetesVersion: v1.37.3
+kubernetesVersion: v1.37.4
 talosVersion: v1.14.7
 # Public certificate authority of the Kubernetes API, for kubeconfigs.
 certificateAuthority: |

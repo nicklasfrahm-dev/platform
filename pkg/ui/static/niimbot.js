@@ -64,8 +64,13 @@
   };
 
   // log writes what the driver does to the console, with the seconds since
-  // the page loaded, to debug connections to the printer.
+  // the page loaded, to debug connections to the printer. It only logs once
+  // window.DEBUG is set to true, such as in the console.
   function log() {
+    if (window.DEBUG !== true) {
+      return;
+    }
+
     var args = Array.prototype.slice.call(arguments);
     args.unshift("[niimbot] " + (performance.now() / 1000).toFixed(3) + "s");
     console.log.apply(console, args);

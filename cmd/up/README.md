@@ -264,7 +264,9 @@ bluetoothctl bearer <address of the printer> le
 
 The preferred bearer only exists once BlueZ saw the printer over both, so
 if `bluetoothctl info` does not list `PreferredBearer`, scan for it first with
-`bluetoothctl --timeout 10 scan le`.
+`bluetoothctl --timeout 10 scan le`. To debug the connection, set
+`window.DEBUG = true` in the console of the browser, which then logs the
+connection attempts and the packets exchanged with the printer.
 
 ### Client configuration
 

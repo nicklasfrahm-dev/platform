@@ -56,6 +56,7 @@ templ Base(title string, stream string, active string) {
 					</div>
 				</aside>
 				<main class="main">
+					@components.Search()
 					<div class="content">
 						<div sse-swap="error"></div>
 						{ children... }

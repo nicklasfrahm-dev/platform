@@ -210,6 +210,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	// The overview lists the tasks without auto-merge among its to dos.
 	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges, r.taskChanges))
 
+	mux.HandleFunc("GET "+components.SearchURL, r.search)
+
 	mux.HandleFunc("GET /app/services", page(func(*http.Request) templ.Component { return pages.Services() }))
 	mux.HandleFunc("GET /app/events/services", r.stream(r.serviceList, r.cacheChanges))
 
@@ -341,6 +343,48 @@ func page(render func(*http.Request) templ.Component) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		templ.Handler(render(req)).ServeHTTP(w, req)
 	}
+}
+
+// search renders the entries of the search palette. Resources that cannot be
+// listed are left out, so that the palette still finds the others.
+func (r *Router) search(writer http.ResponseWriter, req *http.Request) {
+	ctx := req.Context()
+
+	services, err := r.services.List(ctx)
+	index := components.SearchIndex{Services: searchable(ctx, r.logger, "services", services.Items, err)}
+
+	charts, err := r.charts.List(ctx)
+	index.Charts = searchable(ctx, r.logger, "charts", charts.Items, err)
+
+	clusters, err := r.clusters.List(ctx)
+	index.Clusters = searchable(ctx, r.logger, "clusters", clusters.Items, err)
+
+	machines, err := r.machines.List(ctx)
+	index.Machines = searchable(ctx, r.logger, "machines", machines.Items, err)
+
+	artifacts, err := r.artifacts.List(ctx)
+	if !errors.Is(err, registry.ErrNotConfigured) {
+		index.Artifacts = searchable(ctx, r.logger, "artifacts", artifacts.Items, err)
+	}
+
+	if r.tasks.Enabled() {
+		tasks, err := r.tasks.List(ctx)
+		index.Tasks = searchable(ctx, r.logger, "tasks", tasks.Items, err)
+	}
+
+	templ.Handler(components.SearchResults(index)).ServeHTTP(writer, req)
+}
+
+// searchable returns the items of a list for the search palette, or none if
+// they could not be listed.
+func searchable[T any](ctx context.Context, logger *slog.Logger, kind string, items []T, err error) []T {
+	if err != nil {
+		logger.WarnContext(ctx, "Failed to list "+kind+" for the search", slog.Any("error", err))
+
+		return nil
+	}
+
+	return items
 }
 
 func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, error) {

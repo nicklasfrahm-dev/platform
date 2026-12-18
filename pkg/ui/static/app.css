@@ -2960,8 +2960,9 @@ textarea.settings-input {
   border-top: 1px solid var(--border);
 }
 
-/* The search of the API reference stays at the top of the page. */
-.docs-topbar {
+/* The search of the app and of the API reference stays at the top of the
+   page. */
+.topbar {
   position: sticky;
   top: 0;
   z-index: 5;
@@ -2972,7 +2973,7 @@ textarea.settings-input {
   background: var(--bg);
 }
 
-.docs-search-trigger {
+.search-trigger {
   width: 100%;
   max-width: 560px;
   font: inherit;
@@ -2980,18 +2981,18 @@ textarea.settings-input {
   cursor: pointer;
 }
 
-.docs-search-trigger:hover {
+.search-trigger:hover {
   border-color: var(--border-strong);
 }
 
-.docs-search-placeholder {
+.search-placeholder {
   flex: 1;
   color: var(--faint);
 }
 
 /* The palette is a modal dialog in the upper third of the window, like the
    command palettes of editors. */
-.docs-palette {
+.palette {
   width: min(640px, calc(100vw - 32px));
   max-height: min(560px, calc(100vh - 96px));
   margin: 12vh auto auto;
@@ -3004,16 +3005,16 @@ textarea.settings-input {
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
 }
 
-.docs-palette[open] {
+.palette[open] {
   display: flex;
   flex-direction: column;
 }
 
-.docs-palette::backdrop {
+.palette::backdrop {
   background: rgba(10, 10, 10, 0.5);
 }
 
-.docs-palette-search {
+.palette-search {
   flex: none;
   width: auto;
   height: 48px;
@@ -3024,11 +3025,11 @@ textarea.settings-input {
   border-radius: 0;
 }
 
-.docs-palette-search:focus-within {
+.palette-search:focus-within {
   border-color: var(--border);
 }
 
-.docs-palette-results {
+.palette-results {
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -3037,11 +3038,11 @@ textarea.settings-input {
   list-style: none;
 }
 
-.docs-palette-results > li[hidden] {
+.palette-results > li[hidden] {
   display: none;
 }
 
-.docs-palette-result {
+.palette-result {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -3052,31 +3053,36 @@ textarea.settings-input {
   text-decoration: none;
 }
 
-.docs-palette-result.active {
+.palette-result.active {
   background: var(--accent-soft);
   color: var(--text);
 }
 
-.docs-palette-icon {
+.palette-icon {
   display: inline-flex;
   justify-content: center;
   min-width: 46px;
   color: var(--muted);
 }
 
-.docs-palette-text {
+/* Results of the app search have no method badges to align with. */
+.palette-result > .icon {
+  color: var(--muted);
+}
+
+.palette-text {
   display: grid;
   min-width: 0;
 }
 
-.docs-palette-title {
+.palette-title {
   overflow: hidden;
   font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.docs-palette-detail {
+.palette-detail {
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -3085,22 +3091,22 @@ textarea.settings-input {
   text-overflow: ellipsis;
 }
 
-.docs-palette-group {
+.palette-group {
   color: var(--faint);
   font-size: 12px;
 }
 
-.docs-palette-empty {
+.palette-empty {
   padding: 24px 16px;
   color: var(--muted);
   text-align: center;
 }
 
-.docs-palette-empty[hidden] {
+.palette-empty[hidden] {
   display: none;
 }
 
-.docs-palette-footer {
+.palette-footer {
   display: flex;
   flex: none;
   gap: 16px;
@@ -3110,7 +3116,7 @@ textarea.settings-input {
   font-size: 12px;
 }
 
-.docs-palette-footer span {
+.palette-footer span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3148,16 +3154,21 @@ textarea.settings-input {
     grid-column: 1 / -1;
   }
 
-  .docs-topbar {
+  .topbar {
     padding: 10px 16px;
   }
 
-  .docs-palette {
+  /* The collapsed sidebar of the app already sticks to the top. */
+  .sidebar:not(.docs-sidebar) + .main .topbar {
+    position: static;
+  }
+
+  .palette {
     margin-top: 16px;
   }
 
-  .docs-palette-group,
-  .docs-palette-footer {
+  .palette-group,
+  .palette-footer {
     display: none;
   }
 }

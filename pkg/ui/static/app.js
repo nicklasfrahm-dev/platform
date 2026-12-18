@@ -145,6 +145,197 @@
     }
   });
 
+  // The search palette finds the pages and resources of the app. It lists the
+  // pages right away and loads the resources from the server whenever it is
+  // opened, as they change while the page is open. Its entries are filtered
+  // here.
+  var palette = document.querySelector("[data-search-palette]");
+
+  function paletteResults() {
+    return Array.prototype.slice.call(palette.querySelectorAll("[data-search-result]"));
+  }
+
+  function visibleResults() {
+    return paletteResults().filter(function (result) {
+      return !result.parentElement.hidden;
+    });
+  }
+
+  function activeResult() {
+    return palette.querySelector("[data-search-result].active");
+  }
+
+  function activate(result) {
+    paletteResults().forEach(function (other) {
+      other.classList.toggle("active", other === result);
+      other.parentElement.setAttribute("aria-selected", String(other === result));
+    });
+
+    if (result) {
+      result.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  // Remembers the order of the server, which lists pages before resources.
+  function indexResults() {
+    paletteResults().forEach(function (result, index) {
+      result.dataset.index = String(index);
+    });
+  }
+
+  // Shows the entries that contain every word of the query. Entries whose
+  // title starts with the first word come first, then the ones whose title
+  // contains it, each in the order of the server. The active entry is kept if
+  // it is still shown and keep is set, such as when the resources loaded.
+  function filterResults(keep) {
+    var input = palette.querySelector("[data-search-input]");
+    var list = palette.querySelector("[data-search-results]");
+    var terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    var active = keep && activeResult() ? activeResult().getAttribute("href") : null;
+
+    var entries = paletteResults().map(function (result) {
+      var title = result.dataset.title;
+      var score = 2;
+
+      if (terms.length === 0 || title.indexOf(terms[0]) === 0) {
+        score = 0;
+      } else if (title.indexOf(terms[0]) > 0) {
+        score = 1;
+      }
+
+      return {
+        result: result,
+        score: score,
+        index: Number(result.dataset.index),
+        match: terms.every(function (term) {
+          return result.dataset.search.indexOf(term) >= 0;
+        }),
+      };
+    });
+
+    entries.sort(function (a, b) {
+      return a.score - b.score || a.index - b.index;
+    });
+
+    entries.forEach(function (entry) {
+      entry.result.parentElement.hidden = !entry.match;
+      list.appendChild(entry.result.parentElement);
+    });
+
+    var visible = visibleResults();
+    var kept = visible.filter(function (result) {
+      return result.getAttribute("href") === active;
+    });
+
+    palette.querySelector("[data-search-empty]").hidden = visible.length > 0;
+    activate(kept[0] || visible[0] || null);
+  }
+
+  var loadingResults = false;
+
+  function loadResults() {
+    if (loadingResults) {
+      return;
+    }
+
+    loadingResults = true;
+    fetch(palette.dataset.searchUrl, { credentials: "same-origin", cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error("request failed");
+        }
+
+        return response.text();
+      })
+      .then(function (html) {
+        palette.querySelector("[data-search-results]").innerHTML = html;
+        indexResults();
+        filterResults(true);
+      })
+      .catch(checkSession)
+      .finally(function () {
+        loadingResults = false;
+      });
+  }
+
+  function openPalette() {
+    if (palette.open) {
+      return;
+    }
+
+    palette.showModal();
+    palette.querySelector("[data-search-input]").select();
+    filterResults(false);
+    loadResults();
+  }
+
+  // Moves the active entry by offset among the visible ones.
+  function move(offset) {
+    var visible = visibleResults();
+    var index = visible.indexOf(activeResult()) + offset;
+
+    if (visible.length > 0) {
+      activate(visible[(index + visible.length) % visible.length]);
+    }
+  }
+
+  if (palette) {
+    indexResults();
+
+    // ⌘K is shown on Apple devices, Ctrl K elsewhere.
+    var apple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+    if (!apple) {
+      document.querySelectorAll("[data-search-shortcut]").forEach(function (kbd) {
+        kbd.textContent = "Ctrl K";
+      });
+    }
+
+    document.addEventListener("keydown", function (event) {
+      if ((event.metaKey || event.ctrlKey) && event.key && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        if (palette.open) {
+          palette.close();
+        } else {
+          openPalette();
+        }
+      }
+    });
+
+    palette.addEventListener("keydown", function (event) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        move(event.key === "ArrowDown" ? 1 : -1);
+      } else if (event.key === "Enter" && activeResult()) {
+        event.preventDefault();
+        location.href = activeResult().href;
+      }
+    });
+
+    palette.addEventListener("input", function (event) {
+      if (event.target.matches("[data-search-input]")) {
+        filterResults(false);
+      }
+    });
+
+    palette.addEventListener("mousemove", function (event) {
+      var result = event.target.closest("[data-search-result]");
+      if (result && result !== activeResult()) {
+        activate(result);
+      }
+    });
+
+    // Clicks on the backdrop target the dialog itself.
+    palette.addEventListener("click", function (event) {
+      if (event.target === palette) {
+        palette.close();
+      }
+    });
+
+    document.querySelectorAll("[data-search-open]").forEach(function (button) {
+      button.addEventListener("click", openPalette);
+    });
+  }
+
   // Timestamps are rendered as absolute times and shown relative to now.
   var formatter = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
   var units = [

@@ -1096,14 +1096,36 @@ a.release-log-tag:hover {
   border-top: 1px solid var(--border);
 }
 
+/* The chevron sits in the column of the markers of the steps and points
+   down once the steps are shown. */
 .steps-pending > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 10px 18px;
   color: var(--muted);
   font-size: 12.5px;
   cursor: pointer;
+  list-style: none;
 }
 
-.steps-pending > summary:hover {
+.steps-pending > summary::-webkit-details-marker {
+  display: none;
+}
+
+.steps-pending > summary > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+  transition: transform 120ms var(--ease);
+}
+
+.steps-pending[open] > summary > .icon {
+  transform: rotate(90deg);
+}
+
+.steps-pending > summary:hover,
+.steps-pending > summary:hover > .icon {
   color: var(--text);
 }
 

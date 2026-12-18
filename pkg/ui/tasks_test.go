@@ -498,7 +498,7 @@ func TestTaskSteps(t *testing.T) {
 	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
 	for _, want := range []string{
 		"Steps", ">1/3<", node, ">41s<", `class="spinner"`, `datetime="2026-12-18T16:19:06Z"`,
-		`id="step-0"`, ">1 pending step<", "data-keep-open",
+		`id="step-0"`, " 1 pending step</summary>", "data-keep-open", "lucide-chevron-right",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("task does not contain %q:\n%s", want, detail)

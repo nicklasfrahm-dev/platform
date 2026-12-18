@@ -195,7 +195,10 @@ templ taskSteps(steps []task.TaskStep) {
 		}
 		if len(pending) > 0 {
 			<details id="steps-pending" class="steps-pending" data-keep-open>
-				<summary>{ pendingLabel(len(pending)) }</summary>
+				<summary>
+					@atoms.Icon(atoms.IconChevron)
+					{ pendingLabel(len(pending)) }
+				</summary>
 				<ol class="steps">
 					for _, step := range pending {
 						@stepItem(step)

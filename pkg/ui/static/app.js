@@ -8,6 +8,15 @@
     document.body.dataset.connection = state;
   }
 
+  // Morphing a streamed update would close the details that the viewer
+  // opened, as the server never renders them open. Details marked with
+  // data-keep-open stay open or closed as the viewer left them.
+  if (window.Idiomorph) {
+    window.Idiomorph.defaults.callbacks.beforeAttributeUpdated = function (name, node) {
+      return !(name === "open" && node.hasAttribute("data-keep-open"));
+    };
+  }
+
   var watching = null;
 
   // The event source of the page, closed when the page is left.

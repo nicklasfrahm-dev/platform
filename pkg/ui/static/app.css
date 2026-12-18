@@ -1091,6 +1091,26 @@ a.release-log-tag:hover {
   white-space: nowrap;
 }
 
+/* The steps that did not start yet are collapsed below the log. */
+.steps + .steps-pending {
+  border-top: 1px solid var(--border);
+}
+
+.steps-pending > summary {
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.steps-pending > summary:hover {
+  color: var(--text);
+}
+
+.steps-pending > .steps {
+  padding-top: 0;
+}
+
 .section {
   display: grid;
   gap: 12px;

@@ -179,27 +179,48 @@ templ rolloutCommit(t task.Task) {
 	}
 }
 
-// taskSteps shows the steps of an executed task in the order it runs them,
-// with how many of them succeeded.
+// taskSteps shows the steps of an executed task as a log, the latest first,
+// with how many of them succeeded. The steps that did not start yet are
+// collapsed below in the order they run, and stay open once the viewer
+// opened them.
 templ taskSteps(steps []task.TaskStep) {
 	@IconPanel(atoms.IconTasks, "Steps", atoms.Badge(stepCount(steps), stepsTone(steps))) {
-		<ol class="steps">
-			for _, step := range steps {
-				<li class={ "step", "step-" + strings.ToLower(string(step.Phase)) }>
-					<span class="step-marker" title={ string(step.Phase) }>
-						@stepMarker(step.Phase)
-					</span>
-					<span class="step-body">
-						<span class="step-name">{ step.Name }</span>
-						<span class="mono step-target">{ step.Target }</span>
-					</span>
-					<span class="step-time">
-						@stepTime(step)
-					</span>
-				</li>
-			}
-		</ol>
+		{{ started, pending := stepLog(steps) }}
+		if len(started) > 0 {
+			<ol class="steps">
+				for _, step := range started {
+					@stepItem(step)
+				}
+			</ol>
+		}
+		if len(pending) > 0 {
+			<details id="steps-pending" class="steps-pending" data-keep-open>
+				<summary>{ pendingLabel(len(pending)) }</summary>
+				<ol class="steps">
+					for _, step := range pending {
+						@stepItem(step)
+					}
+				</ol>
+			</details>
+		}
 	}
+}
+
+// stepItem shows a step. Its ID is its position in the plan, so that morphing
+// an update moves the step instead of rendering it again.
+templ stepItem(step loggedStep) {
+	<li id={ "step-" + strconv.Itoa(step.index) } class={ "step", "step-" + strings.ToLower(string(step.Phase)) }>
+		<span class="step-marker" title={ string(step.Phase) }>
+			@stepMarker(step.Phase)
+		</span>
+		<span class="step-body">
+			<span class="step-name">{ step.Name }</span>
+			<span class="mono step-target">{ step.Target }</span>
+		</span>
+		<span class="step-time">
+			@stepTime(step.TaskStep)
+		</span>
+	</li>
 }
 
 // stepMarker shows the phase of a step.
@@ -379,6 +400,42 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 	default:
 		return atoms.ToneNeutral
 	}
+}
+
+// loggedStep is a step with its position in the plan of its task.
+type loggedStep struct {
+	task.TaskStep
+
+	index int
+}
+
+// stepLog returns the steps that started, the latest first, and the steps
+// that are pending, in the order they run.
+func stepLog(steps []task.TaskStep) ([]loggedStep, []loggedStep) {
+	var started, pending []loggedStep
+
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].Phase != task.TaskStepPhasePending {
+			started = append(started, loggedStep{TaskStep: steps[i], index: i})
+		}
+	}
+
+	for i, step := range steps {
+		if step.Phase == task.TaskStepPhasePending {
+			pending = append(pending, loggedStep{TaskStep: step, index: i})
+		}
+	}
+
+	return started, pending
+}
+
+// pendingLabel describes how many steps are pending.
+func pendingLabel(count int) string {
+	if count == 1 {
+		return "1 pending step"
+	}
+
+	return strconv.Itoa(count) + " pending steps"
 }
 
 // stepCount counts the steps that succeeded of all steps, such as 2/6.

@@ -497,11 +497,20 @@ func TestTaskSteps(t *testing.T) {
 	// completed steps took.
 	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
 	for _, want := range []string{
-		"Steps", ">1/3<", "UpgradeTalos", "WaitForUpgrade", "ApplyConfig", node, ">41s<",
-		`class="spinner"`, "step-pending", `datetime="2026-12-18T16:19:06Z"`,
+		"Steps", ">1/3<", node, ">41s<", `class="spinner"`, `datetime="2026-12-18T16:19:06Z"`,
+		`id="step-0"`, ">1 pending step<", "data-keep-open",
 	} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("task does not contain %q:\n%s", want, detail)
+		}
+	}
+
+	// The steps that started are a log, the latest first, followed by the
+	// collapsed steps that are pending.
+	order := []string{"WaitForUpgrade", "UpgradeTalos", `<details id="steps-pending"`, "ApplyConfig"}
+	for i := 1; i < len(order); i++ {
+		if strings.Index(detail, order[i-1]) > strings.Index(detail, order[i]) {
+			t.Errorf("task shows %q after %q, want %q:\n%s", order[i-1], order[i], order, detail)
 		}
 	}
 

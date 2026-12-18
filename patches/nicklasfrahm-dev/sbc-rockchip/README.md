@@ -163,6 +163,13 @@ back and break the NVMe boot.
   Talos unable to place STATE. The overlay's kernel args add
   `nvme_core.default_ps_max_latency_us=0 pcie_aspm=off`, at the cost of some
   idle power for the NVMe and the 2.5G NICs.
+- **Warm reboots used to hang in U-Boot.** After a warm reset (`talosctl
+  reboot`, the reboot after an upgrade) the NVMe's PCIe link could still be up
+  from the previous kernel. Mainline U-Boot then skipped the #PERST reset and
+  hung enumerating the drive, so the board stayed dark until power-cycled.
+  `uboot/0001-pci-pcie_dw_rockchip-reset-the-endpoint-on-warm-boot.patch`
+  always resets the endpoint and uses the vendor U-Boot's longer PCIe delays,
+  adding about a second per PCIe link to boot.
 - **Debugging needs a UART adapter.** u-boot logs only to the 3-pin debug
   header (`ttyS2`, 1500000 baud).
 - **A split install takes over the SD card.** The installer erases its

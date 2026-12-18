@@ -114,3 +114,50 @@ func black(img *image.Paletted, area image.Rectangle) int {
 
 	return count
 }
+
+// TestRenderQRSize checks that longer URLs, which need more modules, do not
+// shrink the QR code.
+func TestRenderQRSize(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{name: "29 modules", url: "https://up.nicklasfrahm.dev/app/machines/raspi4b-0001"},
+		{name: "33 modules", url: "https://up.nicklasfrahm.dev/app/machines/odroidc4-0001"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			img, err := label.Render(label.Label{URL: test.url})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := extent(img); got.Dx() != wantQRSize || got.Dy() != wantQRSize {
+				t.Fatalf("got QR code of %v, want %dx%d", got.Size(), wantQRSize, wantQRSize)
+			}
+		})
+	}
+}
+
+// wantQRSize is the side of every QR code, 11 mm at 203 dpi.
+const wantQRSize = 88
+
+// extent returns the bounds of the black pixels.
+func extent(img *image.Paletted) image.Rectangle {
+	var bounds image.Rectangle
+
+	for y := range label.Height {
+		for x := range label.Width {
+			if img.ColorIndexAt(x, y) == 1 {
+				bounds = bounds.Union(image.Rect(x, y, x+1, y+1))
+			}
+		}
+	}
+
+	return bounds
+}

@@ -33,6 +33,9 @@ const (
 	qrInset = 2
 	// gap separates the QR code from the text.
 	gap = 4
+	// qrSize is the side of the QR code in pixels, 11 mm, whatever the number
+	// of its modules, so that longer URLs do not shrink it.
+	qrSize = 88
 	// minModule is the smallest module of the QR code in pixels, as modules
 	// of a single dot are too small to scan.
 	minModule = 2
@@ -103,21 +106,24 @@ func Render(label Label) (*image.Paletted, error) {
 	return img, nil
 }
 
-// drawQR draws the URL as a QR code at the left edge, scaled to the height of
-// the label, and returns its width.
+// drawQR draws the URL as a QR code of qrSize at the left edge and returns
+// its width. Its modules are spread evenly over qrSize, so that they differ
+// by at most one pixel.
 func drawQR(img *image.Paletted, url string, left int) (int, error) {
 	code, err := qr.Encode(url, qr.L)
 	if err != nil {
 		return 0, fmt.Errorf("failed to encode QR code: %w", err)
 	}
 
-	scale := (Height - 2*marginY) / code.Size
-	if scale < minModule {
+	if qrSize < minModule*code.Size {
 		return 0, fmt.Errorf("%w: QR code of %d modules", ErrTooLong, code.Size)
 	}
 
-	size := code.Size * scale
-	top := center(Height, size)
+	// edge returns the offset of the module at index.
+	edge := func(index int) int {
+		return index * qrSize / code.Size
+	}
+	top := center(Height, qrSize)
 
 	for row := range code.Size {
 		for col := range code.Size {
@@ -125,12 +131,12 @@ func drawQR(img *image.Paletted, url string, left int) (int, error) {
 				continue
 			}
 
-			module := image.Rect(left+col*scale, top+row*scale, left+(col+1)*scale, top+(row+1)*scale)
+			module := image.Rect(left+edge(col), top+edge(row), left+edge(col+1), top+edge(row+1))
 			draw.Draw(img, module, image.NewUniform(color.Black), image.Point{}, draw.Src)
 		}
 	}
 
-	return size, nil
+	return qrSize, nil
 }
 
 // drawLines draws the lines vertically centered in area, in the largest font

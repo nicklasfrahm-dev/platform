@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -228,6 +229,9 @@ func TestInstall(t *testing.T) {
 		// lost their partition tables.
 		wantUBoot  []string
 		wantErased []string
+		// eMMCs expected to have lost the bootloader before their first
+		// partition, but kept their partition tables.
+		wantLoaderCleared []string
 	}{
 		{
 			name:        "imager",
@@ -253,13 +257,14 @@ func TestInstall(t *testing.T) {
 			wantUBoot:   []string{"mmcblk0"},
 		},
 		{
-			name:        "NVMe leaves the eMMC alone",
-			onBoard:     true,
-			installDisk: "nvme0n1",
-			withSD:      true,
-			withEMMC:    true,
-			wantUBoot:   []string{"mmcblk0"},
-			wantErased:  []string{"mmcblk0"},
+			name:              "NVMe clears the eMMC bootloader",
+			onBoard:           true,
+			installDisk:       "nvme0n1",
+			withSD:            true,
+			withEMMC:          true,
+			wantUBoot:         []string{"mmcblk0"},
+			wantErased:        []string{"mmcblk0"},
+			wantLoaderCleared: []string{"mmcblk1"},
 		},
 		{
 			name:        "NVMe without an eMMC",
@@ -313,6 +318,12 @@ func TestInstall(t *testing.T) {
 				contents := make([]byte, diskSize)
 				copy(contents[sectorSize:], "EFI PART")
 				copy(contents[diskSize-sectorSize:], "EFI PART")
+
+				// Stand-ins for a vendor bootloader on the eMMC.
+				if disk == "mmcblk1" {
+					copy(contents[ubootOffset:], "IDBLOADER")
+					copy(contents[8<<20:], "UBOOT-ITB")
+				}
 				files[filepath.Join(devPath, disk)] = contents
 			}
 
@@ -370,9 +381,104 @@ func TestInstall(t *testing.T) {
 
 				erased := !bytes.Contains(contents[:sectorSize*2], []byte("EFI PART")) &&
 					!bytes.Contains(contents[diskSize-sectorSize:], []byte("EFI PART"))
+				loaderCleared := disk == "mmcblk1" &&
+					!bytes.Contains(contents, []byte("IDBLOADER")) && !bytes.Contains(contents, []byte("UBOOT-ITB"))
+				if want := slices.Contains(tc.wantLoaderCleared, disk); loaderCleared != want {
+					t.Errorf("%s bootloader cleared = %v, want %v", disk, loaderCleared, want)
+				}
+
 				if want := slices.Contains(tc.wantErased, disk); erased != want {
 					t.Errorf("%s partition tables erased = %v, want %v", disk, erased, want)
 				}
+			}
+		})
+	}
+}
+
+func TestEMMCLoaderRegions(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		size int64
+		// Start sectors of the eMMC's partitions.
+		partitions []int64
+		// The expected end of the cleared area; 0 means nothing to clear.
+		wantEnd int64
+	}{
+		{
+			name:    "no partitions",
+			size:    32 << 20,
+			wantEnd: loaderAreaEnd,
+		},
+		{
+			name:       "partition at 16 MiB",
+			size:       32 << 20,
+			partitions: []int64{32768},
+			wantEnd:    loaderAreaEnd,
+		},
+		{
+			name:       "partition at 1 MiB",
+			size:       32 << 20,
+			partitions: []int64{65536, 2048},
+			wantEnd:    1 << 20,
+		},
+		{
+			name:       "partition at sector 64",
+			size:       32 << 20,
+			partitions: []int64{64},
+		},
+		{
+			name:    "small disk keeps its backup GPT",
+			size:    4 << 20,
+			wantEnd: 4<<20 - backupGPTSectors*sectorSize,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			sysBlockPath = filepath.Join(root, "sys")
+			devPath = filepath.Join(root, "dev")
+
+			for i, start := range tc.partitions {
+				dir := filepath.Join(sysBlockPath, "mmcblk1", fmt.Sprintf("mmcblk1p%d", i+1))
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					t.Fatal(err)
+				}
+
+				if err := os.WriteFile(filepath.Join(dir, "start"), []byte(fmt.Sprintf("%d\n", start)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := os.MkdirAll(devPath, 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := os.WriteFile(filepath.Join(devPath, "mmcblk1"), make([]byte, tc.size), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			regions, err := emmcLoaderRegions("mmcblk1")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.wantEnd == 0 {
+				if len(regions) != 0 {
+					t.Errorf("regions = %d, want none", len(regions))
+				}
+
+				return
+			}
+
+			if len(regions) != 1 {
+				t.Fatalf("regions = %d, want 1", len(regions))
+			}
+
+			if got := regions[0].off; got != ubootOffset {
+				t.Errorf("start = %d, want %d", got, ubootOffset)
+			}
+
+			if got := regions[0].off + int64(len(regions[0].data)); got != tc.wantEnd {
+				t.Errorf("end = %d, want %d", got, tc.wantEnd)
 			}
 		})
 	}

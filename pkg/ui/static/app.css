@@ -1140,17 +1140,61 @@ a.release-log-tag:hover {
 }
 
 /* The asset label of a machine as it is printed: black on white in both
-   themes, scaled without smoothing its pixels. */
+   themes, scaled without smoothing its dots, whose edges are softened a
+   little like ink. */
 .asset-label {
   display: block;
-  width: calc(100% - 36px);
-  max-width: 320px;
+  width: 100%;
   height: auto;
-  margin: 18px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: #fff;
   image-rendering: pixelated;
+  filter: blur(0.25px);
+}
+
+/* Clicking the label magnifies it. */
+.asset-label-zoom {
+  display: block;
+  width: calc(100% - 36px);
+  max-width: 320px;
+  margin: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  cursor: zoom-in;
+}
+
+.asset-label-zoom:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+/* The magnified label shows each dot of the printhead. Clicking anywhere
+   closes it. */
+.label-dialog {
+  width: min(960px, calc(100vw - 32px));
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: #fff;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+  cursor: zoom-out;
+}
+
+.label-dialog::backdrop {
+  background: rgba(10, 10, 10, 0.5);
+}
+
+.label-dialog img {
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  filter: blur(0.6px);
 }
 
 .settings {

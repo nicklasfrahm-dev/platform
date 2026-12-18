@@ -25,6 +25,7 @@ func TestMachineDetailAssetLabel(t *testing.T) {
 		`src="/app/machines/nuc-0001/label.png"`,
 		`data-print-label="/app/machines/nuc-0001/label.png"`,
 		`data-label-preview="/app/machines/nuc-0001/label.png"`,
+		`data-label-zoom`,
 	} {
 		if !strings.Contains(html.String(), want) {
 			t.Errorf("got no %s in %s", want, html.String())

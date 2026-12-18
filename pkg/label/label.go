@@ -29,8 +29,10 @@ const (
 	marginX = 2
 	// marginY keeps the content off the edges of the printhead.
 	marginY = 1
+	// qrInset moves the QR code further off the start of the label.
+	qrInset = 2
 	// gap separates the QR code from the text.
-	gap = 6
+	gap = 4
 	// minModule is the smallest module of the QR code in pixels, as modules
 	// of a single dot are too small to scan.
 	minModule = 2
@@ -83,12 +85,12 @@ func Render(label Label) (*image.Paletted, error) {
 	left := marginX
 
 	if label.URL != "" {
-		size, err := drawQR(img, label.URL, left)
+		size, err := drawQR(img, label.URL, left+qrInset)
 		if err != nil {
 			return nil, err
 		}
 
-		left += size + gap
+		left += qrInset + size + gap
 	}
 
 	if len(label.Lines) > 0 {

@@ -41,7 +41,7 @@ func LabelSettings() templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\"></textarea> <span class=\"settings-hint\">Printed below the name and MAC address of a machine, one line per line.</span></label> <label class=\"settings-field\"><span class=\"settings-label\">Print density</span> <select class=\"settings-input\" name=\"density\"><option value=\"1\">Light</option> <option value=\"2\" selected>Normal</option> <option value=\"3\">Dark</option></select></label><div class=\"settings-actions\"><button class=\"button button-small\" type=\"submit\">Save</button> <span class=\"settings-status\" role=\"status\" data-settings-status></span></div></form>")
+		templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 2, "\"></textarea> <span class=\"settings-hint\">Printed below the name and MAC address of a machine, one line per line.</span></label> <label class=\"settings-field\"><span class=\"settings-label\">Print density</span> <select class=\"settings-input\" name=\"density\"><option value=\"1\">Light</option> <option value=\"2\">Normal</option> <option value=\"3\" selected>Dark</option></select></label><div class=\"settings-actions\"><button class=\"button button-small\" type=\"submit\">Save</button> <span class=\"settings-status\" role=\"status\" data-settings-status></span></div></form>")
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

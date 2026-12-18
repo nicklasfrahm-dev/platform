@@ -11,9 +11,10 @@
   // The printhead of the D11 is 96 dots wide, so each printed row is 12
   // bytes. Labels are rendered landscape and printed rotated by 90°.
   var PRINTHEAD = 96;
-  // The D11 prints with a density from 1 to 3.
+  // The D11 prints with a density from 1 to 3. Small text is only readable
+  // when printed dark.
   var DENSITIES = [1, 2, 3];
-  var DEFAULT_DENSITY = 2;
+  var DEFAULT_DENSITY = 3;
   // Labels are separated by gaps, which the printer feeds to.
   var LABEL_WITH_GAPS = 1;
 
@@ -572,6 +573,39 @@
     } catch (error) {
       status.textContent = "Not saved, as this browser blocks storing settings.";
     }
+  });
+
+  // Clicking a label magnifies it in a dialog. The dialog is not part of the
+  // content that the server swaps in, so that updates do not close it.
+  var dialog = null;
+
+  function labelDialog() {
+    if (!dialog) {
+      dialog = document.createElement("dialog");
+      dialog.className = "label-dialog";
+      dialog.setAttribute("aria-label", "Asset label");
+      dialog.appendChild(document.createElement("img"));
+      dialog.addEventListener("click", function () {
+        dialog.close();
+      });
+      document.body.appendChild(dialog);
+    }
+
+    return dialog;
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-label-zoom]");
+    if (!button) {
+      return;
+    }
+
+    var preview = button.querySelector("img");
+    var magnified = labelDialog();
+    var img = magnified.querySelector("img");
+    img.src = preview.src;
+    img.alt = preview.alt;
+    magnified.showModal();
   });
 
   function sync() {

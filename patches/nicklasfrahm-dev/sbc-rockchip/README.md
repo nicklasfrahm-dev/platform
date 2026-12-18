@@ -145,15 +145,18 @@ back and break the NVMe boot.
 
 ## Known issues / limitations
 
-- **Not yet booted on hardware.** The installer's SD card and GRUB handling is
-  covered by `go test`. u-boot's NVMe boot through `pcie3x2` is untested on
-  the board.
+- **Booted on a real NanoPi R5S.** nanopir5s-0001 runs Talos from its NVMe:
+  the BootROM loads this u-boot (2026.10) from the SD card, which boots GRUB
+  from the NVMe (`BOOT_IMAGE=/B/vmlinuz`), and the node joined the cluster.
+  The installer's SD card, eMMC and GRUB handling is also covered by
+  `go test`.
 - **A bootloader on the eMMC wins until a split install clears it.** The RK3568
   BootROM checks the eMMC before the SD card, so a board with a bootloader on
   its eMMC runs that one, not this u-boot, even when booting the installer SD
-  (it usually boots the card's contents anyway, which hides this). The
-  installer clears it during the split install, so the reboot after it is the
-  first to run this u-boot.
+  (it usually boots the card's contents anyway, which hides this; the boards
+  here shipped with Armbian's u-boot 2023.10 on the eMMC). The installer clears
+  it during the split install, so the reboot after it is the first to run this
+  u-boot. `/proc/device-tree/chosen/u-boot,version` shows which one booted.
 - **Debugging needs a UART adapter.** u-boot logs only to the 3-pin debug
   header (`ttyS2`, 1500000 baud).
 - **A split install takes over the SD card.** The installer erases its

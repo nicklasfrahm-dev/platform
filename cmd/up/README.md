@@ -243,6 +243,29 @@ with the next one, such as with `up talos apply --reboot`. Unlike the
 `TalosRollout` [task](#architecture) of the server, it does not upgrade
 Talos.
 
+### Asset labels
+
+The page of a machine prints its asset label on a NIIMBOT D11 label printer
+via Web Bluetooth: a QR code that links to the page, the name of the machine,
+the MAC address of its first interface and the contact lines of the settings,
+which the user in the sidebar links to. The settings are stored in the
+browser. Web Bluetooth requires Chrome or Edge, which on Linux also need
+`chrome://flags/#enable-experimental-web-platform-features`.
+
+The D11 also supports classic Bluetooth, over which BlueZ may connect it
+instead of Bluetooth LE, so that it offers no services and printing fails.
+Set `Experimental = true` in the `[General]` section of
+`/etc/bluetooth/main.conf`, restart `bluetooth` and make BlueZ prefer
+Bluetooth LE for the printer:
+
+```bash
+bluetoothctl bearer <address of the printer> le
+```
+
+The preferred bearer only exists once BlueZ saw the printer over both, so
+if `bluetoothctl info` does not list `PreferredBearer`, scan for it first with
+`bluetoothctl --timeout 10 scan le`.
+
 ### Client configuration
 
 The server serves the configuration of its clients at the public path

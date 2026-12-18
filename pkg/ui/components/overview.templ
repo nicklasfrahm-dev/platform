@@ -89,31 +89,61 @@ templ Chores(chores []Chore) {
 							@atoms.Icon(chore.Icon)
 						</span>
 						<span class="chore-text">
-							if chore.External {
-								@atoms.ExternalLink(chore.Href, chore.Title)
-							} else {
-								<a class="link" href={ chore.Href }>{ chore.Title }</a>
-							}
+							<a class="link" href={ chore.Href }>{ chore.Title }</a>
 							if chore.Detail != "" {
 								<span class="muted truncate" title={ chore.Detail }>{ chore.Detail }</span>
 							}
 						</span>
-						if chore.InProgress {
-							<span class="chore-end">
-								<a class="panel-action" href={ chore.Href }>
-									@atoms.Icon(atoms.IconTasks)
-									<span>In progress</span>
-								</a>
-							</span>
-						} else if chore.Action != nil {
-							<span class="chore-end">
-								@choreAction(*chore.Action)
-							</span>
-						}
+						@choreState(chore)
 					</li>
 				}
 			</ul>
 		}
+	}
+}
+
+// choreState shows how far the task of a chore is, or the button that starts
+// it: the pull request to review and merge automatically, which schedules the
+// change, and whether it is merged once its checks pass.
+templ choreState(chore Chore) {
+	switch  {
+		case chore.State == ChoreStarted:
+			<span class="chore-end">
+				<a class="panel-action" href={ chore.Href }>
+					@atoms.Icon(atoms.IconTasks)
+					<span>In progress</span>
+				</a>
+			</span>
+		case chore.State == ChoreReview && chore.PullRequest != nil:
+			<span class="chore-end">
+				<a
+					class="button button-small"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					title="Review the pull request and enable auto-merge to schedule it."
+				>
+					@atoms.Icon(atoms.IconExternal)
+					<span>Review { pullRequestLabel(*chore.PullRequest) }</span>
+				</a>
+			</span>
+		case chore.State == ChoreMerging && chore.PullRequest != nil:
+			<span class="chore-end">
+				<a
+					class="panel-action"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					title="The pull request is merged once its checks pass."
+				>
+					@atoms.Icon(atoms.IconCheck)
+					<span>Auto-merge { pullRequestLabel(*chore.PullRequest) }</span>
+				</a>
+			</span>
+		case chore.Action != nil:
+			<span class="chore-end">
+				@choreAction(*chore.Action)
+			</span>
 	}
 }
 

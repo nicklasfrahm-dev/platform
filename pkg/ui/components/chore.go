@@ -63,16 +63,34 @@ type Chore struct {
 	Title    string
 	Detail   string
 	Href     templ.SafeURL
-	// External reports whether Href leaves the web interface, such as for a
-	// pull request on GitHub.
-	External bool
-	// InProgress reports whether a task is getting rid of the chore, which
-	// Href links to.
-	InProgress bool
+	// State is how far the task that gets rid of the chore is.
+	State ChoreState
+	// Task is the ID of the task that gets rid of the chore, once started.
+	Task string
+	// PullRequest is the open pull request of the task, in the states
+	// ChoreReview and ChoreMerging.
+	PullRequest *task.PullRequest
 	// Action is the task that gets rid of the chore, if one does and it has
 	// not started yet.
 	Action *ChoreAction
 }
+
+// ChoreState is how far the task that gets rid of a chore is, which the
+// chore shows in place of a button that starts it.
+type ChoreState string
+
+const (
+	// ChoreOpen chores have no task, which their action starts, if any.
+	ChoreOpen ChoreState = ""
+	// ChoreStarted chores have a task that is opening its pull request.
+	ChoreStarted ChoreState = "started"
+	// ChoreReview chores have a pull request that waits to be reviewed and
+	// merged automatically, which schedules the change.
+	ChoreReview ChoreState = "review"
+	// ChoreMerging chores have a pull request that is merged once its checks
+	// pass.
+	ChoreMerging ChoreState = "merging"
+)
 
 // ChoreAction is a task that a button starts, which opens a pull request.
 type ChoreAction struct {
@@ -99,12 +117,12 @@ type ChoreSources struct {
 // are not released to all of their instances.
 func NewChores(sources ChoreSources) []Chore {
 	chores := concat(
-		autoMergeChores(sources.Tasks),
 		kubernetesChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
 		talosChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
 		dependencyChores(sources.Charts, sources.Tasks, sources.TasksEnabled),
 		releaseChores(sources.Charts, sources.Instances, sources.Tasks, sources.TasksEnabled),
 	)
+	chores = append(chores, reviewChores(sources.Tasks, chores)...)
 
 	slices.SortStableFunc(chores, func(a, b Chore) int { return cmp.Compare(a.Priority, b.Priority) })
 
@@ -120,25 +138,28 @@ func concat(lists ...[]Chore) []Chore {
 	return chores
 }
 
-// autoMergeChores lists the open pull requests of running tasks that are not
-// merged automatically once their checks pass.
-func autoMergeChores(tasks []task.Task) []Chore {
+// reviewChores lists the open pull requests of running tasks that are not
+// merged automatically and belong to none of the other chores, such as a
+// release of a pinned version, which show their pull requests themselves.
+func reviewChores(tasks []task.Task, others []Chore) []Chore {
 	chores := make([]Chore, 0, len(tasks))
 
 	for _, item := range tasks {
 		pull := item.Status.PullRequest
-		if item.Status.Phase != task.TaskPhaseRunning || pull == nil ||
-			pull.State != task.PullRequestStateOpen || pull.AutoMerge {
+		if item.Status.Phase != task.TaskPhaseRunning || pull == nil || pull.State != task.PullRequestStateOpen ||
+			pull.AutoMerge || slices.ContainsFunc(others, func(c Chore) bool { return c.Task == item.Metadata.Name }) {
 			continue
 		}
 
 		chores = append(chores, Chore{
-			Priority: PriorityHigh,
-			Icon:     atoms.IconTasks,
-			Title:    "Review and enable auto-merge of " + pullRequestLabel(*pull) + " to schedule its release",
-			Detail:   taskTitle(item),
-			Href:     templ.URL(pull.Url),
-			External: true,
+			Priority:    PriorityHigh,
+			Icon:        atoms.IconTasks,
+			Title:       taskTitle(item),
+			Detail:      "Review the pull request and enable auto-merge to schedule it.",
+			Href:        TaskURL(item.Metadata.Name),
+			State:       ChoreReview,
+			Task:        item.Metadata.Name,
+			PullRequest: pull,
 		})
 	}
 
@@ -271,18 +292,33 @@ func talosChores(clusters []cluster.Cluster, tasks []task.Task, enabled bool) []
 	return chores
 }
 
-// withTask links a chore to the task in progress that gets rid of it, or
-// lets a button start the task with action otherwise.
+// withTask links a chore to the task in progress that gets rid of it, in the
+// state of its pull request, or lets a button start the task with action
+// otherwise. A pull request that waits for its review is work that is done,
+// so the chore is at least of high priority then.
 func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAction) Chore {
 	active := task.InProgress(tasks, spec)
-	if len(active) > 0 {
-		chore.Href, chore.InProgress = TaskURL(active[0].Metadata.Name), true
+	if len(active) == 0 {
+		action.Spec = spec
+		chore.Action = &action
 
 		return chore
 	}
 
-	action.Spec = spec
-	chore.Action = &action
+	chore.Task = active[0].Metadata.Name
+	chore.Href = TaskURL(chore.Task)
+
+	pull := active[0].Status.PullRequest
+
+	switch {
+	case pull == nil || pull.State != task.PullRequestStateOpen:
+		chore.State = ChoreStarted
+	case pull.AutoMerge:
+		chore.State, chore.PullRequest = ChoreMerging, pull
+	default:
+		chore.State, chore.PullRequest = ChoreReview, pull
+		chore.Priority = min(chore.Priority, PriorityHigh)
+	}
 
 	return chore
 }

@@ -2,6 +2,7 @@ package components_test
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -23,11 +24,14 @@ const (
 	talosPinned          = "v1.14.7"
 	choreCluster         = "cph02"
 	clusterURL           = "/app/clusters/" + choreCluster
+	taskURL              = "/app/tasks/" + choreTaskID
 )
 
 // choreTest are sources and the chores they must result in, as
 // "<priority> | <title> | <href>", followed by " | <action>" if a button
-// starts a task or " | in progress" if one is running.
+// starts a task, " | in progress" if a task is opening its pull request,
+// " | review #7" if the pull request waits for its review and
+// " | auto-merge #7" if it is merged automatically.
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -49,6 +53,15 @@ func runningTask(spec task.TaskSpec, autoMerge bool) task.Task {
 				AutoMerge: autoMerge,
 			},
 		},
+	}
+}
+
+// startedTask is a task that has not opened its pull request yet.
+func startedTask(spec task.TaskSpec) task.Task {
+	return task.Task{
+		Metadata: meta.ObjectMeta{Name: choreTaskID},
+		Spec:     spec,
+		Status:   task.TaskStatus{Phase: task.TaskPhaseRunning},
 	}
 }
 
@@ -104,7 +117,7 @@ func taskChoreTests() []choreTest {
 		{
 			name:    "task without auto-merge",
 			sources: components.ChoreSources{Tasks: []task.Task{runningTask(upgrade, false)}},
-			want:    []string{"P2 | Review and enable auto-merge of #7 to schedule its release | https://github.com/pr/7"},
+			want:    []string{"P2 | Upgrade the dependencies of cert-manager | " + taskURL + " | review #7"},
 		},
 		{
 			name:    "task with auto-merge",
@@ -144,7 +157,7 @@ func kubernetesChoreTests() []choreTest {
 				Tasks:    []task.Task{runningTask(upgrade, true)},
 			},
 			want: []string{
-				"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | /app/tasks/" + choreTaskID + " | in progress",
+				"P3 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + taskURL + " | auto-merge #7",
 			},
 		},
 	}
@@ -212,7 +225,7 @@ func talosChoreTests() []choreTest {
 				Clusters: testClusters("", talosPinned, unknown, talosUpdate("v1.14.9")),
 				Tasks:    []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | /app/tasks/" + choreTaskID + " | in progress"},
+			want: []string{"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + taskURL + " | auto-merge #7"},
 		},
 		{
 			name:    "talos without a supported upgrade",
@@ -249,7 +262,7 @@ func chartChoreTests() []choreTest {
 				Charts: []chart.Chart{outdatedChart(1)},
 				Tasks:  []task.Task{runningTask(upgrade, true)},
 			},
-			want: []string{"P4 | Upgrade the dependencies of cert-manager | /app/tasks/" + choreTaskID + " | in progress"},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | " + taskURL + " | auto-merge #7"},
 		},
 		{
 			name:    "pending release",
@@ -264,7 +277,44 @@ func chartChoreTests() []choreTest {
 				Instances: outdated,
 				Tasks:     []task.Task{runningTask(release, true)},
 			},
-			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | /app/tasks/" + choreTaskID + " | in progress"},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | auto-merge #7"},
+		},
+	}
+}
+
+// reviewChoreTests checks that chores show the pull requests of their tasks
+// in place of separate chores to review them.
+func reviewChoreTests() []choreTest {
+	upgrade := task.TaskSpec{Type: task.ChartUpgrade, Application: choreChart}
+	release := task.TaskSpec{Type: task.ChartRelease, Application: choreChart}
+	outdated := []service.Instance{instance("prd-cph02.platform", true)}
+
+	return []choreTest{
+		{
+			name: "dependency updates in review",
+			sources: components.ChoreSources{
+				Charts: []chart.Chart{outdatedChart(1)},
+				Tasks:  []task.Task{runningTask(upgrade, false)},
+			},
+			want: []string{"P2 | Upgrade the dependencies of cert-manager | " + taskURL + " | review #7"},
+		},
+		{
+			name: "release in review",
+			sources: components.ChoreSources{
+				Charts:    []chart.Chart{outdatedChart(0)},
+				Instances: outdated,
+				Tasks:     []task.Task{runningTask(release, false)},
+			},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | review #7"},
+		},
+		{
+			name: "release started",
+			sources: components.ChoreSources{
+				Charts:    []chart.Chart{outdatedChart(0)},
+				Instances: outdated,
+				Tasks:     []task.Task{startedTask(release)},
+			},
+			want: []string{"P2 | Release cert-manager 1.2.0 to 1 instance | " + taskURL + " | in progress"},
 		},
 	}
 }
@@ -287,7 +337,7 @@ func orderChoreTests() []choreTest {
 		},
 		want: []string{
 			"P1 | Upgrade Kubernetes of cph02 to " + kubernetesCompatible + " | " + clusterURL + " | Upgrade",
-			"P2 | Review and enable auto-merge of #7 to schedule its release | https://github.com/pr/7",
+			"P2 | Release dex to all instances | " + taskURL + " | review #7",
 			"P3 | Upgrade Talos of 3 nodes of cph02 to v1.14.9 | " + clusterURL + " | Upgrade",
 			"P4 | Upgrade the dependencies of cert-manager | /app/charts/cert-manager | Upgrade",
 		},
@@ -299,7 +349,7 @@ func TestNewChores(t *testing.T) {
 
 	tests := slices.Concat(
 		taskChoreTests(), kubernetesChoreTests(), kubernetesLifecycleChoreTests(), talosChoreTests(),
-		chartChoreTests(), orderChoreTests(),
+		chartChoreTests(), reviewChoreTests(), orderChoreTests(),
 	)
 
 	for _, testCase := range tests {
@@ -315,8 +365,12 @@ func TestNewChores(t *testing.T) {
 				line := chore.Priority.String() + " | " + chore.Title + " | " + string(chore.Href)
 
 				switch {
-				case chore.InProgress:
+				case chore.State == components.ChoreStarted:
 					line += " | in progress"
+				case chore.State == components.ChoreReview:
+					line += " | review #" + strconv.Itoa(chore.PullRequest.Number)
+				case chore.State == components.ChoreMerging:
+					line += " | auto-merge #" + strconv.Itoa(chore.PullRequest.Number)
 				case chore.Action != nil:
 					line += " | " + chore.Action.Label
 				}

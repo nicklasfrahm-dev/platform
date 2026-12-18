@@ -222,10 +222,12 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/machines", page(func(*http.Request) templ.Component { return pages.Machines() }))
 	mux.HandleFunc("GET /app/events/machines", r.stream(r.machineList, r.cacheChanges))
 
-	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
-		return pages.Machine(req.PathValue("name"))
-	}))
-	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
+	r.registerMachine(mux)
+
+	// The settings are stored in the browser, so their stream only keeps the
+	// revision in the sidebar current.
+	mux.HandleFunc("GET /app/settings", page(func(*http.Request) templ.Component { return pages.Settings() }))
+	mux.HandleFunc("GET /app/events/settings", r.stream(noFragments))
 
 	mux.HandleFunc("GET /app/charts", page(func(*http.Request) templ.Component { return pages.Charts() }))
 	mux.HandleFunc("GET /app/events/charts", r.stream(r.chartList, r.cacheChanges))
@@ -266,6 +268,18 @@ func (r *Router) registerService(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/services/{name}/secrets/{environment}/{key}/mask", maskSecret)
 	mux.Handle("POST /app/services/{name}/secrets/{environment}/{key}/value",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.secretValue)))
+}
+
+// registerMachine registers the page of a machine and its asset label, which
+// is posted to with the contact lines that the browser stores.
+func (r *Router) registerMachine(mux *http.ServeMux) {
+	mux.HandleFunc("GET /app/machines/{name}", page(func(req *http.Request) templ.Component {
+		return pages.Machine(req.PathValue("name"))
+	}))
+	mux.HandleFunc("GET /app/events/machines/{name}", r.stream(r.machineDetail, r.cacheChanges))
+	mux.HandleFunc("GET /app/machines/{name}/label.png", r.machineLabel)
+	mux.Handle("POST /app/machines/{name}/label.png",
+		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.machineLabel)))
 }
 
 // registerCluster registers the page of a cluster. Its secret bundle is
@@ -879,4 +893,8 @@ func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragme
 	}
 
 	return []fragment{{event: "entries", component: components.EntryTable(entries.Items)}}, nil
+}
+
+func noFragments(context.Context, *http.Request) ([]fragment, error) {
+	return nil, nil
 }

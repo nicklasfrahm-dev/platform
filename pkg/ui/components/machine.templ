@@ -15,6 +15,11 @@ func MachineURL(name string) templ.SafeURL {
 	return templ.URL("/app/machines/" + url.PathEscape(name))
 }
 
+// MachineLabelURL returns the asset label of a machine as a PNG.
+func MachineLabelURL(name string) templ.SafeURL {
+	return templ.URL("/app/machines/" + url.PathEscape(name) + "/label.png")
+}
+
 // MachineNames is the set of machines defined in deploy/machines, used to
 // link cluster nodes to the machines they run on.
 type MachineNames map[string]bool
@@ -219,6 +224,27 @@ templ MachineDetail(m machine.Machine) {
 					}
 				}
 			}
+			@IconPanel(atoms.IconPrinter, "Asset label", MachineLabelAction(m.Metadata.Name)) {
+				<button class="asset-label-zoom" type="button" title="Magnify" data-label-zoom>
+					<img
+						class="asset-label"
+						src={ MachineLabelURL(m.Metadata.Name) }
+						alt={ "Asset label of " + m.Metadata.Name }
+						width="320"
+						height="96"
+						data-label-preview={ string(MachineLabelURL(m.Metadata.Name)) }
+					/>
+				</button>
+			}
 		</aside>
 	</div>
+}
+
+// MachineLabelAction prints the asset label of a machine on a NIIMBOT D11
+// label printer, which the browser connects to via Web Bluetooth.
+templ MachineLabelAction(name string) {
+	<button class="button button-small" type="button" data-print-label={ string(MachineLabelURL(name)) } title="Print on a NIIMBOT D11 via Bluetooth">
+		@atoms.Icon(atoms.IconPrinter)
+		<span data-print-status>Print</span>
+	</button>
 }

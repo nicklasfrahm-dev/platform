@@ -24,6 +24,10 @@
   var PAGE_TIMEOUT = 10000;
   var FINISH_TIMEOUT = 5000;
   var STATUS_INTERVAL = 300;
+  // Connecting fails intermittently, in particular with BlueZ on Linux, so
+  // it is retried like niimbluelib does.
+  var CONNECT_ATTEMPTS = 3;
+  var CONNECT_RETRY_DELAY = 500;
 
   var CMD = {
     printStart: 0x01,
@@ -58,6 +62,37 @@
     6: "the printer rejected the data",
     9: "the printer is busy",
   };
+
+  // log writes what the driver does to the console, with the seconds since
+  // the page loaded, to debug connections to the printer. It only logs once
+  // window.DEBUG is set to true, such as in the console.
+  function log() {
+    if (window.DEBUG !== true) {
+      return;
+    }
+
+    var args = Array.prototype.slice.call(arguments);
+    args.unshift("[niimbot] " + (performance.now() / 1000).toFixed(3) + "s");
+    console.log.apply(console, args);
+  }
+
+  function hex(bytes) {
+    return Array.prototype.map
+      .call(bytes, function (value) {
+        return ("0" + value.toString(16)).slice(-2);
+      })
+      .join(" ");
+  }
+
+  // describe names an error, including the DOMException name of Web
+  // Bluetooth, such as NetworkError.
+  function describe(error) {
+    return (error && error.name ? error.name + ": " : "") + (error && error.message);
+  }
+
+  function isRow(command) {
+    return command === CMD.printBitmapRowIndexed || command === CMD.printEmptyRow || command === CMD.printBitmapRow;
+  }
 
   function sleep(ms) {
     return new Promise(function (resolve) {
@@ -98,26 +133,107 @@
     this.waiters = [];
     this.pageIndex = 0;
     this.onValue = this.receive.bind(this);
+    this.device.addEventListener("gattserverdisconnected", this.disconnected.bind(this));
   }
 
-  Printer.prototype.connect = async function () {
-    var server = await this.device.gatt.connect();
-    var service = await server.getPrimaryService(SERVICE);
-    var characteristics = await service.getCharacteristics();
-
-    this.characteristic = characteristics.find(function (c) {
-      return c.properties.notify && c.properties.writeWithoutResponse;
+  // disconnected fails the pending requests right away instead of letting
+  // them time out, such as when the printer turns itself off.
+  Printer.prototype.disconnected = function () {
+    log("disconnected", { pending: this.waiters.length });
+    this.characteristic = null;
+    this.buffer = [];
+    this.waiters.slice().forEach(function (waiter) {
+      waiter.reject(new Error("the printer disconnected"));
     });
-    if (!this.characteristic) {
-      throw new Error("the printer has no characteristic to print with");
+  };
+
+  Printer.prototype.connect = async function () {
+    for (var attempt = 1; ; attempt++) {
+      var started = performance.now();
+      log("connect attempt " + attempt + "/" + CONNECT_ATTEMPTS, {
+        device: this.device.name,
+        connected: this.device.gatt.connected,
+      });
+
+      try {
+        await this.open();
+        log("connected in " + Math.round(performance.now() - started) + "ms", { polled: this.polled });
+
+        return;
+      } catch (error) {
+        log("connect attempt " + attempt + " failed after " + Math.round(performance.now() - started) + "ms: " + describe(error));
+        this.disconnect();
+        if (attempt >= CONNECT_ATTEMPTS) {
+          throw error;
+        }
+
+        await sleep(CONNECT_RETRY_DELAY);
+      }
     }
+  };
+
+  // open connects to the printer and negotiates the protocol. Data left over
+  // from a previous connection is dropped, as it would be parsed as the
+  // response.
+  Printer.prototype.open = async function () {
+    this.buffer = [];
+
+    var server = await this.device.gatt.connect();
+    log("GATT server connected");
+
+    this.characteristic = await findCharacteristic(server);
 
     this.characteristic.addEventListener("characteristicvaluechanged", this.onValue);
     await this.characteristic.startNotifications();
+    log("notifications started on " + this.characteristic.uuid);
 
     var state = await this.request(CMD.connect, [1], 0xc2, TIMEOUT);
+    log("connect state " + state[0]);
     this.polled = state[0] === CONNECTED_NEW;
   };
+
+  // The D11 also supports classic Bluetooth, which BlueZ may connect it over
+  // instead of Bluetooth LE, so that it offers no services.
+  var CLASSIC_BLUETOOTH =
+    "the printer connected over classic Bluetooth instead of Bluetooth LE. On Linux, set " +
+    "Experimental = true in /etc/bluetooth/main.conf, restart bluetooth and run: " +
+    "bluetoothctl bearer <address of the printer> le";
+
+  // findCharacteristic returns the characteristic that the printer is
+  // controlled with.
+  async function findCharacteristic(server) {
+    var service;
+    try {
+      service = await server.getPrimaryService(SERVICE);
+    } catch (error) {
+      if (error.name === "NotFoundError") {
+        throw new Error(CLASSIC_BLUETOOTH);
+      }
+
+      throw error;
+    }
+
+    var characteristics = await service.getCharacteristics();
+    log(
+      "characteristics",
+      characteristics.map(function (c) {
+        var flags = ["read", "write", "writeWithoutResponse", "notify", "indicate"].filter(function (flag) {
+          return c.properties[flag];
+        });
+
+        return c.uuid + " " + flags.join(",");
+      }),
+    );
+
+    var characteristic = characteristics.find(function (c) {
+      return c.properties.notify && c.properties.writeWithoutResponse;
+    });
+    if (!characteristic) {
+      throw new Error("the printer has no characteristic to print with");
+    }
+
+    return characteristic;
+  }
 
   Printer.prototype.connected = function () {
     return this.characteristic !== null && this.device.gatt.connected;
@@ -129,7 +245,9 @@
       this.characteristic = null;
     }
 
-    this.device.gatt.disconnect();
+    if (this.device.gatt.connected) {
+      this.device.gatt.disconnect();
+    }
   };
 
   // receive reassembles the packets of notifications, which may be split
@@ -162,6 +280,8 @@
   };
 
   Printer.prototype.dispatch = function (command, data) {
+    log("rx 0x" + hex([command]) + " [" + hex(data) + "]");
+
     if (command === PAGE_INDEX && data.length === 2) {
       this.pageIndex = (data[0] << 8) | data[1];
     }
@@ -189,6 +309,7 @@
     return new Promise(function (resolve, reject) {
       var waiter = { command: command };
       var timer = setTimeout(function () {
+        log("timed out after " + timeout + "ms waiting for 0x" + hex([command]));
         done();
         reject(new Error("the printer did not respond"));
       }, timeout);
@@ -212,6 +333,15 @@
   };
 
   Printer.prototype.write = async function (bytes) {
+    var command = bytes[bytes[0] === 0x03 ? 3 : 2];
+    if (!isRow(command)) {
+      log("tx " + hex(bytes));
+    }
+
+    if (!this.characteristic) {
+      throw new Error("the printer disconnected");
+    }
+
     await sleep(PACKET_INTERVAL);
     await this.characteristic.writeValueWithoutResponse(bytes);
   };
@@ -272,9 +402,14 @@
     await this.request(CMD.setPageSize, size, 0x14, PAGE_TIMEOUT);
     await this.request(CMD.printQuantity, u16(1), 0x16, PAGE_TIMEOUT);
 
+    var started = performance.now();
+    var bytes = 0;
     for (var i = 0; i < rows.length; i++) {
+      bytes += rows[i].length;
       await this.write(rows[i]);
     }
+
+    log("sent " + rows.length + " row packets, " + bytes + " bytes in " + Math.round(performance.now() - started) + "ms");
 
     await this.request(CMD.pageEnd, [1], 0xe4, PAGE_TIMEOUT);
     await this.waitPrinted();
@@ -404,9 +539,10 @@
     return context.getImageData(0, 0, canvas.width, canvas.height);
   }
 
-  // The printer stays connected between labels, so that the browser only
-  // asks to choose it once.
+  // The printer stays connected between labels and is reconnected after
+  // failures, so that the browser only asks to choose it once.
   var printer = null;
+  var printing = false;
 
   async function connectPrinter() {
     if (printer && printer.connected()) {
@@ -418,16 +554,11 @@
         filters: [{ namePrefix: "D11" }, { services: [SERVICE] }],
         optionalServices: [SERVICE],
       });
+      log("chose device", { name: device.name, id: device.id });
       printer = new Printer(device);
     }
 
-    try {
-      await printer.connect();
-    } catch (error) {
-      printer.disconnect();
-      printer = null;
-      throw error;
-    }
+    await printer.connect();
 
     return printer;
   }
@@ -435,18 +566,26 @@
   // printLabel chooses the printer first, as browsers only show the chooser
   // right after a click.
   async function printLabel(url, setStatus) {
-    setStatus("Connecting…");
-    var connected = await connectPrinter();
-    var image = await loadImage(url);
+    printing = true;
 
-    setStatus("Printing…");
     try {
+      setStatus("Connecting…");
+      var connected = await connectPrinter();
+      var image = await loadImage(url);
+
+      setStatus("Printing…");
       await connected.print(image, loadSettings().density);
     } catch (error) {
-      // A failed job may leave the printer in an unknown state.
-      connected.disconnect();
-      printer = null;
+      // A failed job may leave the printer in an unknown state, so the next
+      // label reconnects.
+      if (printer) {
+        printer.disconnect();
+      }
+
       throw error;
+    } finally {
+      printing = false;
+      releaseIfHidden();
     }
   }
 
@@ -613,6 +752,23 @@
     syncPreviews();
     syncSettings();
   }
+
+  // The printer only accepts one connection, so it is released when the page
+  // is hidden, once the label is printed, so that other tabs can print.
+  function releaseIfHidden() {
+    if (document.hidden && !printing && printer && printer.connected()) {
+      log("releasing the printer, as the page is hidden");
+      printer.disconnect();
+    }
+  }
+
+  document.addEventListener("visibilitychange", releaseIfHidden);
+
+  window.addEventListener("pagehide", function () {
+    if (printer) {
+      printer.disconnect();
+    }
+  });
 
   document.addEventListener("htmx:sseMessage", sync);
   sync();

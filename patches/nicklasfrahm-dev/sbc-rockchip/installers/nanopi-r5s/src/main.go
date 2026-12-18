@@ -104,6 +104,11 @@ func (i *NanoPiR5SInstaller) GetOptions(_ context.Context, _ nanoPiR5SExtraOptio
 			"console=ttyS2,1500000n8",
 			"sysctl.kernel.kexec_load_disabled=1",
 			"talos.dashboard.disabled=1",
+			// Turn off NVMe and PCIe link power saving: the Kingston NV1 drives in
+			// these boards drop off the bus with them on ("controller is down",
+			// I/O errors), which fails the install and every boot after it.
+			"nvme_core.default_ps_max_latency_us=0",
+			"pcie_aspm=off",
 		},
 		PartitionOptions: overlay.PartitionOptions{
 			Offset: partitionOffset,

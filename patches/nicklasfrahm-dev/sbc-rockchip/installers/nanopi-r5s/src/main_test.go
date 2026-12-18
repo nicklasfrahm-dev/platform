@@ -483,3 +483,22 @@ func TestEMMCLoaderRegions(t *testing.T) {
 		})
 	}
 }
+
+// The NVMe on pcie3x2 drops off the bus with power saving on, so the kernel
+// args must turn it off.
+func TestGetOptions(t *testing.T) {
+	opts, err := (&NanoPiR5SInstaller{}).GetOptions(context.Background(), nanoPiR5SExtraOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, arg := range []string{"nvme_core.default_ps_max_latency_us=0", "pcie_aspm=off", "console=ttyS2,1500000n8"} {
+		if !slices.Contains(opts.KernelArgs, arg) {
+			t.Errorf("kernel args %v lack %q", opts.KernelArgs, arg)
+		}
+	}
+
+	if opts.PartitionOptions.Offset != partitionOffset {
+		t.Errorf("offset = %d, want %d", opts.PartitionOptions.Offset, partitionOffset)
+	}
+}

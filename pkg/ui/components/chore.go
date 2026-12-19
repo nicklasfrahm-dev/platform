@@ -90,8 +90,11 @@ const (
 	// merged automatically, which schedules the change.
 	ChoreReview ChoreState = "review"
 	// ChoreMerging chores have a pull request that is merged once its checks
-	// pass.
+	// pass, which may still run.
 	ChoreMerging ChoreState = "merging"
+	// ChoreFailing chores have a pull request that is not merged
+	// automatically, as its checks failed.
+	ChoreFailing ChoreState = "failing"
 )
 
 // ChoreAction is a task that a button starts, which opens a pull request.
@@ -303,12 +306,16 @@ func (c Chore) Progress() string {
 	case ChoreStarted:
 		return "Opening pull request"
 	case ChoreMerging:
-		if c.PullRequest != nil {
-			return "Merging " + pullRequestLabel(*c.PullRequest)
+		if c.PullRequest == nil {
+			return "Merging"
 		}
 
-		return "Merging"
-	case ChoreOpen, ChoreReview:
+		if c.PullRequest.Checks == task.PullRequestChecksPending {
+			return "Waiting for CI"
+		}
+
+		return "Merging " + pullRequestLabel(*c.PullRequest)
+	case ChoreOpen, ChoreReview, ChoreFailing:
 		return ""
 	default:
 		return ""
@@ -318,7 +325,8 @@ func (c Chore) Progress() string {
 // withTask links a chore to the task in progress that gets rid of it, in the
 // state of its pull request, or lets a button start the task with action
 // otherwise. A pull request that waits for its review is work that is done,
-// so the chore is at least of high priority then.
+// and one whose checks failed is not merged until they are fixed, so the
+// chore is at least of high priority then.
 func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAction) Chore {
 	active := task.InProgress(tasks, spec)
 	if len(active) == 0 {
@@ -338,6 +346,9 @@ func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAc
 		chore.State = ChoreQueued
 	case pull == nil || pull.State != task.PullRequestStateOpen:
 		chore.State = ChoreStarted
+	case pull.AutoMerge && pull.Checks == task.PullRequestChecksFailed:
+		chore.State, chore.PullRequest = ChoreFailing, pull
+		chore.Priority = min(chore.Priority, PriorityHigh)
 	case pull.AutoMerge:
 		chore.State, chore.PullRequest = ChoreMerging, pull
 	default:

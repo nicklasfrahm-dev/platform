@@ -1984,6 +1984,14 @@ components:
     PullRequestState:
       type: string
       enum: [open, merged, closed]
+    PullRequestChecks:
+      type: string
+      description: |
+        State of the check runs of the head commit of an open pull request:
+        pending while any runs, failed if any failed, and passed otherwise.
+        Omitted if unknown, such as without check runs or without the Checks
+        permission of the GitHub App.
+      enum: [pending, passed, failed]
     PullRequest:
       type: object
       required: [number, url, branch, state]
@@ -2003,6 +2011,8 @@ components:
         autoMerge:
           type: boolean
           description: Whether the pull request is merged automatically once its checks pass.
+        checks:
+          $ref: "#/components/schemas/PullRequestChecks"
     Identity:
       type: object
       required: [apiVersion, kind, metadata, status]

@@ -16,6 +16,27 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for PullRequestChecks.
+const (
+	PullRequestChecksFailed  PullRequestChecks = "failed"
+	PullRequestChecksPassed  PullRequestChecks = "passed"
+	PullRequestChecksPending PullRequestChecks = "pending"
+)
+
+// Valid indicates whether the value is a known member of the PullRequestChecks enum.
+func (e PullRequestChecks) Valid() bool {
+	switch e {
+	case PullRequestChecksFailed:
+		return true
+	case PullRequestChecksPassed:
+		return true
+	case PullRequestChecksPending:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PullRequestState.
 const (
 	PullRequestStateClosed PullRequestState = "closed"
@@ -162,14 +183,26 @@ type PullRequest struct {
 	AutoMerge bool `json:"autoMerge,omitempty"`
 
 	// Branch Branch the changes were pushed to.
-	Branch string           `json:"branch"`
-	Number int              `json:"number"`
-	State  PullRequestState `json:"state"`
-	Title  string           `json:"title,omitempty"`
+	Branch string `json:"branch"`
+
+	// Checks State of the check runs of the head commit of an open pull request:
+	// pending while any runs, failed if any failed, and passed otherwise.
+	// Omitted if unknown, such as without check runs or without the Checks
+	// permission of the GitHub App.
+	Checks PullRequestChecks `json:"checks,omitempty"`
+	Number int               `json:"number"`
+	State  PullRequestState  `json:"state"`
+	Title  string            `json:"title,omitempty"`
 
 	// Url Web page of the pull request.
 	Url string `json:"url"`
 }
+
+// PullRequestChecks State of the check runs of the head commit of an open pull request:
+// pending while any runs, failed if any failed, and passed otherwise.
+// Omitted if unknown, such as without check runs or without the Checks
+// permission of the GitHub App.
+type PullRequestChecks string
 
 // PullRequestState defines model for PullRequestState.
 type PullRequestState string

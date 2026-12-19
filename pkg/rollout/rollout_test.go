@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -308,6 +310,18 @@ func (c *stepContext) Step(name string, fn workflow.StepFunc) (json.RawMessage, 
 	return fn(c.Context)
 }
 
+// stepProgress records the steps of the plan that start among the steps of
+// its context, as start/<index>.
+type stepProgress struct {
+	ctx *stepContext
+}
+
+func (p stepProgress) Start(_ workflow.Context, index int) error {
+	p.ctx.steps = append(p.ctx.steps, "start/"+strconv.Itoa(index))
+
+	return nil
+}
+
 // newRollouts returns the executor of the rollouts of upgradeRepository.
 func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollouts {
 	return rollout.NewRollouts(rollout.Options{
@@ -319,29 +333,48 @@ func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollout
 	})
 }
 
+// rolloutExecuteTest is a rollout of the node a of cph02, the steps that it
+// plans and executes, and the upgrades that it requests.
+type rolloutExecuteTest struct {
+	name          string
+	nodes         *talostest.Nodes
+	wantPlanSteps []task.TaskStep
+	wantSteps     []string
+	wantUpgrades  []string
+}
+
+// pendingNodeSteps returns the pending steps called names of the node a.
+func pendingNodeSteps(names ...string) []task.TaskStep {
+	steps := make([]task.TaskStep, 0, len(names))
+	for _, name := range names {
+		steps = append(steps, task.TaskStep{Name: name, Target: "a", Phase: task.TaskStepPhasePending})
+	}
+
+	return steps
+}
+
+func rolloutExecuteTests() []rolloutExecuteTest {
+	return []rolloutExecuteTest{
+		{
+			name:          "node behind",
+			nodes:         &talostest.Nodes{},
+			wantPlanSteps: pendingNodeSteps("UpgradeTalos", "WaitForUpgrade", "ApplyConfig"),
+			wantSteps:     []string{"start/0", "upgrade/a", "start/1", "upgraded/a", "start/2", "apply/a"},
+			wantUpgrades:  []string{cph02Host + " upgrade " + upgradeInstaller},
+		},
+		{
+			name:          "node up to date",
+			nodes:         &talostest.Nodes{Versions: map[string]string{cph02Host: "v1.14.8"}},
+			wantPlanSteps: pendingNodeSteps("ApplyConfig"),
+			wantSteps:     []string{"start/0", "apply/a"},
+		},
+	}
+}
+
 func TestRolloutsExecute(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name         string
-		nodes        *talostest.Nodes
-		wantSteps    []string
-		wantUpgrades []string
-	}{
-		{
-			name:         "node behind",
-			nodes:        &talostest.Nodes{},
-			wantSteps:    []string{"upgrade/a", "upgraded/a", "apply/a"},
-			wantUpgrades: []string{cph02Host + " upgrade " + upgradeInstaller},
-		},
-		{
-			name:      "node up to date",
-			nodes:     &talostest.Nodes{Versions: map[string]string{cph02Host: "v1.14.8"}},
-			wantSteps: []string{"apply/a"},
-		},
-	}
-
-	for _, test := range tests {
+	for _, test := range rolloutExecuteTests() {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
@@ -358,9 +391,13 @@ func TestRolloutsExecute(t *testing.T) {
 				t.Fatalf("got plan %s, want no secrets", plan.Data)
 			}
 
+			if !reflect.DeepEqual(plan.Steps, test.wantPlanSteps) {
+				t.Fatalf("got plan steps %+v, want %+v", plan.Steps, test.wantPlanSteps)
+			}
+
 			ctx := &stepContext{Context: t.Context()}
 
-			err = rollouts.Execute(ctx, spec, plan.Data)
+			err = rollouts.Execute(ctx, spec, plan.Data, stepProgress{ctx: ctx})
 			if err != nil {
 				t.Fatal(err)
 			}

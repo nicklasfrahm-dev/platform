@@ -25,6 +25,10 @@ const (
 	// LabelCanceled marks the pull requests of canceled tasks, which were
 	// closed because the base branch superseded them.
 	LabelCanceled = "up-task-canceled"
+	// LabelOutdated marks the open pull requests with auto-merge that are
+	// behind the base branch and could neither be rebased onto it nor have
+	// it merged into them, so that they wait to be updated by hand.
+	LabelOutdated = "up-outdated"
 	// BranchPrefix is the prefix of the branches of tasks.
 	BranchPrefix = "up/tasks/"
 
@@ -36,15 +40,17 @@ const (
 	regularFile = "100644"
 	// errorBodyLimit bounds how much of an error response is read.
 	errorBodyLimit = 4096
-	// stateClosed is the state of closed issues and pull requests.
+	// stateOpen and stateClosed are the states of issues and pull requests.
+	stateOpen   = "open"
 	stateClosed = "closed"
-	// keyLabels, keyState, keyBody, keyHead and keySHA are fields and
-	// parameters of the GitHub API.
-	keyLabels = "labels"
-	keyState  = "state"
-	keyBody   = "body"
-	keyHead   = "head"
-	keySHA    = "sha"
+	// keyLabels, keyState, keyBody, keyHead, keySHA and keyPerPage are
+	// fields and parameters of the GitHub API.
+	keyLabels  = "labels"
+	keyState   = "state"
+	keyBody    = "body"
+	keyHead    = "head"
+	keySHA     = "sha"
+	keyPerPage = "per_page"
 )
 
 var (
@@ -73,11 +79,14 @@ type TokenSource interface {
 // hidden marker in their description.
 type GitHub struct {
 	apiURL string
-	owner  string
-	repo   string
-	base   string
-	tokens TokenSource
-	client *http.Client
+	// graphqlURL is the endpoint of the GraphQL API, which alone rebases
+	// pull requests.
+	graphqlURL string
+	owner      string
+	repo       string
+	base       string
+	tokens     TokenSource
+	client     *http.Client
 }
 
 // NewGitHub creates a store for the repository at repositoryURL, such as
@@ -89,14 +98,27 @@ func NewGitHub(apiURL, repositoryURL, base string, tokens TokenSource) (*GitHub,
 		return nil, err
 	}
 
+	apiURL = strings.TrimSuffix(apiURL, "/")
+
 	return &GitHub{
-		apiURL: strings.TrimSuffix(apiURL, "/"),
-		owner:  owner,
-		repo:   repo,
-		base:   base,
-		tokens: tokens,
-		client: telemetry.NewHTTPClient(requestTimeout),
+		apiURL:     apiURL,
+		graphqlURL: graphqlURL(apiURL),
+		owner:      owner,
+		repo:       repo,
+		base:       base,
+		tokens:     tokens,
+		client:     telemetry.NewHTTPClient(requestTimeout),
 	}, nil
+}
+
+// graphqlURL returns the endpoint of the GraphQL API of the REST API at
+// apiURL, which is /api/graphql next to /api/v3 on GitHub Enterprise Server.
+func graphqlURL(apiURL string) string {
+	if server, ok := strings.CutSuffix(apiURL, "/api/v3"); ok {
+		return server + "/api/graphql"
+	}
+
+	return apiURL + "/graphql"
 }
 
 // parseRepository returns the owner and name of a repository from its URL.
@@ -149,8 +171,44 @@ type pullRequest struct {
 	MergedAt  *time.Time `json:"merged_at"`  //nolint:tagliatelle // Defined by the GitHub API.
 	Labels    []label    `json:"labels"`
 	// AutoMerge is set if the pull request is merged automatically. GitHub's
-	// issue resources do not have it.
+	// issue resources do not have it, nor the head.
 	AutoMerge *struct{} `json:"auto_merge"` //nolint:tagliatelle // Defined by the GitHub API.
+	Head      struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+}
+
+// checkRun is a check run of a commit, such as a job of a workflow.
+type checkRun struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// passingConclusions are the conclusions of check runs that do not keep a
+// pull request from being merged.
+//
+//nolint:gochecknoglobals // A fixed set, like a constant.
+var passingConclusions = []string{"success", "neutral", "skipped"}
+
+// checksState sums up the check runs of a commit: failed if any failed,
+// pending while any runs and passed otherwise. Without runs, it is unknown.
+func checksState(runs []checkRun) PullRequestChecks {
+	if len(runs) == 0 {
+		return ""
+	}
+
+	state := PullRequestChecksPassed
+
+	for _, run := range runs {
+		switch {
+		case run.Status != "completed":
+			state = PullRequestChecksPending
+		case !slices.Contains(passingConclusions, run.Conclusion):
+			return PullRequestChecksFailed
+		}
+	}
+
+	return state
 }
 
 // label is a label of an issue or pull request.
@@ -179,7 +237,7 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		keyState:    {"all"},
 		"sort":      {"created"},
 		"direction": {"desc"},
-		"per_page":  {strconv.Itoa(listLimit)},
+		keyPerPage:  {strconv.Itoa(listLimit)},
 	}
 
 	var issues []issue
@@ -189,7 +247,7 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		return nil, err
 	}
 
-	autoMerge, err := g.autoMerge(ctx)
+	open, err := g.openPullRequests(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -202,12 +260,12 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		}
 
 		item.MergedAt = item.PullRequest.MergedAt
-		if autoMerge[item.Number] {
-			item.AutoMerge = &struct{}{}
+		if pull, ok := open[item.Number]; ok {
+			item.AutoMerge, item.Head = pull.AutoMerge, pull.Head
 		}
 
 		if task, ok := toTask(item.pullRequest); ok {
-			tasks = append(tasks, task)
+			tasks = append(tasks, g.withChecks(ctx, task, item.Head.SHA))
 		}
 	}
 
@@ -230,7 +288,7 @@ func (g *GitHub) Get(ctx context.Context, name string) (Task, error) {
 
 	for _, pull := range pulls {
 		if task, ok := toTask(pull); ok && task.Metadata.Name == name {
-			return task, nil
+			return g.withChecks(ctx, task, pull.Head.SHA), nil
 		}
 	}
 
@@ -442,14 +500,15 @@ func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
 	return nil
 }
 
-// autoMerge returns the numbers of the most recent open pull requests that
-// are merged automatically, which GitHub's issue resources do not tell.
-func (g *GitHub) autoMerge(ctx context.Context) (map[int]bool, error) {
+// openPullRequests returns the most recent open pull requests by their
+// number, which tell whether they are merged automatically and their head,
+// unlike GitHub's issue resources.
+func (g *GitHub) openPullRequests(ctx context.Context) (map[int]pullRequest, error) {
 	query := url.Values{
-		keyState:    {"open"},
+		keyState:    {stateOpen},
 		"sort":      {"created"},
 		"direction": {"desc"},
-		"per_page":  {strconv.Itoa(listLimit)},
+		keyPerPage:  {strconv.Itoa(listLimit)},
 	}
 
 	var pulls []pullRequest
@@ -459,22 +518,42 @@ func (g *GitHub) autoMerge(ctx context.Context) (map[int]bool, error) {
 		return nil, fmt.Errorf("failed to list open pull requests: %w", err)
 	}
 
-	enabled := make(map[int]bool, len(pulls))
-
+	open := make(map[int]pullRequest, len(pulls))
 	for _, pull := range pulls {
-		if pull.AutoMerge != nil {
-			enabled[pull.Number] = true
-		}
+		open[pull.Number] = pull
 	}
 
-	return enabled, nil
+	return open, nil
+}
+
+// withChecks records the state of the check runs of the head of a task's
+// open pull request. It stays unknown if they cannot be read, such as
+// without the Checks permission of the GitHub App, as the task is shown
+// without it.
+func (g *GitHub) withChecks(ctx context.Context, task Task, head string) Task {
+	pull := task.Status.PullRequest
+	if pull == nil || pull.State != PullRequestStateOpen || head == "" {
+		return task
+	}
+
+	var runs struct {
+		CheckRuns []checkRun `json:"check_runs"` //nolint:tagliatelle // Defined by the GitHub API.
+	}
+
+	err := g.do(ctx, http.MethodGet, g.repoPath("commits", head, "check-runs")+"?per_page="+
+		strconv.Itoa(listLimit), nil, &runs)
+	if err == nil {
+		pull.Checks = checksState(runs.CheckRuns)
+	}
+
+	return task
 }
 
 // openPullRequest returns the open pull request of a branch, if any.
 func (g *GitHub) openPullRequest(ctx context.Context, branch string) (pullRequest, bool, error) {
 	query := url.Values{
 		keyHead:  {g.owner + ":" + branch},
-		keyState: {"open"},
+		keyState: {stateOpen},
 	}
 
 	var pulls []pullRequest
@@ -619,7 +698,12 @@ func (g *GitHub) repoPath(elem ...string) string {
 // do sends a request to the GitHub API, encoding payload as JSON and decoding
 // the response into out, unless they are nil.
 func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) error {
-	req, err := g.newRequest(ctx, method, path, payload)
+	return g.send(ctx, method, g.apiURL+path, payload, out)
+}
+
+// send sends a request to an endpoint of the GitHub API, like do.
+func (g *GitHub) send(ctx context.Context, method, endpointURL string, payload, out any) error {
+	req, err := g.newRequest(ctx, method, endpointURL, payload)
 	if err != nil {
 		return err
 	}
@@ -636,11 +720,10 @@ func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) 
 		}
 
 		_ = json.NewDecoder(io.LimitReader(resp.Body, errorBodyLimit)).Decode(&problem)
-		endpoint, _, _ := strings.Cut(path, "?")
 
 		return &apiError{
 			status:  resp.StatusCode,
-			message: fmt.Sprintf("%s: %s %s: %s: %s", ErrGitHub, method, endpoint, resp.Status, problem.Message),
+			message: fmt.Sprintf("%s: %s %s: %s: %s", ErrGitHub, method, req.URL.Path, resp.Status, problem.Message),
 		}
 	}
 
@@ -680,9 +763,9 @@ func statusOf(err error) int {
 	return 0
 }
 
-// newRequest creates an authenticated request to the GitHub API with payload
-// as its JSON body, unless it is nil.
-func (g *GitHub) newRequest(ctx context.Context, method, path string, payload any) (*http.Request, error) {
+// newRequest creates an authenticated request to an endpoint of the GitHub
+// API with payload as its JSON body, unless it is nil.
+func (g *GitHub) newRequest(ctx context.Context, method, endpointURL string, payload any) (*http.Request, error) {
 	token, err := g.tokens.Token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get GitHub token: %w", err)
@@ -699,7 +782,7 @@ func (g *GitHub) newRequest(ctx context.Context, method, path string, payload an
 		body = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, endpointURL, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}

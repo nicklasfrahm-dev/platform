@@ -1,8 +1,8 @@
 name: prd-cph02
 endpoint: https://prd-cph02.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
-kubernetesVersion: v1.37.3
-talosVersion: v1.14.7
+kubernetesVersion: v1.37.4
+talosVersion: v1.14.8
 # Public certificate authority of the Kubernetes API, for kubeconfigs.
 certificateAuthority: |
   -----BEGIN CERTIFICATE-----
@@ -58,10 +58,3 @@ pools:
         host: 10.0.20.8
       - name: odroidc4-0002
         host: 10.0.20.9
-  - name: nanopir5s
-    role: worker
-    nodes:
-      - name: nanopir5s-0001
-        host: 10.0.20.10
-      - name: nanopir5s-0002
-        host: 10.0.20.11

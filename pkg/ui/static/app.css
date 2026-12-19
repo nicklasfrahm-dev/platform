@@ -1019,6 +1019,166 @@ a.release-log-tag:hover {
   margin-left: 6px;
 }
 
+/* The share of the steps that succeeded, which grows as updates morph in. */
+.steps-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px 4px;
+}
+
+.steps-progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.steps-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--info-fg);
+  transition: width 300ms var(--ease);
+}
+
+.steps-progress-success .steps-progress-bar {
+  background: var(--success-fg);
+}
+
+.steps-progress-danger .steps-progress-bar {
+  background: var(--danger-fg);
+}
+
+.steps-progress-label {
+  min-width: 4ch;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps-progress-bar {
+    transition: none;
+  }
+}
+
+/* The steps of an executed task, in the order it runs them. */
+.steps {
+  margin: 0;
+  padding: 4px 18px;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.step + .step {
+  border-top: 1px solid var(--border);
+}
+
+.step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.step-succeeded .step-marker {
+  color: var(--success-fg);
+}
+
+.step-failed .step-marker {
+  color: var(--danger-fg);
+}
+
+.step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.step-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.step-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.step-pending .step-name {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.step-target {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.step-time {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The steps that did not start yet are collapsed below the log. */
+.steps + .steps-pending {
+  border-top: 1px solid var(--border);
+}
+
+/* The chevron sits in the column of the markers of the steps and points
+   down once the steps are shown. */
+.steps-pending > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.steps-pending > summary::-webkit-details-marker {
+  display: none;
+}
+
+.steps-pending > summary > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+  transition: transform 120ms var(--ease);
+}
+
+.steps-pending[open] > summary > .icon {
+  transform: rotate(90deg);
+}
+
+.steps-pending > summary:hover,
+.steps-pending > summary:hover > .icon {
+  color: var(--text);
+}
+
+.steps-pending > .steps {
+  padding-top: 0;
+}
+
 .section {
   display: grid;
   gap: 12px;
@@ -3090,8 +3250,9 @@ textarea.settings-input {
   border-top: 1px solid var(--border);
 }
 
-/* The search of the API reference stays at the top of the page. */
-.docs-topbar {
+/* The search of the app and of the API reference stays at the top of the
+   page. */
+.topbar {
   position: sticky;
   top: 0;
   z-index: 5;
@@ -3102,7 +3263,7 @@ textarea.settings-input {
   background: var(--bg);
 }
 
-.docs-search-trigger {
+.search-trigger {
   width: 100%;
   max-width: 560px;
   font: inherit;
@@ -3110,18 +3271,18 @@ textarea.settings-input {
   cursor: pointer;
 }
 
-.docs-search-trigger:hover {
+.search-trigger:hover {
   border-color: var(--border-strong);
 }
 
-.docs-search-placeholder {
+.search-placeholder {
   flex: 1;
   color: var(--faint);
 }
 
 /* The palette is a modal dialog in the upper third of the window, like the
    command palettes of editors. */
-.docs-palette {
+.palette {
   width: min(640px, calc(100vw - 32px));
   max-height: min(560px, calc(100vh - 96px));
   margin: 12vh auto auto;
@@ -3134,16 +3295,16 @@ textarea.settings-input {
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
 }
 
-.docs-palette[open] {
+.palette[open] {
   display: flex;
   flex-direction: column;
 }
 
-.docs-palette::backdrop {
+.palette::backdrop {
   background: rgba(10, 10, 10, 0.5);
 }
 
-.docs-palette-search {
+.palette-search {
   flex: none;
   width: auto;
   height: 48px;
@@ -3154,11 +3315,11 @@ textarea.settings-input {
   border-radius: 0;
 }
 
-.docs-palette-search:focus-within {
+.palette-search:focus-within {
   border-color: var(--border);
 }
 
-.docs-palette-results {
+.palette-results {
   flex: 1;
   min-height: 0;
   margin: 0;
@@ -3167,11 +3328,11 @@ textarea.settings-input {
   list-style: none;
 }
 
-.docs-palette-results > li[hidden] {
+.palette-results > li[hidden] {
   display: none;
 }
 
-.docs-palette-result {
+.palette-result {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
@@ -3182,31 +3343,36 @@ textarea.settings-input {
   text-decoration: none;
 }
 
-.docs-palette-result.active {
+.palette-result.active {
   background: var(--accent-soft);
   color: var(--text);
 }
 
-.docs-palette-icon {
+.palette-icon {
   display: inline-flex;
   justify-content: center;
   min-width: 46px;
   color: var(--muted);
 }
 
-.docs-palette-text {
+/* Results of the app search have no method badges to align with. */
+.palette-result > .icon {
+  color: var(--muted);
+}
+
+.palette-text {
   display: grid;
   min-width: 0;
 }
 
-.docs-palette-title {
+.palette-title {
   overflow: hidden;
   font-weight: 500;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.docs-palette-detail {
+.palette-detail {
   overflow: hidden;
   color: var(--muted);
   font-family: var(--font-mono);
@@ -3215,22 +3381,22 @@ textarea.settings-input {
   text-overflow: ellipsis;
 }
 
-.docs-palette-group {
+.palette-group {
   color: var(--faint);
   font-size: 12px;
 }
 
-.docs-palette-empty {
+.palette-empty {
   padding: 24px 16px;
   color: var(--muted);
   text-align: center;
 }
 
-.docs-palette-empty[hidden] {
+.palette-empty[hidden] {
   display: none;
 }
 
-.docs-palette-footer {
+.palette-footer {
   display: flex;
   flex: none;
   gap: 16px;
@@ -3240,7 +3406,7 @@ textarea.settings-input {
   font-size: 12px;
 }
 
-.docs-palette-footer span {
+.palette-footer span {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -3278,16 +3444,21 @@ textarea.settings-input {
     grid-column: 1 / -1;
   }
 
-  .docs-topbar {
+  .topbar {
     padding: 10px 16px;
   }
 
-  .docs-palette {
+  /* The collapsed sidebar of the app already sticks to the top. */
+  .sidebar:not(.docs-sidebar) + .main .topbar {
+    position: static;
+  }
+
+  .palette {
     margin-top: 16px;
   }
 
-  .docs-palette-group,
-  .docs-palette-footer {
+  .palette-group,
+  .palette-footer {
     display: none;
   }
 }

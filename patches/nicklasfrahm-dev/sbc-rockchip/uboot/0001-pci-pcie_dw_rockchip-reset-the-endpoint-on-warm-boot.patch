@@ -1,0 +1,68 @@
+From: Nicklas Frahm <nicklas.frahm@gmail.com>
+Subject: [PATCH] pci: pcie_dw_rockchip: reset the endpoint on warm boot
+
+After a warm reset (e.g. `talosctl reboot`), the PCIe link the previous
+kernel trained can still be up. rk_pcie_link_up() then returned early,
+skipping the controller setup and the #PERST pulse, and enumeration of the
+NVMe drive on the NanoPi R5S's pcie3x2 hung U-Boot before it booted anything,
+until the board was power-cycled. Cold boots were fine.
+
+Retrain from scratch even if the link is up, which resets the endpoint with
+#PERST, and use the Rockchip vendor U-Boot's timings: #PERST held for 200 ms,
+20 ms after releasing it, and 1000 ms after link-up before the first
+configuration request (PCIe r6.0 sec 6.6.1 requires at least 100 ms).
+Upstream discussion of the missing delays:
+https://ratatoskr.run/u-boot/2026/08/17412868/t
+https://github.com/siderolabs/sbc-rockchip/pull/122
+---
+--- a/drivers/pci/pcie_dw_rockchip.c
++++ b/drivers/pci/pcie_dw_rockchip.c
+@@ -238,10 +238,14 @@
+ {
+ 	int retries;
+ 
+-	if (is_link_up(priv)) {
+-		printf("PCI Link already up before configuration!\n");
+-		return 1;
+-	}
++	/*
++	 * After a warm reset the link the previous kernel trained can still be
++	 * up, with the endpoint in whatever state that kernel left it. Don't
++	 * trust it: retrain from scratch below, which resets the endpoint with
++	 * #PERST. Enumerating the stale link hangs some NVMe drives.
++	 */
++	if (is_link_up(priv))
++		printf("PCI Link already up before configuration, retraining\n");
+ 
+ 	/* DW pre link configurations */
+ 	rk_pcie_configure(priv);
+@@ -264,9 +268,14 @@
+ 	 * know if the refclk is coming from RC's PHY or external OSC. If it's
+ 	 * from RC, so enabling LTSSM is the just right place to release #PERST.
+ 	 */
+-	mdelay(100);
++	/*
++	 * Hold #PERST for 200 ms and wait 20 ms after releasing it, as the
++	 * Rockchip vendor U-Boot does: 100 ms isn't enough for some NVMe drives.
++	 */
++	mdelay(200);
+ 	if (dm_gpio_is_valid(&priv->rst_gpio))
+ 		dm_gpio_set_value(&priv->rst_gpio, 1);
++	mdelay(20);
+ 
+ 	/* Check if the link is up or not */
+ 	for (retries = 0; retries < 10; retries++) {
+@@ -285,6 +294,13 @@
+ 	dev_info(priv->dw.dev, "PCIe Link up, LTSSM is 0x%x\n",
+ 		 rk_pcie_readl_apb(priv, PCIE_CLIENT_LTSSM_STATUS));
+ 	rk_pcie_debug_dump(priv);
++
++	/*
++	 * PCIe r6.0 sec 6.6.1 requires at least 100 ms between the end of Link
++	 * Training and the first Configuration Request. Wait 1000 ms, as the
++	 * Rockchip vendor U-Boot does, so the endpoint is ready to answer.
++	 */
++	mdelay(1000);
+ 	return 0;
+ }
+ 

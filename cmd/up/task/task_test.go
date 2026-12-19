@@ -51,6 +51,12 @@ func (*memoryStore) Rebase(context.Context, domain.Task, domain.Change) (bool, e
 	return false, nil
 }
 
+func (*memoryStore) UpdatePullRequests(context.Context) ([]domain.PullRequest, error) {
+	return nil, nil
+}
+func (*memoryStore) Outdated(context.Context) ([]domain.PullRequest, error) { return nil, nil }
+func (*memoryStore) UpdatePullRequest(context.Context, int) (bool, error)   { return true, nil }
+
 func (s *memoryStore) OpenPullRequest(
 	_ context.Context,
 	opened domain.Task,

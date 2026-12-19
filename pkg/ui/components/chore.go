@@ -90,8 +90,11 @@ const (
 	// merged automatically, which schedules the change.
 	ChoreReview ChoreState = "review"
 	// ChoreMerging chores have a pull request that is merged once its checks
-	// pass.
+	// pass, which may still run.
 	ChoreMerging ChoreState = "merging"
+	// ChoreFailing chores have a pull request that is not merged
+	// automatically, as its checks failed.
+	ChoreFailing ChoreState = "failing"
 )
 
 // ChoreAction is a task that a button starts, which opens a pull request.
@@ -108,13 +111,17 @@ type ChoreSources struct {
 	// TasksEnabled reports whether tasks can be created to get rid of chores.
 	TasksEnabled bool
 	Tasks        []task.Task
-	Clusters     []cluster.Cluster
-	Charts       []chart.Chart
-	Instances    []service.Instance
+	// Outdated are the open pull requests with auto-merge that could not be
+	// brought up to date with the base branch.
+	Outdated  []task.PullRequest
+	Clusters  []cluster.Cluster
+	Charts    []chart.Chart
+	Instances []service.Instance
 }
 
 // NewChores lists the operational debt of the platform, the most urgent
-// first: task pull requests without auto-merge, clusters running outdated
+// first: task pull requests without auto-merge, pull requests with
+// auto-merge that need to be updated by hand, clusters running outdated
 // Kubernetes or Talos versions, charts with dependency updates and charts that
 // are not released to all of their instances.
 func NewChores(sources ChoreSources) []Chore {
@@ -125,6 +132,7 @@ func NewChores(sources ChoreSources) []Chore {
 		releaseChores(sources.Charts, sources.Instances, sources.Tasks, sources.TasksEnabled),
 	)
 	chores = append(chores, reviewChores(sources.Tasks, chores)...)
+	chores = append(chores, outdatedChores(sources.Outdated)...)
 
 	slices.SortStableFunc(chores, func(a, b Chore) int { return cmp.Compare(a.Priority, b.Priority) })
 
@@ -162,6 +170,27 @@ func reviewChores(tasks []task.Task, others []Chore) []Chore {
 			State:       ChoreReview,
 			Task:        item.Metadata.Name,
 			PullRequest: pull,
+		})
+	}
+
+	return chores
+}
+
+// outdatedChores lists the open pull requests with auto-merge that are
+// behind the base branch and could neither be rebased onto it nor have it
+// merged into them, such as because of conflicts, so that they wait to be
+// updated by hand.
+func outdatedChores(pulls []task.PullRequest) []Chore {
+	chores := make([]Chore, 0, len(pulls))
+
+	for _, pull := range pulls {
+		chores = append(chores, Chore{
+			Priority: PriorityHigh,
+			Icon:     atoms.IconCommit,
+			Title:    "Bring " + pullRequestLabel(pull) + " up to date",
+			Detail: pull.Title + ". Neither rebasing it nor merging the base branch into it worked, " +
+				"so it cannot merge automatically.",
+			Href: templ.URL(pull.Url),
 		})
 	}
 
@@ -303,12 +332,16 @@ func (c Chore) Progress() string {
 	case ChoreStarted:
 		return "Opening pull request"
 	case ChoreMerging:
-		if c.PullRequest != nil {
-			return "Merging " + pullRequestLabel(*c.PullRequest)
+		if c.PullRequest == nil {
+			return "Merging"
 		}
 
-		return "Merging"
-	case ChoreOpen, ChoreReview:
+		if c.PullRequest.Checks == task.PullRequestChecksPending {
+			return "Waiting for CI"
+		}
+
+		return "Merging " + pullRequestLabel(*c.PullRequest)
+	case ChoreOpen, ChoreReview, ChoreFailing:
 		return ""
 	default:
 		return ""
@@ -318,7 +351,8 @@ func (c Chore) Progress() string {
 // withTask links a chore to the task in progress that gets rid of it, in the
 // state of its pull request, or lets a button start the task with action
 // otherwise. A pull request that waits for its review is work that is done,
-// so the chore is at least of high priority then.
+// and one whose checks failed is not merged until they are fixed, so the
+// chore is at least of high priority then.
 func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAction) Chore {
 	active := task.InProgress(tasks, spec)
 	if len(active) == 0 {
@@ -338,6 +372,9 @@ func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAc
 		chore.State = ChoreQueued
 	case pull == nil || pull.State != task.PullRequestStateOpen:
 		chore.State = ChoreStarted
+	case pull.AutoMerge && pull.Checks == task.PullRequestChecksFailed:
+		chore.State, chore.PullRequest = ChoreFailing, pull
+		chore.Priority = min(chore.Priority, PriorityHigh)
 	case pull.AutoMerge:
 		chore.State, chore.PullRequest = ChoreMerging, pull
 	default:

@@ -30,7 +30,8 @@ const (
 // choreTest are sources and the chores they must result in, as
 // "<priority> | <title> | <href>", followed by " | <action>" if a button
 // starts a task, " | review #7" if the pull request of its task waits for
-// its review, or " | <progress>" while its task works in the background.
+// its review, " | checks failed #7" if its checks failed, or
+// " | <progress>" while its task works in the background.
 type choreTest struct {
 	name    string
 	sources components.ChoreSources
@@ -62,6 +63,15 @@ func startedTask(spec task.TaskSpec) task.Task {
 		Spec:     spec,
 		Status:   task.TaskStatus{Phase: task.TaskPhaseRunning},
 	}
+}
+
+// checkedTask is a task whose pull request is merged automatically once its
+// checks, which are in the given state, pass.
+func checkedTask(spec task.TaskSpec, checks task.PullRequestChecks) task.Task {
+	checked := runningTask(spec, true)
+	checked.Status.PullRequest.Checks = checks
+
+	return checked
 }
 
 // queuedTask is a task whose workflow has not started yet.
@@ -335,6 +345,39 @@ func reviewChoreTests() []choreTest {
 	}
 }
 
+// checksChoreTests checks that chores whose pull requests are merged
+// automatically show whether they wait for their checks or the checks failed.
+func checksChoreTests() []choreTest {
+	upgrade := task.TaskSpec{Type: task.ChartUpgrade, Application: choreChart}
+
+	return []choreTest{
+		{
+			name: "waiting for CI",
+			sources: components.ChoreSources{
+				Charts: []chart.Chart{outdatedChart(1)},
+				Tasks:  []task.Task{checkedTask(upgrade, task.PullRequestChecksPending)},
+			},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | " + taskURL + " | Waiting for CI"},
+		},
+		{
+			name: "checks passed",
+			sources: components.ChoreSources{
+				Charts: []chart.Chart{outdatedChart(1)},
+				Tasks:  []task.Task{checkedTask(upgrade, task.PullRequestChecksPassed)},
+			},
+			want: []string{"P4 | Upgrade the dependencies of cert-manager | " + taskURL + " | Merging #7"},
+		},
+		{
+			name: "checks failed",
+			sources: components.ChoreSources{
+				Charts: []chart.Chart{outdatedChart(1)},
+				Tasks:  []task.Task{checkedTask(upgrade, task.PullRequestChecksFailed)},
+			},
+			want: []string{"P2 | Upgrade the dependencies of cert-manager | " + taskURL + " | checks failed #7"},
+		},
+	}
+}
+
 // orderChoreTests checks that the most urgent chores come first.
 func orderChoreTests() []choreTest {
 	unsupported := cluster.Lifecycle{
@@ -360,12 +403,25 @@ func orderChoreTests() []choreTest {
 	}}
 }
 
+// outdatedChoreTests cover the pull requests with auto-merge that could not
+// be brought up to date with the base branch.
+func outdatedChoreTests() []choreTest {
+	return []choreTest{{
+		name: "outdated pull request",
+		sources: components.ChoreSources{Outdated: []task.PullRequest{{
+			Number: 9, Url: "https://github.com/pr/9", Title: "feat(up): add x", AutoMerge: true,
+		}}},
+		want:   []string{"P2 | Bring #9 up to date | https://github.com/pr/9"},
+		detail: "feat(up): add x. Neither rebasing it nor merging the base branch into it worked",
+	}}
+}
+
 func TestNewChores(t *testing.T) {
 	t.Parallel()
 
 	tests := slices.Concat(
 		taskChoreTests(), kubernetesChoreTests(), kubernetesLifecycleChoreTests(), talosChoreTests(),
-		chartChoreTests(), reviewChoreTests(), orderChoreTests(),
+		chartChoreTests(), reviewChoreTests(), checksChoreTests(), outdatedChoreTests(), orderChoreTests(),
 	)
 
 	for _, testCase := range tests {
@@ -385,6 +441,8 @@ func TestNewChores(t *testing.T) {
 					line += " | " + chore.Progress()
 				case chore.State == components.ChoreReview:
 					line += " | review #" + strconv.Itoa(chore.PullRequest.Number)
+				case chore.State == components.ChoreFailing:
+					line += " | checks failed #" + strconv.Itoa(chore.PullRequest.Number)
 				case chore.Action != nil:
 					line += " | " + chore.Action.Label
 				}

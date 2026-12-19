@@ -59,6 +59,8 @@ channels:
         $ref: "#/components/messages/TaskFailed"
       taskCanceled:
         $ref: "#/components/messages/TaskCanceled"
+      autoMergeEnabled:
+        $ref: "#/components/messages/AutoMergeEnabled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
       scanCompleted:
@@ -102,6 +104,8 @@ channels:
         $ref: "#/components/messages/TaskFailed"
       taskCanceled:
         $ref: "#/components/messages/TaskCanceled"
+      autoMergeEnabled:
+        $ref: "#/components/messages/AutoMergeEnabled"
       artifactPublished:
         $ref: "#/components/messages/ArtifactPublished"
       scanCompleted:
@@ -172,6 +176,7 @@ operations:
       - $ref: "#/channels/events/messages/taskCompleted"
       - $ref: "#/channels/events/messages/taskFailed"
       - $ref: "#/channels/events/messages/taskCanceled"
+      - $ref: "#/channels/events/messages/autoMergeEnabled"
       - $ref: "#/channels/events/messages/artifactPublished"
       - $ref: "#/channels/events/messages/cacheRefreshed"
       - $ref: "#/channels/events/messages/secretSet"
@@ -184,7 +189,8 @@ operations:
     summary: |
       Stores and announces an event. Revisions are published by the replica
       that loads a new commit and by the push webhook, tasks by the replica
-      that changes them and by the pull request webhook, refreshes by the
+      that changes them and by the pull request webhook, enabled auto-merge
+      by the pull request webhook, refreshes by the
       replica that refreshes a cache, secrets by the replica that changes them
       and by every replica that notices a change in the secret provider.
   syncConfiguration:
@@ -215,9 +221,23 @@ operations:
       top of the new commit and replaces the commit of its pull request. Tasks
       whose change the commit already contains are canceled and their pull
       requests closed. Branches with commits the task did not make are left
-      alone.
+      alone. Afterwards, every open pull request with auto-merge that is
+      behind the commit is rebased onto it or, if that fails, has it merged
+      into it. Pull requests that neither works for are labelled up-outdated
+      and listed as a to do of the overview until they are up to date.
     messages:
       - $ref: "#/channels/replicas/messages/revisionUpdated"
+  updatePullRequest:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Update pull request
+    summary: |
+      Exclusive. One replica brings the pull request that auto-merge was
+      enabled on up to date with the base branch, like Rebase tasks does
+      with all of them, so that it does not wait for the next commit.
+    messages:
+      - $ref: "#/channels/replicas/messages/autoMergeEnabled"
   invalidateTasks:
     action: receive
     channel:
@@ -322,7 +342,9 @@ operations:
     summary: |
       Converts pushes to the served branch into revision.updated events and,
       if ArgoCD is notified, push.received events, closed or reopened pull
-      requests of tasks and changes of their auto-merge into task events and
+      requests of tasks and changes of their auto-merge into task events,
+      enabling auto-merge on any open pull request of the served branch into
+      automerge.enabled events and
       published or updated container packages linked to the repository into
       artifact.published events. Other deliveries are accepted and ignored.
     security:
@@ -445,6 +467,37 @@ components:
         request was closed.
       payload:
         $ref: "#/components/schemas/TaskEvent"
+    AutoMergeEnabled:
+      name: dev.nicklasfrahm.up.automerge.enabled.v1
+      title: Auto-merge enabled
+      summary: |
+        Auto-merge was enabled on an open pull request of the served branch,
+        of a task or not.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.automerge.enabled.v1
+              source:
+                description: URL of the repository without the .git suffix.
+                examples:
+                  - https://github.com/nicklasfrahm-dev/platform
+              id:
+                description: |
+                  The number of the pull request and the GUID of the webhook
+                  delivery, as <number>:<delivery>.
+                examples:
+                  - 712:72d3162e-cc78-11e3-81ab-4c9367dc0958
+              subject:
+                description: The number of the pull request.
+                examples:
+                  - "712"
+              time:
+                description: When the webhook was received.
+              data:
+                $ref: "../api/openapi.yaml#/components/schemas/PullRequest"
     ArtifactPublished:
       name: dev.nicklasfrahm.up.artifact.published.v1
       title: Artifact published

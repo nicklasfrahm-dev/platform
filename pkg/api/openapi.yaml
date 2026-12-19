@@ -2143,12 +2143,51 @@ components:
         commit:
           $ref: "#/components/schemas/TaskCommit"
           x-go-type-skip-optional-pointer: false
+        steps:
+          type: array
+          description: |
+            The steps that a task executes its plan in, in order, with their
+            progress. Tasks that open a pull request have no steps.
+          items:
+            $ref: "#/components/schemas/TaskStep"
         createdAt:
           type: string
           format: date-time
         updatedAt:
           type: string
           format: date-time
+    TaskStepPhase:
+      type: string
+      description: |
+        Pending steps have not started yet. Running steps are in progress.
+        Succeeded steps are done. Failed steps failed the task.
+      enum: [Pending, Running, Succeeded, Failed]
+    TaskStep:
+      type: object
+      description: A step that a task executes its plan in.
+      required: [name, target, phase]
+      properties:
+        name:
+          type: string
+          description: |
+            What the step does, in PascalCase. TalosRollout tasks upgrade a
+            node with UpgradeTalos, wait for it with WaitForUpgrade and apply
+            its config with ApplyConfig.
+          example: ApplyConfig
+        target:
+          type: string
+          description: What the step acts on, such as the name of a node.
+          example: nuc-0001
+        phase:
+          $ref: "#/components/schemas/TaskStepPhase"
+        startedAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
+        completedAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
     TaskCommit:
       type: object
       description: |
@@ -2171,6 +2210,14 @@ components:
     PullRequestState:
       type: string
       enum: [open, merged, closed]
+    PullRequestChecks:
+      type: string
+      description: |
+        State of the check runs of the head commit of an open pull request:
+        pending while any runs, failed if any failed, and passed otherwise.
+        Omitted if unknown, such as without check runs or without the Checks
+        permission of the GitHub App.
+      enum: [pending, passed, failed]
     PullRequest:
       type: object
       required: [number, url, branch, state]
@@ -2190,6 +2237,8 @@ components:
         autoMerge:
           type: boolean
           description: Whether the pull request is merged automatically once its checks pass.
+        checks:
+          $ref: "#/components/schemas/PullRequestChecks"
     Identity:
       type: object
       required: [apiVersion, kind, metadata, status]

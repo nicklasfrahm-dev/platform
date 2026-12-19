@@ -103,9 +103,9 @@ templ Chores(chores []Chore) {
 }
 
 // choreState shows how far the task of a chore is, or the button that starts
-// it: a spinner while the task opens its pull request or the pull request is
-// merged once its checks pass, and the pull request to review and merge
-// automatically, which schedules the change.
+// it: a spinner while the task opens its pull request, waits for the checks
+// of the pull request or merges it, the pull request to review and merge
+// automatically, which schedules the change, and checks that failed.
 templ choreState(chore Chore) {
 	switch  {
 		case chore.State == ChoreMerging && chore.PullRequest != nil:
@@ -127,6 +127,19 @@ templ choreState(chore Chore) {
 				<a class="panel-action" href={ chore.Href } role="status">
 					@atoms.Spinner()
 					<span>{ chore.Progress() }</span>
+				</a>
+			</span>
+		case chore.State == ChoreFailing && chore.PullRequest != nil:
+			<span class="chore-end">
+				<a
+					class="button button-small"
+					href={ templ.URL(chore.PullRequest.Url) }
+					target="_blank"
+					rel="noopener noreferrer"
+					title="The checks of the pull request failed, so it is not merged until they are fixed."
+				>
+					@atoms.Icon(atoms.IconAlert)
+					<span>Checks failed on { pullRequestLabel(*chore.PullRequest) }</span>
 				</a>
 			</span>
 		case chore.State == ChoreReview && chore.PullRequest != nil:

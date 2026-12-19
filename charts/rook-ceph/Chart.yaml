@@ -3,12 +3,12 @@ name: rook-ceph
 description: A Helm chart for the Rook Ceph Operator
 icon: https://upload.wikimedia.org/wikipedia/commons/0/07/Ceph_Logo_Stacked_RGB.png
 type: application
-version: 0.3.5
-appVersion: "1.21.4"
+version: 0.3.6
+appVersion: "1.21.5"
 dependencies:
   - repository: https://charts.rook.io/release
     name: rook-ceph
-    version: 1.21.4
+    version: 1.21.5
     condition: rook-ceph.enabled
     tags:
       - storage
@@ -20,7 +20,7 @@ dependencies:
   # bundled by the rook-ceph chart.
   - repository: https://ceph.github.io/ceph-csi-operator
     name: ceph-csi-drivers
-    version: 1.1.1
+    version: 1.1.2
     condition: ceph-csi-drivers.enabled
     tags:
       - storage

@@ -1080,7 +1080,7 @@ a.release-log-tag:hover {
   padding: 10px 0;
 }
 
-.step + .step {
+.steps > li + li {
   border-top: 1px solid var(--border);
 }
 
@@ -1135,6 +1135,41 @@ a.release-log-tag:hover {
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
+}
+
+/* The steps of a target that all succeeded are collapsed into one step that
+   opens to them, indented below the body of the step. */
+.step-group > details > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.step-group > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.step-group > details > summary .step-target > .icon {
+  width: 14px;
+  height: 14px;
+  margin-left: 4px;
+  vertical-align: -2px;
+  color: var(--faint);
+  transition: transform 120ms var(--ease);
+}
+
+.step-group > details[open] > summary .step-target > .icon {
+  transform: rotate(90deg);
+}
+
+.step-group > details > summary:hover .step-target,
+.step-group > details > summary:hover .step-target > .icon {
+  color: var(--text);
+}
+
+.step-group > details > .steps {
+  margin-left: 28px;
+  padding: 0;
+  border-top: 1px solid var(--border);
 }
 
 /* The steps that did not start yet are collapsed below the log. */

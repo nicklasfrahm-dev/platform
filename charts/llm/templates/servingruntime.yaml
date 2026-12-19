@@ -1,6 +1,7 @@
 {{- $model := index .Values.model.profile .Values.model.name }}
 {{- $gpu := index $model.gpu.profile .Values.gpu.profile }}
 {{- $version := (($model).vllm).version | default .Values.runtime.vllm.version | default .Chart.AppVersion }}
+{{- $image := (($model).vllm).image | default .Values.runtime.vllm.image | default "vllm/vllm-openai" }}
 apiVersion: serving.kserve.io/v1alpha1
 kind: ServingRuntime
 metadata:
@@ -13,14 +14,21 @@ spec:
       autoSelect: false
   containers:
     - name: kserve-container
-      image: vllm/vllm-openai:{{ $version }}
+      image: {{ $image }}:{{ $version }}
       args:
         - "$(MODEL_ID)"
         - "--tensor-parallel-size={{ $gpu.tensorParallelSize }}"
+        {{- if $gpu.gpuMemoryUtilization }}
         - "--gpu-memory-utilization={{ $gpu.gpuMemoryUtilization }}"
+        {{- end }}
         - "--dtype={{ $gpu.dtype | default "auto" }}"
         {{- if $gpu.kvCacheDtype }}
         - "--kv-cache-dtype={{ $gpu.kvCacheDtype }}"
+        {{- end }}
+        {{- if $gpu.kvCacheMemory }}
+        # Fixed KV cache size in bytes; takes precedence over
+        # --gpu-memory-utilization when sizing the KV pool.
+        - "--kv-cache-memory={{ $gpu.kvCacheMemory | int64 }}"
         {{- end }}
         - "--trust-remote-code"
         - "--max-num-seqs={{ $gpu.maxNumSeqs }}"

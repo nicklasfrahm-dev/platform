@@ -1,5 +1,8 @@
 runtime:
   vllm:
+    # vLLM image repository. Models can override it via
+    # model.profile.<name>.vllm.image, e.g. for patched builds.
+    image: "vllm/vllm-openai"
     # vLLM image tag. Defaults to the chart appVersion when unset.
     version: ""
 
@@ -75,6 +78,89 @@ model:
             kvCacheDtype: fp8
             tensorParallelSize: 1
             resources: *rtx3090-1x-resources
+    # Untested here: RTX 3090 (24GB). Port of github.com/ChriZzn/Qwen4-35B-A3B-RTX3090
+    # (docker/serve.sh defaults): GPTQ INT4 experts + INT8 dense layers, 4-bit
+    # KV cache (rtx_kv4) for a 505K-token pool and requests up to 491,520
+    # tokens, DFlash2 speculative decoding, vision tower in pinned host RAM.
+    # Only 10 of 40 layers (Qwen Sparse Attention) keep a KV cache, the rest
+    # are Gated DeltaNet with fixed-size state.
+    # Requires the patched image: the 13 sm86 patches applied on top of
+    # vllm/vllm-openai:qwen4. A stock image loads this checkpoint but returns
+    # wrong answers silently (Hadamard-rotated experts, patch 0008).
+    # Host RAM: the 20B-param n-gram table is pinned in host RAM as NVFP4
+    # (11.5 GB), plus the vision tower (0.83 GiB) and the INT8 embeddings.
+    # Startup: ~34 GB download by the storage initializer, then 6-8 min load
+    # and CUDA graph capture.
+    qwen4-35b-a3b:
+      vllm:
+        # Built from docker/Dockerfile of ChriZzn/Qwen4-35B-A3B-RTX3090 at
+        # this commit, with BASE pinned by digest (patches apply with --fuzz=0).
+        image: "ghcr.io/nicklasfrahm-dev/images/vllm-qwen4-sm86"
+        version: "b76710d"
+      modelId: "chrizzn/Qwen4-35B-A3B-RTX3090-GPTQ-INT4"
+      # Pin a revision with hf://<repo>:<revision>. The DFlash2 drafter ships
+      # in the dflash2-int8/ subdirectory of the same repository.
+      storageUri: "hf://chrizzn/Qwen4-35B-A3B-RTX3090-GPTQ-INT4"
+      servedModelName: "qwen4-35b-a3b"
+      env:
+        - name: VLLM_USE_RUST_FRONTEND
+          value: "1"
+        - name: VLLM_SPARSE_INDEXER_MAX_LOGITS_MB
+          value: "64"
+        - name: PYTORCH_CUDA_ALLOC_CONF
+          value: "expandable_segments:True"
+        # Feature switches of the sm86 patches.
+        - name: RTX_HC_INT8
+          value: "1"
+        - name: RTX_W8A16
+          value: "1"
+        - name: RTX_SMALL_LINEAR
+          value: "1"
+        - name: RTX_EMBED_HOST
+          value: "1"
+        - name: RTX_DRAFT_CODEBOOK_HOST
+          value: "1"
+        - name: RTX_DFLASH_VOCAB
+          value: "/opt/qwen4-rtx3090/draft_vocab_multi.pt"
+      args:
+        # Model capability optimizations. reasoning_effort accepts off, low,
+        # high and xhigh; "medium" is rejected by this model.
+        - "--tool-call-parser=qwen4"
+        - "--reasoning-parser=qwen4"
+        - "--default-chat-template-kwargs={\"reasoning_effort\":\"low\"}"
+        - "--max-logprobs=64"
+        - "--limit-mm-per-prompt={\"image\":50,\"video\":0}"
+        - "--mm-processor-kwargs={\"size\":{\"longest_edge\":1622400,\"shortest_edge\":65536}}"
+        # Memory and performance optimizations.
+        - "--max-model-len=491520"
+        - "--max-num-batched-tokens=2048"
+        - "--mamba-ssm-cache-dtype=bfloat16"
+        - "--watermark=0.1"
+        - "--enable-prefix-caching"
+        - "--cpu-offload-gb=2"
+        - "--cpu-offload-params=visual"
+        # DFlash2 drafts 4 tokens with up to 3 running requests, 2 above that
+        # (upper bound must match maxNumSeqs).
+        - "--speculative-config={\"method\":\"dflash\",\"model\":\"/mnt/models/dflash2-int8\",\"num_speculative_tokens\":4,\"num_speculative_tokens_per_batch_size\":[[1,3,4],[4,16,2]],\"kv_cache_dtype\":\"bfloat16\",\"attention_backend\":\"TRITON_ATTN\"}"
+      gpu:
+        profile:
+          rtx3090-1x:
+            maxNumSeqs: 16
+            tensorParallelSize: 1
+            # 4-bit KV from patch 0013. Switch to fp8 with
+            # --max-model-len=262144 if exact recall matters more than length.
+            kvCacheDtype: rtx_kv4
+            # KV pool in bytes instead of gpuMemoryUtilization. Upstream
+            # crashed above 3.35e9 with DFlash2 (3.5e9 with MTP).
+            kvCacheMemory: 3350000000
+            resources:
+              requests:
+                nvidia.com/gpu: 1
+                memory: "32Gi"
+                cpu: 4
+              limits:
+                nvidia.com/gpu: 1
+                memory: "32Gi"
     # Untested: RTX 3090 (24GB), 17.2 GiB weights may leave little room for KV cache.
     glm47-flash:
       modelId: "cyankiwi/GLM-4.7-Flash-AWQ-4bit"

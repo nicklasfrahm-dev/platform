@@ -20,6 +20,12 @@ spec:
       modelFormat:
         name: huggingface
       runtime: {{ .Release.Name }}-runtime
+      {{- if $model.storageUri }}
+      # KServe's storage initializer downloads the model to /mnt/models
+      # before vLLM starts, so files outside the HF layout (e.g. a drafter
+      # in a subdirectory) are available at a known local path.
+      storageUri: {{ $model.storageUri | quote }}
+      {{- end }}
       args:
         - "--served-model-name={{ $model.servedModelName }}"
         {{- range $model.args }}
@@ -27,6 +33,9 @@ spec:
         {{- end }}
       env:
         - name: MODEL_ID
-          value: {{ $model.modelId | quote }}
+          value: {{ ternary "/mnt/models" $model.modelId (not (empty $model.storageUri)) | quote }}
+        {{- with $model.env }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       resources:
         {{- toYaml $gpu.resources | nindent 8 }}

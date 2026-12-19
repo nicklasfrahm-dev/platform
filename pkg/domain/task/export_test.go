@@ -11,6 +11,11 @@ func (s *Service) SetClock(now func() time.Time) {
 	s.now = now
 }
 
+// GraphQLURL returns the endpoint of the GraphQL API of the store.
+func (g *GitHub) GraphQLURL() string {
+	return g.graphqlURL
+}
+
 // Marker is the marker of a task in the description of its pull request.
 type Marker = marker
 

@@ -59,6 +59,8 @@ func newFakeTask(name string, phase task.TaskPhase) task.Task {
 
 func (f *fakeTasks) Enabled() bool { return f.enabled }
 
+func (*fakeTasks) Outdated() []task.PullRequest { return nil }
+
 func (f *fakeTasks) List(context.Context) (task.TaskList, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

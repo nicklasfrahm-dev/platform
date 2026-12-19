@@ -360,12 +360,25 @@ func orderChoreTests() []choreTest {
 	}}
 }
 
+// outdatedChoreTests cover the pull requests with auto-merge that could not
+// be brought up to date with the base branch.
+func outdatedChoreTests() []choreTest {
+	return []choreTest{{
+		name: "outdated pull request",
+		sources: components.ChoreSources{Outdated: []task.PullRequest{{
+			Number: 9, Url: "https://github.com/pr/9", Title: "feat(up): add x", AutoMerge: true,
+		}}},
+		want:   []string{"P2 | Bring #9 up to date | https://github.com/pr/9"},
+		detail: "feat(up): add x. Neither rebasing it nor merging the base branch into it worked",
+	}}
+}
+
 func TestNewChores(t *testing.T) {
 	t.Parallel()
 
 	tests := slices.Concat(
 		taskChoreTests(), kubernetesChoreTests(), kubernetesLifecycleChoreTests(), talosChoreTests(),
-		chartChoreTests(), reviewChoreTests(), orderChoreTests(),
+		chartChoreTests(), reviewChoreTests(), outdatedChoreTests(), orderChoreTests(),
 	)
 
 	for _, testCase := range tests {

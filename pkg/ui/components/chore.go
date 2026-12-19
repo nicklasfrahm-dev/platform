@@ -108,13 +108,17 @@ type ChoreSources struct {
 	// TasksEnabled reports whether tasks can be created to get rid of chores.
 	TasksEnabled bool
 	Tasks        []task.Task
-	Clusters     []cluster.Cluster
-	Charts       []chart.Chart
-	Instances    []service.Instance
+	// Outdated are the open pull requests with auto-merge that could not be
+	// brought up to date with the base branch.
+	Outdated  []task.PullRequest
+	Clusters  []cluster.Cluster
+	Charts    []chart.Chart
+	Instances []service.Instance
 }
 
 // NewChores lists the operational debt of the platform, the most urgent
-// first: task pull requests without auto-merge, clusters running outdated
+// first: task pull requests without auto-merge, pull requests with
+// auto-merge that need to be updated by hand, clusters running outdated
 // Kubernetes or Talos versions, charts with dependency updates and charts that
 // are not released to all of their instances.
 func NewChores(sources ChoreSources) []Chore {
@@ -125,6 +129,7 @@ func NewChores(sources ChoreSources) []Chore {
 		releaseChores(sources.Charts, sources.Instances, sources.Tasks, sources.TasksEnabled),
 	)
 	chores = append(chores, reviewChores(sources.Tasks, chores)...)
+	chores = append(chores, outdatedChores(sources.Outdated)...)
 
 	slices.SortStableFunc(chores, func(a, b Chore) int { return cmp.Compare(a.Priority, b.Priority) })
 
@@ -162,6 +167,27 @@ func reviewChores(tasks []task.Task, others []Chore) []Chore {
 			State:       ChoreReview,
 			Task:        item.Metadata.Name,
 			PullRequest: pull,
+		})
+	}
+
+	return chores
+}
+
+// outdatedChores lists the open pull requests with auto-merge that are
+// behind the base branch and could neither be rebased onto it nor have it
+// merged into them, such as because of conflicts, so that they wait to be
+// updated by hand.
+func outdatedChores(pulls []task.PullRequest) []Chore {
+	chores := make([]Chore, 0, len(pulls))
+
+	for _, pull := range pulls {
+		chores = append(chores, Chore{
+			Priority: PriorityHigh,
+			Icon:     atoms.IconCommit,
+			Title:    "Bring " + pullRequestLabel(pull) + " up to date",
+			Detail: pull.Title + ". Neither rebasing it nor merging the base branch into it worked, " +
+				"so it cannot merge automatically.",
+			Href: templ.URL(pull.Url),
 		})
 	}
 

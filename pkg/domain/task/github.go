@@ -25,6 +25,10 @@ const (
 	// LabelCanceled marks the pull requests of canceled tasks, which were
 	// closed because the base branch superseded them.
 	LabelCanceled = "up-task-canceled"
+	// LabelOutdated marks the open pull requests with auto-merge that are
+	// behind the base branch and could neither be rebased onto it nor have
+	// it merged into them, so that they wait to be updated by hand.
+	LabelOutdated = "up-outdated"
 	// BranchPrefix is the prefix of the branches of tasks.
 	BranchPrefix = "up/tasks/"
 
@@ -36,15 +40,17 @@ const (
 	regularFile = "100644"
 	// errorBodyLimit bounds how much of an error response is read.
 	errorBodyLimit = 4096
-	// stateClosed is the state of closed issues and pull requests.
+	// stateOpen and stateClosed are the states of issues and pull requests.
+	stateOpen   = "open"
 	stateClosed = "closed"
-	// keyLabels, keyState, keyBody, keyHead and keySHA are fields and
-	// parameters of the GitHub API.
-	keyLabels = "labels"
-	keyState  = "state"
-	keyBody   = "body"
-	keyHead   = "head"
-	keySHA    = "sha"
+	// keyLabels, keyState, keyBody, keyHead, keySHA and keyPerPage are
+	// fields and parameters of the GitHub API.
+	keyLabels  = "labels"
+	keyState   = "state"
+	keyBody    = "body"
+	keyHead    = "head"
+	keySHA     = "sha"
+	keyPerPage = "per_page"
 )
 
 var (
@@ -73,11 +79,14 @@ type TokenSource interface {
 // hidden marker in their description.
 type GitHub struct {
 	apiURL string
-	owner  string
-	repo   string
-	base   string
-	tokens TokenSource
-	client *http.Client
+	// graphqlURL is the endpoint of the GraphQL API, which alone rebases
+	// pull requests.
+	graphqlURL string
+	owner      string
+	repo       string
+	base       string
+	tokens     TokenSource
+	client     *http.Client
 }
 
 // NewGitHub creates a store for the repository at repositoryURL, such as
@@ -89,14 +98,27 @@ func NewGitHub(apiURL, repositoryURL, base string, tokens TokenSource) (*GitHub,
 		return nil, err
 	}
 
+	apiURL = strings.TrimSuffix(apiURL, "/")
+
 	return &GitHub{
-		apiURL: strings.TrimSuffix(apiURL, "/"),
-		owner:  owner,
-		repo:   repo,
-		base:   base,
-		tokens: tokens,
-		client: telemetry.NewHTTPClient(requestTimeout),
+		apiURL:     apiURL,
+		graphqlURL: graphqlURL(apiURL),
+		owner:      owner,
+		repo:       repo,
+		base:       base,
+		tokens:     tokens,
+		client:     telemetry.NewHTTPClient(requestTimeout),
 	}, nil
+}
+
+// graphqlURL returns the endpoint of the GraphQL API of the REST API at
+// apiURL, which is /api/graphql next to /api/v3 on GitHub Enterprise Server.
+func graphqlURL(apiURL string) string {
+	if server, ok := strings.CutSuffix(apiURL, "/api/v3"); ok {
+		return server + "/api/graphql"
+	}
+
+	return apiURL + "/graphql"
 }
 
 // parseRepository returns the owner and name of a repository from its URL.
@@ -215,7 +237,7 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		keyState:    {"all"},
 		"sort":      {"created"},
 		"direction": {"desc"},
-		"per_page":  {strconv.Itoa(listLimit)},
+		keyPerPage:  {strconv.Itoa(listLimit)},
 	}
 
 	var issues []issue
@@ -483,10 +505,10 @@ func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
 // unlike GitHub's issue resources.
 func (g *GitHub) openPullRequests(ctx context.Context) (map[int]pullRequest, error) {
 	query := url.Values{
-		keyState:    {"open"},
+		keyState:    {stateOpen},
 		"sort":      {"created"},
 		"direction": {"desc"},
-		"per_page":  {strconv.Itoa(listLimit)},
+		keyPerPage:  {strconv.Itoa(listLimit)},
 	}
 
 	var pulls []pullRequest
@@ -531,7 +553,7 @@ func (g *GitHub) withChecks(ctx context.Context, task Task, head string) Task {
 func (g *GitHub) openPullRequest(ctx context.Context, branch string) (pullRequest, bool, error) {
 	query := url.Values{
 		keyHead:  {g.owner + ":" + branch},
-		keyState: {"open"},
+		keyState: {stateOpen},
 	}
 
 	var pulls []pullRequest
@@ -676,7 +698,12 @@ func (g *GitHub) repoPath(elem ...string) string {
 // do sends a request to the GitHub API, encoding payload as JSON and decoding
 // the response into out, unless they are nil.
 func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) error {
-	req, err := g.newRequest(ctx, method, path, payload)
+	return g.send(ctx, method, g.apiURL+path, payload, out)
+}
+
+// send sends a request to an endpoint of the GitHub API, like do.
+func (g *GitHub) send(ctx context.Context, method, endpointURL string, payload, out any) error {
+	req, err := g.newRequest(ctx, method, endpointURL, payload)
 	if err != nil {
 		return err
 	}
@@ -693,11 +720,10 @@ func (g *GitHub) do(ctx context.Context, method, path string, payload, out any) 
 		}
 
 		_ = json.NewDecoder(io.LimitReader(resp.Body, errorBodyLimit)).Decode(&problem)
-		endpoint, _, _ := strings.Cut(path, "?")
 
 		return &apiError{
 			status:  resp.StatusCode,
-			message: fmt.Sprintf("%s: %s %s: %s: %s", ErrGitHub, method, endpoint, resp.Status, problem.Message),
+			message: fmt.Sprintf("%s: %s %s: %s: %s", ErrGitHub, method, req.URL.Path, resp.Status, problem.Message),
 		}
 	}
 
@@ -737,9 +763,9 @@ func statusOf(err error) int {
 	return 0
 }
 
-// newRequest creates an authenticated request to the GitHub API with payload
-// as its JSON body, unless it is nil.
-func (g *GitHub) newRequest(ctx context.Context, method, path string, payload any) (*http.Request, error) {
+// newRequest creates an authenticated request to an endpoint of the GitHub
+// API with payload as its JSON body, unless it is nil.
+func (g *GitHub) newRequest(ctx context.Context, method, endpointURL string, payload any) (*http.Request, error) {
 	token, err := g.tokens.Token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get GitHub token: %w", err)
@@ -756,7 +782,7 @@ func (g *GitHub) newRequest(ctx context.Context, method, path string, payload an
 		body = bytes.NewReader(data)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, method, g.apiURL+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, endpointURL, body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}

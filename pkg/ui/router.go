@@ -74,6 +74,9 @@ type TaskService interface {
 	List(ctx context.Context) (task.TaskList, error)
 	Get(ctx context.Context, id string) (task.Task, error)
 	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
+	// Outdated returns the open pull requests with auto-merge that could
+	// not be brought up to date with the base branch.
+	Outdated() []task.PullRequest
 	// Subscribe notifies the subscriber whenever tasks may have changed.
 	Subscribe() (<-chan struct{}, func())
 }
@@ -207,7 +210,8 @@ func (r *Router) Register(mux *http.ServeMux) {
 	mux.Handle("GET /app", http.RedirectHandler("/app/", http.StatusMovedPermanently))
 
 	mux.HandleFunc("GET /app/{$}", page(func(*http.Request) templ.Component { return pages.Overview() }))
-	// The overview lists the tasks without auto-merge among its to dos.
+	// The overview lists the tasks without auto-merge and the outdated pull
+	// requests with auto-merge among its to dos.
 	mux.HandleFunc("GET /app/events/overview", r.stream(r.overview, r.cacheChanges, r.taskChanges))
 
 	mux.HandleFunc("GET "+components.SearchURL, r.search)
@@ -411,6 +415,7 @@ func (r *Router) overview(ctx context.Context, _ *http.Request) ([]fragment, err
 	chores := components.NewChores(components.ChoreSources{
 		TasksEnabled: r.tasks.Enabled(),
 		Tasks:        r.overviewTasks(ctx),
+		Outdated:     r.tasks.Outdated(),
 		Clusters:     clusters.Items,
 		Charts:       charts.Items,
 		Instances:    r.overviewInstances(ctx),

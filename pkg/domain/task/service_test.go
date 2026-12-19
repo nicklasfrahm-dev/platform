@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -45,6 +46,26 @@ type fakeStore struct {
 	canceled map[string]string
 	// deleted are the IDs of the tasks whose branches were deleted.
 	deleted []string
+	// outdated are the pull requests that cannot be brought up to date.
+	outdated []task.PullRequest
+}
+
+func (s *fakeStore) UpdatePullRequests(ctx context.Context) ([]task.PullRequest, error) {
+	return s.Outdated(ctx)
+}
+
+func (s *fakeStore) UpdatePullRequest(_ context.Context, number int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return !slices.ContainsFunc(s.outdated, func(p task.PullRequest) bool { return p.Number == number }), nil
+}
+
+func (s *fakeStore) Outdated(context.Context) ([]task.PullRequest, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]task.PullRequest(nil), s.outdated...), nil
 }
 
 func (s *fakeStore) Rebase(_ context.Context, rebased task.Task, change task.Change) (bool, error) {

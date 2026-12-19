@@ -51,7 +51,10 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //   - One replica fills the caches from the new commit, so that the first
 //     request does not have to wait for them.
 //   - One replica rebases the pull requests of running tasks onto the new
-//     commit, or cancels the tasks it supersedes.
+//     commit, or cancels the tasks it supersedes, and brings all other pull
+//     requests with auto-merge up to date with it.
+//   - One replica brings a pull request up to date with the base branch as
+//     soon as auto-merge was enabled on it.
 //   - Every replica records a task as the event reports it when one changed,
 //     even before the GitHub API lists the change, and reloads the tasks.
 //   - Every replica renders the secrets again when one changed.
@@ -109,8 +112,9 @@ func subscribe(
 		},
 	}
 
-	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), scanSubscriptions(scans),
-		argoCDSubscriptions(argoCD), rolloutSubscriptions(rollouts))
+	subscriptions = slices.Concat(subscriptions, pullRequestSubscriptions(taskService),
+		artifactSubscriptions(artifacts), scanSubscriptions(scans), argoCDSubscriptions(argoCD),
+		rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
 		err := bus.Subscribe(sub)
@@ -120,6 +124,17 @@ func subscribe(
 	}
 
 	return nil
+}
+
+// pullRequestSubscriptions bring a pull request up to date with the base
+// branch on one replica once auto-merge was enabled on it.
+func pullRequestSubscriptions(taskService *task.Service) []eventbus.Subscription {
+	return []eventbus.Subscription{{
+		Name:     "update-pull-request",
+		Types:    []string{task.EventAutoMergeEnabled},
+		Delivery: eventbus.Exclusive,
+		Handler:  updatePullRequest(taskService),
+	}}
 }
 
 // scanSubscriptions show the scans that any replica saved on every replica.
@@ -288,6 +303,24 @@ func rebaseTasks(sync eventbus.Handler, taskService *task.Service) eventbus.Hand
 	}
 }
 
+// updatePullRequest returns a handler that brings the pull request that
+// auto-merge was enabled on up to date with the base branch.
+func updatePullRequest(taskService *task.Service) eventbus.Handler {
+	return func(ctx context.Context, evt event.Event) error {
+		pull, err := task.PullRequestFromEvent(evt)
+		if err != nil {
+			return err //nolint:wrapcheck // The task package describes the event.
+		}
+
+		err = taskService.UpdatePullRequest(ctx, pull)
+		if err != nil {
+			return err //nolint:wrapcheck // The task service describes the pull request.
+		}
+
+		return nil
+	}
+}
+
 // announceRevisions publishes every commit this replica loads, so that the
 // other replicas serve it, too, and the tasks are rebased even without a
 // webhook. The webhook and all replicas announce a commit with the same
@@ -428,8 +461,9 @@ func registerEvents(
 
 // registerWebhooks receives the webhooks of the GitHub App if a secret is
 // configured: pushes to the served branch announce new commits, closed pull
-// requests of tasks complete, fail or cancel them and published packages
-// refresh the artifacts. If publishPushes is set, pushes to the served
+// requests of tasks complete, fail or cancel them, enabling auto-merge on a
+// pull request brings it up to date and published packages refresh the
+// artifacts. If publishPushes is set, pushes to the served
 // branch are also published with their changed files, which are forwarded to
 // the ArgoCD instances of the clusters and roll out the changed clusters.
 func registerWebhooks(
@@ -448,9 +482,15 @@ func registerWebhooks(
 		return fmt.Errorf("failed to configure webhooks: %w", err)
 	}
 
+	autoMerge, err := task.AutoMergeConverter(cfg.GitURL, cfg.GitBranch)
+	if err != nil {
+		return fmt.Errorf("failed to configure webhooks: %w", err)
+	}
+
 	receiver := webhook.NewGitHub(cfg.GitHubWebhookSecret, publisher, logger)
 	receiver.Handle("push", configuration.PushConverter(cfg.GitURL, cfg.GitBranch))
 	receiver.Handle("pull_request", pullRequests)
+	receiver.Handle("pull_request", autoMerge)
 
 	if publishPushes {
 		receiver.Handle("push", argocd.PushConverter(cfg.GitURL, cfg.GitBranch))

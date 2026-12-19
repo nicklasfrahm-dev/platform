@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -140,6 +141,23 @@ type Store interface {
 	// Cancel closes the pull request of a task that the base branch
 	// superseded, explaining why with reason.
 	Cancel(ctx context.Context, task Task, reason string) error
+
+	PullRequests
+}
+
+// PullRequests keep all open pull requests with auto-merge, not only those
+// of tasks, up to date with the base branch, so that they can merge.
+type PullRequests interface {
+	// UpdatePullRequests brings the open pull requests with auto-merge up to
+	// date with the base branch, by rebasing them onto it or else merging it
+	// into them, and returns those that neither works for.
+	UpdatePullRequests(ctx context.Context) ([]PullRequest, error)
+	// UpdatePullRequest brings a single pull request with auto-merge up to
+	// date like UpdatePullRequests and reports false if it is outdated.
+	UpdatePullRequest(ctx context.Context, number int) (bool, error)
+	// Outdated returns the open pull requests with auto-merge that
+	// UpdatePullRequests could not bring up to date and still are not.
+	Outdated(ctx context.Context) ([]PullRequest, error)
 }
 
 // Option configures a service.
@@ -181,6 +199,9 @@ type Service struct {
 	// reconciledAt is when the records were last reconciled.
 	mu           sync.Mutex
 	reconciledAt time.Time
+	// outdated are the open pull requests with auto-merge that could not be
+	// brought up to date with the base branch.
+	outdated []PullRequest
 }
 
 // NewService creates a service that opens the pull requests of tasks in
@@ -362,8 +383,10 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 // configuration the service now serves, and rebases its pull request onto
 // it. Tasks whose change the base branch already contains are canceled and
 // their pull requests closed. Branches with commits that the task did not
-// make are left alone. It returns the errors of all tasks that could not be
-// rebased, so that the caller can retry.
+// make are left alone. Afterwards, all open pull requests with auto-merge,
+// including those, are brought up to date with the base branch, see
+// Outdated. It returns the errors of all tasks and pull requests that could
+// not be rebased, so that the caller can retry.
 func (s *Service) Rebase(ctx context.Context) error {
 	if s.store == nil {
 		return nil
@@ -388,7 +411,79 @@ func (s *Service) Rebase(ctx context.Context) error {
 		}
 	}
 
+	outdated, err := s.store.UpdatePullRequests(ctx)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to update pull requests: %w", err))
+	} else {
+		s.setOutdated(ctx, outdated)
+	}
+
 	return errors.Join(errs...)
+}
+
+// Outdated returns the open pull requests with auto-merge that are behind
+// the base branch and could neither be rebased onto it nor have it merged
+// into them, so that they wait to be updated by hand. Replicas list them
+// when they reconcile the records.
+func (s *Service) Outdated() []PullRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.outdated)
+}
+
+// UpdatePullRequest brings a pull request that auto-merge was enabled on up
+// to date with the base branch, like Rebase does with all of them, so that it
+// does not wait for the next commit of the base branch. The pull request is
+// listed as outdated if that did not work, and no longer otherwise.
+func (s *Service) UpdatePullRequest(ctx context.Context, pull PullRequest) error {
+	if s.store == nil {
+		return nil
+	}
+
+	updated, err := s.store.UpdatePullRequest(ctx, pull.Number)
+	if err != nil {
+		return fmt.Errorf("failed to update pull request %s: %w", pull.Url, err)
+	}
+
+	s.updateOutdated(ctx, func(outdated []PullRequest) []PullRequest {
+		outdated = slices.DeleteFunc(outdated, func(p PullRequest) bool { return p.Number == pull.Number })
+		if !updated {
+			outdated = append(outdated, pull)
+		}
+
+		return outdated
+	})
+
+	return nil
+}
+
+// setOutdated replaces the outdated pull requests and notifies the
+// subscribers if they changed.
+func (s *Service) setOutdated(ctx context.Context, outdated []PullRequest) {
+	s.updateOutdated(ctx, func([]PullRequest) []PullRequest { return outdated })
+}
+
+// updateOutdated changes the outdated pull requests with update, which gets
+// a copy of them, and notifies the subscribers if they changed.
+func (s *Service) updateOutdated(ctx context.Context, update func([]PullRequest) []PullRequest) {
+	s.mu.Lock()
+	outdated := update(slices.Clone(s.outdated))
+	changed := !slices.Equal(s.outdated, outdated)
+	s.outdated = outdated
+	s.mu.Unlock()
+
+	if !changed {
+		return
+	}
+
+	for _, pull := range outdated {
+		s.logger.InfoContext(ctx, "Pull request with auto-merge is outdated",
+			slog.String("pullRequest", pull.Url),
+		)
+	}
+
+	s.changes.Publish(struct{}{})
 }
 
 // validate checks that a task can be created as specified and that no task
@@ -543,6 +638,13 @@ func (s *Service) reconcile(ctx context.Context) error {
 		if stored && known {
 			s.publishReconciled(ctx, before, task)
 		}
+	}
+
+	outdated, err := s.store.Outdated(ctx)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("failed to list outdated pull requests: %w", err))
+	} else {
+		s.setOutdated(ctx, outdated)
 	}
 
 	return errors.Join(errs...)

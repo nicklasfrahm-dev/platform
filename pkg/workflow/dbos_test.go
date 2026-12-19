@@ -18,10 +18,15 @@ const (
 	envTestDatabaseURL = "UP_TEST_DATABASE_URL"
 	// shutdownTimeout bounds shutting down an engine.
 	shutdownTimeout = 5 * time.Second
+	// testLeaseTTL is the lease of the engines, short so that tests take
+	// over the workflows of crashed engines quickly.
+	testLeaseTTL = 3 * time.Second
 )
 
 // newDBOS creates an engine on the test database. Every test uses its own
-// version, so that engines do not resume the workflows of other tests.
+// version, so that engines do not resume the workflows of other tests, and
+// every engine is an executor of its own, so that an engine takes over the
+// workflows of another one only once it released or lost its lease.
 func newDBOS(t *testing.T, version string) *workflow.DBOS {
 	t.Helper()
 
@@ -34,6 +39,8 @@ func newDBOS(t *testing.T, version string) *workflow.DBOS {
 		AppName:     "up-test",
 		DatabaseURL: url,
 		Version:     version,
+		ExecutorID:  "test-" + uuid.NewString(),
+		LeaseTTL:    testLeaseTTL,
 		Logger:      slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
@@ -133,7 +140,7 @@ func TestDBOSResumes(t *testing.T) {
 	launch(t, second)
 	release()
 
-	status := waitForState(t, second, interrupted.Name(), run.ID(), workflow.StateSucceeded)
+	status := waitForSucceeded(t, second, interrupted.Name(), run.ID())
 
 	output, err := workflow.Decode[string](status.Output)
 	if err != nil || output != key {
@@ -238,7 +245,7 @@ func TestDBOSPatchKeepsOldPath(t *testing.T) {
 	launch(t, second)
 	release()
 
-	waitForState(t, second, old.Name(), run.ID(), workflow.StateSucceeded)
+	waitForSucceeded(t, second, old.Name(), run.ID())
 
 	if patched.patched.Load() || patched.newRuns.Load() != 0 {
 		t.Fatal("got the new path, want the resumed workflow to stay on the old path")
@@ -333,7 +340,7 @@ func TestDBOSRunsVersionsSideBySide(t *testing.T) {
 
 	release()
 
-	status := waitForState(t, second, name+"/v1", inFlight, workflow.StateSucceeded)
+	status := waitForSucceeded(t, second, name+"/v1", inFlight)
 	if status.Name != name+"/v1" || runs.v1Runs.Load() != 1 || runs.v2Runs.Load() != 1 {
 		t.Fatalf("got %s with %d v1 and %d v2 runs, want the workflow in flight to finish with v1",
 			status.Name, runs.v1Runs.Load(), runs.v2Runs.Load())
@@ -355,8 +362,8 @@ func waitFor(t *testing.T, done func() bool) {
 	}
 }
 
-// waitForState waits until a workflow is in state and returns its status.
-func waitForState(t *testing.T, engine workflow.Engine, name, workflowID string, state workflow.State) workflow.Status {
+// waitForSucceeded waits until a workflow succeeded and returns its status.
+func waitForSucceeded(t *testing.T, engine workflow.Engine, name, workflowID string) workflow.Status {
 	t.Helper()
 
 	var status workflow.Status
@@ -364,11 +371,11 @@ func waitForState(t *testing.T, engine workflow.Engine, name, workflowID string,
 	waitFor(t, func() bool {
 		status = find(t, engine, name, workflowID)
 
-		return status.State == state || status.State == workflow.StateFailed
+		return status.State == workflow.StateSucceeded || status.State == workflow.StateFailed
 	})
 
-	if status.State != state {
-		t.Fatalf("got %+v, want %s", status, state)
+	if status.State != workflow.StateSucceeded {
+		t.Fatalf("got %+v, want %s", status, workflow.StateSucceeded)
 	}
 
 	return status

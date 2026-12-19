@@ -2353,6 +2353,12 @@ textarea.settings-input {
   opacity: 0.9;
 }
 
+.alert-action {
+  flex-shrink: 0;
+  align-self: center;
+  margin-left: auto;
+}
+
 /* ==========================================================================
    Breadcrumbs
    ========================================================================== */

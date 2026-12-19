@@ -103,6 +103,19 @@ func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, er
 	return created, nil
 }
 
+func (f *fakeTasks) Retry(ctx context.Context, name string) (task.Task, error) {
+	failed, err := f.Get(ctx, name)
+	if err != nil {
+		return task.Task{}, err
+	}
+
+	if failed.Status.Phase != task.TaskPhaseFailed {
+		return task.Task{}, fmt.Errorf("%w: not failed", task.ErrInvalid)
+	}
+
+	return f.Create(ctx, failed.Spec)
+}
+
 // taskResponse is the response to a submitted task form.
 type taskResponse struct {
 	status int
@@ -119,9 +132,16 @@ func taskForm(taskType string) url.Values {
 func postTask(t *testing.T, server string, form url.Values, header http.Header) taskResponse {
 	t.Helper()
 
+	return postForm(t, server+"/app/tasks", form, header)
+}
+
+// postForm submits a form to target without following redirects.
+func postForm(t *testing.T, target string, form url.Values, header http.Header) taskResponse {
+	t.Helper()
+
 	body := strings.NewReader(form.Encode())
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server+"/app/tasks", body)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -520,5 +540,82 @@ func TestTaskSteps(t *testing.T) {
 	_, queued := openStream(t, server.URL+"/app/events/tasks/"+queuedRollout).next(t, 4)
 	if strings.Contains(queued, `class="steps"`) {
 		t.Errorf("task without steps shows steps:\n%s", queued)
+	}
+}
+
+// failedTask is a failed upgrade of the dex chart, which can be retried.
+const failedTask = "019af5d2-3c4e-7a1b-9c2d-000000000101"
+
+// retriedTask is the task that retrying failedTask creates, the third task
+// of the fake.
+const retriedTask = "019af5d2-3c4e-7a1b-9c2d-000000000003"
+
+type retryTaskTest struct {
+	name   string
+	id     string
+	header http.Header
+	// running adds an equal task that is running.
+	running  bool
+	status   int
+	location string
+	redirect string
+	body     string
+}
+
+func retryTaskTests() []retryTaskTest {
+	htmx := http.Header{"Hx-Request": {"true"}}
+
+	return []retryTaskTest{
+		// Retrying shows the new task.
+		{name: "form", id: failedTask, status: http.StatusSeeOther, location: "/app/tasks/" + retriedTask},
+		{name: "htmx", id: failedTask, header: htmx, status: http.StatusOK, redirect: "/app/tasks/" + retriedTask},
+		{name: "htmx error", id: doneTask, header: htmx, status: http.StatusOK, body: `role="alert"`},
+		{name: "form error", id: doneTask, status: http.StatusUnprocessableEntity, body: "invalid task"},
+		{name: "unknown", id: retriedTask, status: http.StatusNotFound, body: "task not found"},
+		{
+			name:    "equal task running",
+			id:      failedTask,
+			header:  htmx,
+			running: true,
+			status:  http.StatusOK,
+			body:    "task already exists",
+		},
+		{name: "cross-origin", id: failedTask, header: crossSite(), status: http.StatusForbidden},
+	}
+}
+
+func TestRetryTask(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range retryTaskTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tasks := newFakeTasks()
+			tasks.tasks = append(tasks.tasks, newFakeTask(failedTask, task.TaskPhaseFailed))
+
+			if testCase.running {
+				tasks.tasks = append(tasks.tasks, newFakeTask(runningTask, task.TaskPhaseRunning))
+			}
+
+			server, _ := newTestServerWithTasks(t, tasks)
+
+			resp := postForm(t, server.URL+"/app/tasks/"+testCase.id+"/retry", url.Values{}, testCase.header)
+			if resp.status != testCase.status {
+				t.Fatalf("got status %d, want %d: %s", resp.status, testCase.status, resp.body)
+			}
+
+			if got := resp.header.Get("Location"); got != testCase.location {
+				t.Errorf("got Location %q, want %q", got, testCase.location)
+			}
+
+			if got := resp.header.Get("Hx-Redirect"); got != testCase.redirect {
+				t.Errorf("got HX-Redirect %q, want %q", got, testCase.redirect)
+			}
+
+			if !strings.Contains(resp.body, testCase.body) {
+				t.Errorf("body does not contain %q:\n%s", testCase.body, resp.body)
+			}
+		})
 	}
 }

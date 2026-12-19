@@ -597,6 +597,34 @@ paths:
                 $ref: "#/components/schemas/TaskStatus"
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/tasks/{id}/retry:
+    post:
+      tags:
+        - task
+      operationId: retryTask
+      summary: Retry a failed task.
+      description: |
+        Creates a new task with the spec of the failed task, which plans its
+        change again from the configuration that is served now. Executed
+        tasks, such as rollouts, leave out what the failed task already did.
+        Only failed tasks can be retried, and only while no equal task is
+        open or running, which is reported as a conflict.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: ID of the failed task, a UUID v7.
+          schema:
+            type: string
+      responses:
+        "201":
+          description: The new task, which is open and has not started yet.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/whoami:
     get:
       tags:

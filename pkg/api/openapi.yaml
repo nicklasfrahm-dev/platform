@@ -61,6 +61,10 @@ tags:
       OCI artifacts in the GitHub Container Registry that belong to the
       configuration repository, such as the images of services and the
       published Helm charts. Their names are derived from the repository.
+
+      Cleanup policies delete old versions of the artifacts whose name they
+      match. One replica applies them every hour; versions the configuration
+      repository refers to are kept unless a policy includes them.
   - name: vulnerability
     x-displayName: Vulnerabilities
     description: |
@@ -509,6 +513,73 @@ paths:
               schema:
                 type: string
                 format: binary
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies:
+    get:
+      tags:
+        - registry
+      operationId: listCleanupPolicies
+      summary: List all cleanup policies.
+      responses:
+        "200":
+          description: The cleanup policies in the order they are evaluated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicyList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the cleanup policy.
+        schema:
+          type: string
+    get:
+      tags:
+        - registry
+      operationId: getCleanupPolicy
+      summary: Get a cleanup policy.
+      responses:
+        "200":
+          description: The cleanup policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicy"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags:
+        - registry
+      operationId: setCleanupPolicy
+      summary: Create or update a cleanup policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCleanupPolicyRequest"
+      responses:
+        "200":
+          description: The stored cleanup policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicy"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags:
+        - registry
+      operationId: deleteCleanupPolicy
+      summary: Delete a cleanup policy.
+      responses:
+        "204":
+          description: The cleanup policy was deleted.
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/tasks:
@@ -1782,6 +1853,161 @@ components:
     Severity:
       type: string
       enum: [Critical, High, Medium, Low, Unknown]
+    CleanupPolicyList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupPolicyList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupPolicy"
+    CleanupPolicy:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupPolicy
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/CleanupPolicySpec"
+        status:
+          $ref: "#/components/schemas/CleanupPolicyStatus"
+    SetCleanupPolicyRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec:
+          $ref: "#/components/schemas/CleanupPolicySpec"
+    CleanupPolicySpec:
+      type: object
+      description: |
+        Which tagged versions of the artifacts matching the pattern are deleted
+        by the hourly cleanup. A version is deleted only if every condition
+        that is set allows it, and the newest version of an artifact is always
+        kept. At least one of olderThanDays and keepLatest must be set.
+        Untagged versions, such as the platforms of a multi-platform image,
+        are only deleted together with the version that references them.
+      required: [pattern]
+      properties:
+        pattern:
+          type: string
+          description: |
+            Regular expression in RE2 syntax that must match the whole name of
+            an artifact, such as images/.* for all images.
+          example: images/.*
+        priority:
+          type: integer
+          description: |
+            Order in which policies are evaluated, lowest first, then by name.
+            Every artifact is cleaned up by the first policy it matches.
+          example: 0
+        olderThanDays:
+          type: integer
+          minimum: 0
+          description: |
+            Only delete versions pushed more than this many days ago. 0 deletes
+            versions regardless of their age.
+          example: 14
+        keepLatest:
+          type: integer
+          minimum: 0
+          description: |
+            Number of the newest tagged versions that are never deleted. 0 keeps
+            only the newest version.
+          example: 5
+        includeDeployed:
+          type: boolean
+          description: |
+            Also delete versions that the configuration repository refers to,
+            such as the chart version of a release or the image tag in a values
+            file. By default, they are kept.
+        dryRun:
+          type: boolean
+          description: |
+            Only report the versions that would be deleted, in the status,
+            without deleting them.
+    CleanupPolicyStatus:
+      type: object
+      required: [createdAt, updatedAt]
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the spec was last changed.
+        lastRun:
+          # Omitted until the policy was applied for the first time.
+          x-go-type-skip-optional-pointer: false
+          $ref: "#/components/schemas/CleanupRun"
+    CleanupRun:
+      type: object
+      description: The last cleanup of the artifacts that the policy matched.
+      required: [startedAt, finishedAt, artifacts, deleted, dryRun, versions]
+      properties:
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+        artifacts:
+          type: integer
+          description: Number of artifacts the policy cleaned up.
+        deleted:
+          type: integer
+          description: |
+            Number of tagged versions deleted or, in a dry run, that would have
+            been deleted. Their untagged versions are not counted.
+        dryRun:
+          type: boolean
+          description: Whether the versions were only reported.
+        versions:
+          type: array
+          description: |
+            The deleted versions or, in a dry run, those that would have been
+            deleted, oldest first. Only the first 100 are listed.
+          items:
+            $ref: "#/components/schemas/CleanedVersion"
+        errors:
+          type: array
+          description: Why artifacts or versions could not be cleaned up.
+          items:
+            type: string
+    CleanedVersion:
+      type: object
+      required: [artifact, digest, tags, createdAt]
+      properties:
+        artifact:
+          type: string
+          example: images/up
+        digest:
+          type: string
+          example: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+        tags:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+          description: When the version was pushed.
     CreateTaskRequest:
       type: object
       required: [spec]

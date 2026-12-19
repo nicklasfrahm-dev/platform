@@ -132,6 +132,9 @@ type Services struct {
 	Machines      MachineService
 	Tasks         TaskService
 	Artifacts     ArtifactService
+	// Policies is optional; without it, the registry shows no cleanup
+	// policies.
+	Policies registry.PolicyService
 	// Scans is optional; without it, artifacts show no vulnerabilities.
 	Scans    ScanService
 	Secrets  SecretService
@@ -150,6 +153,7 @@ type Router struct {
 	machines  MachineService
 	tasks     TaskService
 	artifacts ArtifactService
+	policies  registry.PolicyService
 	scans     ScanService
 	secrets   SecretService
 	releases  ReleaseService
@@ -170,6 +174,7 @@ func NewRouter(services Services, logger *slog.Logger, heartbeat time.Duration) 
 		machines:  services.Machines,
 		tasks:     services.Tasks,
 		artifacts: services.Artifacts,
+		policies:  services.Policies,
 		scans:     services.Scans,
 		secrets:   services.Secrets,
 		releases:  services.Releases,
@@ -313,11 +318,15 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges))
 }
 
-// registerRegistry registers the pages and event streams of the registry. The
-// names of artifacts keep their slashes, such as /app/registry/images/up.
+// registerRegistry registers the pages and event streams of the registry and
+// its cleanup policies. The names of artifacts keep their slashes, such as
+// /app/registry/images/up.
 func (r *Router) registerRegistry(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
-	mux.HandleFunc("GET /app/events/registry", r.stream(r.artifactList, r.cacheChanges, r.artifactChanges))
+	mux.HandleFunc("GET /app/events/registry",
+		r.stream(r.artifactList, r.cacheChanges, r.artifactChanges, r.policyChanges))
+
+	r.registerCleanupPolicies(mux)
 
 	mux.HandleFunc("GET /app/registry/{name...}", page(func(req *http.Request) templ.Component {
 		return pages.Artifact(req.PathValue("name"), req.URL.Query())
@@ -892,7 +901,10 @@ func (r *Router) artifactList(ctx context.Context, _ *http.Request) ([]fragment,
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "artifacts", component: components.ArtifactTable(artifacts.Items)}}, nil
+	return []fragment{
+		{event: "artifacts", component: components.ArtifactTable(artifacts.Items)},
+		r.policyList(ctx),
+	}, nil
 }
 
 func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragment, error) {

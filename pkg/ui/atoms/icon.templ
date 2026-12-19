@@ -47,6 +47,8 @@ const (
 	IconBraces     IconName = "braces"
 	IconSend       IconName = "send"
 	IconScrollText IconName = "scroll-text"
+	IconTrash      IconName = "trash-2"
+	IconPlus       IconName = "plus"
 	IconLock       IconName = "lock"
 	IconBuilding   IconName = "building"
 	IconPrinter    IconName = "printer"
@@ -226,6 +228,15 @@ templ Icon(name IconName) {
 				<path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
 			case IconCheck:
 				<path d="M20 6 9 17l-5-5"></path>
+			case IconTrash:
+				<path d="M10 11v6"></path>
+				<path d="M14 11v6"></path>
+				<path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+				<path d="M3 6h18"></path>
+				<path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+			case IconPlus:
+				<path d="M5 12h14"></path>
+				<path d="M12 5v14"></path>
 			case IconBook:
 				<path d="M12 7v14"></path>
 				<path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"></path>

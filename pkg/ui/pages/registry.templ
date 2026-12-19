@@ -20,7 +20,49 @@ templ Registry() {
 				@atoms.Skeleton(4)
 			</div>
 		}
+		@components.IconPanel(atoms.IconTrash, "Cleanup policies", components.NewCleanupPolicyButton()) {
+			<div sse-swap="cleanup-policies">
+				@atoms.Skeleton(2)
+			</div>
+		}
 	}
+}
+
+// CleanupPolicy creates a cleanup policy or edits a stored one. The form is
+// rendered with the page, so that changes of the policy do not overwrite what
+// is being typed; only its last run is streamed.
+templ CleanupPolicy(form components.CleanupForm) {
+	if form.Exists {
+		@layouts.Base(form.Name, streamURL("cleanup-policies", form.Name), "registry") {
+			@cleanupPolicy(form, form.Name)
+		}
+	} else {
+		@layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry") {
+			@cleanupPolicy(form, "new cleanup policy")
+		}
+	}
+}
+
+templ cleanupPolicy(form components.CleanupForm, title string) {
+	@components.PageHeader(components.Trail("registry", title), atoms.IconTrash, title,
+		"Deletes old versions of the matching artifacts every hour.")
+	<div class="detail">
+		<div class="detail-main">
+			@components.CleanupPolicyForm(form)
+		</div>
+		<aside class="detail-aside">
+			@components.IconPanel(atoms.IconPackage, "Matching artifacts", nil) {
+				<div id={ components.CleanupPreviewID } class="panel-body">
+					@atoms.Skeleton(3)
+				</div>
+			}
+			if form.Exists {
+				<div sse-swap="cleanup-run">
+					@atoms.Skeleton(4)
+				</div>
+			}
+		</aside>
+	</div>
 }
 
 // Artifact shows all tagged versions of an artifact and their

@@ -88,6 +88,8 @@ type Package struct {
 // Version is a version of a container package as returned by the GitHub
 // API. Its name is the digest of the manifest.
 type Version struct {
+	// ID identifies the version in the GitHub API, which deletes it by ID.
+	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"` //nolint:tagliatelle // Defined by the GitHub API.
 	Metadata  struct {
@@ -240,6 +242,25 @@ func (r *Repository) Versions(ctx context.Context, name string) (*VersionState, 
 	return &VersionState{Revision: snapshot.Revision, Owner: owner, Versions: versions}, nil
 }
 
+// DeleteVersion deletes a version of a package of owner by its ID. GitHub
+// refuses to delete the last version of a package.
+func (r *Repository) DeleteVersion(ctx context.Context, owner, name string, versionID int64) error {
+	token, err := r.tokens.Token(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get GitHub token: %w", err)
+	}
+
+	endpoint := "/orgs/" + url.PathEscape(owner) + "/packages/" + packageType + "/" + url.PathEscape(name) +
+		"/versions/" + strconv.FormatInt(versionID, 10)
+
+	err = r.do(ctx, http.MethodDelete, token, endpoint, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete version %d of %s: %w", versionID, name, err)
+	}
+
+	return nil
+}
+
 // attachedPackage reads a package and its newest versions. It reports whether
 // the package exists and belongs to the repository.
 func (r *Repository) attachedPackage(
@@ -306,7 +327,13 @@ func (r *Repository) allVersions(ctx context.Context, token, endpoint string) ([
 }
 
 func (r *Repository) get(ctx context.Context, token, endpoint string, target any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.baseURL+endpoint, nil)
+	return r.do(ctx, http.MethodGet, token, endpoint, target)
+}
+
+// do sends a request to the GitHub API and decodes the response into target,
+// unless it is nil.
+func (r *Repository) do(ctx context.Context, method, token, endpoint string, target any) error {
+	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+endpoint, nil)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
@@ -326,7 +353,7 @@ func (r *Repository) get(ctx context.Context, token, endpoint string, target any
 		return errMissing
 	}
 
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
 		// GitHub explains failures in the message of the body, such as
 		// missing permissions.
 		var problem struct {
@@ -339,6 +366,10 @@ func (r *Repository) get(ctx context.Context, token, endpoint string, target any
 		}
 
 		return fmt.Errorf("%w: unexpected status %s", ErrRequest, resp.Status)
+	}
+
+	if target == nil {
+		return nil
 	}
 
 	err = json.NewDecoder(resp.Body).Decode(target)

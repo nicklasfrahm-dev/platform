@@ -1019,6 +1019,52 @@ a.release-log-tag:hover {
   margin-left: 6px;
 }
 
+/* The share of the steps that succeeded, which grows as updates morph in. */
+.steps-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px 4px;
+}
+
+.steps-progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.steps-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--info-fg);
+  transition: width 300ms var(--ease);
+}
+
+.steps-progress-success .steps-progress-bar {
+  background: var(--success-fg);
+}
+
+.steps-progress-danger .steps-progress-bar {
+  background: var(--danger-fg);
+}
+
+.steps-progress-label {
+  min-width: 4ch;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps-progress-bar {
+    transition: none;
+  }
+}
+
 /* The steps of an executed task, in the order it runs them. */
 .steps {
   margin: 0;

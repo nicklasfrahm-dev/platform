@@ -185,6 +185,7 @@ templ rolloutCommit(t task.Task) {
 // opened them.
 templ taskSteps(steps []task.TaskStep) {
 	@IconPanel(atoms.IconTasks, "Steps", atoms.Badge(stepCount(steps), stepsTone(steps))) {
+		@stepsProgress(steps)
 		{{ started, pending := stepLog(steps) }}
 		if len(started) > 0 {
 			<ol class="steps">
@@ -207,6 +208,25 @@ templ taskSteps(steps []task.TaskStep) {
 			</details>
 		}
 	}
+}
+
+// stepsProgress shows how many of the steps succeeded as a bar and a
+// percentage, in the tone of the steps.
+templ stepsProgress(steps []task.TaskStep) {
+	{{ percent := stepPercent(steps) }}
+	<div
+		class={ "steps-progress", "steps-progress-" + string(stepsTone(steps)) }
+		role="progressbar"
+		aria-label="Progress of the steps"
+		aria-valuemin="0"
+		aria-valuemax="100"
+		aria-valuenow={ strconv.Itoa(percent) }
+	>
+		<span class="steps-progress-track">
+			<span class="steps-progress-bar" style={ "width: " + strconv.Itoa(percent) + "%" }></span>
+		</span>
+		<span class="steps-progress-label">{ strconv.Itoa(percent) }%</span>
+	</div>
 }
 
 // stepItem shows a step. Its ID is its position in the plan, so that morphing
@@ -443,6 +463,21 @@ func pendingLabel(count int) string {
 
 // stepCount counts the steps that succeeded of all steps, such as 2/6.
 func stepCount(steps []task.TaskStep) string {
+	return strconv.Itoa(succeededSteps(steps)) + "/" + strconv.Itoa(len(steps))
+}
+
+// stepPercent is the percentage of the steps that succeeded, rounded down,
+// so that it only shows 100% once all of them succeeded.
+func stepPercent(steps []task.TaskStep) int {
+	if len(steps) == 0 {
+		return 0
+	}
+
+	return succeededSteps(steps) * 100 / len(steps) //nolint:mnd // A percentage.
+}
+
+// succeededSteps counts the steps that succeeded.
+func succeededSteps(steps []task.TaskStep) int {
 	succeeded := 0
 
 	for _, step := range steps {
@@ -451,7 +486,7 @@ func stepCount(steps []task.TaskStep) string {
 		}
 	}
 
-	return strconv.Itoa(succeeded) + "/" + strconv.Itoa(len(steps))
+	return succeeded
 }
 
 // stepsTone is the tone of the progress of steps: danger once one failed,

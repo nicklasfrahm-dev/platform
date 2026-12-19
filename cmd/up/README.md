@@ -491,13 +491,16 @@ The domains are:
   unavailable.
 - **cleanup policies**: Delete old versions of artifacts, configured on the
   registry page or via `/api/v1/cleanup-policies` and stored in the table
-  `cleanup_policies` of the database. A policy matches artifacts whose whole
+  `cleanup_policies` of the database. The web interface derives the ID of a
+  new policy from its display name, such as `images-older-than-two-weeks`,
+  with a suffix if it is taken. A policy matches artifacts whose whole
   name matches its RE2 pattern, such as `images/.*`; every artifact is
   cleaned up by the first policy it matches, by priority and then by name.
   A tagged version is deleted only if every condition that is set allows
-  it: it is older than `olderThanDays`, it is not among the `keepLatest`
+  it: it is older than `olderThan` hours, calendar days or calendar months
+  (`olderThanUnit`, days by default), it is not among the `keepLatest`
   newest versions and, unless `includeDeployed` is set, it is not deployed.
-  At least one of `olderThanDays` and `keepLatest` must be set, and the
+  At least one of `olderThan` and `keepLatest` must be set, and the
   newest version is always kept. Deployed versions are those the repository
   refers to: `ghcr.io/<owner>/<name>:<tag>` or `@<digest>` in any file,
   `repository` and `tag` in YAML, Helm dependencies, the chart of release

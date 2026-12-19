@@ -326,7 +326,9 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 // its cleanup policies. The names of artifacts keep their slashes, such as
 // /app/registry/images/up.
 func (r *Router) registerRegistry(mux *http.ServeMux) {
-	mux.HandleFunc("GET /app/registry", page(func(*http.Request) templ.Component { return pages.Registry() }))
+	mux.HandleFunc("GET /app/registry", page(func(req *http.Request) templ.Component {
+		return pages.Registry(req.URL.Query().Get(components.TabParam))
+	}))
 	mux.HandleFunc("GET /app/events/registry",
 		r.stream(r.artifactList, r.cacheChanges, r.artifactChanges, r.policyChanges))
 
@@ -900,16 +902,20 @@ func (r *Router) artifactChanges() (<-chan struct{}, func()) {
 	return r.artifacts.Subscribe()
 }
 
-func (r *Router) artifactList(ctx context.Context, _ *http.Request) ([]fragment, error) {
+// artifactList renders the artifacts and the cleanup policies in the tabs of
+// the registry page.
+func (r *Router) artifactList(ctx context.Context, req *http.Request) ([]fragment, error) {
 	artifacts, err := r.artifacts.List(ctx)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{
-		{event: "artifacts", component: components.ArtifactTable(artifacts.Items)},
-		r.policyList(ctx),
-	}, nil
+	tab := req.URL.Query().Get(components.TabParam)
+
+	return []fragment{{
+		event:     "artifacts",
+		component: components.RegistryContent(artifacts.Items, r.registryPolicies(ctx), tab),
+	}}, nil
 }
 
 func (r *Router) artifactDetail(ctx context.Context, req *http.Request) ([]fragment, error) {

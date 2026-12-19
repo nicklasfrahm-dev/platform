@@ -4,9 +4,11 @@
 -- holds the CleanupRun of the last cleanup as JSON.
 CREATE TABLE cleanup_policies (
     name text PRIMARY KEY,
+    display_name text NOT NULL DEFAULT '',
     pattern text NOT NULL,
     priority integer NOT NULL DEFAULT 0,
-    older_than_days integer NOT NULL DEFAULT 0,
+    older_than integer NOT NULL DEFAULT 0,
+    older_than_unit text NOT NULL DEFAULT 'Days',
     keep_latest integer NOT NULL DEFAULT 0,
     include_deployed boolean NOT NULL DEFAULT false,
     dry_run boolean NOT NULL DEFAULT false,

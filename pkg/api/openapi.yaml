@@ -1899,11 +1899,16 @@ components:
         Which tagged versions of the artifacts matching the pattern are deleted
         by the hourly cleanup. A version is deleted only if every condition
         that is set allows it, and the newest version of an artifact is always
-        kept. At least one of olderThanDays and keepLatest must be set.
+        kept. At least one of olderThan and keepLatest must be set.
         Untagged versions, such as the platforms of a multi-platform image,
         are only deleted together with the version that references them.
       required: [pattern]
       properties:
+        displayName:
+          type: string
+          maxLength: 100
+          description: Human-readable name of the policy. Defaults to its name.
+          example: Images older than two weeks
         pattern:
           type: string
           description: |
@@ -1916,13 +1921,15 @@ components:
             Order in which policies are evaluated, lowest first, then by name.
             Every artifact is cleaned up by the first policy it matches.
           example: 0
-        olderThanDays:
+        olderThan:
           type: integer
           minimum: 0
           description: |
-            Only delete versions pushed more than this many days ago. 0 deletes
-            versions regardless of their age.
+            Only delete versions pushed more than this many units of
+            olderThanUnit ago. 0 deletes versions regardless of their age.
           example: 14
+        olderThanUnit:
+          $ref: "#/components/schemas/AgeUnit"
         keepLatest:
           type: integer
           minimum: 0
@@ -1941,6 +1948,12 @@ components:
           description: |
             Only report the versions that would be deleted, in the status,
             without deleting them.
+    AgeUnit:
+      type: string
+      description: |
+        Unit of the age of versions. Days and months are calendar days and
+        months. Defaults to Days.
+      enum: [Hours, Days, Months]
     CleanupPolicyStatus:
       type: object
       required: [createdAt, updatedAt]

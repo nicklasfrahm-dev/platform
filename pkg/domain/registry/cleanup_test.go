@@ -125,7 +125,7 @@ func cleanupFiles() fstest.MapFS {
 
 func cleanupPolicies() []registry.CleanupPolicy {
 	return []registry.CleanupPolicy{
-		policy(imagesPolicy, registry.CleanupPolicySpec{Pattern: imagesPattern, OlderThanDays: 14}),
+		policy(imagesPolicy, registry.CleanupPolicySpec{Pattern: imagesPattern, OlderThan: 14}),
 		policy("charts", registry.CleanupPolicySpec{Pattern: "charts/.*", KeepLatest: 1, DryRun: true}),
 	}
 }
@@ -281,7 +281,7 @@ func policyRouterTests() []policyRouterTest {
 			name:   "set",
 			method: http.MethodPut,
 			path:   "/api/v1/cleanup-policies/images",
-			body:   `{"spec":{"pattern":"images/.+","olderThanDays":14,"keepLatest":5}}`,
+			body:   `{"spec":{"pattern":"images/.+","olderThan":2,"olderThanUnit":"Months","keepLatest":5}}`,
 			status: http.StatusOK,
 			want:   `"keepLatest":5`,
 		},
@@ -291,7 +291,7 @@ func policyRouterTests() []policyRouterTest {
 			path:   "/api/v1/cleanup-policies/images",
 			body:   `{"spec":{"pattern":"images/.+"}}`,
 			status: http.StatusBadRequest,
-			want:   "at least one of olderThanDays and keepLatest",
+			want:   "at least one of olderThan and keepLatest",
 		},
 		{name: "list", method: http.MethodGet, path: "/api/v1/cleanup-policies", status: http.StatusOK, want: `"charts"`},
 		{name: "get", method: http.MethodGet, path: charts, status: http.StatusOK, want: `"dryRun":true`},

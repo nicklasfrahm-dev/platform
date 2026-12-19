@@ -30,8 +30,8 @@ const (
 	cleanupLockID = 0x7570636c
 
 	// policyColumns are the columns policies are read from, see scanPolicy.
-	policyColumns = "name, pattern, priority, older_than_days, keep_latest, include_deployed, dry_run, " +
-		"last_run, created_at, updated_at"
+	policyColumns = "name, display_name, pattern, priority, older_than, older_than_unit, keep_latest, " +
+		"include_deployed, dry_run, last_run, created_at, updated_at"
 )
 
 // migrations are the goose migrations of the schema.
@@ -138,18 +138,22 @@ func (p *Postgres) GetPolicy(ctx context.Context, name string) (CleanupPolicy, e
 func (p *Postgres) SetPolicy(ctx context.Context, name string, spec CleanupPolicySpec) (CleanupPolicy, error) {
 	policy, err := scanPolicy(p.pool.QueryRow(ctx, `
 		INSERT INTO cleanup_policies
-			(name, pattern, priority, older_than_days, keep_latest, include_deployed, dry_run)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+			(name, display_name, pattern, priority, older_than, older_than_unit, keep_latest, include_deployed,
+			dry_run)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		ON CONFLICT (name) DO UPDATE SET
+			display_name = excluded.display_name,
 			pattern = excluded.pattern,
 			priority = excluded.priority,
-			older_than_days = excluded.older_than_days,
+			older_than = excluded.older_than,
+			older_than_unit = excluded.older_than_unit,
 			keep_latest = excluded.keep_latest,
 			include_deployed = excluded.include_deployed,
 			dry_run = excluded.dry_run,
 			updated_at = now()
 		RETURNING `+policyColumns,
-		name, spec.Pattern, spec.Priority, spec.OlderThanDays, spec.KeepLatest, spec.IncludeDeployed, spec.DryRun,
+		name, spec.DisplayName, spec.Pattern, spec.Priority, spec.OlderThan, ageUnit(spec.OlderThanUnit),
+		spec.KeepLatest, spec.IncludeDeployed, spec.DryRun,
 	))
 	if err != nil {
 		return CleanupPolicy{}, fmt.Errorf("failed to store cleanup policy %s: %w", name, err)
@@ -310,8 +314,8 @@ func scanPolicy(row pgx.Row) (CleanupPolicy, error) {
 		lastRun []byte
 	)
 
-	err := row.Scan(&name, &spec.Pattern, &spec.Priority, &spec.OlderThanDays, &spec.KeepLatest,
-		&spec.IncludeDeployed, &spec.DryRun, &lastRun, &status.CreatedAt, &status.UpdatedAt)
+	err := row.Scan(&name, &spec.DisplayName, &spec.Pattern, &spec.Priority, &spec.OlderThan, &spec.OlderThanUnit,
+		&spec.KeepLatest, &spec.IncludeDeployed, &spec.DryRun, &lastRun, &status.CreatedAt, &status.UpdatedAt)
 	if err != nil {
 		return CleanupPolicy{}, err //nolint:wrapcheck // Wrapped by the callers.
 	}
@@ -326,6 +330,15 @@ func scanPolicy(row pgx.Row) (CleanupPolicy, error) {
 	}
 
 	return newPolicy(name, spec, status), nil
+}
+
+// ageUnit returns the unit of an age, which is days by default.
+func ageUnit(unit AgeUnit) AgeUnit {
+	if unit == "" {
+		return AgeUnitDays
+	}
+
+	return unit
 }
 
 func newPolicy(name string, spec CleanupPolicySpec, status CleanupPolicyStatus) CleanupPolicy {

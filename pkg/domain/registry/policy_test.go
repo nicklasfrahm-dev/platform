@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -68,7 +69,7 @@ func TestValidatePolicy(t *testing.T) {
 		{
 			name:   "age",
 			policy: imagesPolicy,
-			spec:   registry.CleanupPolicySpec{Pattern: imagesPattern, OlderThanDays: 14},
+			spec:   registry.CleanupPolicySpec{Pattern: imagesPattern, OlderThan: 14},
 			valid:  true,
 		},
 		{
@@ -83,10 +84,20 @@ func TestValidatePolicy(t *testing.T) {
 		{
 			name:   "negative",
 			policy: imagesPolicy,
-			spec:   registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: -1, OlderThanDays: 1},
+			spec:   registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: -1, OlderThan: 1},
 		},
 		{name: "invalid name", policy: "Images", spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 5}},
 		{name: "empty name", policy: "", spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 5}},
+		{
+			name:   "unknown unit",
+			policy: imagesPolicy,
+			spec:   registry.CleanupPolicySpec{Pattern: ".*", OlderThan: 2, OlderThanUnit: "Weeks"},
+		},
+		{
+			name:   "long display name",
+			policy: imagesPolicy,
+			spec:   registry.CleanupPolicySpec{DisplayName: strings.Repeat("ä", 101), Pattern: ".*", KeepLatest: 5},
+		},
 	}
 
 	for _, test := range tests {
@@ -96,6 +107,67 @@ func TestValidatePolicy(t *testing.T) {
 			err := registry.ValidatePolicy(test.policy, test.spec)
 			if (err == nil) != test.valid || (err != nil && !errors.Is(err, registry.ErrInvalidPolicy)) {
 				t.Fatalf("got %v, want valid %t", err, test.valid)
+			}
+		})
+	}
+}
+
+func TestPolicyName(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		displayName string
+		want        string
+	}{
+		{displayName: "Images older than two weeks", want: "images-older-than-two-weeks"},
+		{displayName: "  Charts: keep 5!  ", want: "charts-keep-5"},
+		{displayName: "Größe der Bilder", want: "groesse-der-bilder"},
+		{displayName: "Café crème", want: "cafe-creme"},
+		{displayName: "!!!", want: "policy"},
+		{displayName: strings.Repeat("a", 60) + " bcdef", want: strings.Repeat("a", 60) + "-bc"},
+		{displayName: strings.Repeat("a", 62) + " b", want: strings.Repeat("a", 62)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.displayName, func(t *testing.T) {
+			t.Parallel()
+
+			got := registry.PolicyName(test.displayName)
+			valid := registry.ValidatePolicy(got, registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 1})
+
+			if got != test.want || valid != nil {
+				t.Fatalf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestBefore(t *testing.T) {
+	t.Parallel()
+
+	endOfMarch := time.Date(2026, 3, 31, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name   string
+		from   time.Time
+		amount int
+		unit   registry.AgeUnit
+		want   time.Time
+	}{
+		{name: "hours", from: now(), amount: 36, unit: registry.AgeUnitHours, want: now().Add(-36 * time.Hour)},
+		{name: "days", from: now(), amount: 14, unit: registry.AgeUnitDays, want: now().AddDate(0, 0, -14)},
+		{name: "days by default", from: now(), amount: 14, want: now().AddDate(0, 0, -14)},
+		{name: "months", from: now(), amount: 2, unit: registry.AgeUnitMonths, want: now().AddDate(0, -2, 0)},
+		// Go normalizes February 31 to March 3.
+		{name: "month end", from: endOfMarch, amount: 1, unit: registry.AgeUnitMonths, want: endOfMarch.AddDate(0, -1, 0)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := registry.Before(test.from, test.amount, test.unit); !got.Equal(test.want) {
+				t.Fatalf("got %s, want %s", got, test.want)
 			}
 		})
 	}
@@ -155,12 +227,12 @@ func planTests() []planTest {
 		},
 		{
 			name: "older than keeps the latest stable release and the newest version",
-			spec: registry.CleanupPolicySpec{OlderThanDays: 14},
+			spec: registry.CleanupPolicySpec{OlderThan: 14},
 			want: []string{digest(1), digest(2), digest(3)},
 		},
 		{
 			name: "both",
-			spec: registry.CleanupPolicySpec{OlderThanDays: 25, KeepLatest: 1},
+			spec: registry.CleanupPolicySpec{OlderThan: 25, KeepLatest: 1},
 			want: []string{digest(1), digest(2)},
 		},
 		{
@@ -180,8 +252,18 @@ func planTests() []planTest {
 			spec: registry.CleanupPolicySpec{KeepLatest: 10},
 		},
 		{
+			name: "older than hours",
+			spec: registry.CleanupPolicySpec{OlderThan: 100, OlderThanUnit: registry.AgeUnitHours},
+			want: []string{digest(1), digest(2), digest(3)},
+		},
+		{
+			name: "older than months",
+			spec: registry.CleanupPolicySpec{OlderThan: 1, OlderThanUnit: registry.AgeUnitMonths, IncludeDeployed: true},
+			want: []string{digest(1), digest(2)},
+		},
+		{
 			name: "newest is always kept",
-			spec: registry.CleanupPolicySpec{OlderThanDays: 1, IncludeDeployed: true},
+			spec: registry.CleanupPolicySpec{OlderThan: 1, IncludeDeployed: true},
 			want: []string{digest(1), digest(2), digest(3), digest(4)},
 		},
 	}

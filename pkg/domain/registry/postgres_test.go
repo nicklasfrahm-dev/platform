@@ -61,7 +61,14 @@ func openTestStore(t *testing.T) *registry.Postgres {
 
 // postgresSpec is the spec of the images policy in the PostgreSQL tests.
 func postgresSpec() registry.CleanupPolicySpec {
-	return registry.CleanupPolicySpec{Pattern: imagesPattern, OlderThanDays: 14, KeepLatest: 5, DryRun: true}
+	return registry.CleanupPolicySpec{
+		DisplayName:   "Images older than two weeks",
+		Pattern:       imagesPattern,
+		OlderThan:     2,
+		OlderThanUnit: registry.AgeUnitMonths,
+		KeepLatest:    5,
+		DryRun:        true,
+	}
 }
 
 // storePolicies stores the images policy, which ran, and a policy for all
@@ -107,6 +114,11 @@ func TestPostgresPolicies(t *testing.T) {
 
 	if last := policies[0].Status.LastRun; last == nil || last.Deleted != 3 || !last.StartedAt.Equal(now()) {
 		t.Fatalf("got last run %+v", last)
+	}
+
+	// Policies without a unit are stored in days.
+	if policies[1].Spec.OlderThanUnit != registry.AgeUnitDays {
+		t.Fatalf("got unit %q of a policy without unit", policies[1].Spec.OlderThanUnit)
 	}
 
 	if policies[1].Status.LastRun != nil {

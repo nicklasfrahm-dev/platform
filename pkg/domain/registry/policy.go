@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -18,10 +20,13 @@ const (
 	// maxPolicyName is the maximum length of the name of a policy, like a
 	// Kubernetes label value.
 	maxPolicyName = 63
+	// maxDisplayName is the maximum length of the display name of a policy.
+	maxDisplayName = 100
+	// defaultPolicyName names policies whose display name has no letters or
+	// digits.
+	defaultPolicyName = "policy"
 	// maxCleanedVersions bounds the versions listed in the status of a policy.
 	maxCleanedVersions = 100
-	// hoursPerDay converts the age of policies to durations.
-	hoursPerDay = 24
 )
 
 var (
@@ -33,6 +38,9 @@ var (
 	// policyName matches valid names of policies: lower case letters, digits
 	// and hyphens, starting and ending with a letter or digit.
 	policyName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	// slugSeparators are the runs of characters that PolicyName replaces with
+	// a hyphen.
+	slugSeparators = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
 // ValidatePolicy reports why a policy with the given name and spec cannot be
@@ -41,6 +49,10 @@ func ValidatePolicy(name string, spec CleanupPolicySpec) error {
 	if len(name) > maxPolicyName || !policyName.MatchString(name) {
 		return fmt.Errorf("%w: name %q must consist of at most %d lower case letters, digits and hyphens "+
 			"and start and end with a letter or digit", ErrInvalidPolicy, name, maxPolicyName)
+	}
+
+	if utf8.RuneCountInString(spec.DisplayName) > maxDisplayName {
+		return fmt.Errorf("%w: display name must be at most %d characters", ErrInvalidPolicy, maxDisplayName)
 	}
 
 	if spec.Pattern == "" {
@@ -52,17 +64,74 @@ func ValidatePolicy(name string, spec CleanupPolicySpec) error {
 		return fmt.Errorf("%w: pattern: %w", ErrInvalidPolicy, err)
 	}
 
-	if spec.OlderThanDays < 0 || spec.KeepLatest < 0 {
-		return fmt.Errorf("%w: olderThanDays and keepLatest must not be negative", ErrInvalidPolicy)
+	return validateConditions(spec)
+}
+
+// validateConditions reports why the conditions of a policy cannot be
+// applied.
+func validateConditions(spec CleanupPolicySpec) error {
+	if spec.OlderThan < 0 || spec.KeepLatest < 0 {
+		return fmt.Errorf("%w: olderThan and keepLatest must not be negative", ErrInvalidPolicy)
+	}
+
+	if spec.OlderThanUnit != "" && !spec.OlderThanUnit.Valid() {
+		return fmt.Errorf("%w: olderThanUnit must be one of %s, %s and %s", ErrInvalidPolicy,
+			AgeUnitHours, AgeUnitDays, AgeUnitMonths)
 	}
 
 	// Without either, every version but the newest would be deleted, which is
 	// more likely a mistake than intended.
-	if spec.OlderThanDays == 0 && spec.KeepLatest == 0 {
-		return fmt.Errorf("%w: at least one of olderThanDays and keepLatest must be set", ErrInvalidPolicy)
+	if spec.OlderThan == 0 && spec.KeepLatest == 0 {
+		return fmt.Errorf("%w: at least one of olderThan and keepLatest must be set", ErrInvalidPolicy)
 	}
 
 	return nil
+}
+
+// PolicyName derives the name of a policy from its display name: lower case
+// letters and digits, with every other run of characters replaced by a
+// hyphen, such as images-older-than-two-weeks. Letters with accents keep
+// only their base letter if it is ASCII, and are dropped otherwise.
+func PolicyName(displayName string) string {
+	slug := slugSeparators.ReplaceAllString(strings.ToLower(foldASCII(displayName)), "-")
+	slug = strings.Trim(slug, "-")
+
+	if len(slug) > maxPolicyName {
+		slug = strings.TrimRight(slug[:maxPolicyName], "-")
+	}
+
+	if slug == "" {
+		return defaultPolicyName
+	}
+
+	return slug
+}
+
+// foldASCII replaces the letters of common Latin alphabets with their base
+// letter, such as ä with a, and keeps all other characters.
+func foldASCII(text string) string {
+	return asciiFolds.Replace(text)
+}
+
+// asciiFolds are the replacements of foldASCII.
+//
+//nolint:gochecknoglobals // A fixed table, like a constant.
+var asciiFolds = strings.NewReplacer(
+	"ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "Ä", "Ae", "Ö", "Oe", "Ü", "Ue",
+	"æ", "ae", "ø", "o", "å", "a", "Æ", "Ae", "Ø", "O", "Å", "A",
+	"á", "a", "à", "a", "â", "a", "é", "e", "è", "e", "ê", "e", "ë", "e",
+	"í", "i", "ì", "i", "î", "i", "ï", "i", "ó", "o", "ò", "o", "ô", "o",
+	"ú", "u", "ù", "u", "û", "u", "ç", "c", "ñ", "n",
+)
+
+// PolicyTitle returns the display name of a policy, or its name if it has
+// none.
+func PolicyTitle(policy CleanupPolicy) string {
+	if policy.Spec.DisplayName != "" {
+		return policy.Spec.DisplayName
+	}
+
+	return policy.Metadata.Name
 }
 
 // compilePattern compiles the pattern of a policy, which must match the
@@ -147,14 +216,14 @@ func plan(spec CleanupPolicySpec, versions []Version, inUse func(Version) bool, 
 	newest := taggedVersions(versions)
 	latest := latestVersion(newest)
 	keep := max(spec.KeepLatest, 1)
-	cutoff := now.Add(-time.Duration(spec.OlderThanDays) * hoursPerDay * time.Hour)
+	cutoff := Before(now, spec.OlderThan, spec.OlderThanUnit)
 
 	var deletions []Version
 
 	for i, version := range newest {
 		switch {
 		case i < keep:
-		case spec.OlderThanDays > 0 && version.CreatedAt.After(cutoff):
+		case spec.OlderThan > 0 && version.CreatedAt.After(cutoff):
 		case !spec.IncludeDeployed && (inUse(version) || hasTag(version, latest)):
 		default:
 			deletions = append(deletions, version)
@@ -164,6 +233,20 @@ func plan(spec CleanupPolicySpec, versions []Version, inUse func(Version) bool, 
 	slices.Reverse(deletions)
 
 	return deletions
+}
+
+// Before returns the time an amount of a unit before from. Days and months are
+// calendar days and months, and an empty unit means days.
+func Before(from time.Time, amount int, unit AgeUnit) time.Time {
+	switch unit {
+	case AgeUnitHours:
+		return from.Add(-time.Duration(amount) * time.Hour)
+	case AgeUnitMonths:
+		return from.AddDate(0, -amount, 0)
+	case AgeUnitDays:
+	}
+
+	return from.AddDate(0, 0, -amount)
 }
 
 // taggedVersions returns the versions that have tags other than referrer

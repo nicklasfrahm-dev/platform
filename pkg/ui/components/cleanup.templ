@@ -17,13 +17,34 @@ const (
 	// CleanupErrorID is where the errors of the cleanup policy forms are
 	// swapped in.
 	CleanupErrorID = "cleanup-policy-error"
+	// maxPreviewMatches is the number of matching artifacts that are listed.
+	maxPreviewMatches = 10
 	// CleanupPreviewID is where the artifacts that a policy matches are
 	// swapped in.
 	CleanupPreviewID = "cleanup-policy-preview"
 
-	// policyNamePattern is the HTML pattern of the names of policies, see
+	// CleanupPoliciesTab is the tab of the registry page that lists the
+	// cleanup policies.
+	CleanupPoliciesTab = "cleanup-policies"
+	// CleanupPoliciesTabURL is the registry page showing the cleanup policies.
+	CleanupPoliciesTabURL = "/app/registry?" + TabParam + "=" + CleanupPoliciesTab
+	// artifactsTab is the tab of the registry page that lists the artifacts.
+	artifactsTab = "artifacts"
+
+	// CleanupNameURL renders the name that a display name is saved as.
+	CleanupNameURL = CleanupPoliciesURL + "/name"
+	// NamePlaceholder stands in for the name of a new policy until it has a
+	// display name.
+	NamePlaceholder = "…"
+	// cleanupNameID is where the name of a new policy is swapped in.
+	cleanupNameID = "cleanup-policy-name"
+
+	// The values that the conditions of a new policy suggest.
+	defaultOlderThan  = 14
+	defaultKeepLatest = 5
+	// maxDisplayName is the maximum length of display names, see
 	// registry.ValidatePolicy.
-	policyNamePattern = "[a-z0-9]([\\-a-z0-9]*[a-z0-9])?"
+	maxDisplayName = "100"
 )
 
 // CleanupPolicyURL returns the page of a cleanup policy.
@@ -36,6 +57,23 @@ func cleanupDeleteURL(name string) string {
 	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/delete"
 }
 
+// RegistryPolicies are the cleanup policies that the registry page shows.
+type RegistryPolicies struct {
+	// Enabled is set if cleanup policies are configured, which adds the tabs.
+	Enabled bool
+	Items   []registry.CleanupPolicy
+	// Problem explains why the policies could not be listed.
+	Problem string
+}
+
+// RegistryTabs returns the tabs of the registry page.
+func RegistryTabs(artifacts int, policies RegistryPolicies) []Tab {
+	return []Tab{
+		{ID: artifactsTab, Label: "Artifacts", Icon: atoms.IconPackage, Count: artifacts},
+		{ID: CleanupPoliciesTab, Label: "Cleanup policies", Icon: atoms.IconTrash, Count: len(policies.Items)},
+	}
+}
+
 // CleanupForm is the form that creates or updates a cleanup policy.
 type CleanupForm struct {
 	Name string
@@ -44,11 +82,23 @@ type CleanupForm struct {
 	Exists bool
 }
 
-// NewCleanupForm returns the form of a new policy: a dry run that keeps the
-// deployed versions, so that nothing is deleted before the policy was
-// reviewed.
+// Title is the display name of the policy, or its name if it has none.
+func (f CleanupForm) Title() string {
+	if f.Spec.DisplayName != "" {
+		return f.Spec.DisplayName
+	}
+
+	return f.Name
+}
+
+// NewCleanupForm returns the form of a new policy, whose options are all
+// switched off until they are chosen. The conditions suggest two weeks and
+// the five newest versions.
 func NewCleanupForm() CleanupForm {
-	return CleanupForm{Spec: registry.CleanupPolicySpec{DryRun: true}}
+	return CleanupForm{Spec: registry.CleanupPolicySpec{
+		OlderThanUnit:   registry.AgeUnitDays,
+		IncludeDeployed: true,
+	}}
 }
 
 // CleanupMatch is an artifact that a policy matches.
@@ -59,14 +109,83 @@ type CleanupMatch struct {
 	ClaimedBy string
 }
 
-// optionalNumber renders 0 as an empty input, which means that the condition
-// is not set.
-func optionalNumber(value int) string {
-	if value == 0 {
-		return ""
+// ageUnitOption names a unit of the age of versions.
+type ageUnitOption struct {
+	unit     registry.AgeUnit
+	singular string
+	plural   string
+}
+
+// ageUnits are the units of the age of versions, shortest first.
+//
+//nolint:gochecknoglobals // A fixed list, like the enum it describes.
+var ageUnits = []ageUnitOption{
+	{unit: registry.AgeUnitHours, singular: "hour", plural: "hours"},
+	{unit: registry.AgeUnitDays, singular: "day", plural: "days"},
+	{unit: registry.AgeUnitMonths, singular: "month", plural: "months"},
+}
+
+// ageUnitOptions are the units of the age of versions offered by a
+// Dropdown, shortest first.
+func ageUnitOptions() []DropdownOption {
+	options := make([]DropdownOption, 0, len(ageUnits))
+	for _, option := range ageUnits {
+		options = append(options, DropdownOption{Value: string(option.unit), Label: option.plural})
 	}
 
-	return strconv.Itoa(value)
+	return options
+}
+
+// ageUnitOrDefault returns the unit of an age, which is days by default.
+func ageUnitOrDefault(unit registry.AgeUnit) registry.AgeUnit {
+	if unit == "" {
+		return registry.AgeUnitDays
+	}
+
+	return unit
+}
+
+// age describes an amount of a unit, such as 14 days. An empty unit means
+// days.
+func age(amount int, unit registry.AgeUnit) string {
+	option := ageUnits[1]
+
+	for _, candidate := range ageUnits {
+		if candidate.unit == unit {
+			option = candidate
+		}
+	}
+
+	if amount == 1 {
+		return "1 " + option.singular
+	}
+
+	return strconv.Itoa(amount) + " " + option.plural
+}
+
+// conditionID returns the ID of the checkbox of a condition.
+func conditionID(name string) string {
+	return "condition-" + name
+}
+
+// conditionValue returns the value of a condition, or the default of new
+// policies if it is not set.
+func conditionValue(value, fallback int) int {
+	if value > 0 {
+		return value
+	}
+
+	return fallback
+}
+
+// registryNamePlaceholder returns the name a new policy is saved as, or a
+// placeholder until it has a display name.
+func registryNamePlaceholder(form CleanupForm) string {
+	if form.Spec.DisplayName == "" {
+		return NamePlaceholder
+	}
+
+	return registry.PolicyName(form.Spec.DisplayName)
 }
 
 // policyMode describes whether a policy deletes versions.
@@ -81,16 +200,33 @@ templ policyMode(spec registry.CleanupPolicySpec) {
 // policyConditions renders the conditions of a policy as chips.
 templ policyConditions(spec registry.CleanupPolicySpec) {
 	<span class="chips">
-		if spec.OlderThanDays > 0 {
-			@atoms.Chip("older than " + strconv.Itoa(spec.OlderThanDays) + "d")
-		}
-		@atoms.Chip("keep " + strconv.Itoa(max(spec.KeepLatest, 1)) + " newest")
-		if spec.IncludeDeployed {
-			@atoms.Chip("includes deployed")
-		} else {
-			@atoms.Chip("keeps deployed")
+		for i, condition := range policyConditionTexts(spec) {
+			if i > 0 {
+				@atoms.Muted("and")
+			}
+			@atoms.Chip(condition)
 		}
 	</span>
+}
+
+// policyConditionTexts describes the conditions that a version must meet to
+// be deleted by a policy, which must all hold.
+func policyConditionTexts(spec registry.CleanupPolicySpec) []string {
+	var conditions []string
+
+	if spec.OlderThan > 0 {
+		conditions = append(conditions, "older than "+age(spec.OlderThan, spec.OlderThanUnit))
+	}
+
+	if spec.KeepLatest > 0 {
+		conditions = append(conditions, "not among the "+strconv.Itoa(spec.KeepLatest)+" newest")
+	}
+
+	if !spec.IncludeDeployed {
+		conditions = append(conditions, "not deployed")
+	}
+
+	return conditions
 }
 
 // lastRunSummary renders when a policy was last applied and what it deleted.
@@ -111,6 +247,39 @@ templ lastRunSummary(run *registry.CleanupRun) {
 				}
 			</span>
 		</span>
+	}
+}
+
+// RegistryContent lists the artifacts and, in a second tab, the cleanup
+// policies. The tab selects the tab that is shown first.
+templ RegistryContent(artifacts []registry.Artifact, policies RegistryPolicies, tab string) {
+	if policies.Enabled {
+		{{ tabs := RegistryTabs(len(artifacts), policies) }}
+		{{ active := SelectTab(tabs, tab) }}
+		@Tabs(tabs, active)
+		@TabPanel(artifactsTab, active) {
+			@artifactPanel(artifacts)
+		}
+		@TabPanel(CleanupPoliciesTab, active) {
+			@Panel("", NewCleanupPolicyButton()) {
+				if policies.Problem != "" {
+					@Alert(policies.Problem)
+				} else {
+					@CleanupPolicyTable(policies.Items)
+				}
+			}
+		}
+	} else {
+		@artifactPanel(artifacts)
+	}
+}
+
+// artifactPanel lists the artifacts, which the search of the page filters.
+templ artifactPanel(artifacts []registry.Artifact) {
+	@Panel("", nil) {
+		<div id="artifacts">
+			@ArtifactTable(artifacts)
+		</div>
 	}
 }
 
@@ -145,7 +314,7 @@ templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
 							<td>
 								<a class="cell-title" href={ CleanupPolicyURL(p.Metadata.Name) }>
 									<span class="cell-stack">
-										<span>{ p.Metadata.Name }</span>
+										<span>{ registry.PolicyTitle(p) }</span>
 										<span class="cell-description mono" title={ p.Spec.Pattern }>{ p.Spec.Pattern }</span>
 									</span>
 								</a>
@@ -170,8 +339,10 @@ templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
 	}
 }
 
-// CleanupPolicyForm creates or updates a cleanup policy. The artifacts that
-// its pattern matches are previewed while it is typed.
+// CleanupPolicyForm creates or updates a cleanup policy. Its name is derived
+// from its display name, and the artifacts its pattern matches are
+// previewed while they are typed. Every condition is a line of its own that
+// is switched on with a checkbox.
 templ CleanupPolicyForm(form CleanupForm) {
 	@IconPanel(atoms.IconTrash, "Policy", deleteCleanupPolicy(form)) {
 		<form
@@ -182,27 +353,40 @@ templ CleanupPolicyForm(form CleanupForm) {
 			hx-target={ "#" + CleanupErrorID }
 			hx-disabled-elt="find button[type=submit]"
 		>
-			<div id={ CleanupErrorID }></div>
-			if form.Exists {
-				<input type="hidden" name="mode" value="update"/>
-			} else {
-				<input type="hidden" name="mode" value="create"/>
-			}
+			<div id={ CleanupErrorID } class="form-error"></div>
 			<label class="form-field">
 				<span class="form-label">Name</span>
-				<input
-					class="input"
-					name="name"
-					value={ form.Name }
-					required
-					maxlength="63"
-					pattern={ policyNamePattern }
-					placeholder="images"
-					autocomplete="off"
-					spellcheck="false"
-					readonly?={ form.Exists }
-				/>
-				<span class="form-hint">Lower case letters, digits and hyphens.</span>
+				if form.Exists {
+					<input type="hidden" name="mode" value="update"/>
+					<input type="hidden" name="name" value={ form.Name }/>
+					<input class="input" name="displayName" value={ form.Title() } required maxlength={ maxDisplayName } autocomplete="off"/>
+					<span class="form-hint form-id">
+						The ID cannot be changed:
+						@atoms.CopyCode(form.Name)
+					</span>
+				} else {
+					<input type="hidden" name="mode" value="create"/>
+					<input
+						class="input"
+						name="displayName"
+						value={ form.Spec.DisplayName }
+						required
+						maxlength={ maxDisplayName }
+						placeholder="Images older than two weeks"
+						autocomplete="off"
+						hx-post={ CleanupNameURL }
+						hx-trigger="input changed delay:100ms"
+						hx-sync="this:replace"
+						hx-target={ "#" + cleanupNameID }
+						hx-swap="innerHTML"
+					/>
+					<span class="form-hint form-id">
+						Saved with the ID
+						<span id={ cleanupNameID }>
+							@NamePreview(registryNamePlaceholder(form))
+						</span>
+					</span>
+				}
 			</label>
 			<label class="form-field">
 				<span class="form-label">Artifacts</span>
@@ -222,33 +406,35 @@ templ CleanupPolicyForm(form CleanupForm) {
 				<span class="form-hint">A regular expression that must match the whole name, such as images/.* or charts/(dex|up).</span>
 			</label>
 			<fieldset class="form-group">
-				<legend class="form-label">Delete tagged versions that are</legend>
-				<div class="form-row">
-					<label class="form-field">
-						<span class="form-hint">Older than days</span>
-						<input class="input" type="number" min="0" name="olderThanDays" value={ optionalNumber(form.Spec.OlderThanDays) } placeholder="any age"/>
-					</label>
-					<label class="form-field">
-						<span class="form-hint">Not among the newest</span>
-						<input class="input" type="number" min="0" name="keepLatest" value={ optionalNumber(form.Spec.KeepLatest) } placeholder="1"/>
-					</label>
-				</div>
-				<span class="form-hint">Set at least one. The newest version is always kept.</span>
+				<legend class="form-label">Delete a tagged version only if it is</legend>
+				@cleanupCondition("olderThanEnabled", form.Spec.OlderThan > 0, "") {
+					@conditionText("olderThanEnabled", "older than")
+					@conditionNumber("olderThan", form.Spec.OlderThan, defaultOlderThan, form.Spec.OlderThan > 0)
+					@ageUnitSelect(form.Spec.OlderThanUnit, form.Spec.OlderThan > 0)
+				}
+				@conditionAnd()
+				@cleanupCondition("keepLatestEnabled", form.Spec.KeepLatest > 0, "") {
+					@conditionText("keepLatestEnabled", "not among the newest")
+					@conditionNumber("keepLatest", form.Spec.KeepLatest, defaultKeepLatest, form.Spec.KeepLatest > 0)
+					@conditionText("keepLatestEnabled", "versions")
+				}
+				@conditionAnd()
+				@cleanupCondition("keepDeployed", !form.Spec.IncludeDeployed,
+					"Not referred to by the repository and not the latest stable release.") {
+					@conditionText("keepDeployed", "not deployed")
+				}
+				<span class="form-hint">
+					A version is only deleted if it meets every checked condition; unchecked ones are
+					ignored. Check the age, the number of versions or both. The newest version is
+					always kept.
+				</span>
 			</fieldset>
-			<label class="form-check">
-				<input type="checkbox" name="keepDeployed" value="true" checked?={ !form.Spec.IncludeDeployed }/>
-				<span>
-					Keep deployed versions
-					<span class="form-hint">The versions the repository refers to and the latest stable release.</span>
-				</span>
-			</label>
-			<label class="form-check">
-				<input type="checkbox" name="dryRun" value="true" checked?={ form.Spec.DryRun }/>
-				<span>
-					Dry run
-					<span class="form-hint">Only list the versions that would be deleted.</span>
-				</span>
-			</label>
+			<fieldset class="form-group">
+				<legend class="form-label">Mode</legend>
+				@cleanupCondition("dryRun", form.Spec.DryRun, "Only list the versions that would be deleted.") {
+					@conditionText("dryRun", "Dry run")
+				}
+			</fieldset>
 			<label class="form-field form-field-narrow">
 				<span class="form-label">Priority</span>
 				<input class="input" type="number" name="priority" value={ strconv.Itoa(form.Spec.Priority) }/>
@@ -259,9 +445,66 @@ templ CleanupPolicyForm(form CleanupForm) {
 					@atoms.Icon(atoms.IconCheck)
 					<span>Save policy</span>
 				</button>
-				<a class="link" href="/app/registry">Cancel</a>
+				<a class="link" href={ templ.URL(CleanupPoliciesTabURL) }>Cancel</a>
 			</div>
 		</form>
+	}
+}
+
+// cleanupCondition is a line of the form that a checkbox switches on, with
+// an optional hint below it. The inputs of the line are disabled while it is
+// off. The line is no label, as clicks on its inputs, such as the options of
+// a dropdown, would toggle the checkbox; its texts are labels instead, see
+// conditionText.
+templ cleanupCondition(name string, checked bool, hint string) {
+	<div class="form-condition">
+		<input type="checkbox" id={ conditionID(name) } name={ name } value="true" checked?={ checked } data-condition/>
+		<span class="form-condition-line">
+			{ children... }
+		</span>
+		if hint != "" {
+			<label class="form-hint form-condition-hint" for={ conditionID(name) }>{ hint }</label>
+		}
+	</div>
+}
+
+// conditionAnd joins the lines of conditions that must all hold.
+templ conditionAnd() {
+	<span class="form-condition-and" aria-hidden="true">and</span>
+}
+
+// conditionText is a text of the line of a condition, which toggles its
+// checkbox when it is clicked.
+templ conditionText(name, text string) {
+	<label class="form-condition-text" for={ conditionID(name) }>{ text }</label>
+}
+
+// conditionNumber is the number of a condition, which shows the default of
+// new policies while the condition is off.
+templ conditionNumber(name string, value, fallback int, enabled bool) {
+	<input
+		class="input input-inline"
+		type="number"
+		min="1"
+		name={ name }
+		value={ strconv.Itoa(conditionValue(value, fallback)) }
+		disabled?={ !enabled }
+		required
+	/>
+}
+
+// ageUnitSelect selects the unit of the age of versions, days by default.
+templ ageUnitSelect(unit registry.AgeUnit, enabled bool) {
+	@Dropdown("olderThanUnit", "Unit", ageUnitOptions(), string(ageUnitOrDefault(unit)), !enabled)
+}
+
+// NamePreview is the name that a display name is saved as, which is copied
+// when it is clicked, or the placeholder until there is a display name.
+templ NamePreview(name string) {
+	if name == NamePlaceholder {
+		@atoms.Code(name)
+	} else {
+		@atoms.CopyCode(name)
 	}
 }
 
@@ -284,26 +527,59 @@ templ deleteCleanupPolicy(form CleanupForm) {
 	}
 }
 
-// CleanupPreview lists the artifacts that a policy matches. Artifacts that
+// CleanupPreview shows the artifacts that a policy matches, with their
+// number next to the title. Only the first of them are listed. Artifacts that
 // another policy cleans up are marked.
 templ CleanupPreview(matches []CleanupMatch, problem string) {
-	switch  {
-		case problem != "":
-			<p class="muted">{ problem }</p>
-		case len(matches) == 0:
-			<p class="muted">The pattern matches no artifact.</p>
-		default:
-			<ul class="match-list">
-				for _, match := range matches {
-					<li>
-						<a class="link mono" href={ ArtifactURL(match.Artifact) }>{ match.Artifact }</a>
-						if match.ClaimedBy != "" {
-							<span class="muted">cleaned up by <a class="link" href={ CleanupPolicyURL(match.ClaimedBy) }>{ match.ClaimedBy }</a></span>
-						}
-					</li>
-				}
-			</ul>
+	@previewPanel(problem == "", len(matches)) {
+		switch  {
+			case problem != "":
+				<p class="muted">{ problem }</p>
+			case len(matches) == 0:
+				<p class="muted">The pattern matches no artifact.</p>
+			default:
+				<ul class="match-list">
+					for _, match := range matches[:min(len(matches), maxPreviewMatches)] {
+						<li>
+							<a class="link mono" href={ ArtifactURL(match.Artifact) }>{ match.Artifact }</a>
+							if match.ClaimedBy != "" {
+								<span class="muted">cleaned up by <a class="link" href={ CleanupPolicyURL(match.ClaimedBy) }>{ match.ClaimedBy }</a></span>
+							}
+						</li>
+					}
+					if len(matches) > maxPreviewMatches {
+						<li class="muted">and { plural(len(matches)-maxPreviewMatches, "more artifact") }</li>
+					}
+				</ul>
+		}
 	}
+}
+
+// CleanupPreviewLoading is the panel of CleanupPreview until the artifacts
+// that the policy matches were looked up.
+templ CleanupPreviewLoading() {
+	@previewPanel(false, 0) {
+		@atoms.Skeleton(3)
+	}
+}
+
+// previewPanel is the panel of the artifacts that a policy matches, which
+// shows their number next to its title if counted is set.
+templ previewPanel(counted bool, count int) {
+	<section class="panel">
+		<header class="panel-header">
+			<h2 class="panel-title">
+				@atoms.Icon(atoms.IconPackage)
+				Matching artifacts
+				if counted {
+					<span class="tab-count">{ strconv.Itoa(count) }</span>
+				}
+			</h2>
+		</header>
+		<div class="panel-body">
+			{ children... }
+		</div>
+	</section>
 }
 
 // CleanupRunDetail shows what a policy deleted when it was last applied, or

@@ -9,22 +9,17 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
 )
 
-// Registry lists the OCI artifacts linked to the repository.
-templ Registry() {
-	@layouts.Base("Registry", streamURL("registry"), "registry") {
+// Registry lists the OCI artifacts linked to the repository and the cleanup
+// policies that delete their old versions. The tab selects the tab that is
+// shown first.
+templ Registry(tab string) {
+	@layouts.Base("Registry", withQuery(streamURL("registry"), url.Values{components.TabParam: {tab}}), "registry") {
 		@components.PageHeader(components.Trail("registry", ""), atoms.IconPackage, "Registry", "The OCI artifacts published from the repository.") {
 			@atoms.Search("Search artifacts", "#artifacts")
 		}
-		@components.Panel("", nil) {
-			<div id="artifacts" sse-swap="artifacts">
-				@atoms.Skeleton(4)
-			</div>
-		}
-		@components.IconPanel(atoms.IconTrash, "Cleanup policies", components.NewCleanupPolicyButton()) {
-			<div sse-swap="cleanup-policies">
-				@atoms.Skeleton(2)
-			</div>
-		}
+		<div sse-swap="artifacts">
+			@atoms.Skeleton(4)
+		</div>
 	}
 }
 
@@ -33,8 +28,8 @@ templ Registry() {
 // is being typed; only its last run is streamed.
 templ CleanupPolicy(form components.CleanupForm) {
 	if form.Exists {
-		@layouts.Base(form.Name, streamURL("cleanup-policies", form.Name), "registry") {
-			@cleanupPolicy(form, form.Name)
+		@layouts.Base(form.Title(), streamURL("cleanup-policies", form.Name), "registry") {
+			@cleanupPolicy(form, form.Title())
 		}
 	} else {
 		@layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry") {
@@ -51,11 +46,9 @@ templ cleanupPolicy(form components.CleanupForm, title string) {
 			@components.CleanupPolicyForm(form)
 		</div>
 		<aside class="detail-aside">
-			@components.IconPanel(atoms.IconPackage, "Matching artifacts", nil) {
-				<div id={ components.CleanupPreviewID } class="panel-body">
-					@atoms.Skeleton(3)
-				</div>
-			}
+			<div id={ components.CleanupPreviewID }>
+				@components.CleanupPreviewLoading()
+			</div>
 			if form.Exists {
 				<div sse-swap="cleanup-run">
 					@atoms.Skeleton(4)

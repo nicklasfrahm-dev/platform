@@ -408,7 +408,8 @@ func TestPages(t *testing.T) {
 		{path: "/app/settings", stream: "/app/events/settings"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
-		{path: "/app/registry", stream: registryStream},
+		{path: "/app/registry", stream: registryStream + "?tab="},
+		{path: "/app/registry?tab=cleanup-policies", stream: registryStream + "?tab=cleanup-policies"},
 		{path: "/app/registry/charts/dex", stream: registryStream + "/charts/dex"},
 		{path: "/app/cleanup-policies", stream: "/app/events/cleanup-policies"},
 		{path: "/app/cleanup-policies/" + imagesPolicy, stream: "/app/events/cleanup-policies/" + imagesPolicy},
@@ -574,7 +575,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
-		{path: registryStream, events: []string{evArtifacts, evCleanupPolicies}, want: dexReference},
+		{path: registryStream, events: []string{evArtifacts}, want: dexReference},
 		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
 		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
@@ -730,14 +731,13 @@ func TestRegistryStreamRendersPublishedArtifacts(t *testing.T) {
 	server, _, _ := newTestRouterWith(t, newFakeTasks(), artifacts)
 	stream := openStream(t, server.URL+"/app/events/registry")
 
-	// The artifacts, the cleanup policies, the error area and the revision.
-	stream.next(t, 4)
+	stream.next(t, 3)
 
 	// The heartbeat of the test router is an hour, so only the publication
 	// can render the artifacts again.
 	artifacts.changes.Publish(struct{}{})
 
-	names, _ := stream.next(t, 4)
+	names, _ := stream.next(t, 3)
 	if names[0] != evArtifacts {
 		t.Fatalf("got events %v after a version was published, want artifacts first", names)
 	}

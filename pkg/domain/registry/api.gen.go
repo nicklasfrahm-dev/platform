@@ -16,6 +16,31 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AgeUnit.
+const (
+	AgeUnitDays   AgeUnit = "Days"
+	AgeUnitHours  AgeUnit = "Hours"
+	AgeUnitMonths AgeUnit = "Months"
+)
+
+// Valid indicates whether the value is a known member of the AgeUnit enum.
+func (e AgeUnit) Valid() bool {
+	switch e {
+	case AgeUnitDays:
+		return true
+	case AgeUnitHours:
+		return true
+	case AgeUnitMonths:
+		return true
+	default:
+		return false
+	}
+}
+
+// AgeUnit Unit of the age of versions. Days and months are calendar days and
+// months. Defaults to Days.
+type AgeUnit string
+
 // Artifact defines model for Artifact.
 type Artifact struct {
 	// APIVersion Example: up.nicklasfrahm.dev/v1
@@ -147,7 +172,7 @@ type CleanupPolicy struct {
 	// Spec Which tagged versions of the artifacts matching the pattern are deleted
 	// by the hourly cleanup. A version is deleted only if every condition
 	// that is set allows it, and the newest version of an artifact is always
-	// kept. At least one of olderThanDays and keepLatest must be set.
+	// kept. At least one of olderThan and keepLatest must be set.
 	// Untagged versions, such as the platforms of a multi-platform image,
 	// are only deleted together with the version that references them.
 	Spec   CleanupPolicySpec   `json:"spec"`
@@ -170,10 +195,15 @@ type CleanupPolicyList struct {
 // CleanupPolicySpec Which tagged versions of the artifacts matching the pattern are deleted
 // by the hourly cleanup. A version is deleted only if every condition
 // that is set allows it, and the newest version of an artifact is always
-// kept. At least one of olderThanDays and keepLatest must be set.
+// kept. At least one of olderThan and keepLatest must be set.
 // Untagged versions, such as the platforms of a multi-platform image,
 // are only deleted together with the version that references them.
 type CleanupPolicySpec struct {
+	// DisplayName Human-readable name of the policy. Defaults to its name.
+	//
+	// Example: Images older than two weeks
+	DisplayName string `json:"displayName,omitempty"`
+
 	// DryRun Only report the versions that would be deleted, in the status,
 	// without deleting them.
 	DryRun bool `json:"dryRun,omitempty"`
@@ -190,12 +220,16 @@ type CleanupPolicySpec struct {
 	// Example: 5
 	KeepLatest int `json:"keepLatest,omitempty"`
 
-	// OlderThanDays Only delete versions pushed more than this many days ago. 0 deletes
-	// versions regardless of their age.
+	// OlderThan Only delete versions pushed more than this many units of
+	// olderThanUnit ago. 0 deletes versions regardless of their age.
 	//
 	//
 	// Example: 14
-	OlderThanDays int `json:"olderThanDays,omitempty"`
+	OlderThan int `json:"olderThan,omitempty"`
+
+	// OlderThanUnit Unit of the age of versions. Days and months are calendar days and
+	// months. Defaults to Days.
+	OlderThanUnit AgeUnit `json:"olderThanUnit,omitempty"`
 
 	// Pattern Regular expression in RE2 syntax that must match the whole name of
 	// an artifact, such as images/.* for all images.
@@ -273,7 +307,7 @@ type SetCleanupPolicyRequest struct {
 	// Spec Which tagged versions of the artifacts matching the pattern are deleted
 	// by the hourly cleanup. A version is deleted only if every condition
 	// that is set allows it, and the newest version of an artifact is always
-	// kept. At least one of olderThanDays and keepLatest must be set.
+	// kept. At least one of olderThan and keepLatest must be set.
 	// Untagged versions, such as the platforms of a multi-platform image,
 	// are only deleted together with the version that references them.
 	Spec CleanupPolicySpec `json:"spec"`

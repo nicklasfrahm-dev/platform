@@ -1434,13 +1434,19 @@ textarea.settings-input {
   padding: 16px 18px 18px;
 }
 
+/* Errors are swapped into the form; the empty container takes no space, so
+   that it does not add a gap above the first field. */
+.form-error:empty {
+  display: none;
+}
+
 .form-field {
   display: grid;
   gap: 6px;
   min-width: 0;
 }
 
-.form-field-narrow {
+.form-field-narrow .input {
   max-width: 160px;
 }
 
@@ -1455,6 +1461,17 @@ textarea.settings-input {
   color: var(--muted);
   font-size: 12px;
   font-weight: 400;
+}
+
+/* The ID of a policy is copied when it is clicked. The line keeps the
+   height of the copy button, so that it does not grow when the placeholder
+   is replaced while typing. */
+.form-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 24px;
 }
 
 .form-group {
@@ -1489,6 +1506,155 @@ textarea.settings-input {
   height: 16px;
   margin: 2px 0 0;
   accent-color: var(--accent);
+}
+
+/* A condition is a line of a form that its checkbox switches on, with its
+   values inline, such as "older than 14 days", and its hint below. */
+.form-condition {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.form-condition > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Conditions that must all hold are joined by "and", under their
+   checkboxes. */
+.form-condition-and {
+  margin: -4px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The texts of a condition are labels of its checkbox. */
+.form-condition-text,
+.form-condition-hint {
+  cursor: pointer;
+}
+
+.form-condition-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 32px;
+}
+
+.form-condition-hint {
+  grid-column: 2;
+}
+
+.input.input-inline {
+  width: 72px;
+  height: 32px;
+}
+
+select.input.input-inline {
+  width: auto;
+  padding-right: 6px;
+}
+
+/* A dropdown is a select element that matches the interface: a button that
+   shows the selected option and a list of options below it. */
+.dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.input.dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: auto;
+  min-width: 104px;
+  padding: 0 8px 0 10px;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dropdown-trigger .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transition: transform 120ms var(--ease);
+}
+
+.dropdown-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.dropdown-trigger[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  min-width: 100%;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  list-style: none;
+}
+
+/* The menu is a grid while it is open, which would override the hidden
+   attribute that closes it. */
+.dropdown-menu[hidden] {
+  display: none;
+}
+
+.dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dropdown-option:hover,
+.dropdown-option[data-active] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.dropdown-option .icon {
+  width: 14px;
+  height: 14px;
+  visibility: hidden;
+}
+
+.dropdown-option[aria-selected="true"] .icon {
+  visibility: visible;
+}
+
+.input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .form-actions {

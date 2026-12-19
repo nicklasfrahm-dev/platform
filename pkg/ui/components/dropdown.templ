@@ -1,0 +1,82 @@
+package components
+
+import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
+
+// DropdownOption is a value that a Dropdown offers.
+type DropdownOption struct {
+	Value string
+	Label string
+}
+
+// dropdownLabel returns the label of the option with the given value, or of
+// the first option.
+func dropdownLabel(options []DropdownOption, value string) string {
+	for _, option := range options {
+		if option.Value == value {
+			return option.Label
+		}
+	}
+
+	if len(options) == 0 {
+		return ""
+	}
+
+	return options[0].Label
+}
+
+// dropdownValue returns the value if an option has it, or the value of the
+// first option.
+func dropdownValue(options []DropdownOption, value string) string {
+	for _, option := range options {
+		if option.Value == value {
+			return value
+		}
+	}
+
+	if len(options) == 0 {
+		return ""
+	}
+
+	return options[0].Value
+}
+
+// Dropdown selects one of a few options, like a select element that matches
+// the rest of the interface. It follows the select-only combobox pattern of
+// WAI-ARIA: the button shows the selected option and opens the list, which
+// the keyboard navigates while the focus stays on the button. The selected
+// value is submitted with the hidden input named name. A disabled dropdown
+// submits nothing.
+templ Dropdown(name, label string, options []DropdownOption, value string, disabled bool) {
+	{{ selected := dropdownValue(options, value) }}
+	<div class="dropdown" data-dropdown>
+		<input type="hidden" name={ name } value={ selected } disabled?={ disabled } data-dropdown-value/>
+		<button
+			class="input input-inline dropdown-trigger"
+			type="button"
+			role="combobox"
+			aria-label={ label }
+			aria-haspopup="listbox"
+			aria-expanded="false"
+			aria-controls={ name + "-options" }
+			disabled?={ disabled }
+			data-dropdown-trigger
+		>
+			<span data-dropdown-label>{ dropdownLabel(options, selected) }</span>
+			@atoms.Icon(atoms.IconChevronDown)
+		</button>
+		<ul class="dropdown-menu" id={ name + "-options" } role="listbox" aria-label={ label } hidden data-dropdown-menu>
+			for _, option := range options {
+				<li
+					class="dropdown-option"
+					id={ name + "-option-" + option.Value }
+					role="option"
+					aria-selected={ boolString(option.Value == selected) }
+					data-value={ option.Value }
+				>
+					<span>{ option.Label }</span>
+					@atoms.Icon(atoms.IconCheck)
+				</li>
+			}
+		</ul>
+	</div>
+}

@@ -19,16 +19,23 @@ import (
 )
 
 const (
-	// eventCleanupPolicies renders the cleanup policies on the registry page.
-	eventCleanupPolicies = "cleanup-policies"
 	// checked is the value of checked checkboxes and of the header that htmx
 	// sets on its requests.
 	checked = "true"
+	// policyNameLength is the maximum length of the name of a policy, see
+	// registry.ValidatePolicy.
+	policyNameLength = 63
+	// maxNameAttempts bounds the suffixes tried to find a free name.
+	maxNameAttempts = 100
 )
 
-// errPolicyExists is returned if a new cleanup policy has the name of a
-// stored one, which the form would otherwise overwrite.
-var errPolicyExists = errors.New("a cleanup policy with this name already exists")
+var (
+	// errNoFreeName is returned if every name derived from a display name is
+	// taken.
+	errNoFreeName = errors.New("too many cleanup policies have a similar name")
+	// errNoDisplayName is returned if a new policy has no display name.
+	errNoDisplayName = errors.New("a name must be set")
+)
 
 // registerCleanupPolicies registers the pages that create and edit the
 // cleanup policies of the registry. Their forms are rendered with the page;
@@ -42,6 +49,7 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/events/cleanup-policies", r.stream(noFragments))
 	mux.Handle("POST "+components.CleanupPoliciesURL, protect.Handler(http.HandlerFunc(r.setCleanupPolicy)))
 	mux.Handle("POST "+components.CleanupPreviewURL, protect.Handler(http.HandlerFunc(r.previewCleanupPolicy)))
+	mux.Handle("POST "+components.CleanupNameURL, protect.Handler(http.HandlerFunc(r.previewCleanupName)))
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
 	mux.HandleFunc("GET /app/events/cleanup-policies/{name}", r.stream(r.cleanupRun, r.policyChanges))
@@ -58,21 +66,21 @@ func (r *Router) policyChanges() (<-chan struct{}, func()) {
 	return r.policies.Subscribe()
 }
 
-// policyList renders the cleanup policies. Artifacts still render if they
-// cannot be listed, which the panel shows instead.
-func (r *Router) policyList(ctx context.Context) fragment {
+// registryPolicies lists the cleanup policies of the registry page. Artifacts
+// still render if they cannot be listed, which the tab shows instead.
+func (r *Router) registryPolicies(ctx context.Context) components.RegistryPolicies {
 	if r.policies == nil {
-		return fragment{event: eventCleanupPolicies, component: templ.NopComponent}
+		return components.RegistryPolicies{}
 	}
 
 	policies, err := r.policies.List(ctx)
 	if err != nil {
 		r.logger.WarnContext(ctx, "Failed to list cleanup policies", slog.Any("error", err))
 
-		return fragment{event: eventCleanupPolicies, component: components.Alert(err.Error())}
+		return components.RegistryPolicies{Enabled: true, Problem: err.Error()}
 	}
 
-	return fragment{event: eventCleanupPolicies, component: components.CleanupPolicyTable(policies.Items)}
+	return components.RegistryPolicies{Enabled: true, Items: policies.Items}
 }
 
 // cleanupPolicyPage renders the form of a stored policy.
@@ -125,11 +133,12 @@ func (r *Router) setCleanupPolicy(writer http.ResponseWriter, req *http.Request)
 		return
 	}
 
-	redirect(writer, req, "/app/registry")
+	redirect(writer, req, components.CleanupPoliciesTabURL)
 }
 
-// storeCleanupPolicy stores the policy of a submitted form. New policies must
-// not overwrite stored ones.
+// storeCleanupPolicy stores the policy of a submitted form. New policies get
+// a free name derived from their display name, so that they never overwrite
+// stored ones.
 func (r *Router) storeCleanupPolicy(req *http.Request) error {
 	if r.policies == nil {
 		return registry.ErrNotConfigured
@@ -146,19 +155,64 @@ func (r *Router) storeCleanupPolicy(req *http.Request) error {
 	}
 
 	if req.PostForm.Get("mode") == "create" {
-		_, err := r.policies.Get(req.Context(), name)
-		if err == nil {
-			return fmt.Errorf("%w: %w: %s", registry.ErrInvalidPolicy, errPolicyExists, name)
+		if spec.DisplayName == "" {
+			return fmt.Errorf("%w: %w", registry.ErrInvalidPolicy, errNoDisplayName)
 		}
 
-		if !errors.Is(err, registry.ErrPolicyNotFound) {
-			return err //nolint:wrapcheck // Rendered for the user as is.
+		name, err = r.freeName(req.Context(), spec.DisplayName)
+		if err != nil {
+			return err
 		}
 	}
 
 	_, err = r.policies.Set(req.Context(), name, spec)
 
 	return err //nolint:wrapcheck // Rendered for the user as is.
+}
+
+// freeName returns the name derived from a display name or, if a policy has
+// that name, the first free one with a suffix, such as images-2.
+func (r *Router) freeName(ctx context.Context, displayName string) (string, error) {
+	base := registry.PolicyName(displayName)
+
+	for attempt := 1; attempt <= maxNameAttempts; attempt++ {
+		name := base
+
+		if attempt > 1 {
+			suffix := "-" + strconv.Itoa(attempt)
+			name = strings.TrimRight(base[:min(len(base), policyNameLength-len(suffix))], "-") + suffix
+		}
+
+		_, err := r.policies.Get(ctx, name)
+		if errors.Is(err, registry.ErrPolicyNotFound) {
+			return name, nil
+		}
+
+		if err != nil {
+			return "", err //nolint:wrapcheck // Rendered for the user as is.
+		}
+	}
+
+	return "", fmt.Errorf("%w: %w", registry.ErrInvalidPolicy, errNoFreeName)
+}
+
+// previewCleanupName renders the name that a new policy with the display
+// name of the form is saved as.
+func (r *Router) previewCleanupName(writer http.ResponseWriter, req *http.Request) {
+	err := req.ParseForm()
+	displayName := strings.TrimSpace(req.PostForm.Get("displayName"))
+
+	name := components.NamePlaceholder
+	if err == nil && displayName != "" && r.policies != nil {
+		name = registry.PolicyName(displayName)
+
+		free, err := r.freeName(req.Context(), displayName)
+		if err == nil {
+			name = free
+		}
+	}
+
+	templ.Handler(components.NamePreview(name)).ServeHTTP(writer, req)
 }
 
 // deleteCleanupPolicy deletes a policy and returns to the registry.
@@ -175,7 +229,7 @@ func (r *Router) deleteCleanupPolicy(writer http.ResponseWriter, req *http.Reque
 		return
 	}
 
-	redirect(writer, req, "/app/registry")
+	redirect(writer, req, components.CleanupPoliciesTabURL)
 }
 
 // previewCleanupPolicy renders the artifacts that the pattern of a form
@@ -192,7 +246,12 @@ func (r *Router) cleanupMatches(req *http.Request) ([]components.CleanupMatch, s
 		return nil, "Invalid form."
 	}
 
+	// New policies have no name yet, which orders them among the others.
 	name := strings.TrimSpace(req.PostForm.Get("name"))
+	if name == "" {
+		name = registry.PolicyName(req.PostForm.Get("displayName"))
+	}
+
 	spec := registry.CleanupPolicySpec{Pattern: strings.TrimSpace(req.PostForm.Get("pattern"))}
 	spec.Priority, _ = strconv.Atoi(req.PostForm.Get("priority"))
 
@@ -270,27 +329,35 @@ func evaluatedBefore(policy registry.CleanupPolicy, priority int, name string) b
 	return cmp.Or(cmp.Compare(policy.Spec.Priority, priority), cmp.Compare(policy.Metadata.Name, name)) < 0
 }
 
-// parseCleanupForm reads the name and spec of a policy from its form. Empty
-// numbers are not set.
+// parseCleanupForm reads the name and spec of a policy from its form. The
+// numbers of conditions whose checkbox is not checked are not set, nor are
+// empty numbers.
 func parseCleanupForm(form url.Values) (string, registry.CleanupPolicySpec, error) {
 	spec := registry.CleanupPolicySpec{
+		DisplayName:     strings.TrimSpace(form.Get("displayName")),
 		Pattern:         strings.TrimSpace(form.Get("pattern")),
 		IncludeDeployed: form.Get("keepDeployed") != checked,
 		DryRun:          form.Get("dryRun") == checked,
 	}
 
+	if form.Get("olderThanEnabled") == checked {
+		spec.OlderThanUnit = registry.AgeUnit(form.Get("olderThanUnit"))
+	}
+
 	numbers := []struct {
-		field string
-		value *int
+		// condition is the checkbox that switches the number on, if any.
+		condition string
+		field     string
+		value     *int
 	}{
-		{field: "olderThanDays", value: &spec.OlderThanDays},
-		{field: "keepLatest", value: &spec.KeepLatest},
+		{condition: "olderThanEnabled", field: "olderThan", value: &spec.OlderThan},
+		{condition: "keepLatestEnabled", field: "keepLatest", value: &spec.KeepLatest},
 		{field: "priority", value: &spec.Priority},
 	}
 
 	for _, number := range numbers {
 		value := strings.TrimSpace(form.Get(number.field))
-		if value == "" {
+		if value == "" || (number.condition != "" && form.Get(number.condition) != checked) {
 			continue
 		}
 

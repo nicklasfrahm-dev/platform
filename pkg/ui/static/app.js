@@ -422,6 +422,173 @@
 
   window.addEventListener("popstate", syncTabs);
 
+  // The inputs of a condition of a form, such as the number of days, are
+  // only used while its checkbox is checked, so they are disabled otherwise.
+  document.addEventListener("change", function (event) {
+    var checkbox = event.target.closest("[data-condition]");
+    if (!checkbox) {
+      return;
+    }
+
+    checkbox
+      .closest(".form-condition")
+      .querySelectorAll("input:not([data-condition]), select, button")
+      .forEach(function (input) {
+        input.disabled = !checkbox.checked;
+      });
+  });
+
+  // Dropdowns select one of a few options like a select element, following
+  // the select-only combobox pattern of WAI-ARIA: the focus stays on the
+  // button, which points at the active option with aria-activedescendant.
+  function dropdownOptions(dropdown) {
+    return Array.prototype.slice.call(dropdown.querySelectorAll('[role="option"]'));
+  }
+
+  function activateOption(dropdown, option) {
+    dropdownOptions(dropdown).forEach(function (candidate) {
+      candidate.toggleAttribute("data-active", candidate === option);
+    });
+
+    var trigger = dropdown.querySelector("[data-dropdown-trigger]");
+    if (option) {
+      trigger.setAttribute("aria-activedescendant", option.id);
+      option.scrollIntoView({ block: "nearest" });
+    } else {
+      trigger.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function openDropdown(dropdown) {
+    var trigger = dropdown.querySelector("[data-dropdown-trigger]");
+    if (trigger.disabled) {
+      return;
+    }
+
+    closeDropdowns(dropdown);
+    dropdown.querySelector("[data-dropdown-menu]").hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    activateOption(dropdown, dropdown.querySelector('[aria-selected="true"]') || dropdownOptions(dropdown)[0]);
+  }
+
+  function closeDropdown(dropdown) {
+    dropdown.querySelector("[data-dropdown-menu]").hidden = true;
+    dropdown.querySelector("[data-dropdown-trigger]").setAttribute("aria-expanded", "false");
+    activateOption(dropdown, null);
+  }
+
+  // closeDropdowns closes all open dropdowns but except.
+  function closeDropdowns(except) {
+    document.querySelectorAll("[data-dropdown]").forEach(function (dropdown) {
+      if (dropdown !== except && !dropdown.querySelector("[data-dropdown-menu]").hidden) {
+        closeDropdown(dropdown);
+      }
+    });
+  }
+
+  function selectOption(dropdown, option) {
+    var input = dropdown.querySelector("[data-dropdown-value]");
+
+    dropdownOptions(dropdown).forEach(function (candidate) {
+      candidate.setAttribute("aria-selected", String(candidate === option));
+    });
+
+    dropdown.querySelector("[data-dropdown-label]").textContent = option.textContent.trim();
+
+    if (input.value !== option.dataset.value) {
+      input.value = option.dataset.value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    closeDropdown(dropdown);
+  }
+
+  document.addEventListener("click", function (event) {
+    var dropdown = event.target.closest("[data-dropdown]");
+    closeDropdowns(dropdown);
+
+    if (!dropdown) {
+      return;
+    }
+
+    var option = event.target.closest('[role="option"]');
+    if (option) {
+      selectOption(dropdown, option);
+      dropdown.querySelector("[data-dropdown-trigger]").focus();
+
+      return;
+    }
+
+    if (event.target.closest("[data-dropdown-trigger]")) {
+      if (dropdown.querySelector("[data-dropdown-menu]").hidden) {
+        openDropdown(dropdown);
+      } else {
+        closeDropdown(dropdown);
+      }
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    var trigger = event.target.closest("[data-dropdown-trigger]");
+    if (!trigger) {
+      return;
+    }
+
+    var dropdown = trigger.closest("[data-dropdown]");
+    var open = !dropdown.querySelector("[data-dropdown-menu]").hidden;
+    var options = dropdownOptions(dropdown);
+    var index = options.indexOf(dropdown.querySelector("[data-active]"));
+
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp":
+        event.preventDefault();
+
+        if (!open) {
+          openDropdown(dropdown);
+
+          return;
+        }
+
+        var step = event.key === "ArrowDown" ? 1 : -1;
+        activateOption(dropdown, options[Math.min(Math.max(index + step, 0), options.length - 1)]);
+
+        return;
+      case "Home":
+      case "End":
+        if (open) {
+          event.preventDefault();
+          activateOption(dropdown, event.key === "Home" ? options[0] : options[options.length - 1]);
+        }
+
+        return;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+
+        if (open && index >= 0) {
+          selectOption(dropdown, options[index]);
+        } else if (!open) {
+          openDropdown(dropdown);
+        }
+
+        return;
+      case "Escape":
+        if (open) {
+          event.preventDefault();
+          closeDropdown(dropdown);
+        }
+
+        return;
+      case "Tab":
+        if (open) {
+          closeDropdown(dropdown);
+        }
+
+        return;
+    }
+  });
+
   // Tags that are not versions are hidden until they are shown. The choice is
   // kept while the server swaps in new content.
   var showHiddenTags = false;

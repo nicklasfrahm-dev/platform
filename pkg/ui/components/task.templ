@@ -216,16 +216,30 @@ templ TaskTitle(t task.Task) {
 	{ taskTitle(t) }
 }
 
+// activeTaskAction links the pull request of an active task, or the task
+// itself until it has opened one.
+templ activeTaskAction(t task.Task, verb string) {
+	if pr := t.Status.PullRequest; pr != nil {
+		<a class="panel-action" href={ templ.URL(pr.Url) } target="_blank" rel="noopener noreferrer">
+			@atoms.Icon(atoms.IconTasks)
+			<span>{ verb } in <span class="mono">{ pullRequestLabel(*pr) }</span></span>
+			@phaseBadge(t.Status.Phase)
+		</a>
+	} else {
+		<a class="panel-action" href={ TaskURL(t.Metadata.Name) }>
+			@atoms.Icon(atoms.IconTasks)
+			<span>{ verb } in <span class="mono">{ t.Metadata.Name }</span></span>
+			@phaseBadge(t.Status.Phase)
+		</a>
+	}
+}
+
 // ChartUpgradeAction links the task upgrading a chart or offers to start one
 // if any dependency has an update.
 templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 	switch  {
 		case upgrade.Active != nil:
-			<a class="panel-action" href={ TaskURL(upgrade.Active.Metadata.Name) }>
-				@atoms.Icon(atoms.IconTasks)
-				<span>Upgrading in <span class="mono">{ upgrade.Active.Metadata.Name }</span></span>
-				@phaseBadge(upgrade.Active.Status.Phase)
-			</a>
+			@activeTaskAction(*upgrade.Active, "Upgrading")
 		case c.Status.Updates == 0:
 		case !upgrade.Enabled:
 			<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">
@@ -255,11 +269,7 @@ templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
 templ ChartReleaseAction(c chart.Chart, release ChartRelease) {
 	switch  {
 		case release.Active != nil:
-			<a class="panel-action" href={ TaskURL(release.Active.Metadata.Name) }>
-				@atoms.Icon(atoms.IconTasks)
-				<span>Releasing in <span class="mono">{ release.Active.Metadata.Name }</span></span>
-				@phaseBadge(release.Active.Status.Phase)
-			</a>
+			@activeTaskAction(*release.Active, "Releasing")
 		case release.Outdated() == 0:
 		case !release.Enabled:
 			<button class="button button-small" type="button" disabled title="Tasks require a GitHub App.">

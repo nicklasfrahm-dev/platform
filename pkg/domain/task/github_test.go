@@ -78,9 +78,14 @@ func newFakeGitHub() *fakeGitHub {
 			},
 			// The open pull requests, of which #7 is merged automatically.
 			"GET " + repoPath + "pulls": {body: `[
-				{"number":7,"state":"open","auto_merge":{"merge_method":"squash"}},
+				{"number":7,"state":"open","auto_merge":{"merge_method":"squash"},"head":{"sha":"head7"}},
 				{"number":3,"state":"open","auto_merge":null}
 			]`},
+			// The checks of #7 are still running.
+			"GET " + repoPath + "commits/head7/check-runs": {body: `{"check_runs":[
+				{"status":"completed","conclusion":"success"},
+				{"status":"in_progress","conclusion":null}
+			]}`},
 		},
 	}
 }
@@ -308,7 +313,10 @@ func TestGitHubList(t *testing.T) {
 	}
 
 	want := []listedTask{
-		{id: taskID, phase: task.TaskPhaseRunning, state: task.PullRequestStateOpen, autoMerge: true},
+		{
+			id: taskID, phase: task.TaskPhaseRunning, state: task.PullRequestStateOpen,
+			autoMerge: true, checks: task.PullRequestChecksPending,
+		},
 		{id: mergedID, phase: task.TaskPhaseCompleted, state: task.PullRequestStateMerged},
 		{id: closedID, phase: task.TaskPhaseFailed, state: task.PullRequestStateClosed},
 	}
@@ -327,6 +335,7 @@ type listedTask struct {
 	id        string
 	phase     task.TaskPhase
 	state     task.PullRequestState
+	checks    task.PullRequestChecks
 	autoMerge bool
 }
 
@@ -336,6 +345,10 @@ func checkListed(t *testing.T, got task.Task, want listedTask) {
 	if got.Metadata.Name != want.id || got.Status.Phase != want.phase || got.Status.PullRequest.State != want.state {
 		t.Errorf("got %s %s %s, want %s %s %s", got.Metadata.Name, got.Status.Phase,
 			got.Status.PullRequest.State, want.id, want.phase, want.state)
+	}
+
+	if got.Status.PullRequest.Checks != want.checks {
+		t.Errorf("got checks %q of %s, want %q", got.Status.PullRequest.Checks, want.id, want.checks)
 	}
 
 	if got.Status.PullRequest.AutoMerge != want.autoMerge {
@@ -382,6 +395,34 @@ func TestNewGitHubRepositoryURL(t *testing.T) {
 		_, err := task.NewGitHub("https://api.github.com", testCase.url, "main", staticToken{})
 		if !errors.Is(err, testCase.err) {
 			t.Errorf("got %v for %s, want %v", err, testCase.url, testCase.err)
+		}
+	}
+}
+
+func TestChecksState(t *testing.T) {
+	t.Parallel()
+
+	const completed = "completed"
+
+	passed := task.CheckRun{Status: completed, Conclusion: "success"}
+	skipped := task.CheckRun{Status: completed, Conclusion: "skipped"}
+	running := task.CheckRun{Status: "in_progress"}
+	failed := task.CheckRun{Status: completed, Conclusion: "failure"}
+
+	tests := []struct {
+		name string
+		runs []task.CheckRun
+		want task.PullRequestChecks
+	}{
+		{name: "no runs"},
+		{name: "passed", runs: []task.CheckRun{passed, skipped}, want: task.PullRequestChecksPassed},
+		{name: "running", runs: []task.CheckRun{passed, running}, want: task.PullRequestChecksPending},
+		{name: "failed while running", runs: []task.CheckRun{running, failed}, want: task.PullRequestChecksFailed},
+	}
+
+	for _, testCase := range tests {
+		if got := task.ChecksState(testCase.runs); got != testCase.want {
+			t.Errorf("%s: got %q, want %q", testCase.name, got, testCase.want)
 		}
 	}
 }

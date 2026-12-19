@@ -55,3 +55,11 @@ func SettleSteps(steps []TaskStep, phase TaskStepPhase, at time.Time) []TaskStep
 func WithRecorded(task, before Task) Task {
 	return withRecorded(task, before)
 }
+
+// CheckRun is a check run of a commit.
+type CheckRun = checkRun
+
+// ChecksState sums up the check runs of a commit.
+func ChecksState(runs []CheckRun) PullRequestChecks {
+	return checksState(runs)
+}

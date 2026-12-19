@@ -1019,6 +1019,166 @@ a.release-log-tag:hover {
   margin-left: 6px;
 }
 
+/* The share of the steps that succeeded, which grows as updates morph in. */
+.steps-progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px 4px;
+}
+
+.steps-progress-track {
+  flex: 1;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border);
+}
+
+.steps-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--info-fg);
+  transition: width 300ms var(--ease);
+}
+
+.steps-progress-success .steps-progress-bar {
+  background: var(--success-fg);
+}
+
+.steps-progress-danger .steps-progress-bar {
+  background: var(--danger-fg);
+}
+
+.steps-progress-label {
+  min-width: 4ch;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .steps-progress-bar {
+    transition: none;
+  }
+}
+
+/* The steps of an executed task, in the order it runs them. */
+.steps {
+  margin: 0;
+  padding: 4px 18px;
+  list-style: none;
+}
+
+.step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.step + .step {
+  border-top: 1px solid var(--border);
+}
+
+.step-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+
+.step-succeeded .step-marker {
+  color: var(--success-fg);
+}
+
+.step-failed .step-marker {
+  color: var(--danger-fg);
+}
+
+.step-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.step-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  min-width: 0;
+}
+
+.step-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.step-pending .step-name {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.step-target {
+  color: var(--muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.step-time {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* The steps that did not start yet are collapsed below the log. */
+.steps + .steps-pending {
+  border-top: 1px solid var(--border);
+}
+
+/* The chevron sits in the column of the markers of the steps and points
+   down once the steps are shown. */
+.steps-pending > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 18px;
+  color: var(--muted);
+  font-size: 12.5px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.steps-pending > summary::-webkit-details-marker {
+  display: none;
+}
+
+.steps-pending > summary > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--faint);
+  transition: transform 120ms var(--ease);
+}
+
+.steps-pending[open] > summary > .icon {
+  transform: rotate(90deg);
+}
+
+.steps-pending > summary:hover,
+.steps-pending > summary:hover > .icon {
+  color: var(--text);
+}
+
+.steps-pending > .steps {
+  padding-top: 0;
+}
+
 .section {
   display: grid;
   gap: 12px;

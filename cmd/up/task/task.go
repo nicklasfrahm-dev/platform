@@ -183,6 +183,14 @@ func (s *session) status(ctx context.Context, id string) error {
 		fmt.Fprintf(&out, "Commit:        %s (%s)\n", cmp.Or(commit.Url, commit.Sha), commit.Title)
 	}
 
+	if len(status.Steps) > 0 {
+		fmt.Fprintln(&out, "Steps:")
+
+		for _, step := range status.Steps {
+			fmt.Fprintf(&out, "  %-10s %-15s %s\n", step.Phase, step.Name, step.Target)
+		}
+	}
+
 	if status.Message != "" {
 		fmt.Fprintf(&out, "Message:       %s\n", status.Message)
 	}

@@ -152,6 +152,17 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 
 	task.Status.Commit = plan.Plan.Commit
 
+	// Workflows that recorded their plan before the steps were recorded
+	// resume without recording them, as they recorded other steps since.
+	patched, err := ctx.Patched(stepsPatch)
+	if err != nil {
+		return s.fail(ctx, task, err)
+	}
+
+	if patched {
+		task.Status.Steps = pendingSteps(plan.Plan.Steps)
+	}
+
 	err = s.recordPlanned(ctx, task)
 	if err != nil {
 		return s.fail(ctx, task, err)
@@ -164,7 +175,9 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 		slog.String("plan", string(plan.Plan.Data)),
 	)
 
-	err = executor.Execute(ctx, task.Spec, plan.Plan.Data)
+	progress := &stepProgress{service: s, task: &task, enabled: patched}
+
+	err = executor.Execute(ctx, task.Spec, plan.Plan.Data, progress)
 	if err != nil {
 		return s.fail(ctx, task, fmt.Errorf("failed to execute task: %w", err))
 	}
@@ -216,6 +229,7 @@ func (s *Service) completed(ctx workflow.Context, task Task) (runOutput, error) 
 
 	_, err := workflow.Step(ctx, "publish-completed", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
+		task.Status.Steps = settleSteps(task.Status.Steps, TaskStepPhaseSucceeded, task.Status.UpdatedAt)
 
 		_, err := s.put(ctx, task)
 		if err != nil {
@@ -405,6 +419,7 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 
 	_, publishErr := workflow.Step(ctx, "publish-failure", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
+		task.Status.Steps = settleSteps(task.Status.Steps, TaskStepPhaseFailed, task.Status.UpdatedAt)
 
 		_, err := s.put(ctx, task)
 		if err != nil {

@@ -69,7 +69,7 @@ func subscribe(
 	secretService *secret.Service,
 	artifacts *registry.Cache,
 	refreshes *pubsub.Broker[struct{}],
-	scans *vulnerability.Service,
+	scans []eventbus.Subscription,
 	argoCD *argocd.Notifier,
 	rollouts *rollout.Handler,
 ) error {
@@ -109,7 +109,7 @@ func subscribe(
 		},
 	}
 
-	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), scanSubscriptions(scans),
+	subscriptions = slices.Concat(subscriptions, artifactSubscriptions(artifacts), scans,
 		argoCDSubscriptions(argoCD), rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
@@ -122,13 +122,33 @@ func subscribe(
 	return nil
 }
 
-// scanSubscriptions show the scans that any replica saved on every replica.
-func scanSubscriptions(scans *vulnerability.Service) []eventbus.Subscription {
-	return []eventbus.Subscription{{
+// scanSubscriptions show the scans that any replica saved on every replica
+// and, if this replica may scan, scan as soon as the artifacts changed.
+func scanSubscriptions(scans *vulnerability.Service, loop *vulnerability.Loop) []eventbus.Subscription {
+	invalidateScans := eventbus.Subscription{
 		Name:     "invalidate-scans",
 		Types:    vulnerability.EventTypes,
 		Delivery: eventbus.Broadcast,
 		Handler:  invalidate(scans.Invalidate),
+	}
+
+	if loop == nil {
+		return []eventbus.Subscription{invalidateScans}
+	}
+
+	// The loop only scans on the replica that leads, so every replica wakes
+	// its own.
+	return []eventbus.Subscription{invalidateScans, {
+		Name:     "wake-scans",
+		Types:    []string{cache.EventRefreshed},
+		Delivery: eventbus.Broadcast,
+		Handler: func(_ context.Context, evt event.Event) error {
+			if evt.Subject() == cache.Artifacts.Name {
+				loop.Wake()
+			}
+
+			return nil
+		},
 	}}
 }
 
@@ -337,7 +357,7 @@ func startBus(
 	rollouts := newRolloutHandler(cfg, configService, secretService, taskService, logger)
 
 	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
-		domains.refreshes, domains.scans, argoCD, rollouts)
+		domains.refreshes, scanSubscriptions(domains.scans, domains.scanLoop), argoCD, rollouts)
 	if err != nil {
 		return nil, err
 	}
@@ -355,6 +375,8 @@ func startBus(
 
 	go resync(ctx, logger, resyncInterval, configService, taskService, secretService, warmers)
 
+	scansDone := runScans(ctx, domains.scanLoop)
+
 	go func() {
 		defer close(done)
 
@@ -367,7 +389,28 @@ func startBus(
 	return func() {
 		cancel()
 		<-done
+		<-scansDone
 	}, nil
+}
+
+// runScans runs the loop that scans images until ctx is done, unless loop
+// is nil. The returned channel is closed once the loop returned.
+func runScans(ctx context.Context, loop *vulnerability.Loop) <-chan struct{} {
+	done := make(chan struct{})
+
+	if loop == nil {
+		close(done)
+
+		return done
+	}
+
+	go func() {
+		defer close(done)
+
+		loop.Run(ctx)
+	}()
+
+	return done
 }
 
 // resync checks the sources that may change without an event whenever their

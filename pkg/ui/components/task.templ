@@ -3,6 +3,7 @@ package components
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -127,6 +128,9 @@ templ TaskDetail(t task.Task) {
 			} else {
 				@pullRequestPanel(t)
 			}
+			if len(t.Status.Steps) > 0 {
+				@taskSteps(t.Status.Steps)
+			}
 		</div>
 		<aside class="detail-aside">
 			@IconPanel(atoms.IconInfo, "Details", nil) {
@@ -172,6 +176,97 @@ templ rolloutCommit(t task.Task) {
 		} else {
 			@Empty(atoms.IconCommit, "No commit", "The rollout has not planned its commit yet.")
 		}
+	}
+}
+
+// taskSteps shows the steps of an executed task as a log, the latest first,
+// with how many of them succeeded. The steps that did not start yet are
+// collapsed below in the order they run, and stay open once the viewer
+// opened them.
+templ taskSteps(steps []task.TaskStep) {
+	@IconPanel(atoms.IconTasks, "Steps", atoms.Badge(stepCount(steps), stepsTone(steps))) {
+		@stepsProgress(steps)
+		{{ started, pending := stepLog(steps) }}
+		if len(started) > 0 {
+			<ol class="steps">
+				for _, step := range started {
+					@stepItem(step)
+				}
+			</ol>
+		}
+		if len(pending) > 0 {
+			<details id="steps-pending" class="steps-pending" data-keep-open>
+				<summary>
+					@atoms.Icon(atoms.IconChevron)
+					{ pendingLabel(len(pending)) }
+				</summary>
+				<ol class="steps">
+					for _, step := range pending {
+						@stepItem(step)
+					}
+				</ol>
+			</details>
+		}
+	}
+}
+
+// stepsProgress shows how many of the steps succeeded as a bar and a
+// percentage, in the tone of the steps.
+templ stepsProgress(steps []task.TaskStep) {
+	{{ percent := stepPercent(steps) }}
+	<div
+		class={ "steps-progress", "steps-progress-" + string(stepsTone(steps)) }
+		role="progressbar"
+		aria-label="Progress of the steps"
+		aria-valuemin="0"
+		aria-valuemax="100"
+		aria-valuenow={ strconv.Itoa(percent) }
+	>
+		<span class="steps-progress-track">
+			<span class="steps-progress-bar" style={ "width: " + strconv.Itoa(percent) + "%" }></span>
+		</span>
+		<span class="steps-progress-label">{ strconv.Itoa(percent) }%</span>
+	</div>
+}
+
+// stepItem shows a step. Its ID is its position in the plan, so that morphing
+// an update moves the step instead of rendering it again.
+templ stepItem(step loggedStep) {
+	<li id={ "step-" + strconv.Itoa(step.index) } class={ "step", "step-" + strings.ToLower(string(step.Phase)) }>
+		<span class="step-marker" title={ string(step.Phase) }>
+			@stepMarker(step.Phase)
+		</span>
+		<span class="step-body">
+			<span class="step-name">{ step.Name }</span>
+			<span class="mono step-target">{ step.Target }</span>
+		</span>
+		<span class="step-time">
+			@stepTime(step.TaskStep)
+		</span>
+	</li>
+}
+
+// stepMarker shows the phase of a step.
+templ stepMarker(phase task.TaskStepPhase) {
+	switch phase {
+		case task.TaskStepPhaseRunning:
+			@atoms.Spinner()
+		case task.TaskStepPhaseSucceeded:
+			@atoms.Icon(atoms.IconCheck)
+		case task.TaskStepPhaseFailed:
+			@atoms.Icon(atoms.IconAlert)
+		default:
+			<span class="step-dot"></span>
+	}
+}
+
+// stepTime shows how long a step took, or since when it runs.
+templ stepTime(step task.TaskStep) {
+	if step.StartedAt != nil && step.CompletedAt != nil {
+		{ formatDuration(step.CompletedAt.Sub(*step.StartedAt)) }
+	} else if step.StartedAt != nil {
+		{ "started " }
+		@atoms.Timestamp(*step.StartedAt)
 	}
 }
 
@@ -328,6 +423,97 @@ func phaseTone(phase task.TaskPhase) atoms.Tone {
 	default:
 		return atoms.ToneNeutral
 	}
+}
+
+// loggedStep is a step with its position in the plan of its task.
+type loggedStep struct {
+	task.TaskStep
+
+	index int
+}
+
+// stepLog returns the steps that started, the latest first, and the steps
+// that are pending, in the order they run.
+func stepLog(steps []task.TaskStep) ([]loggedStep, []loggedStep) {
+	var started, pending []loggedStep
+
+	for i := len(steps) - 1; i >= 0; i-- {
+		if steps[i].Phase != task.TaskStepPhasePending {
+			started = append(started, loggedStep{TaskStep: steps[i], index: i})
+		}
+	}
+
+	for i, step := range steps {
+		if step.Phase == task.TaskStepPhasePending {
+			pending = append(pending, loggedStep{TaskStep: step, index: i})
+		}
+	}
+
+	return started, pending
+}
+
+// pendingLabel describes how many steps are pending.
+func pendingLabel(count int) string {
+	if count == 1 {
+		return "1 pending step"
+	}
+
+	return strconv.Itoa(count) + " pending steps"
+}
+
+// stepCount counts the steps that succeeded of all steps, such as 2/6.
+func stepCount(steps []task.TaskStep) string {
+	return strconv.Itoa(succeededSteps(steps)) + "/" + strconv.Itoa(len(steps))
+}
+
+// stepPercent is the percentage of the steps that succeeded, rounded down,
+// so that it only shows 100% once all of them succeeded.
+func stepPercent(steps []task.TaskStep) int {
+	if len(steps) == 0 {
+		return 0
+	}
+
+	return succeededSteps(steps) * 100 / len(steps) //nolint:mnd // A percentage.
+}
+
+// succeededSteps counts the steps that succeeded.
+func succeededSteps(steps []task.TaskStep) int {
+	succeeded := 0
+
+	for _, step := range steps {
+		if step.Phase == task.TaskStepPhaseSucceeded {
+			succeeded++
+		}
+	}
+
+	return succeeded
+}
+
+// stepsTone is the tone of the progress of steps: danger once one failed,
+// success once all succeeded.
+func stepsTone(steps []task.TaskStep) atoms.Tone {
+	succeeded := 0
+
+	for _, step := range steps {
+		switch step.Phase {
+		case task.TaskStepPhaseFailed:
+			return atoms.ToneDanger
+		case task.TaskStepPhaseSucceeded:
+			succeeded++
+		case task.TaskStepPhasePending, task.TaskStepPhaseRunning:
+		}
+	}
+
+	if succeeded == len(steps) {
+		return atoms.ToneSuccess
+	}
+
+	return atoms.ToneInfo
+}
+
+// formatDuration formats how long a step took to the second, such as 3m12s.
+func formatDuration(d time.Duration) string {
+	return d.Round(time.Second).String()
 }
 
 // TaskTargetURL returns the UI page of the object a task changes, or the page

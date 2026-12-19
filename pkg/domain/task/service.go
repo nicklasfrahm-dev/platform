@@ -81,8 +81,18 @@ type Executor interface {
 	// Plan returns the plan of a task.
 	Plan(ctx context.Context, spec TaskSpec) (Plan, error)
 	// Execute executes the plan of a task in steps of ctx, which must be
-	// idempotent, as they run again if they were interrupted.
-	Execute(ctx workflow.Context, spec TaskSpec, plan json.RawMessage) error
+	// idempotent, as they run again if they were interrupted. It reports
+	// every step of the plan that it starts to progress, in order.
+	Execute(ctx workflow.Context, spec TaskSpec, plan json.RawMessage, progress Progress) error
+}
+
+// Progress records the progress of an executed task through the steps of its
+// plan.
+type Progress interface {
+	// Start records that the step of the plan at index starts, which
+	// completes the step that runs before it. It runs as a step of ctx, so
+	// it is called from the workflow, never from inside a step.
+	Start(ctx workflow.Context, index int) error
 }
 
 // Plan is the plan of an executed task.
@@ -90,6 +100,9 @@ type Plan struct {
 	// Commit is the commit of the configuration that the task executes, if
 	// any, which titles the task in place of a pull request.
 	Commit *TaskCommit `json:"commit,omitempty"`
+	// Steps are the steps that Execute executes the plan in, in order, which
+	// the task shows as pending until Execute starts them.
+	Steps []TaskStep `json:"steps,omitempty"`
 	// Data is what Execute executes. It is recorded as JSON, so it must hold
 	// no secrets.
 	Data json.RawMessage `json:"data,omitempty"`
@@ -514,6 +527,10 @@ func (s *Service) reconcile(ctx context.Context) error {
 		before, known := previous[task.Metadata.Name]
 		if known && sameStatus(before.Status, task.Status) {
 			continue
+		}
+
+		if known {
+			task = withRecorded(task, before)
 		}
 
 		stored, err := s.put(ctx, task)

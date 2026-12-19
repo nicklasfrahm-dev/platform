@@ -25,7 +25,8 @@ import (
 // another: a node that is behind is told to upgrade once all nodes are ready
 // and awaited until it runs the new version, then its config is applied,
 // which also changes its settings and version of Kubernetes, and awaited
-// until it is ready. As the workflow of the task is durable, a rollout that
+// until it is ready. The plan lists these steps, which the task shows as
+// its progress. As the workflow of the task is durable, a rollout that
 // drains the node of the replica running it resumes on another replica,
 // after its last completed step.
 type Rollouts struct {
@@ -69,7 +70,34 @@ func (r *Rollouts) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, err
 		return task.Plan{}, fmt.Errorf("failed to encode plan: %w", err)
 	}
 
-	return task.Plan{Commit: commitOf(snapshot.Revision), Data: raw}, nil
+	return task.Plan{Commit: commitOf(snapshot.Revision), Steps: planSteps(plan), Data: raw}, nil
+}
+
+// The steps that a rollout reports for every node, see planSteps.
+const (
+	stepUpgradeTalos   = "UpgradeTalos"
+	stepWaitForUpgrade = "WaitForUpgrade"
+	stepApplyConfig    = "ApplyConfig"
+)
+
+// planSteps returns the steps that Execute reports for plan, in the order it
+// starts them: for every node, its upgrade and the wait for it if the node is
+// behind, then the application of its config.
+func planSteps(plan talos.RolloutPlan) []task.TaskStep {
+	steps := make([]task.TaskStep, 0, len(plan.Nodes))
+
+	for _, node := range plan.Nodes {
+		if node.Upgrade() {
+			steps = append(steps,
+				task.TaskStep{Name: stepUpgradeTalos, Target: node.Label(), Phase: task.TaskStepPhasePending},
+				task.TaskStep{Name: stepWaitForUpgrade, Target: node.Label(), Phase: task.TaskStepPhasePending},
+			)
+		}
+
+		steps = append(steps, task.TaskStep{Name: stepApplyConfig, Target: node.Label(), Phase: task.TaskStepPhasePending})
+	}
+
+	return steps
 }
 
 // commitOf returns the commit of revision, titled by the first line of its
@@ -105,8 +133,11 @@ func commitURL(revision configuration.Revision) string {
 	return repository.String() + "/commit/" + revision.Commit
 }
 
-// Execute implements task.Executor.
-func (r *Rollouts) Execute(ctx workflow.Context, spec task.TaskSpec, raw json.RawMessage) error {
+// Execute implements task.Executor. It reports the steps of planSteps to
+// progress as it starts them.
+func (r *Rollouts) Execute(
+	ctx workflow.Context, spec task.TaskSpec, raw json.RawMessage, progress task.Progress,
+) error {
 	plan, err := workflow.Decode[talos.RolloutPlan](raw)
 	if err != nil {
 		return err
@@ -115,16 +146,33 @@ func (r *Rollouts) Execute(ctx workflow.Context, spec task.TaskSpec, raw json.Ra
 	logger := r.opts.Logger.With(slog.String("cluster", plan.Cluster),
 		slog.String("talosVersion", plan.TalosVersion), slog.String("kubernetesVersion", plan.KubernetesVersion))
 
+	next := 0
+	start := func(node talos.NodeRollout) error {
+		err := progress.Start(ctx, next)
+		next++
+
+		if err != nil {
+			return fmt.Errorf("failed to record progress of %s: %w", node.Label(), err)
+		}
+
+		return nil
+	}
+
 	for _, node := range plan.Nodes {
 		attrs := make([]any, 0, 4) //nolint:mnd // The attributes of a node and its outcome.
 		attrs = append(attrs, slog.String("pool", node.Pool), slog.String("node", node.Name),
 			slog.String("host", node.Host))
 
 		if node.Upgrade() {
-			err := r.upgrade(ctx, logger, spec, plan, node, attrs)
+			err := r.upgrade(ctx, logger, spec, plan, node, attrs, start)
 			if err != nil {
 				return err
 			}
+		}
+
+		err := start(node)
+		if err != nil {
+			return err
 		}
 
 		maintenance, err := workflow.Step(ctx, "apply/"+node.Label(), func(ctx context.Context) (bool, error) {
@@ -146,7 +194,8 @@ func (r *Rollouts) Execute(ctx workflow.Context, spec task.TaskSpec, raw json.Ra
 }
 
 // upgrade upgrades a node of plan in a step that tells it to upgrade and a
-// step that waits until it runs the version of Talos of plan.
+// step that waits until it runs the version of Talos of plan, each started
+// with start.
 func (r *Rollouts) upgrade(
 	ctx workflow.Context,
 	logger *slog.Logger,
@@ -154,8 +203,14 @@ func (r *Rollouts) upgrade(
 	plan talos.RolloutPlan,
 	node talos.NodeRollout,
 	attrs []any,
+	start func(talos.NodeRollout) error,
 ) error {
 	attrs = append(attrs, slog.String("from", node.From), slog.String("image", node.Image))
+
+	err := start(node)
+	if err != nil {
+		return err
+	}
 
 	upgraded, err := workflow.Step(ctx, "upgrade/"+node.Label(), func(ctx context.Context) (bool, error) {
 		src, bundle, err := r.source(ctx, spec.Application)
@@ -173,6 +228,11 @@ func (r *Rollouts) upgrade(
 		logger.InfoContext(ctx, "Upgrading node", attrs...)
 	} else {
 		logger.InfoContext(ctx, "Node already runs the version of Talos", attrs...)
+	}
+
+	err = start(node)
+	if err != nil {
+		return err
 	}
 
 	_, err = workflow.Step(ctx, "upgraded/"+node.Label(), func(ctx context.Context) (struct{}, error) {

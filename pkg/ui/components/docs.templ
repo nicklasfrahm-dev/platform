@@ -12,6 +12,7 @@ import (
 // reference. The schemas are collapsed unless one of them is active.
 templ DocsNav(ref *apidocs.Reference, active string) {
 	<nav class="nav docs-nav" aria-label="API reference">
+		@docsNavItem("/app/", atoms.IconArrowLeft, "Back to the app", false)
 		@docsNavItem(DocsURL, atoms.IconBook, "Overview", active == "")
 		for _, group := range ref.Groups {
 			<p class="nav-section">{ group.Name }</p>

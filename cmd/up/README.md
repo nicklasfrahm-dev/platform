@@ -460,7 +460,12 @@ The domains are:
   such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
-  requests. Without it, tasks are disabled.
+  requests. Without it, tasks are disabled. Read access to **Checks** shows
+  whether the checks of the open pull requests of tasks run, passed or
+  failed (`checks` of the pull request), read from the check runs of their
+  head when the tasks are reconciled, so that the to do list of the overview
+  shows a pull request that is merged automatically as waiting for CI or
+  with failed checks. Without it, the state of the checks is unknown.
 - **registry**: OCI artifacts in the GitHub Container Registry that belong
   to the configuration repository, such as the images of services and the
   published charts, read from the packages API of GitHub as the GitHub App.

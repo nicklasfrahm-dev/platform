@@ -171,8 +171,44 @@ type pullRequest struct {
 	MergedAt  *time.Time `json:"merged_at"`  //nolint:tagliatelle // Defined by the GitHub API.
 	Labels    []label    `json:"labels"`
 	// AutoMerge is set if the pull request is merged automatically. GitHub's
-	// issue resources do not have it.
+	// issue resources do not have it, nor the head.
 	AutoMerge *struct{} `json:"auto_merge"` //nolint:tagliatelle // Defined by the GitHub API.
+	Head      struct {
+		SHA string `json:"sha"`
+	} `json:"head"`
+}
+
+// checkRun is a check run of a commit, such as a job of a workflow.
+type checkRun struct {
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+}
+
+// passingConclusions are the conclusions of check runs that do not keep a
+// pull request from being merged.
+//
+//nolint:gochecknoglobals // A fixed set, like a constant.
+var passingConclusions = []string{"success", "neutral", "skipped"}
+
+// checksState sums up the check runs of a commit: failed if any failed,
+// pending while any runs and passed otherwise. Without runs, it is unknown.
+func checksState(runs []checkRun) PullRequestChecks {
+	if len(runs) == 0 {
+		return ""
+	}
+
+	state := PullRequestChecksPassed
+
+	for _, run := range runs {
+		switch {
+		case run.Status != "completed":
+			state = PullRequestChecksPending
+		case !slices.Contains(passingConclusions, run.Conclusion):
+			return PullRequestChecksFailed
+		}
+	}
+
+	return state
 }
 
 // label is a label of an issue or pull request.
@@ -211,7 +247,7 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		return nil, err
 	}
 
-	autoMerge, err := g.autoMerge(ctx)
+	open, err := g.openPullRequests(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +260,12 @@ func (g *GitHub) List(ctx context.Context) ([]Task, error) {
 		}
 
 		item.MergedAt = item.PullRequest.MergedAt
-		if autoMerge[item.Number] {
-			item.AutoMerge = &struct{}{}
+		if pull, ok := open[item.Number]; ok {
+			item.AutoMerge, item.Head = pull.AutoMerge, pull.Head
 		}
 
 		if task, ok := toTask(item.pullRequest); ok {
-			tasks = append(tasks, task)
+			tasks = append(tasks, g.withChecks(ctx, task, item.Head.SHA))
 		}
 	}
 
@@ -252,7 +288,7 @@ func (g *GitHub) Get(ctx context.Context, name string) (Task, error) {
 
 	for _, pull := range pulls {
 		if task, ok := toTask(pull); ok && task.Metadata.Name == name {
-			return task, nil
+			return g.withChecks(ctx, task, pull.Head.SHA), nil
 		}
 	}
 
@@ -464,9 +500,10 @@ func (g *GitHub) Cancel(ctx context.Context, task Task, reason string) error {
 	return nil
 }
 
-// autoMerge returns the numbers of the most recent open pull requests that
-// are merged automatically, which GitHub's issue resources do not tell.
-func (g *GitHub) autoMerge(ctx context.Context) (map[int]bool, error) {
+// openPullRequests returns the most recent open pull requests by their
+// number, which tell whether they are merged automatically and their head,
+// unlike GitHub's issue resources.
+func (g *GitHub) openPullRequests(ctx context.Context) (map[int]pullRequest, error) {
 	query := url.Values{
 		keyState:    {stateOpen},
 		"sort":      {"created"},
@@ -481,15 +518,35 @@ func (g *GitHub) autoMerge(ctx context.Context) (map[int]bool, error) {
 		return nil, fmt.Errorf("failed to list open pull requests: %w", err)
 	}
 
-	enabled := make(map[int]bool, len(pulls))
-
+	open := make(map[int]pullRequest, len(pulls))
 	for _, pull := range pulls {
-		if pull.AutoMerge != nil {
-			enabled[pull.Number] = true
-		}
+		open[pull.Number] = pull
 	}
 
-	return enabled, nil
+	return open, nil
+}
+
+// withChecks records the state of the check runs of the head of a task's
+// open pull request. It stays unknown if they cannot be read, such as
+// without the Checks permission of the GitHub App, as the task is shown
+// without it.
+func (g *GitHub) withChecks(ctx context.Context, task Task, head string) Task {
+	pull := task.Status.PullRequest
+	if pull == nil || pull.State != PullRequestStateOpen || head == "" {
+		return task
+	}
+
+	var runs struct {
+		CheckRuns []checkRun `json:"check_runs"` //nolint:tagliatelle // Defined by the GitHub API.
+	}
+
+	err := g.do(ctx, http.MethodGet, g.repoPath("commits", head, "check-runs")+"?per_page="+
+		strconv.Itoa(listLimit), nil, &runs)
+	if err == nil {
+		pull.Checks = checksState(runs.CheckRuns)
+	}
+
+	return task
 }
 
 // openPullRequest returns the open pull request of a branch, if any.

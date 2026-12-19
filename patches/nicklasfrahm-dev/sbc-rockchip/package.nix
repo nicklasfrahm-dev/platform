@@ -84,10 +84,14 @@ let
   #     driver u-boot can't see the NVMe it has to boot from.
   #   - a boot order of SD card (mmc1), NVMe, USB, skipping the eMMC (mmc0), so
   #     whatever the eMMC holds never boots ahead of the NVMe.
+  #   - a patch that resets the NVMe with #PERST even when the link is still up
+  #     after a warm reset, with longer PCIe delays; without it, warm reboots
+  #     hang in PCI enumeration until the board is power-cycled.
   # u-boot-rockchip.bin is idbloader.img and u-boot.itb in one image, written at
   # sector 64.
   uboot = pkgsCross.aarch64-multiplatform.buildUBoot {
     defconfig = "nanopi-r5s-rk3568_defconfig";
+    extraPatches = [ ./uboot/0001-pci-pcie_dw_rockchip-reset-the-endpoint-on-warm-boot.patch ];
     extraConfig = ''
       CONFIG_PHY_ROCKCHIP_SNPS_PCIE3=y
       CONFIG_USE_PREBOOT=y

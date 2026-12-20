@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
@@ -66,5 +67,45 @@ func TestCleanupPreview(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestCleanupRunsGroupErrors(t *testing.T) {
+	t.Parallel()
+
+	const (
+		forbidden = "unexpected status 403 Forbidden"
+		invalid   = "invalid cleanup policy"
+	)
+
+	run := registry.CleanupRun{Errors: []registry.CleanupError{
+		{Artifact: "charts/argocd", Message: forbidden, Versions: 13},
+		{Artifact: "charts/dex", Message: forbidden, Versions: 1},
+		{Message: invalid},
+		{Artifact: "images/up", Message: forbidden, Versions: 2},
+	}}
+
+	var html strings.Builder
+
+	err := components.CleanupRuns([]registry.CleanupRun{run}).Render(t.Context(), &html)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The message that the artifacts share is shown once, with them below.
+	if got := strings.Count(html.String(), forbidden); got != 1 {
+		t.Fatalf("got the message %d times:\n%s", got, html.String())
+	}
+
+	for _, want := range []string{
+		"2 errors in 3 artifacts",
+		"deleted 0 versions · 2 errors",
+		`charts/argocd</a> <span>· 13 versions</span>`,
+		`charts/dex</a> <span>· 1 version</span>`,
+		`<p class="run-error-message">` + invalid + `</p>`,
+	} {
+		if !strings.Contains(html.String(), want) {
+			t.Fatalf("runs do not contain %q:\n%s", want, html.String())
+		}
 	}
 }

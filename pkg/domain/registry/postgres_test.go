@@ -46,7 +46,7 @@ func openTestStore(t *testing.T) *registry.Postgres {
 		t.Fatal(err)
 	}
 
-	_, err = conn.Exec(ctx, "TRUNCATE cleanup_policies, cleanup_state")
+	_, err = conn.Exec(ctx, "TRUNCATE cleanup_policies, cleanup_state, cleanup_runs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,6 +146,45 @@ func TestPostgresDeletePolicy(t *testing.T) {
 	err = store.DeletePolicy(ctx, imagesPolicy)
 	if !errors.Is(err, registry.ErrPolicyNotFound) {
 		t.Fatalf("got %v deleting a missing policy", err)
+	}
+}
+
+//nolint:paralleltest // The tests share the database.
+func TestPostgresRuns(t *testing.T) {
+	store := openTestStore(t)
+	ctx := t.Context()
+
+	storePolicies(t, store)
+
+	// The run of storePolicies and six more, one hour apart.
+	for hour := 1; hour <= 6; hour++ {
+		started := now().Add(time.Duration(hour) * time.Hour)
+
+		err := store.RecordRuns(ctx, map[string]registry.CleanupRun{
+			imagesPolicy: {StartedAt: started, FinishedAt: started, Deleted: hour},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	runs, err := store.ListRuns(ctx, imagesPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(runs) != registry.MaxCleanupRuns || runs[0].Deleted != 6 || runs[len(runs)-1].Deleted != 2 {
+		t.Fatalf("got runs %+v, want the 5 newest, newest first", runs)
+	}
+
+	err = store.DeletePolicy(ctx, imagesPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runs, err = store.ListRuns(ctx, imagesPolicy)
+	if err != nil || len(runs) != 0 {
+		t.Fatalf("got runs %+v and %v of a deleted policy", runs, err)
 	}
 }
 

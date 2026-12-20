@@ -344,13 +344,18 @@ func TestDeployedReferences(t *testing.T) {
 type memoryPolicies struct {
 	mu       sync.Mutex
 	policies map[string]registry.CleanupPolicy
+	// runs are the runs of every policy, newest first.
+	runs map[string][]registry.CleanupRun
 	err      error
 }
 
 var _ registry.CleanupStore = (*memoryPolicies)(nil)
 
 func newMemoryPolicies(policies ...registry.CleanupPolicy) *memoryPolicies {
-	store := &memoryPolicies{policies: make(map[string]registry.CleanupPolicy)}
+	store := &memoryPolicies{
+		policies: make(map[string]registry.CleanupPolicy),
+		runs:     make(map[string][]registry.CleanupRun),
+	}
 	for _, policy := range policies {
 		store.policies[policy.Metadata.Name] = policy
 	}
@@ -435,10 +440,19 @@ func (s *memoryPolicies) RecordRuns(_ context.Context, runs map[string]registry.
 		if stored, ok := s.policies[name]; ok {
 			stored.Status.LastRun = &run
 			s.policies[name] = stored
+			runs := append([]registry.CleanupRun{run}, s.runs[name]...)
+			s.runs[name] = runs[:min(len(runs), registry.MaxCleanupRuns)]
 		}
 	}
 
 	return nil
+}
+
+func (s *memoryPolicies) ListRuns(_ context.Context, name string) ([]registry.CleanupRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.runs[name]), nil
 }
 
 func (s *memoryPolicies) Exclusive(

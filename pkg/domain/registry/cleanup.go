@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -114,14 +115,14 @@ func (c *Cleanup) Apply(ctx context.Context) error {
 	}
 
 	for name, err := range invalid {
-		runs[name].Errors = append(runs[name].Errors, err.Error())
+		runs[name].Errors = append(runs[name].Errors, CleanupError{Message: err.Error()})
 	}
 
 	err = c.applyRules(ctx, rules, runs)
 	if err != nil {
 		// The policies show why they were not applied.
 		for _, run := range runs {
-			run.Errors = append(run.Errors, err.Error())
+			run.Errors = append(run.Errors, CleanupError{Message: err.Error()})
 		}
 	}
 
@@ -169,7 +170,7 @@ func (c *Cleanup) applyRules(ctx context.Context, rules rules, runs map[string]*
 				return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the artifact.
 			}
 
-			run.Errors = append(run.Errors, pkg.Name+": "+err.Error())
+			run.Errors = append(run.Errors, CleanupError{Artifact: pkg.Name, Message: err.Error()})
 		}
 	}
 
@@ -243,14 +244,14 @@ func (c *Cleanup) clean(
 
 	dependents := c.dependents(ctx, strings.ToLower(owner)+"/"+name, state.Versions, deletions)
 
-	var errs []error
+	var failures deleteFailures
 
 	for _, version := range deletions {
 		// The tagged version goes first, so that no version references a
 		// deleted one.
 		err := c.delete(ctx, owner, name, version)
 		if err != nil {
-			errs = append(errs, err)
+			failures.add(err)
 
 			continue
 		}
@@ -258,11 +259,83 @@ func (c *Cleanup) clean(
 		record(run, name, version)
 
 		for _, dependent := range dependents[version.Name] {
-			errs = append(errs, c.delete(ctx, owner, name, dependent))
+			failures.add(c.delete(ctx, owner, name, dependent))
 		}
 	}
 
-	return errors.Join(errs...)
+	if ctx.Err() != nil {
+		return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the versions.
+	}
+
+	run.Errors = append(run.Errors, failures.errors(name)...)
+
+	return nil
+}
+
+// deleteFailures counts the versions that could not be deleted by their
+// cause, such as missing permissions, so that one cause is reported once
+// instead of once per version.
+type deleteFailures struct {
+	causes []string
+	counts map[string]int
+}
+
+func (f *deleteFailures) add(err error) {
+	if err == nil {
+		return
+	}
+
+	// The cause leaves out which version failed.
+	cause := err
+
+	unwrapped := errors.Unwrap(err)
+	if unwrapped != nil {
+		cause = unwrapped
+	}
+
+	if f.counts == nil {
+		f.counts = make(map[string]int)
+	}
+
+	key := cause.Error()
+	if f.counts[key] == 0 {
+		f.causes = append(f.causes, key)
+	}
+
+	f.counts[key]++
+}
+
+// errors returns one error of an artifact per cause.
+func (f *deleteFailures) errors(artifact string) []CleanupError {
+	failures := make([]CleanupError, 0, len(f.causes))
+	for _, cause := range f.causes {
+		failures = append(failures, CleanupError{Artifact: artifact, Message: cause, Versions: f.counts[cause]})
+	}
+
+	return failures
+}
+
+// UnmarshalJSON decodes an error. Runs that were recorded before errors had
+// fields stored them as text, which becomes the message.
+func (e *CleanupError) UnmarshalJSON(data []byte) error {
+	var message string
+
+	err := json.Unmarshal(data, &message)
+	if err == nil {
+		*e = CleanupError{Message: message}
+
+		return nil
+	}
+
+	// A type without the method, so that the fields are decoded as usual.
+	type fields CleanupError
+
+	err = json.Unmarshal(data, (*fields)(e))
+	if err != nil {
+		return fmt.Errorf("failed to decode cleanup error: %w", err)
+	}
+
+	return nil
 }
 
 // delete deletes a version. Versions that are already gone are fine.

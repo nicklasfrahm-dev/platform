@@ -1249,6 +1249,124 @@ a.release-log-tag:hover {
   min-width: 0;
 }
 
+/* A stack spaces streamed content like the page, such as a tab bar and the
+   panels of its tabs. */
+.stack {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* A run of a cleanup policy is a panel that expands to show what it deleted. */
+.run > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.run > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run:not([open]) > summary {
+  border-bottom: none;
+}
+
+.run-summary .icon {
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--ease);
+}
+
+.run[open] .run-summary .icon {
+  transform: none;
+}
+
+/* The errors of a run are collapsed below its fields, one per artifact and
+   cause. */
+.run-errors {
+  margin: 12px 18px;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 13px;
+}
+
+.run-errors > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.run-errors > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-errors > summary .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.run-errors > summary .icon:last-child {
+  margin-left: auto;
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--ease);
+}
+
+.run-errors[open] > summary .icon:last-child {
+  transform: none;
+}
+
+.run-error-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 2px 12px 12px 36px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.run-error-message {
+  margin: 0;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.run-error-artifacts {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  list-style: disc;
+}
+
+.run-error-artifacts li::marker {
+  color: var(--danger-fg);
+}
+
+.run-error-artifacts a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.run-error-artifacts a:hover {
+  color: var(--danger-fg);
+  text-decoration: underline;
+}
+
+.run-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 13px;
+}
+
 /* ==========================================================================
    Tabs
    ========================================================================== */
@@ -3485,6 +3603,55 @@ select.input.input-inline {
 .search-placeholder {
   flex: 1;
   color: var(--faint);
+}
+
+/* The confirm dialog asks before requests such as deletions are sent. Its
+   body fills it, so that only clicks on the backdrop target the dialog. */
+.confirm {
+  width: min(440px, calc(100vw - 32px));
+  margin: 20vh auto auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+.confirm::backdrop {
+  background: rgba(10, 10, 10, 0.5);
+}
+
+.confirm-body {
+  display: grid;
+  gap: 8px;
+  padding: 20px;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.confirm-message {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* A quiet button next to a button that does something, such as Cancel. */
+.button-neutral {
+  background: var(--neutral-bg);
+  color: var(--text);
 }
 
 /* The palette is a modal dialog in the upper third of the window, like the

@@ -198,6 +198,27 @@ func (r *Router) DeleteCleanupPolicy(
 	return DeleteCleanupPolicy204Response{}, nil
 }
 
+// ListCleanupRuns implements StrictServerInterface.
+func (r *Router) ListCleanupRuns(
+	ctx context.Context,
+	req ListCleanupRunsRequestObject,
+) (ListCleanupRunsResponseObject, error) {
+	runs, err := r.policies.Runs(ctx, req.Name)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, fmt.Errorf("failed to list runs of cleanup policy: %w", err)
+		}
+
+		return ListCleanupRunsdefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	return ListCleanupRuns200JSONResponse(runs), nil
+}
+
 // ErrorStatus maps domain errors to HTTP status codes. Unknown errors are
 // reported as internal errors by the caller.
 func ErrorStatus(err error) (int, bool) {

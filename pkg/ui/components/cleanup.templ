@@ -30,6 +30,10 @@ const (
 	CleanupPoliciesTabURL = "/app/registry?" + TabParam + "=" + CleanupPoliciesTab
 	// artifactsTab is the tab of the registry page that lists the artifacts.
 	artifactsTab = "artifacts"
+	// cleanupPolicyTab is the tab of the page of a policy with its form.
+	cleanupPolicyTab = "policy"
+	// cleanupRunsTab is the tab of the page of a policy with its last runs.
+	cleanupRunsTab = "runs"
 
 	// CleanupNameURL renders the name that a display name is saved as.
 	CleanupNameURL = CleanupPoliciesURL + "/name"
@@ -161,6 +165,75 @@ func age(amount int, unit registry.AgeUnit) string {
 	}
 
 	return strconv.Itoa(amount) + " " + option.plural
+}
+
+// runResult summarizes what a run deleted, such as "deleted 2 versions".
+func runResult(run registry.CleanupRun) string {
+	result := "deleted " + plural(run.Deleted, "version")
+	if run.DryRun {
+		result = "would delete " + plural(run.Deleted, "version")
+	}
+
+	if len(run.Errors) > 0 {
+		result += " · " + plural(len(groupErrors(run.Errors)), "error")
+	}
+
+	return result
+}
+
+// errorGroup is an error message with the artifacts that failed with it.
+type errorGroup struct {
+	message   string
+	artifacts []registry.CleanupError
+}
+
+// groupErrors groups the errors of a run by their message, in the order they
+// first occurred, so that a message that many artifacts share, such as
+// missing permissions, is shown once.
+func groupErrors(errors []registry.CleanupError) []errorGroup {
+	var groups []errorGroup
+
+	index := make(map[string]int)
+
+	for _, failure := range errors {
+		i, ok := index[failure.Message]
+		if !ok {
+			i = len(groups)
+			index[failure.Message] = i
+			groups = append(groups, errorGroup{message: failure.Message})
+		}
+
+		if failure.Artifact != "" {
+			groups[i].artifacts = append(groups[i].artifacts, failure)
+		}
+	}
+
+	return groups
+}
+
+// errorSummary describes the errors of a run, such as "1 error in 3
+// artifacts".
+func errorSummary(groups []errorGroup) string {
+	artifacts := 0
+	for _, group := range groups {
+		artifacts += len(group.artifacts)
+	}
+
+	summary := plural(len(groups), "error")
+	if artifacts > 0 {
+		summary += " in " + plural(artifacts, "artifact")
+	}
+
+	return summary
+}
+
+// CleanupPolicyTabs are the tabs of the page of a stored policy: its form and
+// its last runs.
+func CleanupPolicyTabs() []Tab {
+	return []Tab{
+		{ID: cleanupPolicyTab, Label: "Policy", Icon: atoms.IconTrash, NoCount: true},
+		{ID: cleanupRunsTab, Label: "Runs", Icon: atoms.IconTasks, NoCount: true},
+	}
 }
 
 // conditionID returns the ID of the checkbox of a condition.
@@ -516,7 +589,10 @@ templ deleteCleanupPolicy(form CleanupForm) {
 			action={ templ.URL(cleanupDeleteURL(form.Name)) }
 			hx-post={ cleanupDeleteURL(form.Name) }
 			hx-target={ "#" + CleanupErrorID }
-			hx-confirm={ "Delete the cleanup policy " + form.Name + "?" }
+			hx-confirm={ "Delete the cleanup policy " + form.Title() + "? Its runs are deleted, too; the artifacts are not changed." }
+			data-confirm-title="Delete cleanup policy?"
+			data-confirm-label="Delete"
+			data-confirm-danger
 			hx-disabled-elt="find button"
 		>
 			<button class="button button-small button-danger" type="submit">
@@ -582,24 +658,39 @@ templ previewPanel(counted bool, count int) {
 	</section>
 }
 
-// CleanupRunDetail shows what a policy deleted when it was last applied, or
-// would have deleted in a dry run.
-templ CleanupRunDetail(policy registry.CleanupPolicy) {
-	@IconPanel(atoms.IconTasks, "Last run", policyMode(policy.Spec)) {
-		if policy.Status.LastRun == nil {
-			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour.")
-		} else {
-			@cleanupRun(*policy.Status.LastRun)
+// CleanupRuns lists the last runs of a policy, newest first, with what they
+// deleted or, in a dry run, would have deleted. Only the newest run is
+// expanded.
+templ CleanupRuns(runs []registry.CleanupRun) {
+	if len(runs) == 0 {
+		@Panel("", nil) {
+			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs are kept.")
 		}
+	}
+	for i, run := range runs {
+		<details class="panel run" open?={ i == 0 }>
+			<summary class="panel-header run-summary">
+				<span class="panel-title">
+					@atoms.Icon(atoms.IconChevronDown)
+					@atoms.Timestamp(run.FinishedAt)
+				</span>
+				<span class="run-meta">
+					<span class="muted">{ runResult(run) }</span>
+					if run.DryRun {
+						@atoms.Badge("dry run", atoms.ToneWarning)
+					} else {
+						@atoms.Badge("active", atoms.ToneSuccess)
+					}
+				</span>
+			</summary>
+			@cleanupRun(run)
+		</details>
 	}
 }
 
 // cleanupRun shows the result of applying a policy.
 templ cleanupRun(run registry.CleanupRun) {
 	@Fields() {
-		@Field("Finished") {
-			@atoms.Timestamp(run.FinishedAt)
-		}
 		@Field("Artifacts") {
 			{ strconv.Itoa(run.Artifacts) }
 		}
@@ -613,11 +704,34 @@ templ cleanupRun(run registry.CleanupRun) {
 			}
 		}
 	}
-	for _, problem := range run.Errors {
-		<div class="alert" role="alert">
-			@atoms.Icon(atoms.IconAlert)
-			<p class="alert-message">{ problem }</p>
-		</div>
+	if len(run.Errors) > 0 {
+		{{ groups := groupErrors(run.Errors) }}
+		<details class="run-errors">
+			<summary>
+				@atoms.Icon(atoms.IconAlert)
+				<span>{ errorSummary(groups) }</span>
+				@atoms.Icon(atoms.IconChevronDown)
+			</summary>
+			<ul class="run-error-list">
+				for _, group := range groups {
+					<li>
+						<p class="run-error-message">{ group.message }</p>
+						if len(group.artifacts) > 0 {
+							<ul class="run-error-artifacts">
+								for _, failure := range group.artifacts {
+									<li>
+										<a class="mono" href={ ArtifactURL(failure.Artifact) }>{ failure.Artifact }</a>
+										if failure.Versions > 0 {
+											<span>· { plural(failure.Versions, "version") }</span>
+										}
+									</li>
+								}
+							</ul>
+						}
+					</li>
+				}
+			</ul>
+		</details>
 	}
 	if len(run.Versions) > 0 {
 		<div class="table-wrap">

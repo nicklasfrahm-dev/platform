@@ -16,6 +16,8 @@ const (
 	KindCleanupPolicy = "CleanupPolicy"
 	// KindCleanupPolicyList is the kind of lists of cleanup policies.
 	KindCleanupPolicyList = "CleanupPolicyList"
+	// KindCleanupRunList is the kind of lists of runs of a cleanup policy.
+	KindCleanupRunList = "CleanupRunList"
 
 	// maxPolicyName is the maximum length of the name of a policy, like a
 	// Kubernetes label value.

@@ -582,6 +582,28 @@ paths:
           description: The cleanup policy was deleted.
         default:
           $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies/{name}/runs:
+    get:
+      tags:
+        - registry
+      operationId: listCleanupRuns
+      summary: List the last runs of a cleanup policy.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cleanup policy.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The last 5 runs of the cleanup policy, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupRunList"
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/tasks:
     get:
       tags:
@@ -1997,6 +2019,23 @@ components:
           # Omitted until the policy was applied for the first time.
           x-go-type-skip-optional-pointer: false
           $ref: "#/components/schemas/CleanupRun"
+    CleanupRunList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupRunList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupRun"
     CleanupRun:
       type: object
       description: The last cleanup of the artifacts that the policy matched.
@@ -2028,9 +2067,27 @@ components:
             $ref: "#/components/schemas/CleanedVersion"
         errors:
           type: array
-          description: Why artifacts or versions could not be cleaned up.
+          description: |
+            Why the policy, artifacts or versions could not be cleaned up. The
+            versions of an artifact that failed for the same reason are
+            reported once.
           items:
-            type: string
+            $ref: "#/components/schemas/CleanupError"
+    CleanupError:
+      type: object
+      required: [message]
+      properties:
+        artifact:
+          type: string
+          description: The artifact that could not be cleaned up. Omitted for errors of the whole run.
+          example: charts/argocd
+        message:
+          type: string
+          example: "GitHub API request failed: unexpected status 403 Forbidden: Resource not accessible by integration"
+        versions:
+          type: integer
+          description: The number of versions that could not be deleted. Omitted for errors that are not about deleting versions.
+          example: 13
     CleanedVersion:
       type: object
       required: [artifact, digest, tags, createdAt]

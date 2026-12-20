@@ -28,6 +28,8 @@ const (
 	migrationLockID = 0x75707267
 	// cleanupLockID is the advisory lock held by the replica that cleans up.
 	cleanupLockID = 0x7570636c
+	// MaxCleanupRuns is the number of runs kept per policy.
+	MaxCleanupRuns = 5
 
 	// policyColumns are the columns policies are read from, see scanPolicy.
 	policyColumns = "name, display_name, pattern, priority, older_than, older_than_unit, keep_latest, " +
@@ -49,6 +51,8 @@ type PolicyStore interface {
 	SetPolicy(ctx context.Context, name string, spec CleanupPolicySpec) (CleanupPolicy, error)
 	// DeletePolicy deletes a policy or returns ErrPolicyNotFound.
 	DeletePolicy(ctx context.Context, name string) error
+	// ListRuns returns the last runs of a policy, newest first.
+	ListRuns(ctx context.Context, name string) ([]CleanupRun, error)
 }
 
 // CleanupStore persists cleanup policies and coordinates the replicas that
@@ -177,6 +181,7 @@ func (p *Postgres) DeletePolicy(ctx context.Context, name string) error {
 }
 
 // RecordRuns implements CleanupStore.
+// The last MaxCleanupRuns runs of every policy are kept.
 func (p *Postgres) RecordRuns(ctx context.Context, runs map[string]CleanupRun) error {
 	batch := &pgx.Batch{}
 
@@ -187,14 +192,47 @@ func (p *Postgres) RecordRuns(ctx context.Context, runs map[string]CleanupRun) e
 		}
 
 		batch.Queue("UPDATE cleanup_policies SET last_run = $2 WHERE name = $1", name, data)
+		batch.Queue(`
+			INSERT INTO cleanup_runs (policy, started_at, run)
+			SELECT name, $2, $3 FROM cleanup_policies WHERE name = $1
+			ON CONFLICT (policy, started_at) DO UPDATE SET run = excluded.run`, name, run.StartedAt, data)
+		batch.Queue(`
+			DELETE FROM cleanup_runs WHERE policy = $1 AND started_at < (
+				SELECT started_at FROM cleanup_runs WHERE policy = $1
+				ORDER BY started_at DESC OFFSET $2 - 1 LIMIT 1
+			)`, name, MaxCleanupRuns)
 	}
 
-	err := p.pool.SendBatch(ctx, batch).Close()
+	err := pgx.BeginFunc(ctx, p.pool, func(transaction pgx.Tx) error {
+		return transaction.SendBatch(ctx, batch).Close()
+	})
 	if err != nil {
 		return fmt.Errorf("failed to record cleanup runs: %w", err)
 	}
 
 	return nil
+}
+
+// ListRuns implements PolicyStore.
+func (p *Postgres) ListRuns(ctx context.Context, name string) ([]CleanupRun, error) {
+	rows, err := p.pool.Query(ctx,
+		"SELECT run FROM cleanup_runs WHERE policy = $1 ORDER BY started_at DESC LIMIT $2", name, MaxCleanupRuns)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query runs of cleanup policy %s: %w", name, err)
+	}
+
+	runs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CleanupRun, error) {
+		var run CleanupRun
+
+		err := row.Scan(&run)
+
+		return run, err //nolint:wrapcheck // Wrapped below.
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to read runs of cleanup policy %s: %w", name, err)
+	}
+
+	return runs, nil
 }
 
 // Exclusive implements CleanupStore. The session lock is released when the

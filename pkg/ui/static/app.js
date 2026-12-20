@@ -589,6 +589,54 @@
     }
   });
 
+  // Requests of elements with hx-confirm are confirmed in the dialog of the
+  // page instead of the native confirm of the browser. The request is only
+  // sent when the button that confirms submits the dialog; Escape, Cancel and
+  // clicks on the backdrop drop it.
+  var confirmDialog = document.querySelector("[data-confirm-dialog]");
+  var pendingRequest = null;
+
+  document.addEventListener("htmx:confirm", function (event) {
+    if (!event.detail.question || !confirmDialog) {
+      return;
+    }
+
+    event.preventDefault();
+
+    var element = event.detail.elt;
+    var accept = confirmDialog.querySelector("[data-confirm-accept]");
+
+    confirmDialog.querySelector("[data-confirm-title]").textContent = element.dataset.confirmTitle || "Are you sure?";
+    confirmDialog.querySelector("[data-confirm-message]").textContent = event.detail.question;
+    accept.textContent = element.dataset.confirmLabel || "Confirm";
+    accept.classList.toggle("button-danger", "confirmDanger" in element.dataset);
+
+    pendingRequest = event.detail.issueRequest;
+    confirmDialog.showModal();
+  });
+
+  if (confirmDialog) {
+    confirmDialog.querySelector("form").addEventListener("submit", function (event) {
+      var request = pendingRequest;
+      pendingRequest = null;
+
+      if (request && event.submitter && event.submitter.value === "confirm") {
+        request(true);
+      }
+    });
+
+    confirmDialog.addEventListener("cancel", function () {
+      pendingRequest = null;
+    });
+
+    confirmDialog.addEventListener("click", function (event) {
+      if (event.target === confirmDialog) {
+        pendingRequest = null;
+        confirmDialog.close("cancel");
+      }
+    });
+  }
+
   // Tags that are not versions are hidden until they are shown. The choice is
   // kept while the server swaps in new content.
   var showHiddenTags = false;

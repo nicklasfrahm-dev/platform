@@ -55,6 +55,8 @@ type PolicyService interface {
 	Get(ctx context.Context, name string) (CleanupPolicy, error)
 	Set(ctx context.Context, name string, spec CleanupPolicySpec) (CleanupPolicy, error)
 	Delete(ctx context.Context, name string) error
+	// Runs returns the last runs of a policy, newest first.
+	Runs(ctx context.Context, name string) (CleanupRunList, error)
 	// Subscribe notifies the subscriber whenever policies may have changed.
 	Subscribe() (<-chan struct{}, func())
 }
@@ -148,6 +150,31 @@ func (p *Policies) Delete(ctx context.Context, name string) error {
 	p.changed(ctx, EventCleanupPolicyDeleted, name, uuid.NewString())
 
 	return nil
+}
+
+// Runs returns the last runs of a policy, newest first, or
+// ErrPolicyNotFound.
+func (p *Policies) Runs(ctx context.Context, name string) (CleanupRunList, error) {
+	_, err := p.store.GetPolicy(ctx, name)
+	if err != nil {
+		return CleanupRunList{}, err //nolint:wrapcheck // The store adds the context.
+	}
+
+	runs, err := p.store.ListRuns(ctx, name)
+	if err != nil {
+		return CleanupRunList{}, err //nolint:wrapcheck // The store adds the context.
+	}
+
+	if runs == nil {
+		runs = []CleanupRun{}
+	}
+
+	return CleanupRunList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindCleanupRunList,
+		Metadata:   meta.List(""),
+		Items:      runs,
+	}, nil
 }
 
 // Subscribe notifies the subscriber whenever policies may have changed.

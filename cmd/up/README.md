@@ -512,8 +512,9 @@ The domains are:
   manifests of a kept version cannot be read anonymously, untagged versions
   are kept. Every replica checks every 5 minutes whether an hour passed since
   the last cleanup, and the one that holds the advisory lock applies the
-  policies. Dry runs only list the versions they would delete. The result of
-  the last run is shown on the page of the policy. Deleting versions requires
+  policies. Dry runs only list the versions they would delete. The last 5
+  runs of a policy are kept in the table `cleanup_runs` and shown in the Runs
+  tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. Deleting versions requires
   the GitHub App to have write access to the **Packages** permission.
 
 ### Command line

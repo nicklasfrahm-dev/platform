@@ -2,6 +2,8 @@ package registry_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -34,6 +36,8 @@ func (s fsSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
 // deleted versions in order.
 type fakeVersions struct {
 	versions map[string][]registry.Version
+	// err fails every deletion.
+	err error
 
 	mu      sync.Mutex
 	deleted []int64
@@ -55,11 +59,15 @@ func (f *fakeVersions) Versions(_ context.Context, name string) (*registry.Versi
 	return &registry.VersionState{Owner: owner, Versions: f.versions[name]}, nil
 }
 
-func (f *fakeVersions) DeleteVersion(_ context.Context, _, _ string, id int64) error {
+func (f *fakeVersions) DeleteVersion(_ context.Context, _, name string, versionID int64) error {
+	if f.err != nil {
+		return fmt.Errorf("failed to delete version %d of %s: %w", versionID, name, f.err)
+	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.deleted = append(f.deleted, id)
+	f.deleted = append(f.deleted, versionID)
 
 	return nil
 }
@@ -211,6 +219,47 @@ func TestCleanupKeepsSharedManifestsIfUnknown(t *testing.T) {
 	}
 }
 
+func TestCleanupGroupsFailures(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryPolicies(cleanupPolicies()...)
+	versions := &fakeVersions{versions: cleanupVersions(), err: errUnavailable}
+
+	err := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}).Apply(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Both versions fail for the same reason, which is reported once.
+	run := store.lastRun(t, imagesPolicy)
+	want := registry.CleanupError{Artifact: upImage, Message: errUnavailable.Error(), Versions: 2}
+
+	if run.Deleted != 0 || len(run.Errors) != 1 || run.Errors[0] != want {
+		t.Fatalf("got run %+v, want the error %+v", run, want)
+	}
+}
+
+func TestCleanupErrorDecodesText(t *testing.T) {
+	t.Parallel()
+
+	var run registry.CleanupRun
+
+	data := `{"errors":["images/up: failed",{"artifact":"charts/dex","message":"denied","versions":3}]}`
+
+	err := json.Unmarshal([]byte(data), &run)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []registry.CleanupError{
+		{Message: "images/up: failed"},
+		{Artifact: "charts/dex", Message: "denied", Versions: 3},
+	}
+	if !slices.Equal(run.Errors, want) {
+		t.Fatalf("got errors %+v, want %+v", run.Errors, want)
+	}
+}
+
 func TestCleanupWithoutConfiguration(t *testing.T) {
 	t.Parallel()
 
@@ -274,7 +323,10 @@ type policyRouterTest struct {
 }
 
 func policyRouterTests() []policyRouterTest {
-	const charts = "/api/v1/cleanup-policies/charts"
+	const (
+		charts         = "/api/v1/cleanup-policies/charts"
+		notFoundPolicy = "cleanup policy not found"
+	)
 
 	return []policyRouterTest{
 		{
@@ -300,15 +352,23 @@ func policyRouterTests() []policyRouterTest {
 			method: http.MethodGet,
 			path:   "/api/v1/cleanup-policies/nope",
 			status: http.StatusNotFound,
-			want:   "cleanup policy not found",
+			want:   notFoundPolicy,
 		},
 		{name: "delete", method: http.MethodDelete, path: charts, status: http.StatusNoContent},
+		{name: "runs", method: http.MethodGet, path: charts + "/runs", status: http.StatusOK, want: `"items":[]`},
+		{
+			name:   "runs of missing",
+			method: http.MethodGet,
+			path:   "/api/v1/cleanup-policies/nope/runs",
+			status: http.StatusNotFound,
+			want:   notFoundPolicy,
+		},
 		{
 			name:   "delete missing",
 			method: http.MethodDelete,
 			path:   "/api/v1/cleanup-policies/nope",
 			status: http.StatusNotFound,
-			want:   "cleanup policy not found",
+			want:   notFoundPolicy,
 		},
 	}
 }

@@ -17,7 +17,7 @@ templ Registry(tab string) {
 		@components.PageHeader(components.Trail("registry", ""), atoms.IconPackage, "Registry", "The OCI artifacts published from the repository.") {
 			@atoms.Search("Search artifacts", "#artifacts")
 		}
-		<div sse-swap="artifacts">
+		<div class="stack" sse-swap="artifacts">
 			@atoms.Skeleton(4)
 		</div>
 	}
@@ -26,34 +26,45 @@ templ Registry(tab string) {
 // CleanupPolicy creates a cleanup policy or edits a stored one. The form is
 // rendered with the page, so that changes of the policy do not overwrite what
 // is being typed; only its last run is streamed.
-templ CleanupPolicy(form components.CleanupForm) {
+templ CleanupPolicy(form components.CleanupForm, tab string) {
 	if form.Exists {
 		@layouts.Base(form.Title(), streamURL("cleanup-policies", form.Name), "registry") {
-			@cleanupPolicy(form, form.Title())
+			@cleanupPolicy(form, form.Title(), tab)
 		}
 	} else {
 		@layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry") {
-			@cleanupPolicy(form, "new cleanup policy")
+			@cleanupPolicy(form, "new cleanup policy", tab)
 		}
 	}
 }
 
-templ cleanupPolicy(form components.CleanupForm, title string) {
+// cleanupPolicy shows the form of a policy and, once it is stored, its last
+// runs in a second tab.
+templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
 	@components.PageHeader(components.Trail("registry", title), atoms.IconTrash, title,
 		"Deletes old versions of the matching artifacts every hour.")
 	<div class="detail">
 		<div class="detail-main">
-			@components.CleanupPolicyForm(form)
+			if form.Exists {
+				{{ tabs := components.CleanupPolicyTabs() }}
+				{{ active := components.SelectTab(tabs, tab) }}
+				@components.Tabs(tabs, active)
+				@components.TabPanel(tabs[0].ID, active) {
+					@components.CleanupPolicyForm(form)
+				}
+				@components.TabPanel(tabs[1].ID, active) {
+					<div class="stack" sse-swap="cleanup-runs">
+						@atoms.Skeleton(4)
+					</div>
+				}
+			} else {
+				@components.CleanupPolicyForm(form)
+			}
 		</div>
 		<aside class="detail-aside">
 			<div id={ components.CleanupPreviewID }>
 				@components.CleanupPreviewLoading()
 			</div>
-			if form.Exists {
-				<div sse-swap="cleanup-run">
-					@atoms.Skeleton(4)
-				</div>
-			}
 		</aside>
 	</div>
 }

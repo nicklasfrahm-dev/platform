@@ -44,7 +44,7 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	protect := http.NewCrossOriginProtection()
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL, page(func(*http.Request) templ.Component {
-		return pages.CleanupPolicy(components.NewCleanupForm())
+		return pages.CleanupPolicy(components.NewCleanupForm(), "")
 	}))
 	mux.HandleFunc("GET /app/events/cleanup-policies", r.stream(noFragments))
 	mux.Handle("POST "+components.CleanupPoliciesURL, protect.Handler(http.HandlerFunc(r.setCleanupPolicy)))
@@ -52,7 +52,7 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	mux.Handle("POST "+components.CleanupNameURL, protect.Handler(http.HandlerFunc(r.previewCleanupName)))
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
-	mux.HandleFunc("GET /app/events/cleanup-policies/{name}", r.stream(r.cleanupRun, r.policyChanges))
+	mux.HandleFunc("GET /app/events/cleanup-policies/{name}", r.stream(r.cleanupRuns, r.policyChanges))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/delete",
 		protect.Handler(http.HandlerFunc(r.deleteCleanupPolicy)))
 }
@@ -98,17 +98,21 @@ func (r *Router) cleanupPolicyPage(writer http.ResponseWriter, req *http.Request
 	}
 
 	form := components.CleanupForm{Name: policy.Metadata.Name, Spec: policy.Spec, Exists: true}
-	templ.Handler(pages.CleanupPolicy(form)).ServeHTTP(writer, req)
+	templ.Handler(pages.CleanupPolicy(form, req.URL.Query().Get(components.TabParam))).ServeHTTP(writer, req)
 }
 
-// cleanupRun renders the last run of a policy.
-func (r *Router) cleanupRun(ctx context.Context, req *http.Request) ([]fragment, error) {
-	policy, err := r.policy(ctx, req.PathValue("name"))
-	if err != nil {
-		return nil, err
+// cleanupRuns renders the last runs of a policy.
+func (r *Router) cleanupRuns(ctx context.Context, req *http.Request) ([]fragment, error) {
+	if r.policies == nil {
+		return nil, fmt.Errorf("%w: %s", registry.ErrPolicyNotFound, req.PathValue("name"))
 	}
 
-	return []fragment{{event: "cleanup-run", component: components.CleanupRunDetail(policy)}}, nil
+	runs, err := r.policies.Runs(ctx, req.PathValue("name"))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{event: "cleanup-runs", component: components.CleanupRuns(runs.Items)}}, nil
 }
 
 // policy returns a stored policy.

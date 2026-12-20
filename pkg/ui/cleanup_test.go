@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	evCleanupRun = "cleanup-run"
+	evCleanupRuns = "cleanup-runs"
 	// imagesPolicy is the cleanup policy that the test router starts with.
 	imagesPolicy = "images"
 	// policiesTab is the tab of the registry page with the cleanup policies.
@@ -97,6 +97,25 @@ func (s *fakePolicyStore) SetPolicy(
 	s.policies[name] = policy
 
 	return policy, nil
+}
+
+// ListRuns returns one run of the images policy.
+func (s *fakePolicyStore) ListRuns(_ context.Context, name string) ([]registry.CleanupRun, error) {
+	if name != imagesPolicy {
+		return nil, nil
+	}
+
+	finished := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+
+	return []registry.CleanupRun{{
+		StartedAt:  finished.Add(-time.Minute),
+		FinishedAt: finished,
+		Artifacts:  1,
+		Deleted:    1,
+		Versions: []registry.CleanedVersion{
+			{Artifact: upImageArtifact, Digest: "sha256:old", Tags: []string{"0.1.0"}, CreatedAt: finished},
+		},
+	}}, nil
 }
 
 func (s *fakePolicyStore) DeletePolicy(_ context.Context, name string) error {
@@ -230,6 +249,8 @@ func checkStoredPolicy(t *testing.T, server, name string, form url.Values) {
 		`value="` + form.Get("displayName") + `"`,
 		`value="` + form.Get(fieldPattern) + `"`,
 		`name="olderThan" value="2" required`,
+		`data-confirm-label="Delete" data-confirm-danger`,
+		`<dialog class="confirm"`,
 		`name="olderThanUnit" value="Months"`,
 		`<span data-dropdown-label>months</span>`,
 		`name="keepLatest" value="5" disabled required`,
@@ -386,14 +407,43 @@ func TestPreviewCleanupPolicy(t *testing.T) {
 	}
 }
 
+func TestCleanupPolicyRunsTab(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	body := get(t, server.URL+"/app/cleanup-policies/"+imagesPolicy+"?tab=runs")
+	for _, want := range []string{
+		`class="tab active" role="tab" href="?tab=runs"`,
+		`data-tab-panel="runs"><div class="stack" sse-swap="cleanup-runs">`,
+		`data-tab-panel="policy" hidden`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page does not open on the runs:\n%s", body)
+		}
+	}
+
+	// Policies that did not run yet say so.
+	resp := postForm(t, server.URL+"/app/cleanup-policies", policyForm("create", "", "Charts", "charts/.*"), nil)
+	if resp.status != http.StatusSeeOther {
+		t.Fatalf("got %d %s", resp.status, resp.body)
+	}
+
+	_, data := openStream(t, server.URL+"/app/events/cleanup-policies/charts").next(t, 1)
+	if !strings.Contains(data, "Not applied yet") {
+		t.Fatalf("runs of a new policy:\n%s", data)
+	}
+}
+
 func TestCleanupStreams(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
 
 	names, data := openStream(t, server.URL+"/app/events/cleanup-policies/"+imagesPolicy).next(t, 3)
-	if strings.Join(names, ",") != strings.Join([]string{evCleanupRun, evError, evRevision}, ",") ||
-		!strings.Contains(data, "Not applied yet") {
+	if strings.Join(names, ",") != strings.Join([]string{evCleanupRuns, evError, evRevision}, ",") ||
+		!strings.Contains(data, "deleted 1 version") || !strings.Contains(data, `<details class="panel run" open>`) ||
+		!strings.Contains(data, "0.1.0") {
 		t.Fatalf("got events %v:\n%s", names, data)
 	}
 

@@ -158,6 +158,22 @@ type CleanedVersion struct {
 	Tags   []string `json:"tags"`
 }
 
+// CleanupError defines model for CleanupError.
+type CleanupError struct {
+	// Artifact The artifact that could not be cleaned up. Omitted for errors of the whole run.
+	//
+	// Example: charts/argocd
+	Artifact string `json:"artifact,omitempty"`
+
+	// Message Example: GitHub API request failed: unexpected status 403 Forbidden: Resource not accessible by integration
+	Message string `json:"message"`
+
+	// Versions The number of versions that could not be deleted. Omitted for errors that are not about deleting versions.
+	//
+	// Example: 13
+	Versions int `json:"versions,omitempty"`
+}
+
 // CleanupPolicy defines model for CleanupPolicy.
 type CleanupPolicy struct {
 	// APIVersion Example: up.nicklasfrahm.dev/v1
@@ -269,14 +285,29 @@ type CleanupRun struct {
 	// DryRun Whether the versions were only reported.
 	DryRun bool `json:"dryRun"`
 
-	// Errors Why artifacts or versions could not be cleaned up.
-	Errors     []string  `json:"errors,omitempty"`
-	FinishedAt time.Time `json:"finishedAt"`
-	StartedAt  time.Time `json:"startedAt"`
+	// Errors Why the policy, artifacts or versions could not be cleaned up. The
+	// versions of an artifact that failed for the same reason are
+	// reported once.
+	Errors     []CleanupError `json:"errors,omitempty"`
+	FinishedAt time.Time      `json:"finishedAt"`
+	StartedAt  time.Time      `json:"startedAt"`
 
 	// Versions The deleted versions or, in a dry run, those that would have been
 	// deleted, oldest first. Only the first 100 are listed.
 	Versions []CleanedVersion `json:"versions"`
+}
+
+// CleanupRunList defines model for CleanupRunList.
+type CleanupRunList struct {
+	// APIVersion Example: up.nicklasfrahm.dev/v1
+	APIVersion string       `json:"apiVersion"`
+	Items      []CleanupRun `json:"items"`
+
+	// Kind Example: CleanupRunList
+	Kind string `json:"kind"`
+
+	// Metadata Metadata of a list of resources.
+	Metadata ListMeta `json:"metadata"`
 }
 
 // ListMeta Metadata of a list of resources.
@@ -339,6 +370,9 @@ type ServerInterface interface {
 	// SetCleanupPolicy Create or update a cleanup policy.
 	// (PUT /api/v1/cleanup-policies/{name})
 	SetCleanupPolicy(w http.ResponseWriter, r *http.Request, name string)
+	// ListCleanupRuns List the last runs of a cleanup policy.
+	// (GET /api/v1/cleanup-policies/{name}/runs)
+	ListCleanupRuns(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -508,6 +542,32 @@ func (siw *ServerInterfaceWrapper) SetCleanupPolicy(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListCleanupRuns operation middleware
+func (siw *ServerInterfaceWrapper) ListCleanupRuns(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListCleanupRuns(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -635,6 +695,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}", wrapper.DeleteCleanupPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}", wrapper.GetCleanupPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}", wrapper.SetCleanupPolicy)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}/runs", wrapper.ListCleanupRuns)
 
 	return m
 }
@@ -907,6 +968,45 @@ func (response SetCleanupPolicydefaultApplicationProblemPlusJSONResponse) VisitS
 	return err
 }
 
+type ListCleanupRunsRequestObject struct {
+	Name string `json:"name"`
+}
+
+type ListCleanupRunsResponseObject interface {
+	VisitListCleanupRunsResponse(w http.ResponseWriter) error
+}
+
+type ListCleanupRuns200JSONResponse CleanupRunList
+
+func (response ListCleanupRuns200JSONResponse) VisitListCleanupRunsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListCleanupRunsdefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListCleanupRunsdefaultApplicationProblemPlusJSONResponse) VisitListCleanupRunsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListArtifacts List all artifacts.
@@ -930,6 +1030,9 @@ type StrictServerInterface interface {
 	// SetCleanupPolicy Create or update a cleanup policy.
 	// (PUT /api/v1/cleanup-policies/{name})
 	SetCleanupPolicy(ctx context.Context, request SetCleanupPolicyRequestObject) (SetCleanupPolicyResponseObject, error)
+	// ListCleanupRuns List the last runs of a cleanup policy.
+	// (GET /api/v1/cleanup-policies/{name}/runs)
+	ListCleanupRuns(ctx context.Context, request ListCleanupRunsRequestObject) (ListCleanupRunsResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -1152,6 +1255,32 @@ func (sh *strictHandler) SetCleanupPolicy(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetCleanupPolicyResponseObject); ok {
 		if err := validResponse.VisitSetCleanupPolicyResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListCleanupRuns operation middleware
+func (sh *strictHandler) ListCleanupRuns(w http.ResponseWriter, r *http.Request, name string) {
+	var request ListCleanupRunsRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListCleanupRuns(ctx, request.(ListCleanupRunsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListCleanupRuns")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListCleanupRunsResponseObject); ok {
+		if err := validResponse.VisitListCleanupRunsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -426,7 +426,7 @@ templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
 // previewed while they are typed. Every condition is a line of its own that
 // is switched on with a checkbox.
 templ CleanupPolicyForm(form CleanupForm) {
-	@IconPanel(atoms.IconTrash, "Policy", deleteCleanupPolicy(form)) {
+	@Panel("Policy", deleteCleanupPolicy(form)) {
 		<form
 			class="form"
 			method="post"

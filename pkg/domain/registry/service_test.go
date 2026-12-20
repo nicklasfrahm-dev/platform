@@ -57,7 +57,7 @@ type staticSource struct {
 func (s staticSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
 	return &configuration.Snapshot{
 		FS:       files(),
-		Revision: configuration.Revision{Repository: s.repository, Commit: revision},
+		Revision: configuration.Revision{Repository: s.repository, Branch: "main", Commit: revision},
 	}, s.err
 }
 
@@ -465,51 +465,6 @@ func TestRouter(t *testing.T) {
 
 			if !json.Valid(recorder.Body.Bytes()) {
 				t.Fatalf("got invalid JSON %s", recorder.Body.String())
-			}
-		})
-	}
-}
-
-func TestRepositoryDeleteVersion(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name        string
-		deleted     int
-		exists      int
-		wantErr     bool
-		wantRefused bool
-	}{
-		{name: "deleted", deleted: http.StatusNoContent, exists: http.StatusNotFound},
-		{name: "gone", deleted: http.StatusNotFound, exists: http.StatusNotFound, wantErr: true},
-		// GitHub answers 404 if the GitHub App may not delete the version.
-		{name: "refused", deleted: http.StatusNotFound, exists: http.StatusOK, wantErr: true, wantRefused: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			const endpoint = "/orgs/nicklasfrahm-dev/packages/container/images%2Fup/versions/7"
-
-			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, req *http.Request) {
-				switch {
-				case req.URL.EscapedPath() != endpoint:
-					writer.WriteHeader(http.StatusTeapot)
-				case req.Method == http.MethodDelete:
-					writer.WriteHeader(test.deleted)
-				default:
-					writer.WriteHeader(test.exists)
-					_, _ = writer.Write([]byte(`{"id": 7}`))
-				}
-			}))
-			t.Cleanup(server.Close)
-
-			repository := registry.NewRepository(staticSource{repository: gitURL}, staticTokens{}, server.URL)
-
-			err := repository.DeleteVersion(t.Context(), "nicklasfrahm-dev", upImage, 7)
-			if (err != nil) != test.wantErr || errors.Is(err, registry.ErrDeleteRefused) != test.wantRefused {
-				t.Fatalf("DeleteVersion() error = %v, want error %t, refused %t", err, test.wantErr, test.wantRefused)
 			}
 		})
 	}

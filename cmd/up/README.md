@@ -534,8 +534,18 @@ The domains are:
   policy that are queued or still plan, and at
   `/api/v1/cleanup-policies/{name}/runs`. A run of a policy can be scheduled
   there, too, which creates a cleanup of only that policy, unless another
-  cleanup is queued. Deleting versions requires the GitHub App to have write
-  access to the **Packages** permission.
+  cleanup is queued. GitHub Apps cannot be granted the admin access to
+  packages that deleting versions requires, so a cleanup starts the workflow
+  [`delete-package-versions.yaml`](../../.github/workflows/delete-package-versions.yaml)
+  of the configuration repository per artifact, on the served branch, which
+  deletes the versions with the token of the workflow. It takes the package
+  and a comma-separated list of version IDs and stops at the first version it
+  cannot delete, so the untagged versions of a tagged version follow it. The
+  cleanup awaits the run of every artifact, which it finds by its name, and
+  then checks which versions are gone, reporting the others with a link to
+  the run. This requires the GitHub App to have write access to the
+  **Actions** permission and the configuration repository to have the
+  **Admin** role in the **Manage Actions access** of every package.
 
 ### Command line
 

@@ -37,15 +37,16 @@ func (s fsSource) Snapshot(context.Context) (*configuration.Snapshot, error) {
 	}, s.err
 }
 
-// fakeVersions serves the versions of artifacts and records the IDs of the
-// deleted versions in order.
+// fakeVersions serves the versions of artifacts and deletes them like the
+// workflow, recording the IDs of the deleted versions in order.
 type fakeVersions struct {
 	versions map[string][]registry.Version
-	// err fails every deletion.
+	// err keeps every version, as if GitHub refused to delete them.
 	err error
 
-	mu      sync.Mutex
-	deleted []int64
+	mu         sync.Mutex
+	deleted    []int64
+	dispatched []string
 }
 
 func (f *fakeVersions) Load(context.Context) (*registry.State, error) {
@@ -64,17 +65,29 @@ func (f *fakeVersions) Versions(_ context.Context, name string) (*registry.Versi
 	return &registry.VersionState{Owner: owner, Versions: f.versions[name]}, nil
 }
 
-func (f *fakeVersions) DeleteVersion(_ context.Context, _, name string, versionID int64) error {
-	if f.err != nil {
-		return fmt.Errorf("failed to delete version %d of %s: %w", versionID, name, f.err)
-	}
-
+// DeleteVersions deletes the versions in order, like the workflow.
+func (f *fakeVersions) DeleteVersions(_ context.Context, cleanup, _ string, ids []int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
-	f.deleted = append(f.deleted, versionID)
+	f.dispatched = append(f.dispatched, cleanup)
+
+	if f.err == nil {
+		f.deleted = append(f.deleted, ids...)
+	}
 
 	return nil
+}
+
+func (f *fakeVersions) AwaitDeletion(_ context.Context, _, name string) (string, error) {
+	return "https://github.com/runs/" + name, nil
+}
+
+func (f *fakeVersions) VersionExists(_ context.Context, _, _ string, id int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	return !slices.Contains(f.deleted, id), nil
 }
 
 // fakeManifests knows the manifests that artifacts reference by digest.
@@ -282,12 +295,23 @@ func TestCleanupGroupsFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Both versions fail for the same reason, which is reported once.
+	// Both versions still exist after the workflow ran, which is reported
+	// once, with the run of the artifact.
 	run := store.lastRun(t, imagesPolicy)
-	want := registry.CleanupError{Artifact: upImage, Message: errUnavailable.Error(), Versions: 2}
+	want := registry.CleanupError{
+		Artifact: upImage,
+		Message:  "GitHub did not delete the version, see https://github.com/runs/" + upImage,
+		Versions: 2,
+	}
 
 	if run.Deleted != 0 || len(run.Errors) != 1 || run.Errors[0] != want {
 		t.Fatalf("got run %+v, want the error %+v", run, want)
+	}
+
+	// The workflow was started once for the artifact, by the task of the
+	// cleanup.
+	if !slices.Equal(versions.dispatched, []string{cleanupTask}) {
+		t.Fatalf("dispatched %v, want once for %s", versions.dispatched, cleanupTask)
 	}
 }
 

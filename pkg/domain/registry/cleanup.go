@@ -41,7 +41,15 @@ const (
 type VersionStore interface {
 	Load(ctx context.Context) (*State, error)
 	Versions(ctx context.Context, name string) (*VersionState, error)
-	DeleteVersion(ctx context.Context, owner, name string, id int64) error
+	// DeleteVersions starts deleting the versions of the package called name
+	// with the IDs, in order and up to the first that fails, as the cleanup
+	// called cleanup, unless it started already.
+	DeleteVersions(ctx context.Context, cleanup, name string, ids []int64) error
+	// AwaitDeletion waits until the cleanup called cleanup tried to delete
+	// the versions of the package called name and returns where it shows how.
+	AwaitDeletion(ctx context.Context, cleanup, name string) (string, error)
+	// VersionExists reports whether a version of a package of owner exists.
+	VersionExists(ctx context.Context, owner, name string, id int64) (bool, error)
 }
 
 // ArtifactIndex is the index of the artifacts that the registry pages and
@@ -240,6 +248,28 @@ func (c *Cleanup) Execute(
 // deleteArtifacts deletes the versions of every artifact of planned in a
 // step of its own and adds what it deleted to the runs of their policies.
 func (c *Cleanup) deleteArtifacts(ctx workflow.Context, planned cleanupPlan, progress task.Progress) error {
+	if len(planned.Artifacts) == 0 {
+		return nil
+	}
+
+	// The versions of all artifacts are deleted at once, by a run of the
+	// workflow per artifact, which the cleanup then awaits one by one.
+	cleanup := ctx.ID()
+
+	_, err := workflow.Step(ctx, "dispatch", func(ctx context.Context) (none, error) {
+		for _, artifact := range planned.Artifacts {
+			err := c.versions.DeleteVersions(ctx, cleanup, artifact.Name, deletionOrder(artifact))
+			if err != nil {
+				return none{}, err //nolint:wrapcheck // The repository adds the context.
+			}
+		}
+
+		return none{}, nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to start deleting versions: %w", err)
+	}
+
 	for index, artifact := range planned.Artifacts {
 		err := progress.Start(ctx, index)
 		if err != nil {
@@ -247,7 +277,7 @@ func (c *Cleanup) deleteArtifacts(ctx workflow.Context, planned cleanupPlan, pro
 		}
 
 		result, err := workflow.Step(ctx, "delete/"+artifact.Name, func(ctx context.Context) (artifactResult, error) {
-			return c.deleteArtifact(ctx, planned.Owner, artifact)
+			return c.deleteArtifact(ctx, cleanup, planned.Owner, artifact)
 		})
 		if err != nil {
 			return fmt.Errorf("failed to clean up %s: %w", artifact.Name, err)
@@ -262,6 +292,25 @@ func (c *Cleanup) deleteArtifacts(ctx workflow.Context, planned cleanupPlan, pro
 	}
 
 	return nil
+}
+
+// deletionOrder returns the IDs of the versions of an artifact in the order
+// they are deleted: every tagged version followed by the untagged versions
+// that only it references, so that the workflow, which stops at the first
+// version that it cannot delete, never deletes a version that a kept one
+// references.
+func deletionOrder(artifact artifactPlan) []int64 {
+	var ids []int64
+
+	for _, planned := range artifact.Deletions {
+		ids = append(ids, planned.Version.ID)
+
+		for _, dependent := range planned.Dependents {
+			ids = append(ids, dependent.ID)
+		}
+	}
+
+	return ids
 }
 
 // refresh indexes the artifacts again and then announces the completed
@@ -463,16 +512,31 @@ func (c *Cleanup) planArtifact(
 	return artifact, nil
 }
 
-// deleteArtifact deletes the planned versions of an artifact. The tagged
-// version goes first, so that no version references a deleted one. Versions
-// that fail are reported once per cause.
-func (c *Cleanup) deleteArtifact(ctx context.Context, owner string, artifact artifactPlan) (artifactResult, error) {
+// deleteArtifact awaits the run of the cleanup called cleanup that deletes
+// the planned versions of an artifact and checks which of them it deleted.
+// Versions that were not deleted are reported once per cause.
+func (c *Cleanup) deleteArtifact(
+	ctx context.Context,
+	cleanup, owner string,
+	artifact artifactPlan,
+) (artifactResult, error) {
 	result := artifactResult{Deleted: []Version{}}
+
+	run, err := c.versions.AwaitDeletion(ctx, cleanup, artifact.Name)
+	if err != nil {
+		if ctx.Err() != nil {
+			return artifactResult{}, ctx.Err() //nolint:wrapcheck // The step is retried.
+		}
+
+		result.Errors = []CleanupError{{Artifact: artifact.Name, Message: err.Error(), Versions: len(artifact.Deletions)}}
+
+		return result, nil
+	}
 
 	var failures deleteFailures
 
 	for _, deletion := range artifact.Deletions {
-		err := c.delete(ctx, owner, artifact.Name, deletion.Version)
+		err := c.deleted(ctx, owner, artifact.Name, deletion.Version, run)
 		if err != nil {
 			failures.add(err)
 
@@ -482,7 +546,7 @@ func (c *Cleanup) deleteArtifact(ctx context.Context, owner string, artifact art
 		result.Deleted = append(result.Deleted, deletion.Version)
 
 		for _, dependent := range deletion.Dependents {
-			failures.add(c.delete(ctx, owner, artifact.Name, dependent))
+			failures.add(c.deleted(ctx, owner, artifact.Name, dependent, run))
 		}
 	}
 
@@ -629,15 +693,17 @@ func (e *CleanupError) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// delete deletes a version. Versions that are already gone are fine.
-func (c *Cleanup) delete(ctx context.Context, owner, name string, version Version) error {
-	err := c.versions.DeleteVersion(ctx, owner, name, version.ID)
-	if errors.Is(err, errMissing) {
-		return nil
-	}
-
+// deleted checks that the workflow run at run deleted a version, which fails
+// with ErrDeleteRefused if the version still exists.
+func (c *Cleanup) deleted(ctx context.Context, owner, name string, version Version, run string) error {
+	exists, err := c.versions.VersionExists(ctx, owner, name, version.ID)
 	if err != nil {
 		return err //nolint:wrapcheck // The repository adds the context.
+	}
+
+	// The cause leaves out the version, so that it is reported once.
+	if exists {
+		return fmt.Errorf("version %d of %s: %w", version.ID, name, fmt.Errorf("%w, see %s", ErrDeleteRefused, run))
 	}
 
 	c.logger.InfoContext(ctx, "Deleted artifact version",

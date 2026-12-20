@@ -1,11 +1,13 @@
 package registry
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -53,10 +55,9 @@ var (
 	ErrNotConfigured = errors.New("the registry requires a GitHub App, configure UP_GITHUB_APP_ID")
 	// ErrRequest is returned if the GitHub API answers with an unexpected status.
 	ErrRequest = errors.New("GitHub API request failed")
-	// ErrDeleteRefused is returned if GitHub does not delete a version that
-	// exists. It answers 404 Not Found if the GitHub App lacks admin access
-	// to the package, as if the version did not exist.
-	ErrDeleteRefused = errors.New("GitHub refused to delete the version")
+	// ErrDeleteRefused is reported for a version that still exists after the
+	// workflow that deletes versions ran.
+	ErrDeleteRefused = errors.New("GitHub did not delete the version")
 	// errNotGitHub is returned if the configuration repository is not hosted
 	// on GitHub.
 	errNotGitHub = errors.New("configuration repository is not a GitHub repository")
@@ -246,44 +247,6 @@ func (r *Repository) Versions(ctx context.Context, name string) (*VersionState, 
 	return &VersionState{Revision: snapshot.Revision, Owner: owner, Versions: versions}, nil
 }
 
-// DeleteVersion deletes a version of a package of owner by its ID. GitHub
-// refuses to delete the last version of a package. A version that is already
-// gone fails with an error wrapping errMissing, and one that GitHub refuses
-// to delete with ErrDeleteRefused.
-func (r *Repository) DeleteVersion(ctx context.Context, owner, name string, versionID int64) error {
-	token, err := r.tokens.Token(ctx)
-	if err != nil {
-		return fmt.Errorf("failed to get GitHub token: %w", err)
-	}
-
-	endpoint := "/orgs/" + url.PathEscape(owner) + "/packages/" + packageType + "/" + url.PathEscape(name) +
-		"/versions/" + strconv.FormatInt(versionID, 10)
-
-	err = r.do(ctx, http.MethodDelete, token, endpoint, nil)
-	if errors.Is(err, errMissing) {
-		err = r.refused(ctx, token, endpoint)
-	}
-
-	if err != nil {
-		return fmt.Errorf("failed to delete version %d of %s: %w", versionID, name, err)
-	}
-
-	return nil
-}
-
-// refused tells a version that GitHub refused to delete, as it still exists,
-// from one that is gone, after GitHub answered 404 Not Found to deleting the
-// version at endpoint.
-func (r *Repository) refused(ctx context.Context, token, endpoint string) error {
-	err := r.get(ctx, token, endpoint, nil)
-	if err != nil {
-		return err
-	}
-
-	return fmt.Errorf("%w: it exists, but GitHub answers 404 Not Found to deleting it, "+
-		"which it does if the GitHub App lacks admin access to the package", ErrDeleteRefused)
-}
-
 // attachedPackage reads a package and its newest versions. It reports whether
 // the package exists and belongs to the repository.
 func (r *Repository) attachedPackage(
@@ -350,15 +313,53 @@ func (r *Repository) allVersions(ctx context.Context, token, endpoint string) ([
 }
 
 func (r *Repository) get(ctx context.Context, token, endpoint string, target any) error {
-	return r.do(ctx, http.MethodGet, token, endpoint, target)
+	return r.do(ctx, http.MethodGet, token, endpoint, nil, target)
 }
 
-// do sends a request to the GitHub API and decodes the response into target,
-// unless it is nil.
-func (r *Repository) do(ctx context.Context, method, token, endpoint string, target any) error {
-	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+endpoint, nil)
+// encodeBody returns body as JSON, or no body if it is nil.
+func encodeBody(body any) (io.Reader, error) {
+	if body == nil {
+		return http.NoBody, nil
+	}
+
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to encode request: %w", err)
+	}
+
+	return bytes.NewReader(encoded), nil
+}
+
+// unexpectedStatus describes a failed response of the GitHub API, which
+// explains failures in the message of the body, such as missing permissions.
+func unexpectedStatus(resp *http.Response) error {
+	var problem struct {
+		Message string `json:"message"`
+	}
+
+	_ = json.NewDecoder(resp.Body).Decode(&problem)
+	if problem.Message != "" {
+		return fmt.Errorf("%w: unexpected status %s: %s", ErrRequest, resp.Status, problem.Message)
+	}
+
+	return fmt.Errorf("%w: unexpected status %s", ErrRequest, resp.Status)
+}
+
+// do sends a request to the GitHub API with body as JSON, unless it is nil,
+// and decodes the response into target, unless it is nil.
+func (r *Repository) do(ctx context.Context, method, token, endpoint string, body, target any) error {
+	content, err := encodeBody(body)
+	if err != nil {
+		return err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, r.baseURL+endpoint, content)
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
+	}
+
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -377,18 +378,7 @@ func (r *Repository) do(ctx context.Context, method, token, endpoint string, tar
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
-		// GitHub explains failures in the message of the body, such as
-		// missing permissions.
-		var problem struct {
-			Message string `json:"message"`
-		}
-
-		_ = json.NewDecoder(resp.Body).Decode(&problem)
-		if problem.Message != "" {
-			return fmt.Errorf("%w: unexpected status %s: %s", ErrRequest, resp.Status, problem.Message)
-		}
-
-		return fmt.Errorf("%w: unexpected status %s", ErrRequest, resp.Status)
+		return unexpectedStatus(resp)
 	}
 
 	if target == nil {

@@ -414,6 +414,17 @@ func (s *Service) open(ctx workflow.Context, task Task, change Change) (PullRequ
 // fail publishes that a task failed and returns err, which fails the
 // workflow.
 func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, error) {
+	// Another process took over the workflow and continues the task, so it
+	// must not be published as failed.
+	if errors.Is(err, workflow.ErrNotOwned) {
+		s.logger.InfoContext(ctx, "Task continues in another process",
+			slog.String("id", task.Metadata.Name),
+			slog.Any("error", err),
+		)
+
+		return runOutput{}, err
+	}
+
 	task.Status.Phase = TaskPhaseFailed
 	task.Status.Message = err.Error()
 

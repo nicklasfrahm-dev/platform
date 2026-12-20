@@ -1,11 +1,13 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"sync"
 	"time"
 
@@ -42,22 +44,50 @@ type DBOSConfig struct {
 	// a process running the same version, so it must only change if the
 	// steps of a workflow change, which would not resume correctly.
 	Version string
+	// ExecutorID identifies the process among those that run the workflows,
+	// such as the name of its pod. It must be unique among the processes
+	// that run at once, and should be kept by a process that restarts, so
+	// that it resumes its own workflows right away. It defaults to the
+	// hostname. DBOS__VMID overrides it.
+	ExecutorID string
+	// LeaseTTL is how long the lease of the process lasts without being
+	// renewed, see DefaultLeaseTTL.
+	LeaseTTL time.Duration
+	// OnFenced is called with ErrFenced once the process lost its lease and
+	// stopped its workflows. The process should then exit, as it no longer
+	// runs workflows.
+	OnFenced func(cause error)
 	// Logger logs the workflows.
 	Logger *slog.Logger
 }
 
 // DBOS runs workflows durably with DBOS Transact, which records them in
-// Postgres. Every process recovers the pending workflows of the
-// application on launch, which also resumes the workflows of processes that
-// crashed. A workflow may then run twice at once, such as during a rolling
-// restart, which is safe as long as its steps are idempotent.
+// Postgres. Every process is an executor that holds a lease while it runs:
+// it resumes its own pending workflows on launch and takes over those of
+// executors whose lease expired or was released, such as a pod that crashed
+// or was replaced by a rolling update. A workflow therefore runs in one
+// process at a time, as long as no process outlives its lease.
 type DBOS struct {
 	ctx dbos.Context
+	// base outlives ctx, which DBOS cancels on shutdown, so that the lease
+	// is renewed while the workflows stop.
+	base       context.Context //nolint:containedctx // The lease is kept between Launch and Shutdown.
+	executorID string
+	version    string
+	ttl        time.Duration
+	leases     *leases
+	onFenced   func(cause error)
+	logger     *slog.Logger
 
 	mu        sync.Mutex
 	launched  bool
 	workflows map[string]*dbosWorkflow
 	queues    map[string]dbosQueue
+	renewing  *loop
+	reaping   *loop
+
+	shutdownOnce sync.Once
+	shutdownErr  error
 }
 
 // dbosQueue is a registered queue and whether it runs one workflow per
@@ -78,21 +108,46 @@ func NewDBOS(ctx context.Context, cfg DBOSConfig) (*DBOS, error) {
 		return nil, err
 	}
 
+	executorID := cfg.ExecutorID
+	if executorID == "" {
+		executorID, err = os.Hostname()
+		if err != nil {
+			return nil, fmt.Errorf("failed to identify workflow executor: %w", err)
+		}
+	}
+
+	leases, err := openLeases(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+
 	dbosCtx, err := dbos.NewContext(ctx, dbos.Config{
 		AppName:            cfg.AppName,
 		DatabaseURL:        cfg.DatabaseURL,
 		ApplicationVersion: cfg.Version,
+		ExecutorID:         executorID,
 		Logger:             cfg.Logger,
 		SkipMigrations:     true,
 	})
 	if err != nil {
+		leases.close()
+
 		return nil, fmt.Errorf("failed to create workflow engine: %w", err)
 	}
 
 	return &DBOS{
-		ctx:       dbosCtx,
-		workflows: make(map[string]*dbosWorkflow),
-		queues:    make(map[string]dbosQueue),
+		ctx:  dbosCtx,
+		base: ctx,
+		// DBOS__VMID overrides the executor ID, so the lease is taken for
+		// the one DBOS runs the workflows as.
+		executorID: dbos.GetExecutorID(dbosCtx),
+		version:    cfg.Version,
+		ttl:        cmp.Or(cfg.LeaseTTL, DefaultLeaseTTL),
+		leases:     leases,
+		onFenced:   cfg.OnFenced,
+		logger:     cmp.Or(cfg.Logger, slog.Default()),
+		workflows:  make(map[string]*dbosWorkflow),
+		queues:     make(map[string]dbosQueue),
 	}, nil
 }
 
@@ -152,30 +207,41 @@ func lockMigrations(ctx context.Context, conn *pgx.Conn) error {
 	}
 }
 
-// Launch resumes the pending workflows and starts running queued ones.
+// Launch acquires the lease of the executor, resumes its pending workflows
+// and starts running queued ones. It then keeps the lease and takes over the
+// workflows of executors without one.
 func (d *DBOS) Launch() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	err := dbos.Launch(d.ctx)
+	renewed := time.Now()
+
+	err := d.renew(d.base)
+	if err != nil {
+		return fmt.Errorf("failed to launch workflow engine: %w", err)
+	}
+
+	err = dbos.Launch(d.ctx)
 	if err != nil {
 		return fmt.Errorf("failed to launch workflow engine: %w", err)
 	}
 
 	d.launched = true
+	d.renewing = startLoop(d.base, func(ctx context.Context) { d.keepLease(ctx, renewed) })
+	d.reaping = startLoop(d.base, d.reapEvery)
 
 	return nil
 }
 
 // Shutdown stops running workflows and waits up to timeout for the running
-// ones to stop. Workflows that did not end are resumed on the next launch.
+// ones to stop. If they stopped, the lease is released, so that other
+// executors take over the workflows that did not end right away. Otherwise,
+// they take them over once the lease expired. Only the first call shuts
+// down, later ones return its result.
 func (d *DBOS) Shutdown(timeout time.Duration) error {
-	err := dbos.Shutdown(d.ctx, timeout)
-	if err != nil {
-		return fmt.Errorf("failed to shut down workflow engine: %w", err)
-	}
+	d.shutdownOnce.Do(func() { d.shutdownErr = d.shutdown(timeout) })
 
-	return nil
+	return d.shutdownErr
 }
 
 // Register implements Engine.
@@ -492,6 +558,10 @@ func (c dbosContext) Step(name string, fn StepFunc) (json.RawMessage, error) {
 		dbos.WithStepBaseInterval(stepInterval),
 		dbos.WithStepMaxInterval(stepMaxInterval),
 	)
+	if errors.Is(err, dbos.ErrConflictingWorkflowID) {
+		return nil, fmt.Errorf("%w: %w", ErrNotOwned, err)
+	}
+
 	if errors.Is(err, dbos.ErrMaxStepRetriesExceeded) && last != nil {
 		return nil, fmt.Errorf("%w (retried %d times)", last, stepRetries)
 	}

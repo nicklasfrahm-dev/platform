@@ -109,12 +109,18 @@ func runServer() error {
 	// requests drained on shutdown are flushed, too.
 	defer flushTraces(ctx, logger, shutdownTracing)
 
-	return runControlPlane(ctx, cfg, logger)
+	// The workflows stop the control plane if they lost their lease, which
+	// fails it, so that the process restarts and runs workflows again.
+	ctx, fence := context.WithCancelCause(ctx)
+	defer fence(nil)
+
+	return withFence(ctx, runControlPlane(ctx, cfg, logger, fence))
 }
 
 // runControlPlane connects the control plane to its dependencies and serves
-// it until ctx is cancelled.
-func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) error {
+// it until ctx is cancelled. fence cancels ctx once the workflows lost their
+// lease.
+func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fence context.CancelCauseFunc) error {
 	configService, app, err := newConfigService(cfg, logger)
 	if err != nil {
 		return err
@@ -148,7 +154,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	domains.scans = vulnerability.NewService(scanStore)
 
 	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, configService, domains,
-		task.NewPostgresRecords(store.Pool()), logger, bus)
+		task.NewPostgresRecords(store.Pool()), logger, bus, fence)
 	if err != nil {
 		return err
 	}
@@ -178,6 +184,17 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger) erro
 	handler = traceRequests(logRequests(logger, handler))
 
 	return serve(ctx, logger, newServer(cfg.Addr, handler, uiRouter.Close, bus.Shutdown))
+}
+
+// withFence adds to err that the workflows lost their lease, if that
+// cancelled ctx.
+func withFence(ctx context.Context, err error) error {
+	cause := context.Cause(ctx)
+	if errors.Is(cause, workflow.ErrFenced) {
+		return errors.Join(err, cause)
+	}
+
+	return err
 }
 
 // flushTraces exports the spans that have not been exported yet and stops
@@ -433,12 +450,20 @@ func openScanStore(ctx context.Context, cfg *config) (*vulnerability.Postgres, e
 
 // newWorkflowEngine creates the engine that runs the workflows of tasks
 // durably in the database. The workflows outlive ctx, so that they are
-// stopped by a shutdown and resumed on the next start instead of failing.
-func newWorkflowEngine(ctx context.Context, cfg *config, logger *slog.Logger) (*workflow.DBOS, error) {
+// stopped by a shutdown and taken over by another replica or resumed on the
+// next start instead of failing. Every replica is an executor of its own,
+// identified by its hostname, which is the name of its pod.
+func newWorkflowEngine(
+	ctx context.Context,
+	cfg *config,
+	logger *slog.Logger,
+	onFenced func(cause error),
+) (*workflow.DBOS, error) {
 	engine, err := workflow.NewDBOS(context.WithoutCancel(ctx), workflow.DBOSConfig{
 		AppName:     workflowApp,
 		DatabaseURL: cfg.DatabaseURL,
 		Version:     workflowAppVersion(version.String()),
+		OnFenced:    onFenced,
 		Logger:      logger.With(slog.String("component", "workflow")),
 	})
 	if err != nil {
@@ -457,7 +482,7 @@ func launchWorkflows(ctx context.Context, logger *slog.Logger, engine *workflow.
 	}
 
 	return func() {
-		err := engine.Shutdown(shutdownTimeout)
+		err := engine.Shutdown(shutdownTimeout) //nolint:contextcheck // The workflows stop once ctx ended.
 		if err != nil {
 			logger.WarnContext(ctx, "Failed to stop workflows", slog.Any("error", err))
 		}
@@ -602,8 +627,9 @@ func newWorkflowServices(
 	records task.Records,
 	logger *slog.Logger,
 	publisher eventbus.Publisher,
+	onFenced func(cause error),
 ) (*task.Service, *secret.Service, func(), error) {
-	engine, err := newWorkflowEngine(ctx, cfg, logger)
+	engine, err := newWorkflowEngine(ctx, cfg, logger, onFenced)
 	if err != nil {
 		return nil, nil, nil, err
 	}

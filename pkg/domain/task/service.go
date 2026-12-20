@@ -379,6 +379,49 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 	return created, nil
 }
 
+// Retry creates a new task with the spec of the failed task called name,
+// which plans its change again from the configuration that is served now
+// instead of resuming the failed workflow. Executed tasks pick up where the
+// failed one stopped, as their plan leaves out what is already done, such as
+// nodes that run the version of Talos. Unlike Create, a retry is rejected
+// while an equal task is open or running, also for executed tasks.
+func (s *Service) Retry(ctx context.Context, name string) (Task, error) {
+	if s.store == nil {
+		return Task{}, ErrDisabled
+	}
+
+	failed, err := s.Get(ctx, name)
+	if err != nil {
+		return Task{}, err
+	}
+
+	if failed.Status.Phase != TaskPhaseFailed {
+		return Task{}, fmt.Errorf("%w: task %s is %s, only failed tasks can be retried",
+			ErrInvalid, name, failed.Status.Phase)
+	}
+
+	existing, err := s.List(ctx)
+	if err != nil {
+		return Task{}, err
+	}
+
+	if active, ok := Active(existing.Items, failed.Spec); ok {
+		return Task{}, fmt.Errorf("%w: %s is %s", ErrConflict, active.Metadata.Name, active.Status.Phase)
+	}
+
+	created, err := s.Create(ctx, failed.Spec)
+	if err != nil {
+		return Task{}, err
+	}
+
+	s.logger.InfoContext(ctx, "Retried task",
+		slog.String("id", created.Metadata.Name),
+		slog.String("retried", name),
+	)
+
+	return created, nil
+}
+
 // Rebase plans the change of every running task again, on top of the
 // configuration the service now serves, and rebases its pull request onto
 // it. Tasks whose change the base branch already contains are canceled and

@@ -74,6 +74,8 @@ type TaskService interface {
 	List(ctx context.Context) (task.TaskList, error)
 	Get(ctx context.Context, id string) (task.Task, error)
 	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
+	// Retry creates a new task with the spec of a failed task.
+	Retry(ctx context.Context, id string) (task.Task, error)
 	// Outdated returns the open pull requests with auto-merge that could
 	// not be brought up to date with the base branch.
 	Outdated() []task.PullRequest
@@ -320,6 +322,7 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 		return pages.Task(req.PathValue("id"))
 	}))
 	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges))
+	mux.Handle("POST /app/tasks/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.retryTask)))
 }
 
 // registerRegistry registers the pages and event streams of the registry and
@@ -830,7 +833,7 @@ func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment,
 	}
 
 	return []fragment{
-		{event: "task", component: components.TaskDetail(detail)},
+		{event: "task", component: components.TaskDetail(detail, r.tasks.Enabled())},
 		{event: "title", component: components.TaskTitle(detail)},
 	}, nil
 }
@@ -854,19 +857,7 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	created, err := r.createTaskFromForm(req)
 	if err != nil {
 		r.logger.WarnContext(req.Context(), "Failed to create task", slog.Any("error", err))
-
-		if htmx {
-			templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)
-
-			return
-		}
-
-		status, ok := task.ErrorStatus(err)
-		if !ok {
-			status = http.StatusInternalServerError
-		}
-
-		http.Error(writer, err.Error(), status)
+		taskError(writer, req, htmx, err)
 
 		return
 	}
@@ -880,6 +871,52 @@ func (r *Router) createTask(writer http.ResponseWriter, req *http.Request) {
 	// The URL is a path of the web interface, which escapes the names in it.
 	//nolint:gosec // The redirect stays on the web interface.
 	http.Redirect(writer, req, string(components.TaskTargetURL(created)), http.StatusSeeOther)
+}
+
+// retryTask retries a failed task and shows the new task: htmx navigates to
+// it, as the page streams the task it shows, and plain forms are redirected.
+// Errors, such as an equal task in progress, are reported like those of
+// createTask.
+func (r *Router) retryTask(writer http.ResponseWriter, req *http.Request) {
+	htmx := req.Header.Get("Hx-Request") == "true"
+
+	retried, err := r.tasks.Retry(req.Context(), req.PathValue("id"))
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to retry task",
+			slog.String("id", req.PathValue("id")), slog.Any("error", err))
+		taskError(writer, req, htmx, err)
+
+		return
+	}
+
+	target := string(components.TaskURL(retried.Metadata.Name))
+
+	if htmx {
+		writer.Header().Set("Hx-Redirect", target)
+		writer.WriteHeader(http.StatusOK)
+
+		return
+	}
+
+	http.Redirect(writer, req, target, http.StatusSeeOther)
+}
+
+// taskError reports why a task could not be created or retried: forms
+// submitted by htmx receive an alert that is swapped into the page, plain
+// forms the error as text with its status.
+func taskError(writer http.ResponseWriter, req *http.Request, htmx bool, err error) {
+	if htmx {
+		templ.Handler(components.Alert(err.Error())).ServeHTTP(writer, req)
+
+		return
+	}
+
+	status, ok := task.ErrorStatus(err)
+	if !ok {
+		status = http.StatusInternalServerError
+	}
+
+	http.Error(writer, err.Error(), status)
 }
 
 // createTaskFromForm creates the task of a form: its type, its application

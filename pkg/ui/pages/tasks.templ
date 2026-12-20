@@ -24,6 +24,7 @@ templ Tasks() {
 templ Task(id string) {
 	@layouts.Base(id, streamURL("tasks", id), "tasks") {
 		@components.StreamedPageHeader(components.Trail("tasks", id), atoms.IconTasks, "title", id)
+		<div id={ components.TaskErrorID } class="task-error"></div>
 		<div sse-swap="task">
 			@atoms.Skeleton(6)
 		</div>

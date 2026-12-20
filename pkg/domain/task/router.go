@@ -106,6 +106,21 @@ func (r *Router) GetTaskStatus(
 	return GetTaskStatus200JSONResponse(task.Status), nil
 }
 
+// RetryTask implements StrictServerInterface.
+func (r *Router) RetryTask(ctx context.Context, req RetryTaskRequestObject) (RetryTaskResponseObject, error) {
+	task, err := r.service.Retry(ctx, req.Id)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, err
+		}
+
+		return RetryTaskdefaultApplicationProblemPlusJSONResponse{StatusCode: status, Body: newProblem(status, err)}, nil
+	}
+
+	return RetryTask201JSONResponse(task), nil
+}
+
 // ErrorStatus maps domain errors to HTTP status codes. Unknown errors are
 // reported as internal errors by the caller.
 func ErrorStatus(err error) (int, bool) {

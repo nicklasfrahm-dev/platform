@@ -3,8 +3,6 @@ package ui_test
 import (
 	"context"
 	"fmt"
-	"io"
-	"maps"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,11 +26,13 @@ const (
 	fieldPattern  = "pattern"
 	fieldPriority = "priority"
 	checked       = "true"
+	// hxRequest is the header that htmx sets on its requests.
+	hxRequest = "Hx-Request"
 )
 
 // htmxHeader marks a request as sent by htmx.
 func htmxHeader() http.Header {
-	return http.Header{"Hx-Request": {checked}}
+	return http.Header{hxRequest: {checked}}
 }
 
 // previewForm is the form that previews the artifacts a policy matches.
@@ -112,58 +112,22 @@ func (s *fakePolicyStore) DeletePolicy(_ context.Context, name string) error {
 	return nil
 }
 
-// formResponse is the response to a submitted form.
-type formResponse struct {
-	status int
-	header http.Header
-	body   string
-}
-
-// postForm submits a form without following redirects.
-func postForm(t *testing.T, target string, form url.Values, header http.Header) formResponse {
-	t.Helper()
-
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, strings.NewReader(form.Encode()))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	maps.Copy(req.Header, header)
-
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	defer func() { _ = resp.Body.Close() }()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return formResponse{status: resp.StatusCode, header: resp.Header, body: string(data)}
-}
-
 // policyForm is the form of a policy that deletes versions older than two
 // weeks, as a dry run that keeps the deployed versions. The number of newest
 // versions to keep is filled in, but not switched on.
 func policyForm(mode, name, displayName, pattern string) url.Values {
 	return url.Values{
-		"mode":          {mode},
-		fieldName:       {name},
-		"displayName":   {displayName},
-		fieldPattern:    {pattern},
+		"mode":             {mode},
+		fieldName:          {name},
+		"displayName":      {displayName},
+		fieldPattern:       {pattern},
 		"olderThanEnabled": {checked},
 		"olderThan":        {"2"},
 		"olderThanUnit":    {"Months"},
-		"keepLatest":    {"5"},
-		fieldPriority:   {"0"},
-		"keepDeployed":  {checked},
-		"dryRun":        {checked},
+		"keepLatest":       {"5"},
+		fieldPriority:      {"0"},
+		"keepDeployed":     {checked},
+		"dryRun":           {checked},
 	}
 }
 

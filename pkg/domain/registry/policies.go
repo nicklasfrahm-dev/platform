@@ -22,6 +22,10 @@ const (
 	// EventCleanupPolicyDeleted is published when a cleanup policy was
 	// deleted. Its subject is the name of the policy.
 	EventCleanupPolicyDeleted = eventbus.TypePrefix + "cleanuppolicy.deleted.v1"
+	// EventCleanupStarted is published when a cleanup started to apply the
+	// cleanup policies, which then show their runs in progress. Its data is
+	// a CleanupSummary.
+	EventCleanupStarted = eventbus.TypePrefix + "cleanup.started.v1"
 	// EventCleanupCompleted is published when the cleanup policies were
 	// applied. Its data is a CleanupSummary.
 	EventCleanupCompleted = eventbus.TypePrefix + "cleanup.completed.v1"
@@ -33,7 +37,9 @@ const (
 // policies show.
 //
 //nolint:gochecknoglobals // A fixed list, like the constants it holds.
-var PolicyEventTypes = []string{EventCleanupPolicySet, EventCleanupPolicyDeleted, EventCleanupCompleted}
+var PolicyEventTypes = []string{
+	EventCleanupPolicySet, EventCleanupPolicyDeleted, EventCleanupStarted, EventCleanupCompleted,
+}
 
 // PolicyEventData describes a change of a cleanup policy.
 type PolicyEventData struct {
@@ -270,11 +276,15 @@ func (p *Policies) changed(ctx context.Context, eventType, name, eventID string)
 	}
 }
 
-// newCleanupEvent creates the event of a completed cleanup, identified by
+// newCleanupEvent creates the event of eventType of a cleanup, identified by
 // when it started.
-func newCleanupEvent(summary CleanupSummary, finishedAt time.Time) (event.Event, error) {
-	evt, err := eventbus.New(EventCleanupCompleted, PolicyEventSource,
-		"cleanup@"+summary.StartedAt.UTC().Format(time.RFC3339Nano), "", finishedAt, summary)
+func newCleanupEvent(eventType string, summary CleanupSummary, occurredAt time.Time) (event.Event, error) {
+	id := "cleanup@" + summary.StartedAt.UTC().Format(time.RFC3339Nano)
+	if eventType == EventCleanupStarted {
+		id += "/started"
+	}
+
+	evt, err := eventbus.New(eventType, PolicyEventSource, id, "", occurredAt, summary)
 	if err != nil {
 		return event.Event{}, fmt.Errorf("failed to create cleanup event: %w", err)
 	}

@@ -441,7 +441,12 @@ func (s *memoryPolicies) RecordRuns(_ context.Context, runs map[string]registry.
 		if stored, ok := s.policies[name]; ok {
 			stored.Status.LastRun = &run
 			s.policies[name] = stored
-			runs := append([]registry.CleanupRun{run}, s.runs[name]...)
+			// A run replaces the one that started at the same time, like the
+			// run in progress that finished.
+			runs := slices.DeleteFunc(slices.Clone(s.runs[name]), func(other registry.CleanupRun) bool {
+				return other.StartedAt.Equal(run.StartedAt)
+			})
+			runs = append([]registry.CleanupRun{run}, runs...)
 			s.runs[name] = runs[:min(len(runs), registry.MaxCleanupRuns)]
 		}
 	}

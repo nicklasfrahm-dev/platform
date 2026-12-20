@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
@@ -317,9 +318,11 @@ templ lastRunSummary(run *registry.CleanupRun) {
 		@atoms.Muted("not yet")
 	} else {
 		<span class="cell-stack">
-			@atoms.Timestamp(run.FinishedAt)
+			@atoms.Timestamp(run.StartedAt)
 			<span class="cell-description">
-				if run.DryRun {
+				if run.FinishedAt == nil {
+					running
+				} else if run.DryRun {
 					would delete { plural(run.Deleted, "version") }
 				} else {
 					deleted { plural(run.Deleted, "version") }
@@ -669,12 +672,16 @@ templ previewPanel(counted bool, count int) {
 }
 
 // CleanupRuns lists the last runs of a policy in a table, newest first, with
-// a button that schedules a run in its header. Clicking a run shows what it
-// deleted or, in a dry run, would have deleted, and why artifacts failed;
-// the newest run is shown.
-templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, runnable bool) {
+// a button that schedules a run in its header. The cleanups that apply the
+// policy but have not recorded a run yet, as they are queued or plan what to
+// delete, come first. Runs link to their task, which shows its progress.
+// Clicking a run shows what it deleted or, in a dry run, would have deleted,
+// and why artifacts failed; the newest run is shown. Runs are identified by
+// when they started, so that they stay expanded or collapsed as the viewer
+// left them when the runs are rendered again.
+templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, pending []task.Task, runnable bool) {
 	@Panel("Runs", ScheduleRun(policy, runnable, false, "")) {
-		if len(runs) == 0 {
+		if len(runs) == 0 && len(pending) == 0 {
 			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs are kept.")
 		} else {
 			<div class="table-wrap">
@@ -682,31 +689,47 @@ templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, run
 					<thead>
 						<tr>
 							<th class="shrink"><span class="sr-only">Details</span></th>
-							<th>Finished</th>
+							<th>Started</th>
+							<th>Status</th>
+							<th>Duration</th>
 							<th>Mode</th>
 							<th class="num">Artifacts</th>
 							<th class="num">Versions</th>
 							<th>Errors</th>
+							<th>Task</th>
 						</tr>
 					</thead>
-					for i, run := range runs {
-						{{ detail := "cleanup-run-" + strconv.Itoa(i) }}
+					if len(pending) > 0 {
 						<tbody>
-							<tr class="run-row" data-run-toggle={ detail } aria-expanded={ boolString(i == 0) }>
+							for _, cleanup := range pending {
+								@pendingRun(policy, cleanup)
+							}
+						</tbody>
+					}
+					for i, run := range runs {
+						{{ detail := "cleanup-run-" + strconv.FormatInt(run.StartedAt.UnixNano(), 10) }}
+						<tbody>
+							<tr class="run-row" data-run-toggle={ detail } aria-expanded={ boolString(i == 0) } data-keep-expanded>
 								<td class="shrink">
 									<button class="run-toggle" type="button" aria-controls={ detail } aria-label="Show details">
 										@atoms.Icon(atoms.IconChevronDown)
 									</button>
 								</td>
 								<td class="nowrap">
-									@atoms.Timestamp(run.FinishedAt)
+									@atoms.Timestamp(run.StartedAt)
 								</td>
 								<td>
-									if run.DryRun {
-										@atoms.Badge("dry run", atoms.ToneWarning)
+									@runStatus(run)
+								</td>
+								<td class="nowrap">
+									if run.FinishedAt != nil {
+										{ formatDuration(run.FinishedAt.Sub(run.StartedAt)) }
 									} else {
-										@atoms.Badge("active", atoms.ToneSuccess)
+										@atoms.Muted("–")
 									}
+								</td>
+								<td>
+									@runMode(run.DryRun)
 								</td>
 								<td class="num">{ strconv.Itoa(run.Artifacts) }</td>
 								<td class="num nowrap">
@@ -726,9 +749,16 @@ templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, run
 										@atoms.Muted("none")
 									}
 								</td>
+								<td class="nowrap">
+									if run.Task != "" {
+										<a class="link" href={ TaskURL(run.Task) } title={ run.Task }>View</a>
+									} else {
+										@atoms.Muted("none")
+									}
+								</td>
 							</tr>
-							<tr class="run-detail" id={ detail } hidden?={ i != 0 }>
-								<td colspan="6">
+							<tr class="run-detail" id={ detail } hidden?={ i != 0 } data-keep-expanded>
+								<td colspan="9">
 									@cleanupRun(run)
 								</td>
 							</tr>
@@ -740,7 +770,62 @@ templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, run
 	}
 }
 
-// ScheduleRun schedules a run of a policy, which is shown once it finished.
+// pendingRun shows a cleanup that applies a policy but has not recorded its
+// run yet, as it is queued or plans what to delete. Its task has no steps to
+// show yet, so it is linked only once the run is recorded.
+templ pendingRun(policy registry.CleanupPolicy, cleanup task.Task) {
+	<tr>
+		<td class="shrink"></td>
+		<td class="nowrap">
+			@atoms.Timestamp(cleanup.Status.CreatedAt)
+		</td>
+		<td>
+			if cleanup.Status.Phase == task.TaskPhaseOpen {
+				@atoms.Badge("queued", atoms.ToneNeutral)
+			} else {
+				@atoms.Badge("planning", atoms.ToneInfo)
+			}
+		</td>
+		<td>
+			@atoms.Muted("–")
+		</td>
+		<td>
+			@runMode(policy.Spec.DryRun)
+		</td>
+		<td class="num">
+			@atoms.Muted("–")
+		</td>
+		<td class="num">
+			@atoms.Muted("–")
+		</td>
+		<td>
+			@atoms.Muted("–")
+		</td>
+		<td>
+			@atoms.Muted("–")
+		</td>
+	</tr>
+}
+
+// runMode shows whether a run deletes versions or only reports them.
+templ runMode(dryRun bool) {
+	if dryRun {
+		@atoms.Badge("dry run", atoms.ToneWarning)
+	} else {
+		@atoms.Badge("active", atoms.ToneSuccess)
+	}
+}
+
+// runStatus shows whether a run is in progress or finished.
+templ runStatus(run registry.CleanupRun) {
+	if run.FinishedAt == nil {
+		@atoms.Badge("running", atoms.ToneInfo)
+	} else {
+		@atoms.Badge("finished", atoms.ToneSuccess)
+	}
+}
+
+// ScheduleRun schedules a run of a policy, which is shown once it started.
 // Runs that delete versions are confirmed first. Without a GitHub App, there
 // is nothing to run. scheduled is set once the run was scheduled.
 templ ScheduleRun(policy registry.CleanupPolicy, runnable, scheduled bool, problem string) {
@@ -790,7 +875,7 @@ templ cleanupRun(run registry.CleanupRun) {
 	<div class="run-body">
 		if len(run.Errors) > 0 {
 			{{ groups := groupErrors(run.Errors) }}
-			<details class="run-errors">
+			<details class="run-errors" data-keep-open>
 				<summary>
 					@atoms.Icon(atoms.IconAlert)
 					<span>{ errorSummary(groups) }</span>

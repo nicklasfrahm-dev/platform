@@ -89,7 +89,7 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 
 	policy := registry.CleanupPolicy{Spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 1}}
 
-	err := components.CleanupRuns(policy, []registry.CleanupRun{run}, true).Render(t.Context(), &html)
+	err := components.CleanupRuns(policy, []registry.CleanupRun{run}, nil, true).Render(t.Context(), &html)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,10 +10,16 @@
 
   // Morphing a streamed update would close the details that the viewer
   // opened, as the server never renders them open. Details marked with
-  // data-keep-open stay open or closed as the viewer left them.
+  // data-keep-open stay open or closed as the viewer left them, and so do
+  // the rows marked with data-keep-expanded, such as the runs of a cleanup
+  // policy, which only the server's first rendering expands.
   if (window.Idiomorph) {
     window.Idiomorph.defaults.callbacks.beforeAttributeUpdated = function (name, node) {
-      return !(name === "open" && node.hasAttribute("data-keep-open"));
+      if (name === "open" && node.hasAttribute("data-keep-open")) {
+        return false;
+      }
+
+      return !((name === "hidden" || name === "aria-expanded") && node.hasAttribute("data-keep-expanded"));
     };
   }
 

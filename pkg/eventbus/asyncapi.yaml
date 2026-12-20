@@ -75,6 +75,8 @@ channels:
         $ref: "#/components/messages/CleanupPolicySet"
       cleanupPolicyDeleted:
         $ref: "#/components/messages/CleanupPolicyDeleted"
+      cleanupStarted:
+        $ref: "#/components/messages/CleanupStarted"
       cleanupCompleted:
         $ref: "#/components/messages/CleanupCompleted"
   replicas:
@@ -120,6 +122,8 @@ channels:
         $ref: "#/components/messages/CleanupPolicySet"
       cleanupPolicyDeleted:
         $ref: "#/components/messages/CleanupPolicyDeleted"
+      cleanupStarted:
+        $ref: "#/components/messages/CleanupStarted"
       cleanupCompleted:
         $ref: "#/components/messages/CleanupCompleted"
   githubWebhook:
@@ -277,7 +281,6 @@ operations:
     messages:
       - $ref: "#/channels/replicas/messages/artifactPublished"
       - $ref: "#/channels/replicas/messages/cleanupCompleted"
-
   renderCleanupPolicies:
     action: receive
     channel:
@@ -285,10 +288,11 @@ operations:
     title: Render cleanup policies
     summary: |
       Broadcast. Every replica renders the cleanup policies again, as one was
-      changed or they were applied.
+      changed or a cleanup started or applied them.
     messages:
       - $ref: "#/channels/replicas/messages/cleanupPolicySet"
       - $ref: "#/channels/replicas/messages/cleanupPolicyDeleted"
+      - $ref: "#/channels/replicas/messages/cleanupStarted"
       - $ref: "#/channels/replicas/messages/cleanupCompleted"
   invalidateSecrets:
     action: receive
@@ -587,14 +591,46 @@ components:
       summary: A cleanup policy of the registry was deleted.
       payload:
         $ref: "#/components/schemas/CleanupPolicyEvent"
-
+    CleanupStarted:
+      name: dev.nicklasfrahm.up.cleanup.started.v1
+      title: Cleanup started
+      summary: |
+        A RegistryCleanup task started to apply the cleanup policies to the
+        artifacts. The runs of the policies are stored as in progress.
+      payload:
+        allOf:
+          - $ref: "#/components/schemas/CloudEvent"
+          - type: object
+            properties:
+              type:
+                const: dev.nicklasfrahm.up.cleanup.started.v1
+              source:
+                const: /api/v1/cleanup-policies
+              id:
+                description: When the cleanup started, as cleanup@<startedAt>/started.
+                examples:
+                  - cleanup@2026-12-13T12:00:00.123456789Z/started
+              time:
+                description: When the cleanup started.
+              data:
+                type: object
+                required: [startedAt, deleted]
+                properties:
+                  startedAt:
+                    type: string
+                    format: date-time
+                    description: When the cleanup started.
+                  deleted:
+                    type: integer
+                    description: Always 0, as nothing is deleted yet.
     CleanupCompleted:
       name: dev.nicklasfrahm.up.cleanup.completed.v1
       title: Cleanup completed
       summary: |
-        A replica applied the cleanup policies to the artifacts, which happens
-        once per hour on one replica at a time. The result of every policy is
-        stored in its status.
+        A RegistryCleanup task applied the cleanup policies to the artifacts
+        and indexed them again, which happens once per hour and for every run
+        that is scheduled. The result of every policy is stored in its status
+        and its runs.
       payload:
         allOf:
           - $ref: "#/components/schemas/CloudEvent"

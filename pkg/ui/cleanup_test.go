@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
 
@@ -99,6 +100,9 @@ func (s *fakePolicyStore) SetPolicy(
 	return policy, nil
 }
 
+// cleanupTaskID is the task that ran the run of the images policy.
+const cleanupTaskID = "019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d"
+
 // ListRuns returns one run of the images policy.
 func (s *fakePolicyStore) ListRuns(_ context.Context, name string) ([]registry.CleanupRun, error) {
 	if name != imagesPolicy {
@@ -109,7 +113,8 @@ func (s *fakePolicyStore) ListRuns(_ context.Context, name string) ([]registry.C
 
 	return []registry.CleanupRun{{
 		StartedAt:  finished.Add(-time.Minute),
-		FinishedAt: finished,
+		FinishedAt: &finished,
+		Task:       cleanupTaskID,
 		Artifacts:  1,
 		Deleted:    1,
 		Versions: []registry.CleanedVersion{
@@ -525,8 +530,8 @@ func TestCleanupStreams(t *testing.T) {
 		t.Fatalf("got events %v", names)
 	}
 
-	containsAll(t, data, `data-run-toggle="cleanup-run-0" aria-expanded="true"`, "Deleted 1 version", "0.1.0",
-		"Schedule run now")
+	containsAll(t, data, `aria-expanded="true" data-keep-expanded`, "Deleted 1 version", "0.1.0",
+		"Schedule run now", "finished", "1m0s", `href="/app/tasks/`+cleanupTaskID+`"`)
 
 	// The policies are a tab of the registry page, which opens on it.
 	_, data = openStream(t, server.URL+registryStream+"?tab=cleanup-policies").next(t, 1)
@@ -536,4 +541,42 @@ func TestCleanupStreams(t *testing.T) {
 		`<span class="chip">not deployed</span>`,
 		`data-tab-panel="cleanup-policies"`,
 		`class="tab active" role="tab" href="?tab=cleanup-policies"`)
+}
+
+func TestCleanupRunsShowPendingCleanups(t *testing.T) {
+	t.Parallel()
+
+	tasks := newFakeTasks()
+
+	// A queued cleanup of the images policy, a running one of all policies,
+	// one that recorded its run already and one of another policy.
+	for _, cleanup := range []struct {
+		name    string
+		phase   task.TaskPhase
+		targets []string
+	}{
+		{name: "queued-cleanup", phase: task.TaskPhaseOpen, targets: []string{imagesPolicy}},
+		{name: "planning-cleanup", phase: task.TaskPhaseRunning},
+		{name: cleanupTaskID, phase: task.TaskPhaseRunning},
+		{name: "other-cleanup", phase: task.TaskPhaseOpen, targets: []string{"charts"}},
+	} {
+		pending := newFakeTask(cleanup.name, cleanup.phase)
+		pending.Spec = registry.CleanupSpec(cleanup.targets...)
+		pending.Status.PullRequest = nil
+		tasks.tasks = append(tasks.tasks, pending)
+	}
+
+	server, _ := newTestServerWithTasks(t, tasks)
+
+	_, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/"+imagesPolicy).next(t, 1)
+	containsAll(t, data, "queued", "planning")
+
+	// Only the recorded run links its task, as the others have no steps yet.
+	if strings.Count(data, `href="/app/tasks/`) != 1 || strings.Count(data, `href="/app/tasks/`+cleanupTaskID+`"`) != 1 {
+		t.Fatalf("links a cleanup without a run:\n%s", data)
+	}
+
+	if strings.Index(data, "planning") > strings.Index(data, "run-row") {
+		t.Fatalf("does not show the 2 pending cleanups of the policy above its run:\n%s", data)
+	}
 }

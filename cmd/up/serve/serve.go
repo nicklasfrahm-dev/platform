@@ -145,7 +145,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 		Logger:    logger,
 		Publisher: bus,
 	})
-	domains.policies, domains.cleanup = newCleanup(stores.policies, configService, domains, bus, logger)
+	domains.cleanup = newCleanup(stores.policies, configService, domains, bus, logger)
 	domains.scans = vulnerability.NewService(stores.scans)
 
 	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, configService, domains,
@@ -153,6 +153,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	if err != nil {
 		return err
 	}
+
+	policies, scheduler := newPolicies(stores.policies, domains.cleanup, taskService, bus, logger)
+	domains.policies = policies
 
 	// The bus starts before pre-warming to announce the first commit, too.
 	stopBus, err := startBus(ctx, cfg, logger, bus, configService, domains, taskService, secretService)
@@ -163,8 +166,8 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	// closing it, also if serving fails.
 	defer func() { stopWorkflows(); stopBus() }()
 
-	// Stops before the event bus, which announces the cleanups.
-	defer startCleanup(ctx, domains.cleanup)()
+	// Stops before the workflows, which run the cleanups.
+	defer startCleanup(ctx, scheduler)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -292,7 +295,8 @@ type caches struct {
 	// policies decide which versions of the artifacts are cleaned up. They
 	// are stored in the database instead of being cached.
 	policies *registry.Policies
-	// cleanup applies the policies. It is nil without a GitHub App.
+	// cleanup executes the RegistryCleanup tasks, which apply the policies.
+	// It is nil without a GitHub App.
 	cleanup *registry.Cleanup
 	// refreshes announces the refreshes of the caches by any replica to the
 	// web interface.
@@ -525,34 +529,50 @@ func openPolicyStore(ctx context.Context, cfg *config) (*registry.Postgres, erro
 	return store, nil
 }
 
-// newCleanup creates the cleanup policies and, given a GitHub App, the cleanup
-// that applies them. Without a GitHub App, there are no artifacts to clean
-// up, so runs cannot be scheduled.
+// newCleanup creates the executor of the RegistryCleanup tasks, given a
+// GitHub App. Without a GitHub App, there are no artifacts to clean up.
 func newCleanup(
 	store *registry.Postgres,
 	configService *configuration.Service,
 	domains caches,
 	publisher eventbus.Publisher,
 	logger *slog.Logger,
-) (*registry.Policies, *registry.Cleanup) {
-	opts := make([]registry.PolicyOption, 0, 2) //nolint:mnd // The publisher and the cleanup.
+) *registry.Cleanup {
+	if domains.artifactVersions == nil {
+		return nil
+	}
+
+	return registry.NewCleanup(store, domains.artifactVersions, domains.artifactManifests, domains.cachedArtifacts(),
+		configService, publisher, logger)
+}
+
+// newPolicies creates the cleanup policies and, given a cleanup, the
+// scheduler that creates its tasks. Without a cleanup, runs cannot be
+// scheduled.
+func newPolicies(
+	store *registry.Postgres,
+	cleanup *registry.Cleanup,
+	tasks *task.Service,
+	publisher eventbus.Publisher,
+	logger *slog.Logger,
+) (*registry.Policies, *registry.CleanupScheduler) {
+	opts := make([]registry.PolicyOption, 0, 2) //nolint:mnd // The publisher and the scheduler.
 	opts = append(opts, registry.WithPolicyPublisher(publisher))
 
-	if domains.artifactVersions == nil {
+	if cleanup == nil {
 		return registry.NewPolicies(store, logger, opts...), nil
 	}
 
-	cleanup := registry.NewCleanup(store, domains.artifactVersions, domains.artifactManifests, configService,
-		publisher, logger)
+	scheduler := registry.NewCleanupScheduler(tasks, logger)
 
-	return registry.NewPolicies(store, logger, append(opts, registry.WithCleanup(cleanup))...), cleanup
+	return registry.NewPolicies(store, logger, append(opts, registry.WithCleanup(scheduler))...), scheduler
 }
 
-// startCleanup applies the cleanup policies to the artifacts once per hour,
-// on one replica at a time, unless cleanup is nil. The returned function
-// stops the cleanup and waits until it stopped.
-func startCleanup(ctx context.Context, cleanup *registry.Cleanup) func() {
-	if cleanup == nil {
+// startCleanup creates the task that applies the cleanup policies to the
+// artifacts once per hour, unless scheduler is nil. The returned function
+// stops creating them and waits until it stopped.
+func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler) func() {
+	if scheduler == nil {
 		return func() {}
 	}
 
@@ -562,7 +582,7 @@ func startCleanup(ctx context.Context, cleanup *registry.Cleanup) func() {
 	go func() {
 		defer close(done)
 
-		cleanup.Run(ctx, registry.DefaultCleanupInterval, registry.DefaultCleanupCheck)
+		scheduler.Run(ctx, registry.DefaultCleanupInterval, registry.DefaultCleanupCheck)
 	}()
 
 	return func() {
@@ -764,19 +784,15 @@ func newWorkflowServices(
 	secretService := newSecretService(cfg, domains.services, logger, publisher)
 	executors := rolloutExecutors(cfg, configService, secretService, logger)
 
+	// Without a GitHub App, there is no cleanup.
+	if domains.cleanup != nil {
+		executors[task.RegistryCleanup] = domains.cleanup
+	}
+
 	//nolint:contextcheck // Registering the workflows does not run them.
 	taskService, err := newTaskService(cfg, app, domains, engine, records, executors, logger, publisher)
 	if err != nil {
 		return nil, nil, nil, err
-	}
-
-	// Without a GitHub App, there is no cleanup.
-	if domains.cleanup != nil {
-		//nolint:contextcheck // Registering the workflows does not run them.
-		err = domains.cleanup.Register(engine)
-		if err != nil {
-			return nil, nil, nil, err //nolint:wrapcheck // The cleanup describes the error.
-		}
 	}
 
 	stop, err := launchWorkflows(ctx, logger, engine)

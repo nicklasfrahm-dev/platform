@@ -114,6 +114,7 @@ const (
 	ChartRelease      TaskType = "ChartRelease"
 	ChartUpgrade      TaskType = "ChartUpgrade"
 	KubernetesUpgrade TaskType = "KubernetesUpgrade"
+	RegistryCleanup   TaskType = "RegistryCleanup"
 	TalosRollout      TaskType = "TalosRollout"
 	TalosUpgrade      TaskType = "TalosUpgrade"
 )
@@ -127,6 +128,8 @@ func (e TaskType) Valid() bool {
 		return true
 	case KubernetesUpgrade:
 		return true
+	case RegistryCleanup:
+		return true
 	case TalosRollout:
 		return true
 	case TalosUpgrade:
@@ -139,9 +142,10 @@ func (e TaskType) Valid() bool {
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
 	// Spec What the task changes, in a single pull request, unless it is a
-	// TalosRollout task. Only one task of a type and application is in
-	// progress at a time, while TalosRollout tasks of a cluster are queued
-	// and run one after another. ChartUpgrade tasks
+	// TalosRollout or RegistryCleanup task. Only one task of a type and
+	// application is in progress at a time, while TalosRollout tasks of a
+	// cluster and RegistryCleanup tasks are queued and run one after
+	// another. ChartUpgrade tasks
 	// upgrade the dependencies of the chart named by application, those
 	// their targets name or all of them without targets. ChartRelease tasks
 	// release the version in charts/ of the chart named by application, to
@@ -150,7 +154,10 @@ type CreateTaskRequest struct {
 	// cluster named by application, and have neither version nor targets.
 	// KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
 	// application to the upgradeVersion of its status, and have neither
-	// version nor targets either.
+	// version nor targets either. RegistryCleanup tasks have the application
+	// registry and apply the cleanup policies their targets name, or all of
+	// them without targets. Every replica creates the RegistryCleanup task
+	// of every hour, which only the first one does.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -219,9 +226,10 @@ type Task struct {
 	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec What the task changes, in a single pull request, unless it is a
-	// TalosRollout task. Only one task of a type and application is in
-	// progress at a time, while TalosRollout tasks of a cluster are queued
-	// and run one after another. ChartUpgrade tasks
+	// TalosRollout or RegistryCleanup task. Only one task of a type and
+	// application is in progress at a time, while TalosRollout tasks of a
+	// cluster and RegistryCleanup tasks are queued and run one after
+	// another. ChartUpgrade tasks
 	// upgrade the dependencies of the chart named by application, those
 	// their targets name or all of them without targets. ChartRelease tasks
 	// release the version in charts/ of the chart named by application, to
@@ -230,7 +238,10 @@ type Task struct {
 	// cluster named by application, and have neither version nor targets.
 	// KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
 	// application to the upgradeVersion of its status, and have neither
-	// version nor targets either.
+	// version nor targets either. RegistryCleanup tasks have the application
+	// registry and apply the cleanup policies their targets name, or all of
+	// them without targets. Every replica creates the RegistryCleanup task
+	// of every hour, which only the first one does.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -277,9 +288,10 @@ type TaskList struct {
 type TaskPhase string
 
 // TaskSpec What the task changes, in a single pull request, unless it is a
-// TalosRollout task. Only one task of a type and application is in
-// progress at a time, while TalosRollout tasks of a cluster are queued
-// and run one after another. ChartUpgrade tasks
+// TalosRollout or RegistryCleanup task. Only one task of a type and
+// application is in progress at a time, while TalosRollout tasks of a
+// cluster and RegistryCleanup tasks are queued and run one after
+// another. ChartUpgrade tasks
 // upgrade the dependencies of the chart named by application, those
 // their targets name or all of them without targets. ChartRelease tasks
 // release the version in charts/ of the chart named by application, to
@@ -288,9 +300,14 @@ type TaskPhase string
 // cluster named by application, and have neither version nor targets.
 // KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
 // application to the upgradeVersion of its status, and have neither
-// version nor targets either.
+// version nor targets either. RegistryCleanup tasks have the application
+// registry and apply the cleanup policies their targets name, or all of
+// them without targets. Every replica creates the RegistryCleanup task
+// of every hour, which only the first one does.
 type TaskSpec struct {
-	// Application Chart that the task upgrades or releases, or cluster that it rolls out or upgrades.
+	// Application Chart that the task upgrades or releases, cluster that it rolls out
+	// or upgrades, or registry for RegistryCleanup tasks.
+	//
 	//
 	// Example: cert-manager
 	Application string `json:"application"`
@@ -308,6 +325,10 @@ type TaskSpec struct {
 	// Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
 	// Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 	// which the TalosRollout of the merged pull request rolls out.
+	// RegistryCleanup applies the cleanup policies to the artifacts of the
+	// registry without a pull request: it deletes the versions of one
+	// artifact after another, records the runs of the policies and indexes
+	// the artifacts again.
 	Type TaskType `json:"type"`
 
 	// Version Version of the chart that a ChartRelease task releases instead of
@@ -354,7 +375,10 @@ type TaskStep struct {
 
 	// Name What the step does, in PascalCase. TalosRollout tasks upgrade a
 	// node with UpgradeTalos, wait for it with WaitForUpgrade and apply
-	// its config with ApplyConfig.
+	// its config with ApplyConfig. RegistryCleanup tasks delete the
+	// versions of an artifact with DeleteVersions, record the runs of the
+	// policies with RecordRuns and index the artifacts again with
+	// RefreshArtifacts.
 	//
 	//
 	// Example: ApplyConfig
@@ -379,14 +403,15 @@ type TaskStepPhase string
 type TaskTarget struct {
 	// Key For ChartRelease tasks, the dotted path of the value in the
 	// release files of the instances that holds the version of the
-	// chart, chart.tag by default. ChartUpgrade targets have no key.
+	// chart, chart.tag by default. Other targets have no key.
 	//
 	//
 	// Example: image.tag
 	Key string `json:"key,omitempty"`
 
-	// Service The dependency of the chart that a ChartUpgrade task upgrades, or
-	// the service whose instances a ChartRelease task releases to.
+	// Service The dependency of the chart that a ChartUpgrade task upgrades, the
+	// service whose instances a ChartRelease task releases to, or the
+	// cleanup policy that a RegistryCleanup task applies.
 	//
 	//
 	// Example: envoy-gateway
@@ -403,6 +428,10 @@ type TaskTarget struct {
 // Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
 // Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 // which the TalosRollout of the merged pull request rolls out.
+// RegistryCleanup applies the cleanup policies to the artifacts of the
+// registry without a pull request: it deletes the versions of one
+// artifact after another, records the runs of the policies and indexes
+// the artifacts again.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

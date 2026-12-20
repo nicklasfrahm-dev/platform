@@ -424,6 +424,13 @@ The domains are:
     cluster's config patches that are tagged with the old version, which
     must be published already unless the image factory
     (`factory.talos.dev`) builds them. Neither has targets nor a version.
+  - `RegistryCleanup` applies the cleanup policies to the artifacts of the
+    registry without a pull request. Its `application` is `registry` and its
+    targets name the policies it applies, or all of them without targets.
+    Its steps delete the versions of one artifact after another
+    (`DeleteVersions`), record the runs of the policies (`RecordRuns`) and
+    index the artifacts of the registry again (`RefreshArtifacts`). Cleanups
+    run one after another: one is not created while another one is queued.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
   to all of its instances from the page of the chart, and these and the
@@ -438,10 +445,11 @@ The domains are:
   up task create --type TalosRollout --application prd-cph02
   up task create --type KubernetesUpgrade --application prd-cph02
   up task create --type TalosUpgrade --application prd-cph02
+  up task create --type RegistryCleanup --application registry --targets clean-up-outdated-artifacts
   up task status <id>
   ```
 
-  Tasks other than `TalosRollout` are backed by their pull requests, so all
+  Tasks other than `TalosRollout` and `RegistryCleanup` are backed by their pull requests, so all
   replicas see the same tasks and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
   task in a hidden marker in its description. Every task runs as a durable
@@ -510,17 +518,20 @@ The domains are:
   referrers, such as `sha256-<hash>.sig`, and its untagged platforms and
   attestations are deleted, unless a kept version references them; if the
   manifests of a kept version cannot be read anonymously, untagged versions
-  are kept. Cleanups are durable workflows, see `pkg/workflow`: one step
-  plans what to delete, one step per artifact deletes its versions and a last
-  step records the runs, so that a cleanup interrupted by a restart resumes
-  after the last artifact it cleaned up. They run one at a time on a queue
-  that all replicas share. Every replica starts the cleanup of the current
-  hour every 5 minutes under an ID derived from the hour, so that only the
-  first start runs. Dry runs only list the versions they would delete. The
-  last 5 runs of a policy are kept in the table `cleanup_runs` and shown in
-  the Runs tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. A
-  run of a policy can be scheduled there, too, which is queued like the
-  hourly cleanup. Deleting versions requires the GitHub App to have write
+  are kept. Cleanups are `RegistryCleanup` [tasks](#architecture), which show
+  their progress per artifact: the plan records what to delete, one step per
+  artifact deletes its versions, then a step records the runs and a last step
+  indexes the artifacts again, so that a cleanup interrupted by a restart
+  resumes after the last artifact it cleaned up. They run one at a time. Every replica creates the cleanup of the
+  current hour every 5 minutes, under a task ID derived from the hour, so
+  that only the first one creates it. Dry runs only list the versions they
+  would delete. The last 5 runs of a policy are kept in the table
+  `cleanup_runs` and shown, from the start of the cleanup and with a link to
+  its task, in the Runs tab of its page, which also lists the cleanups of the
+  policy that are queued or still plan, and at
+  `/api/v1/cleanup-policies/{name}/runs`. A run of a policy can be scheduled
+  there, too, which creates a cleanup of only that policy, unless another
+  cleanup is queued. Deleting versions requires the GitHub App to have write
   access to the **Packages** permission.
 
 ### Command line
@@ -631,6 +642,7 @@ and payloads are described by the AsyncAPI document
 | `dev.nicklasfrahm.up.scan.completed.v1`        | The vulnerability scans of an artifact changed.                             |
 | `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.                                    |
 | `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                                               |
+| `dev.nicklasfrahm.up.cleanup.started.v1`       | A cleanup started to apply the cleanup policies.                            |
 | `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                                          |
 
 - **Transport:** Events are stored in the table `events` of the cache's

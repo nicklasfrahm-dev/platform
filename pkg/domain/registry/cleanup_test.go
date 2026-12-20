@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -15,8 +16,11 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
@@ -139,18 +143,56 @@ func cleanupPolicies() []registry.CleanupPolicy {
 	}
 }
 
-// newCleanup creates a cleanup whose workflow runs in memory.
+// newCleanup creates the executor of cleanups, without an index of the
+// artifacts.
 func newCleanup(store registry.CleanupStore, versions registry.VersionStore, manifests registry.ManifestSource,
 	source registry.ConfigurationSource,
 ) *registry.Cleanup {
-	cleanup := registry.NewCleanup(store, versions, manifests, source, nil, slog.New(slog.DiscardHandler))
+	return registry.NewCleanup(store, versions, manifests, nil, source, nil, slog.New(slog.DiscardHandler))
+}
 
-	err := cleanup.Register(workflow.NewMemory())
-	if err != nil {
-		panic(err)
+// fakeIndex records the refreshes of the artifacts, and how many versions
+// were deleted by then.
+type fakeIndex struct {
+	versions  *fakeVersions
+	refreshed []int
+}
+
+func (i *fakeIndex) Refresh(context.Context, time.Time) (bool, error) {
+	i.versions.mu.Lock()
+	defer i.versions.mu.Unlock()
+
+	i.refreshed = append(i.refreshed, len(i.versions.deleted))
+
+	return true, nil
+}
+
+// cleanupTask is the ID of the task that the cleanups of the tests run in.
+const cleanupTask = "cleanup-task"
+
+// apply applies the policies called names, or all without names, in a task
+// in memory.
+func apply(ctx context.Context, cleanup *registry.Cleanup, names ...string) error {
+	spec := registry.CleanupSpec(names...)
+
+	return cleanup.Apply(ctx, cleanupTask, spec, &recordingProgress{}) //nolint:wrapcheck // The tests compare it.
+}
+
+// recordingProgress records the steps that a cleanup starts and calls
+// onStart, if set, before recording them.
+type recordingProgress struct {
+	started []int
+	onStart func(index int)
+}
+
+func (p *recordingProgress) Start(_ workflow.Context, index int) error {
+	if p.onStart != nil {
+		p.onStart(index)
 	}
 
-	return cleanup
+	p.started = append(p.started, index)
+
+	return nil
 }
 
 func TestCleanupApply(t *testing.T) {
@@ -159,7 +201,7 @@ func TestCleanupApply(t *testing.T) {
 	store := newMemoryPolicies(cleanupPolicies()...)
 	versions := &fakeVersions{versions: cleanupVersions()}
 
-	_, err := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}).Apply(t.Context(), "")
+	err := apply(t.Context(), newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +221,8 @@ func checkCleanupRuns(t *testing.T, store *memoryPolicies) {
 	t.Helper()
 
 	images := store.lastRun(t, imagesPolicy)
-	if images.Artifacts != 1 || images.Deleted != 2 || images.DryRun || len(images.Errors) > 0 {
+	if images.Artifacts != 1 || images.Deleted != 2 || images.DryRun || len(images.Errors) > 0 ||
+		images.FinishedAt == nil || images.Task != cleanupTask {
 		t.Fatalf("got run %+v of images", images)
 	}
 
@@ -217,7 +260,7 @@ func TestCleanupKeepsSharedManifestsIfUnknown(t *testing.T) {
 	manifests := cleanupManifests()
 	delete(manifests, digest(4))
 
-	_, err := newCleanup(store, versions, manifests, fsSource{fsys: cleanupFiles()}).Apply(t.Context(), "")
+	err := apply(t.Context(), newCleanup(store, versions, manifests, fsSource{fsys: cleanupFiles()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +277,7 @@ func TestCleanupGroupsFailures(t *testing.T) {
 	store := newMemoryPolicies(cleanupPolicies()...)
 	versions := &fakeVersions{versions: cleanupVersions(), err: errUnavailable}
 
-	_, err := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}).Apply(t.Context(), "")
+	err := apply(t.Context(), newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +319,7 @@ func TestCleanupWithoutConfiguration(t *testing.T) {
 	versions := &fakeVersions{versions: cleanupVersions()}
 
 	// The runs report why nothing was deleted.
-	_, err := newCleanup(store, versions, cleanupManifests(), fsSource{err: errUnavailable}).Apply(t.Context(), "")
+	err := apply(t.Context(), newCleanup(store, versions, cleanupManifests(), fsSource{err: errUnavailable}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,33 +338,9 @@ func TestCleanupWithoutPolicies(t *testing.T) {
 
 	versions := &fakeVersions{versions: cleanupVersions()}
 
-	_, err := newCleanup(newMemoryPolicies(), versions, cleanupManifests(), fsSource{err: errUnavailable}).
-		Apply(t.Context(), "")
+	err := apply(t.Context(), newCleanup(newMemoryPolicies(), versions, cleanupManifests(), fsSource{err: errUnavailable}))
 	if err != nil || len(versions.deleted) > 0 {
 		t.Fatalf("got %v and deleted %v without policies", err, versions.deleted)
-	}
-}
-
-func TestCleanupRunStopsWithContext(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan struct{})
-
-	go func() {
-		defer close(done)
-
-		//nolint:contextcheck // Registering the workflows does not run them.
-		cleanup := newCleanup(newMemoryPolicies(), &fakeVersions{}, fakeManifests{}, fsSource{})
-		cleanup.Run(ctx, time.Hour, time.Millisecond)
-	}()
-
-	cancel()
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("cleanup did not stop")
 	}
 }
 
@@ -439,7 +458,7 @@ func TestCleanupApplyPolicy(t *testing.T) {
 	versions := &fakeVersions{versions: cleanupVersions()}
 	cleanup := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()})
 
-	_, err := cleanup.Apply(t.Context(), "charts")
+	err := apply(t.Context(), cleanup, "charts")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,70 +472,10 @@ func TestCleanupApplyPolicy(t *testing.T) {
 		t.Fatalf("images policy ran: %+v", images.Status.LastRun)
 	}
 
-	// A policy that was deleted meanwhile runs nothing.
-	summary, err := cleanup.Apply(t.Context(), missingPolicy)
-	if err != nil || summary.Deleted != 0 {
-		t.Fatalf("got %+v and %v applying a missing policy", summary, err)
-	}
-}
-
-// awaitDeleted waits until versions deleted the versions with the IDs.
-func awaitDeleted(t *testing.T, versions *fakeVersions, want []int64) {
-	t.Helper()
-
-	deadline := time.Now().Add(5 * time.Second)
-
-	for {
-		versions.mu.Lock()
-		deleted := slices.Clone(versions.deleted)
-		versions.mu.Unlock()
-
-		if slices.Equal(deleted, want) {
-			return
-		}
-
-		if time.Now().After(deadline) {
-			t.Fatalf("deleted %v, want %v", deleted, want)
-		}
-
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-func TestScheduleRunStartsCleanup(t *testing.T) {
-	t.Parallel()
-
-	store := newMemoryPolicies(cleanupPolicies()...)
-	versions := &fakeVersions{versions: cleanupVersions()}
-	cleanup := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()})
-	policies := registry.NewPolicies(store, slog.New(slog.DiscardHandler), registry.WithCleanup(cleanup))
-
-	err := policies.ScheduleRun(t.Context(), imagesPolicy)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	awaitDeleted(t, versions, []int64{1, 13, 11, 12, 2, 21})
-}
-
-func TestCleanupRunsOncePerInterval(t *testing.T) {
-	t.Parallel()
-
-	store := newMemoryPolicies(cleanupPolicies()...)
-	versions := &fakeVersions{versions: cleanupVersions()}
-	cleanup := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()})
-
-	// Every check starts the cleanup of the interval, which only runs once.
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-
-	cleanup.Run(ctx, 24*time.Hour, time.Millisecond)
-
-	awaitDeleted(t, versions, []int64{1, 13, 11, 12, 2, 21})
-
-	runs, err := store.ListRuns(t.Context(), imagesPolicy)
-	if err != nil || len(runs) != 1 {
-		t.Fatalf("got %d runs and %v, want one", len(runs), err)
+	// A policy that was deleted meanwhile fails the task.
+	err = apply(t.Context(), cleanup, missingPolicy)
+	if err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("got %v applying a missing policy", err)
 	}
 }
 
@@ -576,5 +535,176 @@ func TestScheduleRun(t *testing.T) {
 				t.Fatalf("got %d %s, want %d", recorder.Code, recorder.Body.String(), test.status)
 			}
 		})
+	}
+}
+
+func TestCleanupRecordsRunsInProgress(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryPolicies(cleanupPolicies()...)
+	versions := &fakeVersions{versions: cleanupVersions()}
+
+	// The runs are in progress once the first artifact is cleaned up.
+	var running registry.CleanupRun
+
+	progress := &recordingProgress{onStart: func(index int) {
+		if index == 0 {
+			running = store.lastRun(t, imagesPolicy)
+		}
+	}}
+
+	index := &fakeIndex{versions: versions}
+	cleanup := registry.NewCleanup(store, versions, cleanupManifests(), index, fsSource{fsys: cleanupFiles()}, nil,
+		slog.New(slog.DiscardHandler))
+
+	err := cleanup.Apply(t.Context(), cleanupTask, registry.CleanupSpec(), progress)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if running.FinishedAt != nil || running.Task != cleanupTask || running.Deleted != 0 {
+		t.Fatalf("got run %+v in progress", running)
+	}
+
+	// The images artifact is cleaned up, the runs are recorded and the
+	// artifacts are indexed again once all versions were deleted.
+	if !slices.Equal(progress.started, []int{0, 1, 2}) {
+		t.Fatalf("started steps %v, want [0 1 2]", progress.started)
+	}
+
+	if !slices.Equal(index.refreshed, []int{6}) {
+		t.Fatalf("refreshed after %v deletions, want once after 6", index.refreshed)
+	}
+
+	if runs, _ := store.ListRuns(t.Context(), imagesPolicy); len(runs) != 1 || runs[0].FinishedAt == nil {
+		t.Fatalf("got runs %+v, want one finished run", runs)
+	}
+}
+
+func TestCleanupPlanSteps(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryPolicies(cleanupPolicies()...)
+	versions := &fakeVersions{versions: cleanupVersions()}
+
+	plan, err := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()}).
+		Plan(t.Context(), registry.CleanupSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The dry run of the charts deletes nothing, so it has no step.
+	want := []task.TaskStep{
+		{Name: "DeleteVersions", Target: upImage, Phase: task.TaskStepPhasePending},
+		{Name: "RecordRuns", Target: registry.CleanupApplication, Phase: task.TaskStepPhasePending},
+		{Name: "RefreshArtifacts", Target: registry.CleanupApplication, Phase: task.TaskStepPhasePending},
+	}
+	if !slices.Equal(plan.Steps, want) {
+		t.Fatalf("got steps %+v, want %+v", plan.Steps, want)
+	}
+
+	if len(versions.deleted) > 0 {
+		t.Fatalf("planning deleted %v", versions.deleted)
+	}
+}
+
+// fakeTasks records the tasks that a scheduler creates.
+type fakeTasks struct {
+	mu    sync.Mutex
+	specs []task.TaskSpec
+	names []string
+	err   error
+}
+
+func (f *fakeTasks) Create(_ context.Context, spec task.TaskSpec) (task.Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	f.specs = append(f.specs, spec)
+
+	return task.Task{Spec: spec}, f.err
+}
+
+func (f *fakeTasks) CreateOnce(ctx context.Context, name string, spec task.TaskSpec) (task.Task, error) {
+	f.mu.Lock()
+	f.names = append(f.names, name)
+	f.mu.Unlock()
+
+	return f.Create(ctx, spec)
+}
+
+func TestCleanupSchedulerCreatesOncePerInterval(t *testing.T) {
+	t.Parallel()
+
+	tasks := &fakeTasks{}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	// Every check creates the cleanup of the interval under the same ID.
+	registry.NewCleanupScheduler(tasks, slog.New(slog.DiscardHandler)).Run(ctx, 24*time.Hour, time.Millisecond)
+
+	tasks.mu.Lock()
+	defer tasks.mu.Unlock()
+
+	if len(tasks.names) < 2 || slices.Compact(slices.Clone(tasks.names))[0] != tasks.names[len(tasks.names)-1] {
+		t.Fatalf("created %v, want the same task every check", tasks.names)
+	}
+
+	if !reflect.DeepEqual(tasks.specs[0], registry.CleanupSpec()) {
+		t.Fatalf("created %+v, want a cleanup of all policies", tasks.specs[0])
+	}
+}
+
+func TestIntervalTaskID(t *testing.T) {
+	t.Parallel()
+
+	slot := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+
+	parsed, err := uuid.Parse(registry.IntervalTaskID(slot))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seconds, nanoseconds := parsed.Time().UnixTime()
+	if parsed.Version() != 7 || parsed.Variant() != uuid.RFC4122 || !time.Unix(seconds, nanoseconds).Equal(slot) {
+		t.Fatalf("got %s of version %d at %s", parsed, parsed.Version(), time.Unix(seconds, nanoseconds))
+	}
+
+	if registry.IntervalTaskID(slot) != parsed.String() ||
+		registry.IntervalTaskID(slot.Add(time.Hour)) == parsed.String() {
+		t.Fatal("IDs are not derived from the interval")
+	}
+}
+
+func TestCleanupSchedulerSchedulesPolicy(t *testing.T) {
+	t.Parallel()
+
+	tasks := &fakeTasks{}
+	scheduler := registry.NewCleanupScheduler(tasks, slog.New(slog.DiscardHandler))
+
+	err := scheduler.Schedule(t.Context(), imagesPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(tasks.specs, []task.TaskSpec{registry.CleanupSpec(imagesPolicy)}) {
+		t.Fatalf("created %+v, want a cleanup of %s", tasks.specs, imagesPolicy)
+	}
+
+	// Another queued cleanup rejects the run with a conflict.
+	tasks.err = fmt.Errorf("%w: queued", task.ErrConflict)
+	policies := registry.NewPolicies(newMemoryPolicies(cleanupPolicies()...), slog.New(slog.DiscardHandler),
+		registry.WithCleanup(scheduler))
+	mux := http.NewServeMux()
+	registry.NewRouter(registry.Unconfigured{}, policies).Register(mux)
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+		"/api/v1/cleanup-policies/"+imagesPolicy+"/runs", nil)
+	recorder := httptest.NewRecorder()
+	mux.ServeHTTP(recorder, req)
+
+	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), "queued") {
+		t.Fatalf("got %d %s, want a conflict", recorder.Code, recorder.Body.String())
 	}
 }

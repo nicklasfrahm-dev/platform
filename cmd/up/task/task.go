@@ -51,9 +51,9 @@ type createOptions struct {
 
 // createLong describes the types of tasks that the create command creates.
 const createLong = "Create a task, which plans its change and opens its pull request in the background, " +
-	"or executes its plan for TalosRollout tasks. " +
+	"or executes its plan for TalosRollout and RegistryCleanup tasks. " +
 	"Only one task of a type and application is in progress at a time, while TalosRollout tasks " +
-	"of a cluster are queued and run one after another. " +
+	"of a cluster and RegistryCleanup tasks are queued and run one after another. " +
 	"Targets are separated by commas, each a service with an optional key after a colon.\n\n" +
 	"ChartUpgrade tasks upgrade the dependencies of the chart named by --application, " +
 	"those its targets name or all of them without targets.\n\n" +
@@ -70,7 +70,10 @@ const createLong = "Create a task, which plans its change and opens its pull req
 	"meta.yaml of the cluster named by --application pins by one step, which the TalosRollout of the " +
 	"merged pull request rolls out: Kubernetes to the latest release of its next minor version, or of " +
 	"its current one, that Talos supports, and Talos to the latest patch of its minor version, or else " +
-	"of the next one, which also tags the installer images of the config patches with it."
+	"of the next one, which also tags the installer images of the config patches with it.\n\n" +
+	"RegistryCleanup tasks apply the cleanup policies that their targets name, or all of them without " +
+	"targets, to the artifacts of the registry, with registry as --application. The server creates " +
+	"one every hour."
 
 // newCreateCommand returns the command that creates a task.
 func newCreateCommand(configPath *string) *cobra.Command {

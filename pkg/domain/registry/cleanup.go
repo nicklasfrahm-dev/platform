@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
@@ -20,24 +21,20 @@ import (
 const (
 	// DefaultCleanupInterval is how often the cleanup policies are applied.
 	DefaultCleanupInterval = time.Hour
-	// DefaultCleanupCheck is how often replicas start the cleanup of the
+	// DefaultCleanupCheck is how often replicas create the cleanup of the
 	// current interval, which only the first one does, so that it runs once
 	// per interval even if replicas restart.
 	DefaultCleanupCheck = 5 * time.Minute
 
-	// cleanupWorkflow is the name of the workflow that applies the policies.
-	// Small changes to its steps are patches, see workflow.Context.Patched,
-	// larger ones a new version, see workflow.Versions.
-	cleanupWorkflow = "cleanup"
-	// cleanupQueue runs the cleanups one at a time across all replicas, as
-	// they share the partition cleanupPartition.
-	cleanupQueue     = "cleanup"
-	cleanupPartition = "registry"
-)
+	// CleanupApplication is the application of all RegistryCleanup tasks,
+	// so that they run one after another.
+	CleanupApplication = "registry"
 
-// ErrCleanupNotRegistered is returned if a cleanup is started before its
-// workflow was registered.
-var ErrCleanupNotRegistered = errors.New("cleanup workflow is not registered")
+	// The steps that a cleanup reports, see planSteps.
+	stepDeleteVersions   = "DeleteVersions"
+	stepRecordRuns       = "RecordRuns"
+	stepRefreshArtifacts = "RefreshArtifacts"
+)
 
 // VersionStore reads and deletes the versions of the packages linked to the
 // configuration repository.
@@ -47,33 +44,49 @@ type VersionStore interface {
 	DeleteVersion(ctx context.Context, owner, name string, id int64) error
 }
 
+// ArtifactIndex is the index of the artifacts that the registry pages and
+// API list, which a cleanup rebuilds once it deleted versions, see Cache.
+type ArtifactIndex interface {
+	// Refresh rebuilds the artifacts unless they were refreshed after since.
+	Refresh(ctx context.Context, since time.Time) (bool, error)
+}
+
 // ManifestSource looks up the manifests that an artifact references.
 type ManifestSource interface {
 	Children(ctx context.Context, repository string, digest string) ([]string, error)
 }
 
-// Cleanup applies the cleanup policies to the artifacts in a durable
-// workflow, so that a cleanup that is interrupted, such as by a restart,
-// resumes after the last artifact it cleaned up instead of failing.
+// Cleanup executes RegistryCleanup tasks, which apply the cleanup policies to
+// the artifacts. The plan records which versions the policies delete, then
+// the versions of every artifact are deleted in a step of their own and the
+// runs of the policies are recorded, so that a cleanup that is interrupted,
+// such as by a restart, resumes after the last artifact it cleaned up
+// instead of failing. The runs are recorded as soon as the cleanup starts,
+// so that the policies show them in progress. Last, the artifacts are
+// indexed again, so that the deleted versions disappear.
 type Cleanup struct {
 	store     CleanupStore
 	versions  VersionStore
 	manifests ManifestSource
+	artifacts ArtifactIndex
 	source    ConfigurationSource
 	publisher eventbus.Publisher
 	logger    *slog.Logger
 	now       func() time.Time
-	workflow  *workflow.Workflow[cleanupInput, CleanupSummary]
 }
 
-// NewCleanup creates a cleanup of the versions in versions by the policies in
-// store. Versions in use are found in the configuration of source. The
-// completion of every cleanup is published to publisher, which may be nil.
-// Its workflow must be registered before cleanups start, see Register.
+var _ task.Executor = (*Cleanup)(nil)
+
+// NewCleanup creates the executor of RegistryCleanup tasks, which cleans up
+// the versions in versions by the policies in store and then refreshes
+// artifacts, which may be nil. Versions in use are found in the
+// configuration of source. The start and completion of every cleanup are
+// published to publisher, which may be nil.
 func NewCleanup(
 	store CleanupStore,
 	versions VersionStore,
 	manifests ManifestSource,
+	artifacts ArtifactIndex,
 	source ConfigurationSource,
 	publisher eventbus.Publisher,
 	logger *slog.Logger,
@@ -82,6 +95,7 @@ func NewCleanup(
 		store:     store,
 		versions:  versions,
 		manifests: manifests,
+		artifacts: artifacts,
 		source:    source,
 		publisher: publisher,
 		logger:    logger,
@@ -89,102 +103,11 @@ func NewCleanup(
 	}
 }
 
-// Register registers the workflow of the cleanup with engine, which must
-// happen before the engine runs any workflow, so that it resumes the
-// cleanups in flight.
-func (c *Cleanup) Register(engine workflow.Engine) error {
-	run, err := workflow.Register(engine, cleanupWorkflow, workflow.Versions[cleanupInput, CleanupSummary]{
-		1: c.run,
-	})
-	if err != nil {
-		return fmt.Errorf("failed to register cleanup workflow: %w", err)
-	}
-
-	c.workflow = &run
-
-	return nil
-}
-
-// Run starts the cleanup of every interval until ctx is cancelled. Every
-// replica starts it every check, under an ID derived from the interval, so
-// that only the first start of an interval runs.
-func (c *Cleanup) Run(ctx context.Context, interval, check time.Duration) {
-	ticker := time.NewTicker(check)
-	defer ticker.Stop()
-
-	for {
-		slot := c.now().UTC().Truncate(interval)
-
-		_, err := c.start(ctx, "cleanup-"+slot.Format(time.RFC3339), cleanupInput{StartedAt: c.now()})
-		if err != nil && ctx.Err() == nil {
-			c.logger.ErrorContext(ctx, "Failed to start cleanup", slog.Any("error", err))
-		}
-
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-// Schedule starts a cleanup that applies a single policy, as soon as no
-// other cleanup runs.
-func (c *Cleanup) Schedule(ctx context.Context, name string) error {
-	_, err := c.start(ctx, uuid.NewString(), cleanupInput{Policy: name, StartedAt: c.now()})
-
-	return err
-}
-
-// Apply applies the policies, or only the policy named policy if it is set,
-// and waits until the cleanup finished.
-func (c *Cleanup) Apply(ctx context.Context, policy string) (CleanupSummary, error) {
-	run, err := c.start(ctx, uuid.NewString(), cleanupInput{Policy: policy, StartedAt: c.now()})
-	if err != nil {
-		return CleanupSummary{}, err
-	}
-
-	summary, err := run.Result(ctx)
-	if err != nil {
-		return CleanupSummary{}, fmt.Errorf("failed to clean up: %w", err)
-	}
-
-	return summary, nil
-}
-
-// start starts a cleanup with an ID. Cleanups run one at a time.
-func (c *Cleanup) start(
-	ctx context.Context,
-	workflowID string,
-	input cleanupInput,
-) (workflow.Run[CleanupSummary], error) {
-	if c.workflow == nil {
-		return workflow.Run[CleanupSummary]{}, ErrCleanupNotRegistered
-	}
-
-	run, err := c.workflow.Start(ctx, input, workflow.StartOptions{
-		ID:           workflowID,
-		Queue:        cleanupQueue,
-		PartitionKey: cleanupPartition,
-	})
-	if err != nil {
-		return workflow.Run[CleanupSummary]{}, fmt.Errorf("failed to start cleanup: %w", err)
-	}
-
-	return run, nil
-}
-
-// cleanupInput is the input of the workflow of a cleanup.
-type cleanupInput struct {
-	// Policy is the only policy to apply, or empty to apply all.
-	Policy    string    `json:"policy,omitempty"`
-	StartedAt time.Time `json:"startedAt"`
-}
-
-// cleanupPlan is what a cleanup deletes, which its first step records, so
-// that a resumed cleanup deletes what it planned before.
+// cleanupPlan is what a cleanup deletes, which the plan of its task records,
+// so that a resumed cleanup deletes what it planned before.
 type cleanupPlan struct {
-	Owner string `json:"owner"`
+	Owner     string    `json:"owner"`
+	StartedAt time.Time `json:"startedAt"`
 	// Runs are the runs of the applied policies by their name. Dry runs list
 	// the versions they would delete.
 	Runs map[string]*CleanupRun `json:"runs"`
@@ -212,24 +135,122 @@ type artifactResult struct {
 	Errors  []CleanupError `json:"errors,omitempty"`
 }
 
-// run is the workflow of a cleanup. It plans which versions to delete in its
-// first step, deletes the versions of every artifact in a step of its own
-// and then records the runs of the policies. A step that runs again counts
-// versions that are already gone as deleted.
-func (c *Cleanup) run(ctx workflow.Context, input cleanupInput) (CleanupSummary, error) {
-	planned, err := workflow.Step(ctx, "plan", func(ctx context.Context) (cleanupPlan, error) {
-		return c.plan(ctx, input)
-	})
-	if err != nil {
-		return CleanupSummary{}, fmt.Errorf("failed to plan cleanup: %w", err)
+// none is the output of steps without one.
+type none struct{}
+
+// Plan implements task.Executor. It plans which versions the policies that
+// the targets of spec name delete, or all policies without targets. Targets
+// that name no policy are invalid, so the task fails without being retried.
+func (c *Cleanup) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, error) {
+	only := make([]string, 0, len(spec.Targets))
+	for _, target := range spec.Targets {
+		only = append(only, target.Service)
 	}
 
+	planned, err := c.plan(ctx, only)
+	if err != nil {
+		return task.Plan{}, err
+	}
+
+	raw, err := json.Marshal(planned)
+	if err != nil {
+		return task.Plan{}, fmt.Errorf("failed to encode plan: %w", err)
+	}
+
+	return task.Plan{Steps: planSteps(planned), Data: raw}, nil
+}
+
+// planSteps returns the steps that Execute reports for planned, in the order
+// it starts them: the deletion of the versions of every artifact, the
+// recording of the runs and the refresh of the artifacts.
+func planSteps(planned cleanupPlan) []task.TaskStep {
+	steps := make([]task.TaskStep, 0, len(planned.Artifacts)+2) //nolint:mnd // The runs and the refresh.
+
 	for _, artifact := range planned.Artifacts {
+		steps = append(steps, task.TaskStep{
+			Name:   stepDeleteVersions,
+			Target: artifact.Name,
+			Phase:  task.TaskStepPhasePending,
+		})
+	}
+
+	return append(steps,
+		task.TaskStep{Name: stepRecordRuns, Target: CleanupApplication, Phase: task.TaskStepPhasePending},
+		task.TaskStep{Name: stepRefreshArtifacts, Target: CleanupApplication, Phase: task.TaskStepPhasePending},
+	)
+}
+
+// Execute implements task.Executor. It records the runs of the policies as
+// started, deletes the versions of every artifact in a step of its own,
+// records the runs as finished and then indexes the artifacts again before
+// it announces the cleanup, reporting the steps of planSteps to progress as
+// it starts them. Every step is idempotent: a step that runs
+// again counts versions that are already gone as deleted.
+func (c *Cleanup) Execute(
+	ctx workflow.Context, _ task.TaskSpec, raw json.RawMessage, progress task.Progress,
+) error {
+	planned, err := workflow.Decode[cleanupPlan](raw)
+	if err != nil {
+		return err
+	}
+
+	for _, run := range planned.Runs {
+		run.Task = ctx.ID()
+	}
+
+	_, err = workflow.Step(ctx, "start", func(ctx context.Context) (none, error) {
+		return none{}, c.start(ctx, planned.StartedAt, planned.Runs)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to start cleanup: %w", err)
+	}
+
+	err = c.deleteArtifacts(ctx, planned, progress)
+	if err != nil {
+		return err
+	}
+
+	err = progress.Start(ctx, len(planned.Artifacts))
+	if err != nil {
+		return fmt.Errorf("failed to record progress of the runs: %w", err)
+	}
+
+	summary, err := workflow.Step(ctx, "finish", func(ctx context.Context) (CleanupSummary, error) {
+		return c.finish(ctx, planned.StartedAt, planned.Runs)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to finish cleanup: %w", err)
+	}
+
+	err = progress.Start(ctx, len(planned.Artifacts)+1)
+	if err != nil {
+		return fmt.Errorf("failed to record progress of the refresh: %w", err)
+	}
+
+	_, err = workflow.Step(ctx, "refresh", func(ctx context.Context) (none, error) {
+		return none{}, c.refresh(ctx, summary, len(planned.Runs) > 0)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to refresh artifacts: %w", err)
+	}
+
+	return nil
+}
+
+// deleteArtifacts deletes the versions of every artifact of planned in a
+// step of its own and adds what it deleted to the runs of their policies.
+func (c *Cleanup) deleteArtifacts(ctx workflow.Context, planned cleanupPlan, progress task.Progress) error {
+	for index, artifact := range planned.Artifacts {
+		err := progress.Start(ctx, index)
+		if err != nil {
+			return fmt.Errorf("failed to record progress of %s: %w", artifact.Name, err)
+		}
+
 		result, err := workflow.Step(ctx, "delete/"+artifact.Name, func(ctx context.Context) (artifactResult, error) {
 			return c.deleteArtifact(ctx, planned.Owner, artifact)
 		})
 		if err != nil {
-			return CleanupSummary{}, fmt.Errorf("failed to clean up %s: %w", artifact.Name, err)
+			return fmt.Errorf("failed to clean up %s: %w", artifact.Name, err)
 		}
 
 		run := planned.Runs[artifact.Policy]
@@ -240,21 +261,34 @@ func (c *Cleanup) run(ctx workflow.Context, input cleanupInput) (CleanupSummary,
 		run.Errors = append(run.Errors, result.Errors...)
 	}
 
-	summary, err := workflow.Step(ctx, "finish", func(ctx context.Context) (CleanupSummary, error) {
-		return c.finish(ctx, input.StartedAt, planned.Runs)
-	})
-	if err != nil {
-		return CleanupSummary{}, fmt.Errorf("failed to finish cleanup: %w", err)
-	}
-
-	return summary, nil
+	return nil
 }
 
-// newRuns starts the runs of the policies, or only of the policy named only if
-// it is set. Policies that cannot be applied report why.
+// refresh indexes the artifacts again and then announces the completed
+// cleanup if any policy ran, so that the replicas render the artifacts and
+// policies again.
+func (c *Cleanup) refresh(ctx context.Context, summary CleanupSummary, ran bool) error {
+	refreshedAt := c.now()
+
+	if c.artifacts != nil {
+		_, err := c.artifacts.Refresh(ctx, refreshedAt)
+		if err != nil {
+			return err //nolint:wrapcheck // The index adds the context.
+		}
+	}
+
+	if ran {
+		c.announce(ctx, EventCleanupCompleted, summary, refreshedAt)
+	}
+
+	return nil
+}
+
+// newRuns starts the runs of the policies, or only of the policies named
+// only if it is set. Policies that cannot be applied report why.
 func newRuns(
 	policies []CleanupPolicy,
-	only string,
+	only []string,
 	startedAt time.Time,
 	invalid map[string]error,
 ) map[string]*CleanupRun {
@@ -262,7 +296,7 @@ func newRuns(
 
 	for _, policy := range policies {
 		name := policy.Metadata.Name
-		if only != "" && name != only {
+		if len(only) > 0 && !slices.Contains(only, name) {
 			continue
 		}
 
@@ -277,19 +311,25 @@ func newRuns(
 	return runs
 }
 
-// plan plans which versions the policies delete, or only the policy named
-// in the input. Every artifact is cleaned up by the first policy that
+// plan plans which versions the policies delete, or only the policies named
+// only if it is set. Every artifact is cleaned up by the first policy that
 // matches it, so the artifacts of a single policy are those it would clean up
 // together with all other policies. Nothing is deleted if the versions in
 // use cannot be determined, which the runs report instead.
-func (c *Cleanup) plan(ctx context.Context, input cleanupInput) (cleanupPlan, error) {
+func (c *Cleanup) plan(ctx context.Context, only []string) (cleanupPlan, error) {
 	policies, err := c.store.ListPolicies(ctx)
 	if err != nil {
 		return cleanupPlan{}, err //nolint:wrapcheck // The store adds the context.
 	}
 
 	rules, invalid := compileRules(policies)
-	planned := cleanupPlan{Runs: newRuns(policies, input.Policy, input.StartedAt, invalid)}
+	planned := cleanupPlan{StartedAt: c.now(), Runs: newRuns(policies, only, c.now(), invalid)}
+
+	for _, name := range only {
+		if _, ok := planned.Runs[name]; !ok {
+			return cleanupPlan{}, fmt.Errorf("%w: cleanup policy %s not found", task.ErrInvalid, name)
+		}
+	}
 
 	if len(planned.Runs) == 0 || len(rules) == 0 {
 		return planned, nil
@@ -464,27 +504,56 @@ func (c *Cleanup) finish(
 ) (CleanupSummary, error) {
 	finishedAt := c.now()
 	summary := CleanupSummary{StartedAt: startedAt}
-	records := make(map[string]CleanupRun, len(runs))
 
-	for name, run := range runs {
-		run.FinishedAt = finishedAt
-		records[name] = *run
+	for _, run := range runs {
+		run.FinishedAt = &finishedAt
 
 		if !run.DryRun {
 			summary.Deleted += run.Deleted
 		}
 	}
 
-	err := c.store.RecordRuns(ctx, records)
+	err := c.saveRuns(ctx, runs)
 	if err != nil {
-		return CleanupSummary{}, err //nolint:wrapcheck // The store adds the context.
+		return CleanupSummary{}, err
 	}
 
-	if c.publisher == nil || len(runs) == 0 {
-		return summary, nil
+	return summary, nil
+}
+
+// start records the runs of the policies as in progress and announces the
+// cleanup, unless no policy runs.
+func (c *Cleanup) start(ctx context.Context, startedAt time.Time, runs map[string]*CleanupRun) error {
+	err := c.saveRuns(ctx, runs)
+	if err != nil {
+		return err
 	}
 
-	evt, err := newCleanupEvent(summary, finishedAt)
+	if len(runs) > 0 {
+		c.announce(ctx, EventCleanupStarted, CleanupSummary{StartedAt: startedAt}, startedAt)
+	}
+
+	return nil
+}
+
+// saveRuns records the runs of the policies.
+func (c *Cleanup) saveRuns(ctx context.Context, runs map[string]*CleanupRun) error {
+	records := make(map[string]CleanupRun, len(runs))
+	for name, run := range runs {
+		records[name] = *run
+	}
+
+	return c.store.RecordRuns(ctx, records) //nolint:wrapcheck // The store adds the context.
+}
+
+// announce publishes an event of eventType of a cleanup, if there is a
+// publisher. Failed announcements are only logged.
+func (c *Cleanup) announce(ctx context.Context, eventType string, summary CleanupSummary, occurredAt time.Time) {
+	if c.publisher == nil {
+		return
+	}
+
+	evt, err := newCleanupEvent(eventType, summary, occurredAt)
 	if err == nil {
 		err = c.publisher.Publish(ctx, evt)
 	}
@@ -492,8 +561,6 @@ func (c *Cleanup) finish(
 	if err != nil {
 		c.logger.WarnContext(ctx, "Failed to announce cleanup", slog.Any("error", err))
 	}
-
-	return summary, nil
 }
 
 // deleteFailures counts the versions that could not be deleted by their

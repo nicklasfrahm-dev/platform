@@ -610,9 +610,10 @@ paths:
       operationId: scheduleCleanupRun
       summary: Schedule a run of a cleanup policy.
       description: |
-        One replica applies the policy as soon as no other cleanup runs,
-        independently of the hourly cleanup. The run is listed once it
-        finished.
+        Creates a RegistryCleanup task that applies the policy as soon as no
+        other cleanup runs, independently of the hourly cleanup. The run is
+        listed once it started. While another cleanup is queued, the run is
+        rejected with 409.
       parameters:
         - name: name
           in: path
@@ -2059,8 +2060,11 @@ components:
             $ref: "#/components/schemas/CleanupRun"
     CleanupRun:
       type: object
-      description: The last cleanup of the artifacts that the policy matched.
-      required: [startedAt, finishedAt, artifacts, deleted, dryRun, versions]
+      description: |
+        A cleanup of the artifacts that the policy matched. Runs that are in
+        progress have no finishedAt yet and report the versions they planned
+        to delete in a dry run only.
+      required: [startedAt, artifacts, deleted, dryRun, versions]
       properties:
         startedAt:
           type: string
@@ -2068,6 +2072,11 @@ components:
         finishedAt:
           type: string
           format: date-time
+          x-go-type-skip-optional-pointer: false
+        task:
+          type: string
+          description: ID of the RegistryCleanup task that applied the policy.
+          example: 019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d
         artifacts:
           type: integer
           description: Number of artifacts the policy cleaned up.
@@ -2180,15 +2189,20 @@ components:
         Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
         Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
         which the TalosRollout of the merged pull request rolls out.
-      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade]
+        RegistryCleanup applies the cleanup policies to the artifacts of the
+        registry without a pull request: it deletes the versions of one
+        artifact after another, records the runs of the policies and indexes
+        the artifacts again.
+      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup]
     TaskSpec:
       type: object
       required: [type, application]
       description: |
         What the task changes, in a single pull request, unless it is a
-        TalosRollout task. Only one task of a type and application is in
-        progress at a time, while TalosRollout tasks of a cluster are queued
-        and run one after another. ChartUpgrade tasks
+        TalosRollout or RegistryCleanup task. Only one task of a type and
+        application is in progress at a time, while TalosRollout tasks of a
+        cluster and RegistryCleanup tasks are queued and run one after
+        another. ChartUpgrade tasks
         upgrade the dependencies of the chart named by application, those
         their targets name or all of them without targets. ChartRelease tasks
         release the version in charts/ of the chart named by application, to
@@ -2197,13 +2211,18 @@ components:
         cluster named by application, and have neither version nor targets.
         KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
         application to the upgradeVersion of its status, and have neither
-        version nor targets either.
+        version nor targets either. RegistryCleanup tasks have the application
+        registry and apply the cleanup policies their targets name, or all of
+        them without targets. Every replica creates the RegistryCleanup task
+        of every hour, which only the first one does.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
         application:
           type: string
-          description: Chart that the task upgrades or releases, or cluster that it rolls out or upgrades.
+          description: |
+            Chart that the task upgrades or releases, cluster that it rolls out
+            or upgrades, or registry for RegistryCleanup tasks.
           example: cert-manager
         version:
           type: string
@@ -2225,15 +2244,16 @@ components:
         service:
           type: string
           description: |
-            The dependency of the chart that a ChartUpgrade task upgrades, or
-            the service whose instances a ChartRelease task releases to.
+            The dependency of the chart that a ChartUpgrade task upgrades, the
+            service whose instances a ChartRelease task releases to, or the
+            cleanup policy that a RegistryCleanup task applies.
           example: envoy-gateway
         key:
           type: string
           description: |
             For ChartRelease tasks, the dotted path of the value in the
             release files of the instances that holds the version of the
-            chart, chart.tag by default. ChartUpgrade targets have no key.
+            chart, chart.tag by default. Other targets have no key.
           example: image.tag
     TaskPhase:
       type: string
@@ -2291,7 +2311,10 @@ components:
           description: |
             What the step does, in PascalCase. TalosRollout tasks upgrade a
             node with UpgradeTalos, wait for it with WaitForUpgrade and apply
-            its config with ApplyConfig.
+            its config with ApplyConfig. RegistryCleanup tasks delete the
+            versions of an artifact with DeleteVersions, record the runs of the
+            policies with RecordRuns and index the artifacts again with
+            RefreshArtifacts.
           example: ApplyConfig
         target:
           type: string

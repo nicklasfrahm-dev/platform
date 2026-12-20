@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/a-h/templ"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/pages"
 )
@@ -55,7 +57,9 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	mux.Handle("POST "+components.CleanupNameURL, protect.Handler(http.HandlerFunc(r.previewCleanupName)))
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
-	mux.HandleFunc("GET /app/events/registry/cleanup-policies/{name}", r.stream(r.cleanupRuns, r.policyChanges))
+	// The runs show the cleanups that apply the policy before they record them.
+	mux.HandleFunc("GET /app/events/registry/cleanup-policies/{name}",
+		r.stream(r.cleanupRuns, r.policyChanges, r.taskChanges))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/run",
 		protect.Handler(http.HandlerFunc(r.scheduleCleanupRun)))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/delete",
@@ -122,10 +126,49 @@ func (r *Router) cleanupRuns(ctx context.Context, req *http.Request) ([]fragment
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
+	pending := r.pendingCleanups(ctx, policy.Metadata.Name, runs.Items)
+
 	return []fragment{{
 		event:     "cleanup-runs",
-		component: components.CleanupRuns(policy, runs.Items, r.policies.Runnable()),
+		component: components.CleanupRuns(policy, runs.Items, pending, r.policies.Runnable()),
 	}}, nil
+}
+
+// pendingCleanups returns the cleanups in progress that apply the policy
+// called name but have not recorded a run of it in runs yet, newest first.
+// The runs still render if the tasks cannot be listed.
+func (r *Router) pendingCleanups(ctx context.Context, name string, runs []registry.CleanupRun) []task.Task {
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list cleanups", slog.Any("error", err))
+
+		return nil
+	}
+
+	recorded := make(map[string]bool, len(runs))
+	for _, run := range runs {
+		recorded[run.Task] = true
+	}
+
+	var pending []task.Task
+
+	for _, cleanup := range task.InProgress(tasks.Items, registry.CleanupSpec()) {
+		if !recorded[cleanup.Metadata.Name] && appliesPolicy(cleanup.Spec, name) {
+			pending = append(pending, cleanup)
+		}
+	}
+
+	return pending
+}
+
+// appliesPolicy reports whether a cleanup applies the policy called name,
+// which cleanups without targets apply with all others.
+func appliesPolicy(spec task.TaskSpec, name string) bool {
+	if len(spec.Targets) == 0 {
+		return true
+	}
+
+	return slices.ContainsFunc(spec.Targets, func(target task.TaskTarget) bool { return target.Service == name })
 }
 
 // scheduleCleanupRun schedules a run of a policy and renders the button that

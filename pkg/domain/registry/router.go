@@ -248,6 +248,8 @@ func ErrorStatus(err error) (int, bool) {
 		return http.StatusBadRequest, true
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrPolicyNotFound):
 		return http.StatusNotFound, true
+	case errors.Is(err, ErrCleanupQueued):
+		return http.StatusConflict, true
 	case errors.Is(err, configuration.ErrUnavailable), errors.Is(err, ErrNotConfigured):
 		return http.StatusServiceUnavailable, true
 	default:

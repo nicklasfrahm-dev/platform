@@ -1281,6 +1281,11 @@ a.release-log-tag:hover {
   background: var(--surface-sunken);
 }
 
+/* Every run, and the cleanups that have no run yet, are a tbody of their own. */
+.runs-table tbody:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--border);
+}
+
 .run-body {
   display: grid;
   gap: 10px;

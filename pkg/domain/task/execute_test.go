@@ -397,3 +397,52 @@ func TestCreateExecutedQueues(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateOnce(t *testing.T) {
+	t.Parallel()
+
+	executor := &fakeExecutor{plan: json.RawMessage(executedPlan)}
+	service := newService(t, &fakeStore{}, fakeDriver{},
+		task.WithExecutors(task.Executors{task.RegistryCleanup: executor}))
+	spec := task.TaskSpec{
+		Type:        task.RegistryCleanup,
+		Application: "registry",
+		Targets:     []task.TaskTarget{{Service: "images"}},
+	}
+
+	const name = "019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d"
+
+	created, err := service.CreateOnce(t.Context(), name, spec)
+	if err != nil || created.Metadata.Name != name {
+		t.Fatalf("CreateOnce() = %+v, %v, want task %s", created, err, name)
+	}
+
+	waitForTask(t, service, name, func(got task.Task) bool { return got.Status.Phase == task.TaskPhaseCompleted })
+
+	// The task exists, so it is neither created nor executed again.
+	again, err := service.CreateOnce(t.Context(), name, spec)
+	if err != nil || again.Status.Phase != task.TaskPhaseCompleted {
+		t.Fatalf("CreateOnce() = %+v, %v, want the completed task", again.Status, err)
+	}
+
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+
+	if len(executor.executed) != 1 {
+		t.Fatalf("executed %d times, want once", len(executor.executed))
+	}
+
+	// Names must be task IDs, which name their branches.
+	_, err = service.CreateOnce(t.Context(), "cleanup", spec)
+	if !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("CreateOnce() error = %v, want %v", err, task.ErrInvalid)
+	}
+
+	// Targets of a RegistryCleanup task have no keys.
+	spec.Targets[0].Key = "image.tag"
+
+	_, err = service.Create(t.Context(), spec)
+	if !errors.Is(err, task.ErrInvalid) || !strings.Contains(err.Error(), "have no keys") {
+		t.Fatalf("Create() error = %v, want %v for keys", err, task.ErrInvalid)
+	}
+}

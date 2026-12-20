@@ -87,7 +87,8 @@ func storePolicies(t *testing.T, store *registry.Postgres) {
 		t.Fatal(err)
 	}
 
-	run := registry.CleanupRun{StartedAt: now(), FinishedAt: now(), Artifacts: 2, Deleted: 3}
+	finished := now()
+	run := registry.CleanupRun{StartedAt: now(), FinishedAt: &finished, Artifacts: 2, Deleted: 3}
 
 	err = store.RecordRuns(ctx, map[string]registry.CleanupRun{imagesPolicy: run, "deleted": run})
 	if err != nil {
@@ -148,6 +149,26 @@ func TestPostgresDeletePolicy(t *testing.T) {
 	}
 }
 
+// recordRun records a run of the images policy that deleted versions, first
+// in progress and then finished, which replaces it.
+func recordRun(t *testing.T, store *registry.Postgres, started time.Time, deleted int) {
+	t.Helper()
+
+	err := store.RecordRuns(t.Context(), map[string]registry.CleanupRun{
+		imagesPolicy: {StartedAt: started, Deleted: deleted},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = store.RecordRuns(t.Context(), map[string]registry.CleanupRun{
+		imagesPolicy: {StartedAt: started, FinishedAt: &started, Deleted: deleted},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 //nolint:paralleltest // The tests share the database.
 func TestPostgresRuns(t *testing.T) {
 	store := openTestStore(t)
@@ -157,14 +178,7 @@ func TestPostgresRuns(t *testing.T) {
 
 	// The run of storePolicies and six more, one hour apart.
 	for hour := 1; hour <= 6; hour++ {
-		started := now().Add(time.Duration(hour) * time.Hour)
-
-		err := store.RecordRuns(ctx, map[string]registry.CleanupRun{
-			imagesPolicy: {StartedAt: started, FinishedAt: started, Deleted: hour},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+		recordRun(t, store, now().Add(time.Duration(hour)*time.Hour), hour)
 	}
 
 	runs, err := store.ListRuns(ctx, imagesPolicy)
@@ -172,7 +186,8 @@ func TestPostgresRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(runs) != registry.MaxCleanupRuns || runs[0].Deleted != 6 || runs[len(runs)-1].Deleted != 2 {
+	if len(runs) != registry.MaxCleanupRuns || runs[0].Deleted != 6 || runs[0].FinishedAt == nil ||
+		runs[len(runs)-1].Deleted != 2 {
 		t.Fatalf("got runs %+v, want the 5 newest, newest first", runs)
 	}
 

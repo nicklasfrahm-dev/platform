@@ -266,14 +266,18 @@ type CleanupPolicySpec struct {
 type CleanupPolicyStatus struct {
 	CreatedAt time.Time `json:"createdAt"`
 
-	// LastRun The last cleanup of the artifacts that the policy matched.
+	// LastRun A cleanup of the artifacts that the policy matched. Runs that are in
+	// progress have no finishedAt yet and report the versions they planned
+	// to delete in a dry run only.
 	LastRun *CleanupRun `json:"lastRun,omitempty"`
 
 	// UpdatedAt When the spec was last changed.
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// CleanupRun The last cleanup of the artifacts that the policy matched.
+// CleanupRun A cleanup of the artifacts that the policy matched. Runs that are in
+// progress have no finishedAt yet and report the versions they planned
+// to delete in a dry run only.
 type CleanupRun struct {
 	// Artifacts Number of artifacts the policy cleaned up.
 	Artifacts int `json:"artifacts"`
@@ -289,8 +293,13 @@ type CleanupRun struct {
 	// versions of an artifact that failed for the same reason are
 	// reported once.
 	Errors     []CleanupError `json:"errors,omitempty"`
-	FinishedAt time.Time      `json:"finishedAt"`
+	FinishedAt *time.Time     `json:"finishedAt,omitempty"`
 	StartedAt  time.Time      `json:"startedAt"`
+
+	// Task ID of the RegistryCleanup task that applied the policy.
+	//
+	// Example: 019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d
+	Task string `json:"task,omitempty"`
 
 	// Versions The deleted versions or, in a dry run, those that would have been
 	// deleted, oldest first. Only the first 100 are listed.

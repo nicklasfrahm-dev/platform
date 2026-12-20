@@ -423,6 +423,22 @@ func (p *recordingPublisher) Publish(_ context.Context, events ...event.Event) e
 	return nil
 }
 
+func TestCleanupPolicyTrail(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	tabs := `<a class="page-crumb" href="/app/registry">registry</a>`
+
+	containsAll(t, get(t, server.URL+"/app/cleanup-policies/"+imagesPolicy), tabs,
+		`<a class="page-crumb" href="/app/registry?tab=cleanup-policies">cleanup policies</a>`,
+		`<span class="page-crumb current" aria-current="page">`+imagesPolicy+`</span>`)
+
+	containsAll(t, get(t, server.URL+"/app/cleanup-policies"), tabs,
+		`<span class="page-crumb current" aria-current="page">new</span>`,
+		`<h1 class="page-title">New cleanup policy</h1>`)
+}
+
 func TestScheduleCleanupRun(t *testing.T) {
 	t.Parallel()
 

@@ -56,6 +56,22 @@ func CleanupPolicyURL(name string) templ.SafeURL {
 	return templ.URL(CleanupPoliciesURL + "/" + url.PathEscape(name))
 }
 
+// CleanupPolicyTrail returns the breadcrumb trail of the page of a policy,
+// such as platform › registry › cleanup policies › images, which ends with the
+// ID of the policy, or "new" for a new one.
+func CleanupPolicyTrail(name string) []Crumb {
+	if name == "" {
+		name = "new"
+	}
+
+	return []Crumb{
+		{Label: "platform", Href: templ.URL("/app/")},
+		{Label: "registry", Href: templ.URL("/app/registry")},
+		{Label: "cleanup policies", Href: templ.URL(CleanupPoliciesTabURL)},
+		{Label: name},
+	}
+}
+
 // cleanupRunURL returns where a run of a cleanup policy is scheduled.
 func cleanupRunURL(name string) string {
 	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/run"
@@ -325,7 +341,7 @@ templ RegistryContent(artifacts []registry.Artifact, policies RegistryPolicies, 
 			@artifactPanel(artifacts)
 		}
 		@TabPanel(CleanupPoliciesTab, active) {
-			@Panel("", NewCleanupPolicyButton()) {
+			@IconPanel(atoms.IconTrash, "Cleanup policies", NewCleanupPolicyButton()) {
 				if policies.Problem != "" {
 					@Alert(policies.Problem)
 				} else {

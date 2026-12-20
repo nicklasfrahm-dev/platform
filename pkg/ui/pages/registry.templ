@@ -33,7 +33,7 @@ templ CleanupPolicy(form components.CleanupForm, tab string) {
 		}
 	} else {
 		@layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry") {
-			@cleanupPolicy(form, "new cleanup policy", tab)
+			@cleanupPolicy(form, "New cleanup policy", tab)
 		}
 	}
 }
@@ -41,7 +41,7 @@ templ CleanupPolicy(form components.CleanupForm, tab string) {
 // cleanupPolicy shows the form of a policy and, once it is stored, its last
 // runs in a second tab.
 templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
-	@components.PageHeader(components.Trail("registry", title), atoms.IconTrash, title,
+	@components.PageHeader(components.CleanupPolicyTrail(form.Name), atoms.IconTrash, title,
 		"Deletes old versions of the matching artifacts every hour.")
 	<div class="detail">
 		<div class="detail-main">

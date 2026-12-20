@@ -150,7 +150,7 @@ func CleanupPolicy(form components.CleanupForm, tab string) templ.Component {
 					}()
 				}
 				ctx = templ.InitializeContext(ctx)
-				templ_7745c5c3_Err = cleanupPolicy(form, "new cleanup policy", tab).Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = cleanupPolicy(form, "New cleanup policy", tab).Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
@@ -184,7 +184,7 @@ func cleanupPolicy(form components.CleanupForm, title string, tab string) templ.
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = components.PageHeader(components.Trail("registry", title), atoms.IconTrash, title,
+		templ_7745c5c3_Err = components.PageHeader(components.CleanupPolicyTrail(form.Name), atoms.IconTrash, title,
 			"Deletes old versions of the matching artifacts every hour.").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -265,7 +265,7 @@ func cleanupPolicy(form components.CleanupForm, title string, tab string) templ.
 		var templ_7745c5c3_Var10 string
 		templ_7745c5c3_Var10, templ_7745c5c3_Err = templruntime.NewAttributeExpression(components.CleanupPreviewID).Resolve(ctx)
 		if templ_7745c5c3_Err != nil {
-			return templ.Error{Err: templ_7745c5c3_Err, FileName: `pkg/ui/pages/registry.templ`, Line: 65, Col: 40}
+			return templ.Error{Err: templ_7745c5c3_Err, FileName: `pages/registry.templ`, Line: 65, Col: 40}
 		}
 		_, templ_7745c5c3_Err = templ_7745c5c3_Buffer.WriteString(templ_7745c5c3_Var10)
 		if templ_7745c5c3_Err != nil {

@@ -347,8 +347,6 @@ type memoryPolicies struct {
 	policies map[string]registry.CleanupPolicy
 	// runs are the runs of every policy, newest first.
 	runs map[string][]registry.CleanupRun
-	// busy is set while another replica is cleaning up.
-	busy bool
 	err  error
 }
 
@@ -456,22 +454,6 @@ func (s *memoryPolicies) ListRuns(_ context.Context, name string) ([]registry.Cl
 	defer s.mu.Unlock()
 
 	return slices.Clone(s.runs[name]), nil
-}
-
-func (s *memoryPolicies) Locked(ctx context.Context, fn func(context.Context) error) (bool, error) {
-	if s.busy {
-		return false, nil
-	}
-
-	return true, fn(ctx)
-}
-
-func (s *memoryPolicies) Exclusive(
-	ctx context.Context,
-	_ time.Duration,
-	fn func(context.Context) error,
-) (bool, error) {
-	return true, fn(ctx)
 }
 
 // lastRun returns the last run of a policy.

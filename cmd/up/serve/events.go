@@ -111,7 +111,7 @@ func subscribe(
 	}
 
 	subscriptions = slices.Concat(subscriptions, pullRequestSubscriptions(taskService),
-		artifactSubscriptions(domains.cachedArtifacts()), policySubscriptions(domains.policies, domains.cleanup),
+		artifactSubscriptions(domains.cachedArtifacts()), policySubscriptions(domains.policies),
 		scanSubscriptions(domains.scans), argoCDSubscriptions(argoCD),
 		rolloutSubscriptions(rollouts))
 
@@ -187,10 +187,9 @@ func rolloutSubscriptions(rollouts *rollout.Handler) []eventbus.Subscription {
 }
 
 // policySubscriptions render the cleanup policies again on every replica when
-// any replica changed or applied them, and apply a policy on one replica when
-// a run was scheduled, unless cleanup is nil.
-func policySubscriptions(policies *registry.Policies, cleanup *registry.Cleanup) []eventbus.Subscription {
-	subscriptions := []eventbus.Subscription{{
+// any replica changed or applied them.
+func policySubscriptions(policies *registry.Policies) []eventbus.Subscription {
+	return []eventbus.Subscription{{
 		Name:     "render-cleanup-policies",
 		Types:    registry.PolicyEventTypes,
 		Delivery: eventbus.Broadcast,
@@ -200,17 +199,6 @@ func policySubscriptions(policies *registry.Policies, cleanup *registry.Cleanup)
 			return nil
 		},
 	}}
-
-	if cleanup != nil {
-		subscriptions = append(subscriptions, eventbus.Subscription{
-			Name:     "run-cleanup-policy",
-			Types:    []string{registry.EventCleanupRequested},
-			Delivery: eventbus.Exclusive,
-			Handler:  cleanup.HandleRequested,
-		})
-	}
-
-	return subscriptions
 }
 
 // artifactSubscriptions refresh the artifacts when a version was published or

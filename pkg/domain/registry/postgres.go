@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"time"
 
 	"github.com/exaring/otelpgx"
 	"github.com/jackc/pgx/v5"
@@ -26,8 +25,6 @@ const (
 	// migrationLockID is the advisory lock that serializes migrations of the
 	// registry.
 	migrationLockID = 0x75707267
-	// cleanupLockID is the advisory lock held by the replica that cleans up.
-	cleanupLockID = 0x7570636c
 	// MaxCleanupRuns is the number of runs kept per policy.
 	MaxCleanupRuns = 5
 
@@ -55,19 +52,12 @@ type PolicyStore interface {
 	ListRuns(ctx context.Context, name string) ([]CleanupRun, error)
 }
 
-// CleanupStore persists cleanup policies and coordinates the replicas that
-// apply them.
+// CleanupStore persists cleanup policies and the runs that applied them.
 type CleanupStore interface {
 	PolicyStore
 	// RecordRuns stores the last run of policies by name. Policies that were
 	// deleted meanwhile are skipped.
 	RecordRuns(ctx context.Context, runs map[string]CleanupRun) error
-	// Exclusive runs fn unless another replica is running it or it last
-	// started less than interval ago. It reports whether fn ran.
-	Exclusive(ctx context.Context, interval time.Duration, fn func(context.Context) error) (bool, error)
-	// Locked runs fn unless another replica is running a cleanup, without
-	// delaying the next one that Exclusive runs. It reports whether fn ran.
-	Locked(ctx context.Context, fn func(context.Context) error) (bool, error)
 }
 
 // Postgres stores cleanup policies in PostgreSQL.
@@ -236,93 +226,6 @@ func (p *Postgres) ListRuns(ctx context.Context, name string) ([]CleanupRun, err
 	}
 
 	return runs, nil
-}
-
-// Exclusive implements CleanupStore. The session lock is released when the
-// connection closes, so that a replica that dies while cleaning up does not
-// block the others.
-func (p *Postgres) Exclusive(
-	ctx context.Context,
-	interval time.Duration,
-	cleanup func(context.Context) error,
-) (bool, error) {
-	return p.withLock(ctx, func(conn *pgxpool.Conn) (bool, error) {
-		// The clock of the database is shared by all replicas.
-		var started bool
-
-		err := conn.QueryRow(ctx, `
-			INSERT INTO cleanup_state AS s (started_at) VALUES (now())
-			ON CONFLICT (id) DO UPDATE SET started_at = now(), finished_at = NULL, error = NULL
-			WHERE s.started_at <= now() - make_interval(secs => $1)
-			RETURNING true`, interval.Seconds()).Scan(&started)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-
-		if err != nil {
-			return false, fmt.Errorf("failed to start cleanup: %w", err)
-		}
-
-		runErr := cleanup(ctx)
-
-		var message *string
-
-		if runErr != nil {
-			text := runErr.Error()
-			message = &text
-		}
-
-		_, err = conn.Exec(context.WithoutCancel(ctx),
-			"UPDATE cleanup_state SET finished_at = now(), error = $1", message)
-		if err != nil {
-			return true, errors.Join(runErr, fmt.Errorf("failed to finish cleanup: %w", err))
-		}
-
-		return true, runErr
-	})
-}
-
-// Locked implements CleanupStore.
-func (p *Postgres) Locked(ctx context.Context, cleanup func(context.Context) error) (bool, error) {
-	return p.withLock(ctx, func(*pgxpool.Conn) (bool, error) {
-		return true, cleanup(ctx)
-	})
-}
-
-// withLock runs locked while holding the cleanup lock on a connection of its own,
-// or reports that it did not run if another replica holds it.
-func (p *Postgres) withLock(ctx context.Context, locked func(*pgxpool.Conn) (bool, error)) (bool, error) {
-	conn, err := p.pool.Acquire(ctx)
-	if err != nil {
-		return false, fmt.Errorf("failed to acquire connection: %w", err)
-	}
-	defer conn.Release()
-
-	var acquired bool
-
-	err = conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", cleanupLockID).Scan(&acquired)
-	if err != nil {
-		return false, fmt.Errorf("failed to lock cleanup: %w", err)
-	}
-
-	if !acquired {
-		return false, nil
-	}
-
-	defer unlock(ctx, conn)
-
-	return locked(conn)
-}
-
-// unlock releases the cleanup lock. If that fails, the connection is closed,
-// which releases it, too, instead of returning it to the pool with the lock.
-func unlock(ctx context.Context, conn *pgxpool.Conn) {
-	ctx = context.WithoutCancel(ctx)
-
-	_, err := conn.Exec(ctx, "SELECT pg_advisory_unlock($1)", cleanupLockID)
-	if err != nil {
-		_ = conn.Conn().Close(ctx)
-	}
 }
 
 // migrate applies the migrations of the registry.

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
@@ -411,18 +410,10 @@ func TestPreviewCleanupPolicy(t *testing.T) {
 	}
 }
 
-// recordingPublisher records the events that it publishes.
-type recordingPublisher struct {
-	mu     sync.Mutex
-	events []event.Event
-}
+// noScheduler schedules runs of policies without running them.
+type noScheduler struct{}
 
-func (p *recordingPublisher) Publish(_ context.Context, events ...event.Event) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	p.events = append(p.events, events...)
-
+func (noScheduler) Schedule(context.Context, string) error {
 	return nil
 }
 

@@ -545,7 +545,7 @@ func newCleanup(
 	cleanup := registry.NewCleanup(store, domains.artifactVersions, domains.artifactManifests, configService,
 		publisher, logger)
 
-	return registry.NewPolicies(store, logger, append(opts, registry.WithCleanup())...), cleanup
+	return registry.NewPolicies(store, logger, append(opts, registry.WithCleanup(cleanup))...), cleanup
 }
 
 // startCleanup applies the cleanup policies to the artifacts once per hour,
@@ -768,6 +768,15 @@ func newWorkflowServices(
 	taskService, err := newTaskService(cfg, app, domains, engine, records, executors, logger, publisher)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+
+	// Without a GitHub App, there is no cleanup.
+	if domains.cleanup != nil {
+		//nolint:contextcheck // Registering the workflows does not run them.
+		err = domains.cleanup.Register(engine)
+		if err != nil {
+			return nil, nil, nil, err //nolint:wrapcheck // The cleanup describes the error.
+		}
 	}
 
 	stop, err := launchWorkflows(ctx, logger, engine)

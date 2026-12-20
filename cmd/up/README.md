@@ -510,14 +510,18 @@ The domains are:
   referrers, such as `sha256-<hash>.sig`, and its untagged platforms and
   attestations are deleted, unless a kept version references them; if the
   manifests of a kept version cannot be read anonymously, untagged versions
-  are kept. Every replica checks every 5 minutes whether an hour passed since
-  the last cleanup, and the one that holds the advisory lock applies the
-  policies. Dry runs only list the versions they would delete. The last 5
-  runs of a policy are kept in the table `cleanup_runs` and shown in the Runs
-  tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. A run of a
-  policy can be scheduled there, too: one replica applies it as soon as no
-  other cleanup runs, without delaying the hourly cleanup. Deleting versions requires
-  the GitHub App to have write access to the **Packages** permission.
+  are kept. Cleanups are durable workflows, see `pkg/workflow`: one step
+  plans what to delete, one step per artifact deletes its versions and a last
+  step records the runs, so that a cleanup interrupted by a restart resumes
+  after the last artifact it cleaned up. They run one at a time on a queue
+  that all replicas share. Every replica starts the cleanup of the current
+  hour every 5 minutes under an ID derived from the hour, so that only the
+  first start runs. Dry runs only list the versions they would delete. The
+  last 5 runs of a policy are kept in the table `cleanup_runs` and shown in
+  the Runs tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. A
+  run of a policy can be scheduled there, too, which is queued like the
+  hourly cleanup. Deleting versions requires the GitHub App to have write
+  access to the **Packages** permission.
 
 ### Command line
 
@@ -628,7 +632,6 @@ and payloads are described by the AsyncAPI document
 | `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.                                    |
 | `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                                               |
 | `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                                          |
-| `dev.nicklasfrahm.up.cleanup.requested.v1`     | A run of a cleanup policy was scheduled.                                    |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.

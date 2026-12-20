@@ -25,9 +25,6 @@ const (
 	// EventCleanupCompleted is published when the cleanup policies were
 	// applied. Its data is a CleanupSummary.
 	EventCleanupCompleted = eventbus.TypePrefix + "cleanup.completed.v1"
-	// EventCleanupRequested is published when a run of a cleanup policy was
-	// requested. Its subject is the name of the policy.
-	EventCleanupRequested = eventbus.TypePrefix + "cleanup.requested.v1"
 	// PolicyEventSource is the source of all cleanup events.
 	PolicyEventSource = "/api/v1/cleanup-policies"
 )
@@ -79,12 +76,16 @@ func WithPolicyPublisher(publisher eventbus.Publisher) PolicyOption {
 	}
 }
 
-// WithCleanup lets runs of policies be scheduled, which a Cleanup handles.
-// Without it, there are no artifacts to clean up, such as without a GitHub
-// App.
-func WithCleanup() PolicyOption {
+// RunScheduler schedules runs of policies, such as a Cleanup.
+type RunScheduler interface {
+	Schedule(ctx context.Context, name string) error
+}
+
+// WithCleanup lets runs of policies be scheduled with scheduler. Without it,
+// there are no artifacts to clean up, such as without a GitHub App.
+func WithCleanup(scheduler RunScheduler) PolicyOption {
 	return func(p *Policies) {
-		p.runnable = true
+		p.scheduler = scheduler
 	}
 }
 
@@ -93,7 +94,7 @@ type Policies struct {
 	store     PolicyStore
 	logger    *slog.Logger
 	publisher eventbus.Publisher
-	runnable  bool
+	scheduler RunScheduler
 	now       func() time.Time
 	changes   *pubsub.Broker[struct{}]
 }
@@ -196,7 +197,7 @@ func (p *Policies) Runs(ctx context.Context, name string) (CleanupRunList, error
 
 // Runnable reports whether runs can be scheduled.
 func (p *Policies) Runnable() bool {
-	return p.runnable && p.publisher != nil
+	return p.scheduler != nil
 }
 
 // ScheduleRun schedules a run of a policy, which one replica applies as soon
@@ -211,17 +212,7 @@ func (p *Policies) ScheduleRun(ctx context.Context, name string) error {
 		return ErrNotConfigured
 	}
 
-	data := PolicyEventData{Name: name}
-	if user, ok := auth.FromContext(ctx); ok {
-		data.Actor = user.Subject
-	}
-
-	evt, err := eventbus.New(EventCleanupRequested, PolicyEventSource, uuid.NewString(), name, p.now(), data)
-	if err != nil {
-		return fmt.Errorf("failed to create cleanup request: %w", err)
-	}
-
-	err = p.publisher.Publish(ctx, evt)
+	err = p.scheduler.Schedule(ctx, name)
 	if err != nil {
 		return fmt.Errorf("failed to schedule run of cleanup policy %s: %w", name, err)
 	}

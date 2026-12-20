@@ -17,16 +17,6 @@ CREATE TABLE cleanup_policies (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- cleanup_state has a single row that records the last cleanup, so that the
--- replicas clean up once per interval together.
-CREATE TABLE cleanup_state (
-    id boolean PRIMARY KEY DEFAULT true CHECK (id),
-    started_at timestamptz NOT NULL,
-    finished_at timestamptz,
-    error text
-);
-
 -- +goose Down
 
-DROP TABLE cleanup_state;
 DROP TABLE cleanup_policies;

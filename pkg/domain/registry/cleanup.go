@@ -10,23 +10,34 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cloudevents/sdk-go/v2/event"
+	"github.com/google/uuid"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 const (
 	// DefaultCleanupInterval is how often the cleanup policies are applied.
 	DefaultCleanupInterval = time.Hour
-	// DefaultCleanupCheck is how often replicas check whether the cleanup is
-	// due, so that it runs about once per interval even if replicas restart.
+	// DefaultCleanupCheck is how often replicas start the cleanup of the
+	// current interval, which only the first one does, so that it runs once
+	// per interval even if replicas restart.
 	DefaultCleanupCheck = 5 * time.Minute
+
+	// cleanupWorkflow is the name of the workflow that applies the policies.
+	// Small changes to its steps are patches, see workflow.Context.Patched,
+	// larger ones a new version, see workflow.Versions.
+	cleanupWorkflow = "cleanup"
+	// cleanupQueue runs the cleanups one at a time across all replicas, as
+	// they share the partition cleanupPartition.
+	cleanupQueue     = "cleanup"
+	cleanupPartition = "registry"
 )
 
-// ErrCleanupBusy is returned if a policy cannot be applied right now, as
-// another replica is cleaning up.
-var ErrCleanupBusy = errors.New("another cleanup is running")
+// ErrCleanupNotRegistered is returned if a cleanup is started before its
+// workflow was registered.
+var ErrCleanupNotRegistered = errors.New("cleanup workflow is not registered")
 
 // VersionStore reads and deletes the versions of the packages linked to the
 // configuration repository.
@@ -38,10 +49,12 @@ type VersionStore interface {
 
 // ManifestSource looks up the manifests that an artifact references.
 type ManifestSource interface {
-	Children(ctx context.Context, repository, digest string) ([]string, error)
+	Children(ctx context.Context, repository string, digest string) ([]string, error)
 }
 
-// Cleanup applies the cleanup policies to the artifacts.
+// Cleanup applies the cleanup policies to the artifacts in a durable
+// workflow, so that a cleanup that is interrupted, such as by a restart,
+// resumes after the last artifact it cleaned up instead of failing.
 type Cleanup struct {
 	store     CleanupStore
 	versions  VersionStore
@@ -50,11 +63,13 @@ type Cleanup struct {
 	publisher eventbus.Publisher
 	logger    *slog.Logger
 	now       func() time.Time
+	workflow  *workflow.Workflow[cleanupInput, CleanupSummary]
 }
 
 // NewCleanup creates a cleanup of the versions in versions by the policies in
 // store. Versions in use are found in the configuration of source. The
 // completion of every cleanup is published to publisher, which may be nil.
+// Its workflow must be registered before cleanups start, see Register.
 func NewCleanup(
 	store CleanupStore,
 	versions VersionStore,
@@ -74,71 +89,165 @@ func NewCleanup(
 	}
 }
 
-// Run applies the policies once per interval until ctx is cancelled. Every
-// replica checks whether the cleanup is due every check, and only one of them
-// applies the policies at a time.
+// Register registers the workflow of the cleanup with engine, which must
+// happen before the engine runs any workflow, so that it resumes the
+// cleanups in flight.
+func (c *Cleanup) Register(engine workflow.Engine) error {
+	run, err := workflow.Register(engine, cleanupWorkflow, workflow.Versions[cleanupInput, CleanupSummary]{
+		1: c.run,
+	})
+	if err != nil {
+		return fmt.Errorf("failed to register cleanup workflow: %w", err)
+	}
+
+	c.workflow = &run
+
+	return nil
+}
+
+// Run starts the cleanup of every interval until ctx is cancelled. Every
+// replica starts it every check, under an ID derived from the interval, so
+// that only the first start of an interval runs.
 func (c *Cleanup) Run(ctx context.Context, interval, check time.Duration) {
 	ticker := time.NewTicker(check)
 	defer ticker.Stop()
 
 	for {
+		slot := c.now().UTC().Truncate(interval)
+
+		_, err := c.start(ctx, "cleanup-"+slot.Format(time.RFC3339), cleanupInput{StartedAt: c.now()})
+		if err != nil && ctx.Err() == nil {
+			c.logger.ErrorContext(ctx, "Failed to start cleanup", slog.Any("error", err))
+		}
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
 		}
-
-		ran, err := c.store.Exclusive(ctx, interval, c.Apply)
-		if err != nil && ctx.Err() == nil {
-			c.logger.ErrorContext(ctx, "Failed to clean up registry", slog.Any("error", err))
-		} else if ran {
-			c.logger.InfoContext(ctx, "Cleaned up registry")
-		}
 	}
 }
 
-// Apply applies the policies to all artifacts. Every artifact is cleaned up by
-// the first policy that matches it. Nothing is deleted if the versions in use
-// cannot be determined.
-func (c *Cleanup) Apply(ctx context.Context) error {
-	return c.apply(ctx, "")
-}
-
-// ApplyPolicy applies a single policy to the artifacts that it cleans up,
-// unless another replica is cleaning up, which it reports as
-// ErrCleanupBusy. The hourly cleanup is not delayed.
-func (c *Cleanup) ApplyPolicy(ctx context.Context, name string) error {
-	ran, err := c.store.Locked(ctx, func(ctx context.Context) error {
-		return c.apply(ctx, name)
-	})
-	if err != nil {
-		return err //nolint:wrapcheck // The cleanup adds the context.
-	}
-
-	if !ran {
-		return ErrCleanupBusy
-	}
-
-	return nil
-}
-
-// HandleRequested applies the policy that an event of a requested run names.
-// Errors retry the event, such as while another replica is cleaning up.
-func (c *Cleanup) HandleRequested(ctx context.Context, evt event.Event) error {
-	var request PolicyEventData
-
-	err := evt.DataAs(&request)
-	if err != nil {
-		return fmt.Errorf("failed to decode requested cleanup: %w", err)
-	}
-
-	err = c.ApplyPolicy(ctx, request.Name)
-	if errors.Is(err, ErrPolicyNotFound) {
-		// The policy was deleted meanwhile, so there is nothing to retry.
-		return nil
-	}
+// Schedule starts a cleanup that applies a single policy, as soon as no
+// other cleanup runs.
+func (c *Cleanup) Schedule(ctx context.Context, name string) error {
+	_, err := c.start(ctx, uuid.NewString(), cleanupInput{Policy: name, StartedAt: c.now()})
 
 	return err
+}
+
+// Apply applies the policies, or only the policy named policy if it is set,
+// and waits until the cleanup finished.
+func (c *Cleanup) Apply(ctx context.Context, policy string) (CleanupSummary, error) {
+	run, err := c.start(ctx, uuid.NewString(), cleanupInput{Policy: policy, StartedAt: c.now()})
+	if err != nil {
+		return CleanupSummary{}, err
+	}
+
+	summary, err := run.Result(ctx)
+	if err != nil {
+		return CleanupSummary{}, fmt.Errorf("failed to clean up: %w", err)
+	}
+
+	return summary, nil
+}
+
+// start starts a cleanup with an ID. Cleanups run one at a time.
+func (c *Cleanup) start(
+	ctx context.Context,
+	workflowID string,
+	input cleanupInput,
+) (workflow.Run[CleanupSummary], error) {
+	if c.workflow == nil {
+		return workflow.Run[CleanupSummary]{}, ErrCleanupNotRegistered
+	}
+
+	run, err := c.workflow.Start(ctx, input, workflow.StartOptions{
+		ID:           workflowID,
+		Queue:        cleanupQueue,
+		PartitionKey: cleanupPartition,
+	})
+	if err != nil {
+		return workflow.Run[CleanupSummary]{}, fmt.Errorf("failed to start cleanup: %w", err)
+	}
+
+	return run, nil
+}
+
+// cleanupInput is the input of the workflow of a cleanup.
+type cleanupInput struct {
+	// Policy is the only policy to apply, or empty to apply all.
+	Policy    string    `json:"policy,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// cleanupPlan is what a cleanup deletes, which its first step records, so
+// that a resumed cleanup deletes what it planned before.
+type cleanupPlan struct {
+	Owner string `json:"owner"`
+	// Runs are the runs of the applied policies by their name. Dry runs list
+	// the versions they would delete.
+	Runs map[string]*CleanupRun `json:"runs"`
+	// Artifacts are the artifacts whose versions are deleted.
+	Artifacts []artifactPlan `json:"artifacts"`
+}
+
+// artifactPlan is what a cleanup deletes of an artifact.
+type artifactPlan struct {
+	Policy    string            `json:"policy"`
+	Name      string            `json:"name"`
+	Deletions []plannedDeletion `json:"deletions"`
+}
+
+// plannedDeletion is a tagged version to delete, together with the untagged
+// versions that only it references.
+type plannedDeletion struct {
+	Version    Version   `json:"version"`
+	Dependents []Version `json:"dependents,omitempty"`
+}
+
+// artifactResult is what a cleanup deleted of an artifact.
+type artifactResult struct {
+	Deleted []Version      `json:"deleted"`
+	Errors  []CleanupError `json:"errors,omitempty"`
+}
+
+// run is the workflow of a cleanup. It plans which versions to delete in its
+// first step, deletes the versions of every artifact in a step of its own
+// and then records the runs of the policies. A step that runs again counts
+// versions that are already gone as deleted.
+func (c *Cleanup) run(ctx workflow.Context, input cleanupInput) (CleanupSummary, error) {
+	planned, err := workflow.Step(ctx, "plan", func(ctx context.Context) (cleanupPlan, error) {
+		return c.plan(ctx, input)
+	})
+	if err != nil {
+		return CleanupSummary{}, fmt.Errorf("failed to plan cleanup: %w", err)
+	}
+
+	for _, artifact := range planned.Artifacts {
+		result, err := workflow.Step(ctx, "delete/"+artifact.Name, func(ctx context.Context) (artifactResult, error) {
+			return c.deleteArtifact(ctx, planned.Owner, artifact)
+		})
+		if err != nil {
+			return CleanupSummary{}, fmt.Errorf("failed to clean up %s: %w", artifact.Name, err)
+		}
+
+		run := planned.Runs[artifact.Policy]
+		for _, version := range result.Deleted {
+			record(run, artifact.Name, version)
+		}
+
+		run.Errors = append(run.Errors, result.Errors...)
+	}
+
+	summary, err := workflow.Step(ctx, "finish", func(ctx context.Context) (CleanupSummary, error) {
+		return c.finish(ctx, input.StartedAt, planned.Runs)
+	})
+	if err != nil {
+		return CleanupSummary{}, fmt.Errorf("failed to finish cleanup: %w", err)
+	}
+
+	return summary, nil
 }
 
 // newRuns starts the runs of the policies, or only of the policy named only if
@@ -168,42 +277,43 @@ func newRuns(
 	return runs
 }
 
-// apply applies the policies to all artifacts, or only the policy named only
-// if it is set. Every artifact is cleaned up by the first policy that
-// matches it, so the artifacts of a single policy are those it would clean
-// up together with all other policies.
-func (c *Cleanup) apply(ctx context.Context, only string) error {
-	startedAt := c.now()
-
+// plan plans which versions the policies delete, or only the policy named
+// in the input. Every artifact is cleaned up by the first policy that
+// matches it, so the artifacts of a single policy are those it would clean up
+// together with all other policies. Nothing is deleted if the versions in
+// use cannot be determined, which the runs report instead.
+func (c *Cleanup) plan(ctx context.Context, input cleanupInput) (cleanupPlan, error) {
 	policies, err := c.store.ListPolicies(ctx)
-	if err != nil || len(policies) == 0 {
-		return err //nolint:wrapcheck // The store adds the context.
+	if err != nil {
+		return cleanupPlan{}, err //nolint:wrapcheck // The store adds the context.
 	}
 
 	rules, invalid := compileRules(policies)
+	planned := cleanupPlan{Runs: newRuns(policies, input.Policy, input.StartedAt, invalid)}
 
-	runs := newRuns(policies, only, startedAt, invalid)
-	if len(runs) == 0 {
-		return fmt.Errorf("%w: %s", ErrPolicyNotFound, only)
+	if len(planned.Runs) == 0 || len(rules) == 0 {
+		return planned, nil
 	}
 
-	err = c.applyRules(ctx, rules, runs)
+	err = c.planArtifacts(ctx, rules, &planned)
 	if err != nil {
+		if ctx.Err() != nil {
+			return cleanupPlan{}, ctx.Err() //nolint:wrapcheck // The step is retried.
+		}
+
 		// The policies show why they were not applied.
-		for _, run := range runs {
+		planned.Artifacts = nil
+
+		for _, run := range planned.Runs {
 			run.Errors = append(run.Errors, CleanupError{Message: err.Error()})
 		}
 	}
 
-	return errors.Join(err, c.finish(ctx, startedAt, runs))
+	return planned, nil
 }
 
-// applyRules cleans up every artifact that a rule matches.
-func (c *Cleanup) applyRules(ctx context.Context, rules rules, runs map[string]*CleanupRun) error {
-	if len(rules) == 0 {
-		return nil
-	}
-
+// planArtifacts plans the cleanup of every artifact whose policy runs.
+func (c *Cleanup) planArtifacts(ctx context.Context, rules rules, planned *cleanupPlan) error {
 	snapshot, err := c.source.Snapshot(ctx)
 	if err != nil {
 		return fmt.Errorf("failed to get configuration: %w", err)
@@ -224,42 +334,134 @@ func (c *Cleanup) applyRules(ctx context.Context, rules rules, runs map[string]*
 		return fmt.Errorf("failed to load artifacts: %w", err)
 	}
 
-	return c.cleanArtifacts(ctx, state, rules, inUse, runs)
-}
+	planned.Owner = state.Owner
 
-// cleanArtifacts cleans up every artifact whose policy is running.
-func (c *Cleanup) cleanArtifacts(
-	ctx context.Context,
-	state *State,
-	rules rules,
-	inUse *deployed,
-	runs map[string]*CleanupRun,
-) error {
 	for _, pkg := range state.Packages {
-		matched, matches := rules.match(pkg.Name)
-		run, running := runs[matched.name]
-
-		if !matches || !running {
-			continue
-		}
-
-		run.Artifacts++
-
-		err := c.clean(ctx, state.Owner, pkg.Name, matched.spec, inUse, run)
+		err := c.planPackage(ctx, pkg.Name, rules, inUse, planned)
 		if err != nil {
-			if ctx.Err() != nil {
-				return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the artifact.
-			}
-
-			run.Errors = append(run.Errors, CleanupError{Artifact: pkg.Name, Message: err.Error()})
+			return err
 		}
 	}
 
 	return nil
 }
 
+// planPackage plans the cleanup of an artifact if its policy runs. Failures
+// of the artifact are reported in the run of its policy.
+func (c *Cleanup) planPackage(
+	ctx context.Context,
+	name string,
+	rules rules,
+	inUse *deployed,
+	planned *cleanupPlan,
+) error {
+	matched, matches := rules.match(name)
+	run, running := planned.Runs[matched.name]
+
+	if !matches || !running {
+		return nil
+	}
+
+	run.Artifacts++
+
+	artifact, err := c.planArtifact(ctx, planned.Owner, name, matched, inUse, run)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the artifact.
+		}
+
+		run.Errors = append(run.Errors, CleanupError{Artifact: name, Message: err.Error()})
+
+		return nil
+	}
+
+	if artifact != nil {
+		planned.Artifacts = append(planned.Artifacts, *artifact)
+	}
+
+	return nil
+}
+
+// planArtifact plans which versions of an artifact a policy deletes, together
+// with the untagged versions that only they reference. Dry runs record the
+// versions they would delete right away and delete nothing.
+func (c *Cleanup) planArtifact(
+	ctx context.Context,
+	owner, name string,
+	policy rule,
+	refs *deployed,
+	run *CleanupRun,
+) (*artifactPlan, error) {
+	state, err := c.versions.Versions(ctx, name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // The repository adds the context.
+	}
+
+	deletions := plan(policy.spec, state.Versions, refs.inUse(name), c.now())
+	if len(deletions) == 0 {
+		return nil, nil //nolint:nilnil // Nothing to delete.
+	}
+
+	if policy.spec.DryRun {
+		for _, version := range deletions {
+			record(run, name, version)
+		}
+
+		return nil, nil //nolint:nilnil // Nothing to delete.
+	}
+
+	dependents := c.dependents(ctx, strings.ToLower(owner)+"/"+name, state.Versions, deletions)
+	artifact := &artifactPlan{Policy: policy.name, Name: name}
+
+	for _, version := range deletions {
+		artifact.Deletions = append(artifact.Deletions, plannedDeletion{
+			Version:    version,
+			Dependents: dependents[version.Name],
+		})
+	}
+
+	return artifact, nil
+}
+
+// deleteArtifact deletes the planned versions of an artifact. The tagged
+// version goes first, so that no version references a deleted one. Versions
+// that fail are reported once per cause.
+func (c *Cleanup) deleteArtifact(ctx context.Context, owner string, artifact artifactPlan) (artifactResult, error) {
+	result := artifactResult{Deleted: []Version{}}
+
+	var failures deleteFailures
+
+	for _, deletion := range artifact.Deletions {
+		err := c.delete(ctx, owner, artifact.Name, deletion.Version)
+		if err != nil {
+			failures.add(err)
+
+			continue
+		}
+
+		result.Deleted = append(result.Deleted, deletion.Version)
+
+		for _, dependent := range deletion.Dependents {
+			failures.add(c.delete(ctx, owner, artifact.Name, dependent))
+		}
+	}
+
+	// An interrupted step runs again once the cleanup resumes.
+	if ctx.Err() != nil {
+		return artifactResult{}, ctx.Err() //nolint:wrapcheck // The step is retried.
+	}
+
+	result.Errors = failures.errors(artifact.Name)
+
+	return result, nil
+}
+
 // finish records the runs of the policies and announces the cleanup.
-func (c *Cleanup) finish(ctx context.Context, startedAt time.Time, runs map[string]*CleanupRun) error {
+func (c *Cleanup) finish(
+	ctx context.Context,
+	startedAt time.Time,
+	runs map[string]*CleanupRun,
+) (CleanupSummary, error) {
 	finishedAt := c.now()
 	summary := CleanupSummary{StartedAt: startedAt}
 	records := make(map[string]CleanupRun, len(runs))
@@ -273,15 +475,13 @@ func (c *Cleanup) finish(ctx context.Context, startedAt time.Time, runs map[stri
 		}
 	}
 
-	ctx = context.WithoutCancel(ctx)
-
 	err := c.store.RecordRuns(ctx, records)
 	if err != nil {
-		return err //nolint:wrapcheck // The store adds the context.
+		return CleanupSummary{}, err //nolint:wrapcheck // The store adds the context.
 	}
 
-	if c.publisher == nil {
-		return nil
+	if c.publisher == nil || len(runs) == 0 {
+		return summary, nil
 	}
 
 	evt, err := newCleanupEvent(summary, finishedAt)
@@ -293,64 +493,7 @@ func (c *Cleanup) finish(ctx context.Context, startedAt time.Time, runs map[stri
 		c.logger.WarnContext(ctx, "Failed to announce cleanup", slog.Any("error", err))
 	}
 
-	return nil
-}
-
-// clean deletes the versions of an artifact that a policy plans, together
-// with the untagged versions that only they reference, and records them.
-func (c *Cleanup) clean(
-	ctx context.Context,
-	owner, name string,
-	spec CleanupPolicySpec,
-	refs *deployed,
-	run *CleanupRun,
-) error {
-	state, err := c.versions.Versions(ctx, name)
-	if err != nil {
-		return err //nolint:wrapcheck // The repository adds the context.
-	}
-
-	deletions := plan(spec, state.Versions, refs.inUse(name), c.now())
-	if len(deletions) == 0 {
-		return nil
-	}
-
-	if spec.DryRun {
-		for _, version := range deletions {
-			record(run, name, version)
-		}
-
-		return nil
-	}
-
-	dependents := c.dependents(ctx, strings.ToLower(owner)+"/"+name, state.Versions, deletions)
-
-	var failures deleteFailures
-
-	for _, version := range deletions {
-		// The tagged version goes first, so that no version references a
-		// deleted one.
-		err := c.delete(ctx, owner, name, version)
-		if err != nil {
-			failures.add(err)
-
-			continue
-		}
-
-		record(run, name, version)
-
-		for _, dependent := range dependents[version.Name] {
-			failures.add(c.delete(ctx, owner, name, dependent))
-		}
-	}
-
-	if ctx.Err() != nil {
-		return ctx.Err() //nolint:wrapcheck // Cancellation is not a failure of the versions.
-	}
-
-	run.Errors = append(run.Errors, failures.errors(name)...)
-
-	return nil
+	return summary, nil
 }
 
 // deleteFailures counts the versions that could not be deleted by their

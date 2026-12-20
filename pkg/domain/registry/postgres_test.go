@@ -1,7 +1,6 @@
 package registry_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"testing"
@@ -46,7 +45,7 @@ func openTestStore(t *testing.T) *registry.Postgres {
 		t.Fatal(err)
 	}
 
-	_, err = conn.Exec(ctx, "TRUNCATE cleanup_policies, cleanup_state, cleanup_runs")
+	_, err = conn.Exec(ctx, "TRUNCATE cleanup_policies, cleanup_runs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,63 +184,5 @@ func TestPostgresRuns(t *testing.T) {
 	runs, err = store.ListRuns(ctx, imagesPolicy)
 	if err != nil || len(runs) != 0 {
 		t.Fatalf("got runs %+v and %v of a deleted policy", runs, err)
-	}
-}
-
-// checkLocked checks that the cleanup cannot run while another replica runs
-// it, even if it is due.
-func checkLocked(ctx context.Context, t *testing.T, store *registry.Postgres) {
-	t.Helper()
-
-	ran, err := store.Exclusive(ctx, 0, func(context.Context) error {
-		t.Error("cleanup ran while another replica ran it")
-
-		return nil
-	})
-	if err != nil || ran {
-		t.Errorf("got ran %t and %v while another replica ran the cleanup", ran, err)
-	}
-
-	ran, err = store.Locked(ctx, func(context.Context) error {
-		t.Error("policy ran while another replica cleaned up")
-
-		return nil
-	})
-	if err != nil || ran {
-		t.Errorf("got ran %t and %v applying a policy while another replica cleaned up", ran, err)
-	}
-}
-
-//nolint:paralleltest // The tests share the database.
-func TestPostgresExclusive(t *testing.T) {
-	store := openTestStore(t)
-	ctx := t.Context()
-
-	runs := 0
-
-	ran, err := store.Exclusive(ctx, time.Hour, func(ctx context.Context) error {
-		runs++
-
-		checkLocked(ctx, t, store)
-
-		return nil
-	})
-	if err != nil || !ran || runs != 1 {
-		t.Fatalf("got ran %t, %d runs and %v", ran, runs, err)
-	}
-
-	// The cleanup is not due again within the interval.
-	ran, err = store.Exclusive(ctx, time.Hour, func(context.Context) error {
-		runs++
-
-		return nil
-	})
-	if err != nil || ran || runs != 1 {
-		t.Fatalf("got ran %t, %d runs and %v within the interval", ran, runs, err)
-	}
-
-	ran, err = store.Exclusive(ctx, 0, func(context.Context) error { return errUnavailable })
-	if !ran || !errors.Is(err, errUnavailable) {
-		t.Fatalf("got ran %t and %v after the interval", ran, err)
 	}
 }

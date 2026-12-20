@@ -16,6 +16,11 @@ import (
 const (
 	// ApplyTimeout bounds the application of a config to a node.
 	ApplyTimeout = time.Minute
+	// UpgradeTimeout bounds the request to upgrade a node, which Talos only
+	// answers once it pulled and validated the installer image. Slow nodes
+	// take minutes for that, and a request that times out leaves the
+	// validation running, which fails every retry until it finished.
+	UpgradeTimeout = 10 * time.Minute
 	// ReadyTimeout bounds how long a node may take to be ready again.
 	ReadyTimeout = 30 * time.Minute
 	// DefaultPollInterval is how often a node is checked until it is ready.
@@ -73,7 +78,7 @@ func (a *Applier) Reboot(ctx context.Context, host string) error {
 // Upgrade tells the node at host to upgrade to the Talos of the installer
 // image, which it does after the request returned.
 func (a *Applier) Upgrade(ctx context.Context, host, image string) error {
-	return a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+	return a.call(ctx, UpgradeTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
 		return node.Upgrade(ctx, image)
 	})
 }

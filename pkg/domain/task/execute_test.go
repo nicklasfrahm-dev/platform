@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -182,6 +183,69 @@ func TestCreateExecuted(t *testing.T) {
 			test.assertSteps(t, got.Status.Steps)
 			test.assertExecuted(t, store)
 		})
+	}
+}
+
+// TestCreateExecutedNotOwned checks that a task whose workflow was taken
+// over by another process is not published as failed by the process that
+// lost it, as the task continues in the other one.
+func TestCreateExecutedNotOwned(t *testing.T) {
+	t.Parallel()
+
+	engine := workflow.NewMemory()
+	publisher := &fakePublisher{}
+	executor := &fakeExecutor{
+		plan:       json.RawMessage(executedPlan),
+		executeErr: fmt.Errorf("lost the workflow: %w", workflow.ErrNotOwned),
+	}
+
+	service, err := task.NewService(&fakeStore{}, task.NewMemoryRecords(),
+		task.Drivers{task.ChartUpgrade: fakeDriver{}, task.ChartRelease: fakeDriver{}},
+		engine, slog.New(slog.DiscardHandler),
+		task.WithExecutors(task.Executors{task.TalosRollout: executor}),
+		task.WithPublisher(publisher),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = service.Create(t.Context(), talosSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForWorkflow(t, engine, workflow.StateFailed)
+
+	for _, published := range publisher.published() {
+		if strings.HasPrefix(published, task.EventFailed+" ") {
+			t.Fatalf("got events %v, want no failure of a task that continues elsewhere", publisher.published())
+		}
+	}
+}
+
+// waitForWorkflow waits until a workflow of engine is in state.
+func waitForWorkflow(t *testing.T, engine workflow.Engine, state workflow.State) {
+	t.Helper()
+
+	deadline := time.Now().Add(waitTimeout)
+
+	for {
+		statuses, err := engine.List(t.Context(), workflow.Filter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, status := range statuses {
+			if status.State == state {
+				return
+			}
+		}
+
+		if time.Now().After(deadline) {
+			t.Fatalf("got workflows %+v, want one %s", statuses, state)
+		}
+
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

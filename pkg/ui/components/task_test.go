@@ -3,10 +3,22 @@ package components_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
+)
+
+// Strings that the tests of steps repeat.
+const (
+	firstNode   = "nuc-0001"
+	applyConfig = "ApplyConfig"
+	firstStep   = `id="step-0"`
+	secondStep  = `id="step-1"`
+	firstGroup  = `id="step-group-0"`
+	secondGroup = `id="step-group-3"`
+	anyGroup    = "step-group"
 )
 
 // stepsProgressTest is a task with steps in phases and what its progress
@@ -57,7 +69,7 @@ func TestTaskDetailStepsProgress(t *testing.T) {
 
 			steps := make([]task.TaskStep, 0, len(test.phases))
 			for _, phase := range test.phases {
-				steps = append(steps, task.TaskStep{Name: "ApplyConfig", Target: "nuc-0001", Phase: phase})
+				steps = append(steps, task.TaskStep{Name: applyConfig, Target: firstNode, Phase: phase})
 			}
 
 			rollout := task.Task{
@@ -77,6 +89,134 @@ func TestTaskDetailStepsProgress(t *testing.T) {
 				if !strings.Contains(html.String(), want) {
 					t.Errorf("task does not contain %q:\n%s", want, html.String())
 				}
+			}
+		})
+	}
+}
+
+// stepGroupsTest is a task with steps in phases and which of them the log
+// collapses into groups.
+type stepGroupsTest struct {
+	name  string
+	steps []task.TaskStep
+	want  []string
+	// unwanted are strings that the task must not contain.
+	unwanted []string
+	// before are strings that the task contains in this order.
+	before []string
+}
+
+// rolloutSteps returns the steps of a rollout that upgrades nuc-0001 and
+// applies nuc-0002 and nuc-0003, in phases.
+func rolloutSteps(phases ...task.TaskStepPhase) []task.TaskStep {
+	steps := []task.TaskStep{
+		{Name: "UpgradeTalos", Target: firstNode},
+		{Name: "WaitForUpgrade", Target: firstNode},
+		{Name: applyConfig, Target: firstNode},
+		{Name: applyConfig, Target: "nuc-0002"},
+		{Name: applyConfig, Target: "nuc-0003"},
+	}
+
+	for i := range steps {
+		steps[i].Phase = phases[i]
+	}
+
+	return steps
+}
+
+func stepGroupsTests() []stepGroupsTest {
+	pending := task.TaskStepPhasePending
+	running := task.TaskStepPhaseRunning
+	succeeded := task.TaskStepPhaseSucceeded
+	failed := task.TaskStepPhaseFailed
+
+	started := time.Date(2026, time.December, 20, 10, 0, 0, 0, time.UTC)
+	completed := started.Add(4*time.Minute + 12*time.Second)
+
+	timed := rolloutSteps(succeeded, succeeded, succeeded, running, pending)
+	timed[0].StartedAt = &started
+	timed[2].CompletedAt = &completed
+
+	return []stepGroupsTest{
+		{
+			name:     "running node",
+			steps:    rolloutSteps(succeeded, running, pending, pending, pending),
+			want:     []string{firstStep, secondStep},
+			unwanted: []string{anyGroup},
+			before:   []string{secondStep, firstStep, `id="steps-pending"`},
+		},
+		{
+			name:     "node done",
+			steps:    timed,
+			want:     []string{firstGroup, "3 steps", "4m12s", firstStep},
+			unwanted: []string{secondGroup},
+			before:   []string{`id="step-3"`, firstGroup, firstStep},
+		},
+		{
+			name:     "node failed",
+			steps:    rolloutSteps(succeeded, succeeded, failed, pending, pending),
+			want:     []string{`id="step-2"`},
+			unwanted: []string{anyGroup},
+		},
+		{
+			name:   "all nodes done",
+			steps:  rolloutSteps(succeeded, succeeded, succeeded, succeeded, succeeded),
+			want:   []string{firstGroup, secondGroup, `id="step-group-4"`, "1 step"},
+			before: []string{`id="step-group-4"`, secondGroup, firstGroup},
+		},
+		{
+			name: "no target",
+			steps: []task.TaskStep{
+				{Name: applyConfig, Phase: succeeded},
+				{Name: applyConfig, Phase: succeeded},
+			},
+			want:     []string{firstStep, secondStep},
+			unwanted: []string{anyGroup},
+		},
+	}
+}
+
+func TestTaskDetailStepGroups(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range stepGroupsTests() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollout := task.Task{
+				Metadata: meta.ObjectMeta{Name: "01a289f2-8dab-78bb-818c-3d92a722c43c"},
+				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: "prd-cph02"},
+				Status:   task.TaskStatus{Phase: task.TaskPhaseRunning, Steps: test.steps},
+			}
+
+			var html strings.Builder
+
+			err := components.TaskDetail(rollout).Render(t.Context(), &html)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(html.String(), want) {
+					t.Errorf("task does not contain %q:\n%s", want, html.String())
+				}
+			}
+
+			for _, unwanted := range test.unwanted {
+				if strings.Contains(html.String(), unwanted) {
+					t.Errorf("task contains %q:\n%s", unwanted, html.String())
+				}
+			}
+
+			last := -1
+
+			for _, want := range test.before {
+				at := strings.Index(html.String(), want)
+				if at < 0 || at < last {
+					t.Errorf("task contains %q out of order:\n%s", want, html.String())
+				}
+
+				last = at
 			}
 		})
 	}

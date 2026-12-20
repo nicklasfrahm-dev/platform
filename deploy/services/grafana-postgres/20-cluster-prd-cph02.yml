@@ -8,7 +8,7 @@ cluster:
       size: 10Gi
     walStorage:
       enabled: true
-      size: 2Gi
+      size: 5Gi
     postgresql:
       synchronous:
         method: any

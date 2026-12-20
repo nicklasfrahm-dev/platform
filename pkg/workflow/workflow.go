@@ -29,6 +29,10 @@ var (
 	// ErrInvalidOptions is returned if a workflow is started with options
 	// that do not fit together, such as a partition key without a queue.
 	ErrInvalidOptions = errors.New("invalid start options")
+	// ErrNotOwned is returned by a step if another process took over its
+	// workflow, such as after this process was presumed dead. The workflow
+	// continues there, so this execution must stop without side effects.
+	ErrNotOwned = errors.New("workflow no longer owned by this execution")
 )
 
 // State is the state of a workflow.

@@ -1,6 +1,7 @@
 package components
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -180,17 +181,22 @@ templ rolloutCommit(t task.Task) {
 }
 
 // taskSteps shows the steps of an executed task as a log, the latest first,
-// with how many of them succeeded. The steps that did not start yet are
-// collapsed below in the order they run, and stay open once the viewer
-// opened them.
+// with how many of them succeeded. The steps of a target that all succeeded,
+// such as a node that is rolled out, are collapsed into one entry. The steps
+// that did not start yet are collapsed below in the order they run, and stay
+// open once the viewer opened them.
 templ taskSteps(steps []task.TaskStep) {
 	@IconPanel(atoms.IconTasks, "Steps", atoms.Badge(stepCount(steps), stepsTone(steps))) {
 		@stepsProgress(steps)
 		{{ started, pending := stepLog(steps) }}
 		if len(started) > 0 {
 			<ol class="steps">
-				for _, step := range started {
-					@stepItem(step)
+				for _, entry := range started {
+					if len(entry.done) > 0 {
+						@stepGroup(entry.done)
+					} else {
+						@stepItem(entry.step)
+					}
 				}
 			</ol>
 		}
@@ -243,6 +249,40 @@ templ stepItem(step loggedStep) {
 		<span class="step-time">
 			@stepTime(step.TaskStep)
 		</span>
+	</li>
+}
+
+// stepGroup shows the steps of a target that all succeeded as one entry with
+// how long they took, which opens to the steps and stays open once the viewer
+// opened it. Its ID is the position of its first step in the plan, so that
+// morphing an update keeps it.
+templ stepGroup(steps []loggedStep) {
+	<li id={ "step-group-" + strconv.Itoa(steps[0].index) } class="step-group">
+		<details data-keep-open>
+			<summary class="step step-succeeded">
+				<span class="step-marker" title={ string(task.TaskStepPhaseSucceeded) }>
+					@atoms.Icon(atoms.IconCheck)
+				</span>
+				<span class="step-body">
+					<span class="mono step-name">{ steps[0].Target }</span>
+					<span class="step-target">
+						{ stepsLabel(len(steps)) }
+						@atoms.Icon(atoms.IconChevron)
+					</span>
+				</span>
+				<span class="step-time">
+					{{ took, ok := stepsDuration(steps) }}
+					if ok {
+						{ formatDuration(took) }
+					}
+				</span>
+			</summary>
+			<ol class="steps">
+				for _, step := range steps {
+					@stepItem(step)
+				}
+			</ol>
+		</details>
 	</li>
 }
 
@@ -442,24 +482,73 @@ type loggedStep struct {
 	index int
 }
 
+// loggedEntry is an entry of the log of steps: a step that started, or the
+// steps of a target that all succeeded.
+type loggedEntry struct {
+	step loggedStep
+	// done are the steps of a target that all succeeded, in the order they
+	// ran, which the entry shows in place of step.
+	done []loggedStep
+}
+
 // stepLog returns the steps that started, the latest first, and the steps
-// that are pending, in the order they run.
-func stepLog(steps []task.TaskStep) ([]loggedStep, []loggedStep) {
-	var started, pending []loggedStep
+// that are pending, in the order they run. The steps of a target that follow
+// each other in the plan and all succeeded are one entry.
+func stepLog(steps []task.TaskStep) ([]loggedEntry, []loggedStep) {
+	var (
+		started []loggedEntry
+		pending []loggedStep
+	)
 
-	for i := len(steps) - 1; i >= 0; i-- {
-		if steps[i].Phase != task.TaskStepPhasePending {
-			started = append(started, loggedStep{TaskStep: steps[i], index: i})
+	for start := 0; start < len(steps); {
+		end := start + 1
+		for end < len(steps) && steps[end].Target == steps[start].Target {
+			end++
 		}
+
+		run := make([]loggedStep, 0, end-start)
+		for i := start; i < end; i++ {
+			run = append(run, loggedStep{TaskStep: steps[i], index: i})
+		}
+
+		if steps[start].Target != "" && succeededSteps(steps[start:end]) == len(run) {
+			started = append(started, loggedEntry{done: run})
+		} else {
+			for _, step := range run {
+				if step.Phase == task.TaskStepPhasePending {
+					pending = append(pending, step)
+				} else {
+					started = append(started, loggedEntry{step: step})
+				}
+			}
+		}
+
+		start = end
 	}
 
-	for i, step := range steps {
-		if step.Phase == task.TaskStepPhasePending {
-			pending = append(pending, loggedStep{TaskStep: step, index: i})
-		}
-	}
+	slices.Reverse(started)
 
 	return started, pending
+}
+
+// stepsLabel describes how many steps there are.
+func stepsLabel(count int) string {
+	if count == 1 {
+		return "1 step"
+	}
+
+	return strconv.Itoa(count) + " steps"
+}
+
+// stepsDuration returns how long steps took from the start of the first to
+// the end of the last, if both are known.
+func stepsDuration(steps []loggedStep) (time.Duration, bool) {
+	first, last := steps[0], steps[len(steps)-1]
+	if first.StartedAt == nil || last.CompletedAt == nil {
+		return 0, false
+	}
+
+	return last.CompletedAt.Sub(*first.StartedAt), true
 }
 
 // pendingLabel describes how many steps are pending.

@@ -357,7 +357,7 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 		<div class="detail-main">
 			@Tabs(tabs, active)
 			@TabPanel("instances", active) {
-				@IconPanel(atoms.IconScanBox, "Instances", nil) {
+				@Panel("Instances", nil) {
 					@Instances(c)
 				}
 			}
@@ -369,7 +369,7 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 			}
 			@TabPanel("nodes", active) {
 				for _, pool := range c.Spec.Pools {
-					@IconPanel(atoms.IconServer, pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
+					@Panel(pool.Name, atoms.Badge(string(pool.Role), roleTone(pool.Role))) {
 						if len(pool.Nodes) == 0 {
 							@Empty(atoms.IconServer, "No nodes", "This pool has no nodes.")
 						} else {
@@ -422,7 +422,7 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 						{ strconv.Itoa(c.Status.Nodes) } in { plural(len(c.Spec.Pools), "pool") }
 					}
 					@Field("Source") {
-						<a class="link" href={ ConfigurationURL("clusters/" + c.Metadata.Name) }>clusters/{ c.Metadata.Name }/meta.yaml</a>
+						@atoms.ExternalLink(FileURL("clusters/"+c.Metadata.Name+"/meta.yaml"), "clusters/"+c.Metadata.Name+"/meta.yaml")
 					}
 				}
 			}

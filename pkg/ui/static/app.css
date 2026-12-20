@@ -852,18 +852,6 @@ a.page-crumb:hover {
   min-width: 0;
 }
 
-/* The kind of objects a page shows, next to its title. */
-.page-icon {
-  display: grid;
-  flex: none;
-  color: var(--accent);
-}
-
-.page-icon .icon {
-  width: 36px;
-  height: 36px;
-}
-
 .page-title {
   font-size: 28px;
   font-weight: 700;
@@ -2227,9 +2215,6 @@ select.input.input-inline {
   color: var(--muted);
 }
 
-.entry-directory {
-  color: var(--accent);
-}
 
 .visibility-icon {
   display: inline-flex;
@@ -2835,48 +2820,12 @@ select.input.input-inline {
    Breadcrumbs
    ========================================================================== */
 
-.breadcrumbs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  font-size: 13px;
-}
 
-.breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  text-decoration: none;
-}
 
-.breadcrumb:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
 
-.breadcrumb:last-child {
-  color: var(--text);
-  font-weight: 600;
-}
 
-.breadcrumb .icon {
-  color: var(--accent);
-}
 
-.breadcrumb-separator {
-  display: grid;
-  color: var(--faint);
-}
 
-.breadcrumb-separator .icon {
-  width: 14px;
-  height: 14px;
-}
 
 /* ==========================================================================
    Responsive
@@ -3697,6 +3646,11 @@ select.input.input-inline {
   color: var(--text-secondary);
   font-size: 14px;
   line-height: 1.5;
+}
+
+.confirm-message strong {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .confirm-actions {

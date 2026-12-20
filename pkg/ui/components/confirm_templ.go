@@ -13,8 +13,9 @@ import templruntime "github.com/a-h/templ/runtime"
 // attribute, instead of the native confirm of the browser, whose look the
 // page cannot change. The question is the value of hx-confirm; the elements
 // may set the title with data-confirm-title, the label of the button that
-// confirms with data-confirm-label, and mark destructive requests with
-// data-confirm-danger. The client fills the dialog when it opens.
+// confirms with data-confirm-label, highlight the subject of the question,
+// such as a name, with data-confirm-subject, and mark destructive requests
+// with data-confirm-danger. The client fills the dialog when it opens.
 func ConfirmDialog() templ.Component {
 	return templruntime.GeneratedTemplate(func(templ_7745c5c3_Input templruntime.GeneratedComponentInput) (templ_7745c5c3_Err error) {
 		templ_7745c5c3_W, ctx := templ_7745c5c3_Input.Writer, templ_7745c5c3_Input.Context

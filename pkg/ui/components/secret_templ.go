@@ -218,7 +218,7 @@ func SecretPanels(name string, secrets ServiceSecrets) templ.Component {
 					}
 					return nil
 				})
-				templ_7745c5c3_Err = IconPanel(atoms.IconKey, env.Environment, atoms.Badge(env.Environment, environmentTone(env.Environment))).Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Panel(env.Environment, atoms.Badge(env.Environment, environmentTone(env.Environment))).Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

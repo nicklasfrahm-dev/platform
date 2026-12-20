@@ -9,7 +9,7 @@ import (
 // Tasks lists all tasks.
 templ Tasks() {
 	@layouts.Base("Tasks", streamURL("tasks"), "tasks") {
-		@components.PageHeader(components.Trail("tasks", ""), atoms.IconTasks, "Tasks", "Changes proposed as pull requests.") {
+		@components.PageHeader(components.Trail("tasks", ""), "Tasks", "Changes proposed as pull requests.") {
 			@atoms.Search("Search tasks", "#tasks")
 		}
 		@components.Panel("", nil) {
@@ -23,7 +23,7 @@ templ Tasks() {
 // Task shows a task and its pull request.
 templ Task(id string) {
 	@layouts.Base(id, streamURL("tasks", id), "tasks") {
-		@components.StreamedPageHeader(components.Trail("tasks", id), atoms.IconTasks, "title", id)
+		@components.StreamedPageHeader(components.Trail("tasks", id), "title", id)
 		<div id={ components.TaskErrorID } class="task-error"></div>
 		<div sse-swap="task">
 			@atoms.Skeleton(6)

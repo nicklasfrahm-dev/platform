@@ -35,7 +35,7 @@ templ Overview(
 	<div class="stats">
 		@Stat(atoms.IconBox, "Services", len(services), "in deploy/services", templ.URL("/app/services"))
 		@Stat(atoms.IconScanBox, "Instances", instanceCount(services), "across clusters", templ.URL("/app/services"))
-		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/"))
+		@Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/clusters"))
 		@Stat(atoms.IconHelm, "Charts", len(charts), chartsHint(charts), templ.URL("/app/charts"))
 	</div>
 	<div class="grid-2">
@@ -75,7 +75,7 @@ templ Overview(
 
 // Chores lists the operational debt of the platform.
 templ Chores(chores []Chore) {
-	@IconPanel(atoms.IconCheck, "To do", choreCount(chores)) {
+	@Panel("To do", choreCount(chores)) {
 		if len(chores) == 0 {
 			@Empty(atoms.IconCheck, "Nothing to do", "Clusters, charts and tasks are up to date.")
 		} else {

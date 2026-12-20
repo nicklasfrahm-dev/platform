@@ -596,6 +596,24 @@
   var confirmDialog = document.querySelector("[data-confirm-dialog]");
   var pendingRequest = null;
 
+  // showQuestion shows the question of a confirmation with its subject, such
+  // as the name of the policy, highlighted. It is built from text, so that the
+  // subject cannot add markup.
+  function showQuestion(target, question, subject) {
+    var at = subject ? question.indexOf(subject) : -1;
+
+    if (at < 0) {
+      target.textContent = question;
+
+      return;
+    }
+
+    var highlight = document.createElement("strong");
+    highlight.textContent = subject;
+
+    target.replaceChildren(question.slice(0, at), highlight, question.slice(at + subject.length));
+  }
+
   document.addEventListener("htmx:confirm", function (event) {
     if (!event.detail.question || !confirmDialog) {
       return;
@@ -607,7 +625,7 @@
     var accept = confirmDialog.querySelector("[data-confirm-accept]");
 
     confirmDialog.querySelector("[data-confirm-title]").textContent = element.dataset.confirmTitle || "Are you sure?";
-    confirmDialog.querySelector("[data-confirm-message]").textContent = event.detail.question;
+    showQuestion(confirmDialog.querySelector("[data-confirm-message]"), event.detail.question, element.dataset.confirmSubject);
     accept.textContent = element.dataset.confirmLabel || "Confirm";
     accept.classList.toggle("button-danger", "confirmDanger" in element.dataset);
 

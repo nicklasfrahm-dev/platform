@@ -68,7 +68,7 @@ func Registry(tab string) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = components.PageHeader(components.Trail("registry", ""), atoms.IconPackage, "Registry", "The OCI artifacts published from the repository.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.PageHeader(components.Trail("registry", ""), "Registry", "The OCI artifacts published from the repository.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -184,7 +184,7 @@ func cleanupPolicy(form components.CleanupForm, title string, tab string) templ.
 		}
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
-		templ_7745c5c3_Err = components.PageHeader(components.CleanupPolicyTrail(form.Name), atoms.IconTrash, title,
+		templ_7745c5c3_Err = components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
 			"Deletes old versions of the matching artifacts every hour.").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
@@ -318,7 +318,7 @@ func Artifact(name string, query url.Values) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.PageHeader(components.Trail("registry", name), components.ArtifactIcon(name), name, "").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.PageHeader(components.Trail("registry", name), name, "").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

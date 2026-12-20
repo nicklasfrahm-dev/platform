@@ -2,11 +2,10 @@ package components
 
 import "github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 
-// PageHeader introduces a page with a breadcrumb trail and a title, next to
-// the icon of the kind of objects the page shows. Its children are rendered as
-// actions on the right, such as a search field.
-templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) {
-	@pageHeader(trail, icon, pageTitle(title), description) {
+// PageHeader introduces a page with a breadcrumb trail and a title. Its
+// children are rendered as actions on the right, such as a search field.
+templ PageHeader(trail []Crumb, title, description string) {
+	@pageHeader(trail, pageTitle(title), description) {
 		{ children... }
 	}
 }
@@ -15,8 +14,8 @@ templ PageHeader(trail []Crumb, icon atoms.IconName, title, description string) 
 // event, such as the title of a pull request. The placeholder is shown until
 // the stream connects. The client also uses the title for the document. The
 // title is text, which morphing drops, so it is swapped as is.
-templ StreamedPageHeader(trail []Crumb, icon atoms.IconName, event, placeholder string) {
-	@pageHeader(trail, icon, streamedPageTitle(event, placeholder), "") {
+templ StreamedPageHeader(trail []Crumb, event, placeholder string) {
+	@pageHeader(trail, streamedPageTitle(event, placeholder), "") {
 		{ children... }
 	}
 }
@@ -29,16 +28,13 @@ templ streamedPageTitle(event, placeholder string) {
 	<span sse-swap={ event } hx-swap="innerHTML" data-document-title>{ placeholder }</span>
 }
 
-templ pageHeader(trail []Crumb, icon atoms.IconName, title templ.Component, description string) {
+templ pageHeader(trail []Crumb, title templ.Component, description string) {
 	<header class="page-header">
 		<div class="page-heading">
 			if len(trail) > 0 {
 				@PageCrumbs(trail)
 			}
 			<div class="page-title-row">
-				<span class="page-icon" aria-hidden="true">
-					@atoms.Icon(icon)
-				</span>
 				<div class="page-titles">
 					<h1 class="page-title">
 						@title

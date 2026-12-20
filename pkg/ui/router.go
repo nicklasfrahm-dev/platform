@@ -39,7 +39,6 @@ const DefaultHeartbeat = 15 * time.Second
 type ConfigurationService interface {
 	Snapshot(ctx context.Context) (*configuration.Snapshot, error)
 	Subscribe() (<-chan configuration.Revision, func())
-	List(ctx context.Context, dir string) (configuration.EntryList, error)
 }
 
 // ServiceService provides services.
@@ -260,12 +259,6 @@ func (r *Router) Register(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /app/release-notes", page(func(*http.Request) templ.Component { return pages.ReleaseNotes() }))
 	mux.HandleFunc("GET /app/events/release-notes", r.stream(r.releaseNotes))
-
-	mux.Handle("GET /app/configuration", http.RedirectHandler("/app/configuration/", http.StatusMovedPermanently))
-	mux.HandleFunc("GET /app/configuration/{path...}", page(func(req *http.Request) templ.Component {
-		return pages.Configuration(req.PathValue("path"))
-	}))
-	mux.HandleFunc("GET /app/events/configuration/{path...}", r.stream(r.configuration))
 }
 
 // registerService registers the page of a service. Its secrets change
@@ -1023,15 +1016,6 @@ func (r *Router) artifactScans(
 	}
 
 	return scans
-}
-
-func (r *Router) configuration(ctx context.Context, req *http.Request) ([]fragment, error) {
-	entries, err := r.config.List(ctx, req.PathValue("path"))
-	if err != nil {
-		return nil, err //nolint:wrapcheck // Rendered for the user as is.
-	}
-
-	return []fragment{{event: "entries", component: components.EntryTable(entries.Items)}}, nil
 }
 
 func noFragments(context.Context, *http.Request) ([]fragment, error) {

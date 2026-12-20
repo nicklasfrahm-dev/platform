@@ -1000,7 +1000,7 @@ func artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility,
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = IconPanel(atoms.IconTag, "Tags", hiddenTagsToggle(visibility)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var32), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Panel("Tags", hiddenTagsToggle(visibility)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var32), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

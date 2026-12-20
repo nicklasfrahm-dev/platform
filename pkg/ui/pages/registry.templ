@@ -14,7 +14,7 @@ import (
 // shown first.
 templ Registry(tab string) {
 	@layouts.Base("Registry", withQuery(streamURL("registry"), url.Values{components.TabParam: {tab}}), "registry") {
-		@components.PageHeader(components.Trail("registry", ""), atoms.IconPackage, "Registry", "The OCI artifacts published from the repository.") {
+		@components.PageHeader(components.Trail("registry", ""), "Registry", "The OCI artifacts published from the repository.") {
 			@atoms.Search("Search artifacts", "#artifacts")
 		}
 		<div class="stack" sse-swap="artifacts">
@@ -41,7 +41,7 @@ templ CleanupPolicy(form components.CleanupForm, tab string) {
 // cleanupPolicy shows the form of a policy and, once it is stored, its last
 // runs in a second tab.
 templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
-	@components.PageHeader(components.CleanupPolicyTrail(form.Name), atoms.IconTrash, title,
+	@components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
 		"Deletes old versions of the matching artifacts every hour.")
 	<div class="detail">
 		<div class="detail-main">
@@ -73,7 +73,7 @@ templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
 // vulnerabilities. The query selects the tab, scan and page.
 templ Artifact(name string, query url.Values) {
 	@layouts.Base(name, withQuery(streamURL(append([]string{"registry"}, strings.Split(name, "/")...)...), components.ArtifactQuery(query)), "registry") {
-		@components.PageHeader(components.Trail("registry", name), components.ArtifactIcon(name), name, "")
+		@components.PageHeader(components.Trail("registry", name), name, "")
 		<div sse-swap="artifact">
 			@atoms.Skeleton(6)
 		</div>

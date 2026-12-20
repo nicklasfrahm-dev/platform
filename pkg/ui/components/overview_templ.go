@@ -141,7 +141,7 @@ func Overview(
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/configuration/deploy/clusters/")).Render(ctx, templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Stat(atoms.IconKubernetes, "Clusters", len(clusters), "with at least one instance", templ.URL("/app/clusters")).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
@@ -478,7 +478,7 @@ func Chores(chores []Chore) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = IconPanel(atoms.IconCheck, "To do", choreCount(chores)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var15), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = Panel("To do", choreCount(chores)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var15), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

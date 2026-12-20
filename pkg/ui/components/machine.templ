@@ -130,7 +130,7 @@ templ MachineTable(machines []machine.Machine) {
 templ MachineDetail(m machine.Machine) {
 	<div class="detail">
 		<div class="detail-main">
-			@IconPanel(atoms.IconNetwork, "Network interfaces", nil) {
+			@Panel("Network interfaces", nil) {
 				if len(m.Spec.Interfaces) == 0 {
 					@Empty(atoms.IconNetwork, "No interfaces", "The machine declares no network interfaces.")
 				} else {
@@ -164,7 +164,7 @@ templ MachineDetail(m machine.Machine) {
 					</div>
 				}
 			}
-			@IconPanel(atoms.IconKubernetes, "Cluster", nil) {
+			@Panel("Cluster", nil) {
 				if len(m.Status.Nodes) == 0 {
 					@Empty(atoms.IconKubernetes, "Unassigned", "This machine is currently not enrolled into any cluster and available for deployment.")
 				} else {
@@ -220,7 +220,7 @@ templ MachineDetail(m machine.Machine) {
 						{ strconv.Itoa(len(m.Spec.Interfaces)) }
 					}
 					@Field("Source") {
-						<a class="link" href={ ConfigurationURL("deploy/machines") }>{ m.Status.File }</a>
+						@atoms.ExternalLink(FileURL(m.Status.File), m.Status.File)
 					}
 				}
 			}

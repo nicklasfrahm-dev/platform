@@ -343,7 +343,7 @@ templ RegistryContent(artifacts []registry.Artifact, policies RegistryPolicies, 
 			@artifactPanel(artifacts)
 		}
 		@TabPanel(CleanupPoliciesTab, active) {
-			@IconPanel(atoms.IconTrash, "Cleanup policies", NewCleanupPolicyButton()) {
+			@Panel("Cleanup policies", NewCleanupPolicyButton()) {
 				if policies.Problem != "" {
 					@Alert(policies.Problem)
 				} else {
@@ -600,6 +600,7 @@ templ deleteCleanupPolicy(form CleanupForm) {
 			hx-target={ "#" + CleanupErrorID }
 			hx-confirm={ "Delete the cleanup policy " + form.Title() + "? Its runs are deleted, too; the artifacts are not changed." }
 			data-confirm-title="Delete cleanup policy?"
+			data-confirm-subject={ form.Title() }
 			data-confirm-label="Delete"
 			data-confirm-danger
 			hx-disabled-elt="find button"
@@ -672,7 +673,7 @@ templ previewPanel(counted bool, count int) {
 // deleted or, in a dry run, would have deleted, and why artifacts failed;
 // the newest run is shown.
 templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, runnable bool) {
-	@IconPanel(atoms.IconTasks, "Runs", ScheduleRun(policy, runnable, false, "")) {
+	@Panel("Runs", ScheduleRun(policy, runnable, false, "")) {
 		if len(runs) == 0 {
 			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs are kept.")
 		} else {
@@ -769,6 +770,7 @@ templ ScheduleRun(policy registry.CleanupPolicy, runnable, scheduled bool, probl
 					if !policy.Spec.DryRun {
 						hx-confirm={ "Run " + registry.PolicyTitle(policy) + " now? It deletes the versions that it matches, which is not a dry run." }
 						data-confirm-title="Run cleanup policy now?"
+						data-confirm-subject={ registry.PolicyTitle(policy) }
 						data-confirm-label="Run now"
 						data-confirm-danger
 					}

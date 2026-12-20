@@ -412,8 +412,11 @@ func TestPages(t *testing.T) {
 		{path: "/app/registry", stream: registryStream + "?tab="},
 		{path: "/app/registry?tab=cleanup-policies", stream: registryStream + "?tab=cleanup-policies"},
 		{path: "/app/registry/charts/dex", stream: registryStream + "/charts/dex"},
-		{path: "/app/cleanup-policies", stream: "/app/events/cleanup-policies"},
-		{path: "/app/cleanup-policies/" + imagesPolicy, stream: "/app/events/cleanup-policies/" + imagesPolicy},
+		{path: "/app/registry/cleanup-policies/new", stream: "/app/events/registry/cleanup-policies"},
+		{
+			path:   "/app/registry/cleanup-policies/" + imagesPolicy,
+			stream: "/app/events/registry/cleanup-policies/" + imagesPolicy,
+		},
 		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},

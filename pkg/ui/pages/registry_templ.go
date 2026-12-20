@@ -133,7 +133,7 @@ func CleanupPolicy(form components.CleanupForm, tab string) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = layouts.Base(form.Title(), streamURL("cleanup-policies", form.Name), "registry").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = layouts.Base(form.Title(), streamURL("registry", components.CleanupPoliciesTab, form.Name), "registry").Render(templ.WithChildren(ctx, templ_7745c5c3_Var5), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -156,7 +156,7 @@ func CleanupPolicy(form components.CleanupForm, tab string) templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry").Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = layouts.Base("New cleanup policy", streamURL("registry", components.CleanupPoliciesTab), "registry").Render(templ.WithChildren(ctx, templ_7745c5c3_Var6), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

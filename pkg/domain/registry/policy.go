@@ -27,6 +27,9 @@ const (
 	// defaultPolicyName names policies whose display name has no letters or
 	// digits.
 	defaultPolicyName = "policy"
+	// reservedPolicyName is the path of the page that creates a policy in the
+	// web interface, which no policy may be named.
+	reservedPolicyName = "new"
 	// maxCleanedVersions bounds the versions listed in the status of a policy.
 	maxCleanedVersions = 100
 )
@@ -51,6 +54,10 @@ func ValidatePolicy(name string, spec CleanupPolicySpec) error {
 	if len(name) > maxPolicyName || !policyName.MatchString(name) {
 		return fmt.Errorf("%w: name %q must consist of at most %d lower case letters, digits and hyphens "+
 			"and start and end with a letter or digit", ErrInvalidPolicy, name, maxPolicyName)
+	}
+
+	if name == reservedPolicyName {
+		return fmt.Errorf("%w: name %q is reserved", ErrInvalidPolicy, name)
 	}
 
 	if utf8.RuneCountInString(spec.DisplayName) > maxDisplayName {
@@ -88,6 +95,11 @@ func validateConditions(spec CleanupPolicySpec) error {
 	}
 
 	return nil
+}
+
+// ReservedPolicyName reports whether no policy may be named name.
+func ReservedPolicyName(name string) bool {
+	return name == reservedPolicyName
 }
 
 // PolicyName derives the name of a policy from its display name: lower case

@@ -220,7 +220,7 @@ func TestSetCleanupPolicy(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postForm(t, server.URL+"/app/cleanup-policies", test.form, test.header)
+			resp := postForm(t, server.URL+"/app/registry/cleanup-policies", test.form, test.header)
 			if resp.status != test.status || !strings.Contains(resp.body, test.want) {
 				t.Fatalf("got %d %s, want %d containing %q", resp.status, resp.body, test.status, test.want)
 			}
@@ -244,7 +244,7 @@ func TestSetCleanupPolicy(t *testing.T) {
 func checkStoredPolicy(t *testing.T, server, name string, form url.Values) {
 	t.Helper()
 
-	body := get(t, server+"/app/cleanup-policies/"+name)
+	body := get(t, server+"/app/registry/cleanup-policies/"+name)
 
 	for _, want := range []string{
 		`value="` + form.Get("displayName") + `"`,
@@ -267,7 +267,7 @@ func TestNewCleanupPolicyPage(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
-	body := get(t, server.URL+"/app/cleanup-policies")
+	body := get(t, server.URL+"/app/registry/cleanup-policies/new")
 
 	// Every option is off until it is chosen; the conditions suggest values.
 	if strings.Contains(body, "checked data-condition") {
@@ -299,6 +299,8 @@ func TestPreviewCleanupName(t *testing.T) {
 		{displayName: "Images", want: "images-2"},
 		{displayName: "Größe & Bilder!", want: "groesse-bilder"},
 		{displayName: "", want: "…"},
+		// The path of the page that creates a policy is reserved.
+		{displayName: "New", want: "new-2"},
 	}
 
 	for _, test := range tests {
@@ -307,7 +309,8 @@ func TestPreviewCleanupName(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postForm(t, server.URL+"/app/cleanup-policies/name", url.Values{"displayName": {test.displayName}}, nil)
+			form := url.Values{"displayName": {test.displayName}}
+			resp := postForm(t, server.URL+"/app/registry/cleanup-policies/name", form, nil)
 
 			// Names are copied when they are clicked; the placeholder is not.
 			want := `data-copy="` + test.want + `"`
@@ -326,7 +329,7 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
-	target := server.URL + "/app/cleanup-policies/" + imagesPolicy
+	target := server.URL + "/app/registry/cleanup-policies/" + imagesPolicy
 
 	resp := postForm(t, target+"/delete", nil, htmxHeader())
 	if resp.status != http.StatusOK || resp.header.Get("Hx-Redirect") != policiesTab {
@@ -391,7 +394,7 @@ func TestPreviewCleanupPolicy(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postForm(t, server.URL+"/app/cleanup-policies/preview", test.form, nil)
+			resp := postForm(t, server.URL+"/app/registry/cleanup-policies/preview", test.form, nil)
 
 			for _, want := range test.want {
 				if !strings.Contains(resp.body, want) {
@@ -430,13 +433,40 @@ func TestCleanupPolicyTrail(t *testing.T) {
 
 	tabs := `<a class="page-crumb" href="/app/registry">registry</a>`
 
-	containsAll(t, get(t, server.URL+"/app/cleanup-policies/"+imagesPolicy), tabs,
+	containsAll(t, get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy), tabs,
 		`<a class="page-crumb" href="/app/registry?tab=cleanup-policies">cleanup policies</a>`,
 		`<span class="page-crumb current" aria-current="page">`+imagesPolicy+`</span>`)
 
-	containsAll(t, get(t, server.URL+"/app/cleanup-policies"), tabs,
+	containsAll(t, get(t, server.URL+"/app/registry/cleanup-policies/new"), tabs,
 		`<span class="page-crumb current" aria-current="page">new</span>`,
 		`<h1 class="page-title">New cleanup policy</h1>`)
+}
+
+func TestCleanupPoliciesRedirect(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/app/registry/cleanup-policies", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = resp.Body.Close()
+
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != policiesTab {
+		t.Fatalf("got %d to %q, want the cleanup policies of the registry", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Artifacts are still served below the registry.
+	get(t, server.URL+"/app/registry/charts/dex")
 }
 
 func TestScheduleCleanupRun(t *testing.T) {
@@ -444,12 +474,12 @@ func TestScheduleCleanupRun(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	resp := postForm(t, server.URL+"/app/cleanup-policies/"+imagesPolicy+"/run", nil, htmxHeader())
+	resp := postForm(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy+"/run", nil, htmxHeader())
 	if resp.status != http.StatusOK || !strings.Contains(resp.body, "Run scheduled") {
 		t.Fatalf("got %d %s", resp.status, resp.body)
 	}
 
-	resp = postForm(t, server.URL+"/app/cleanup-policies/nope/run", nil, htmxHeader())
+	resp = postForm(t, server.URL+"/app/registry/cleanup-policies/nope/run", nil, htmxHeader())
 	if !strings.Contains(resp.body, "cleanup policy not found") {
 		t.Fatalf("got %d %s for a missing policy", resp.status, resp.body)
 	}
@@ -460,7 +490,7 @@ func TestCleanupPolicyRunsTab(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	body := get(t, server.URL+"/app/cleanup-policies/"+imagesPolicy+"?tab=runs")
+	body := get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy+"?tab=runs")
 	for _, want := range []string{
 		`class="tab active" role="tab" href="?tab=runs"`,
 		`data-tab-panel="runs"><div class="stack" sse-swap="cleanup-runs">`,
@@ -472,12 +502,12 @@ func TestCleanupPolicyRunsTab(t *testing.T) {
 	}
 
 	// Policies that did not run yet say so.
-	resp := postForm(t, server.URL+"/app/cleanup-policies", policyForm("create", "", "Charts", "charts/.*"), nil)
+	resp := postForm(t, server.URL+"/app/registry/cleanup-policies", policyForm("create", "", "Charts", "charts/.*"), nil)
 	if resp.status != http.StatusSeeOther {
 		t.Fatalf("got %d %s", resp.status, resp.body)
 	}
 
-	_, data := openStream(t, server.URL+"/app/events/cleanup-policies/charts").next(t, 1)
+	_, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/charts").next(t, 1)
 	if !strings.Contains(data, "Not applied yet") {
 		t.Fatalf("runs of a new policy:\n%s", data)
 	}
@@ -499,7 +529,7 @@ func TestCleanupStreams(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	names, data := openStream(t, server.URL+"/app/events/cleanup-policies/"+imagesPolicy).next(t, 3)
+	names, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/"+imagesPolicy).next(t, 3)
 	if strings.Join(names, ",") != strings.Join([]string{evCleanupRuns, evError, evRevision}, ",") {
 		t.Fatalf("got events %v", names)
 	}

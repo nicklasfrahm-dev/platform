@@ -43,16 +43,19 @@ var (
 func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	protect := http.NewCrossOriginProtection()
 
-	mux.HandleFunc("GET "+components.CleanupPoliciesURL, page(func(*http.Request) templ.Component {
+	// The policies are listed in a tab of the registry.
+	mux.Handle("GET "+components.CleanupPoliciesURL,
+		http.RedirectHandler(components.CleanupPoliciesTabURL, http.StatusSeeOther))
+	mux.HandleFunc("GET "+components.NewCleanupPolicyURL, page(func(*http.Request) templ.Component {
 		return pages.CleanupPolicy(components.NewCleanupForm(), "")
 	}))
-	mux.HandleFunc("GET /app/events/cleanup-policies", r.stream(noFragments))
+	mux.HandleFunc("GET /app/events/registry/cleanup-policies", r.stream(noFragments))
 	mux.Handle("POST "+components.CleanupPoliciesURL, protect.Handler(http.HandlerFunc(r.setCleanupPolicy)))
 	mux.Handle("POST "+components.CleanupPreviewURL, protect.Handler(http.HandlerFunc(r.previewCleanupPolicy)))
 	mux.Handle("POST "+components.CleanupNameURL, protect.Handler(http.HandlerFunc(r.previewCleanupName)))
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
-	mux.HandleFunc("GET /app/events/cleanup-policies/{name}", r.stream(r.cleanupRuns, r.policyChanges))
+	mux.HandleFunc("GET /app/events/registry/cleanup-policies/{name}", r.stream(r.cleanupRuns, r.policyChanges))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/run",
 		protect.Handler(http.HandlerFunc(r.scheduleCleanupRun)))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/delete",
@@ -229,6 +232,10 @@ func (r *Router) freeName(ctx context.Context, displayName string) (string, erro
 		if attempt > 1 {
 			suffix := "-" + strconv.Itoa(attempt)
 			name = strings.TrimRight(base[:min(len(base), policyNameLength-len(suffix))], "-") + suffix
+		}
+
+		if registry.ReservedPolicyName(name) {
+			continue
 		}
 
 		_, err := r.policies.Get(ctx, name)

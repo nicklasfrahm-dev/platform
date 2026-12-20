@@ -88,6 +88,7 @@ func TestValidatePolicy(t *testing.T) {
 		},
 		{name: "invalid name", policy: "Images", spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 5}},
 		{name: "empty name", policy: "", spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 5}},
+		{name: "reserved name", policy: "new", spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 5}},
 		{
 			name:   "unknown unit",
 			policy: imagesPolicy,

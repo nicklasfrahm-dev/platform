@@ -28,11 +28,11 @@ templ Registry(tab string) {
 // is being typed; only its last run is streamed.
 templ CleanupPolicy(form components.CleanupForm, tab string) {
 	if form.Exists {
-		@layouts.Base(form.Title(), streamURL("cleanup-policies", form.Name), "registry") {
+		@layouts.Base(form.Title(), streamURL("registry", components.CleanupPoliciesTab, form.Name), "registry") {
 			@cleanupPolicy(form, form.Title(), tab)
 		}
 	} else {
-		@layouts.Base("New cleanup policy", streamURL("cleanup-policies"), "registry") {
+		@layouts.Base("New cleanup policy", streamURL("registry", components.CleanupPoliciesTab), "registry") {
 			@cleanupPolicy(form, "New cleanup policy", tab)
 		}
 	}

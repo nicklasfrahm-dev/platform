@@ -9,9 +9,11 @@ import (
 )
 
 const (
-	// CleanupPoliciesURL shows the form that creates a cleanup policy and
-	// stores the policies submitted with it.
-	CleanupPoliciesURL = "/app/cleanup-policies"
+	// CleanupPoliciesURL leads to the cleanup policies in the registry and
+	// stores the policies submitted to it.
+	CleanupPoliciesURL = "/app/registry/cleanup-policies"
+	// NewCleanupPolicyURL shows the form that creates a cleanup policy.
+	NewCleanupPolicyURL = CleanupPoliciesURL + "/new"
 	// CleanupPreviewURL renders the artifacts that a policy matches.
 	CleanupPreviewURL = CleanupPoliciesURL + "/preview"
 	// CleanupErrorID is where the errors of the cleanup policy forms are
@@ -365,7 +367,7 @@ templ artifactPanel(artifacts []registry.Artifact) {
 
 // NewCleanupPolicyButton links the form that creates a cleanup policy.
 templ NewCleanupPolicyButton() {
-	<a class="button button-small" href={ templ.URL(CleanupPoliciesURL) }>
+	<a class="button button-small" href={ templ.URL(NewCleanupPolicyURL) }>
 		@atoms.Icon(atoms.IconPlus)
 		<span>New policy</span>
 	</a>

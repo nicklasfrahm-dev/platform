@@ -145,7 +145,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 		Logger:    logger,
 		Publisher: bus,
 	})
-	domains.policies = registry.NewPolicies(stores.policies, logger, registry.WithPolicyPublisher(bus))
+	domains.policies, domains.cleanup = newCleanup(stores.policies, configService, domains, bus, logger)
 	domains.scans = vulnerability.NewService(stores.scans)
 
 	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, configService, domains,
@@ -164,7 +164,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	defer func() { stopWorkflows(); stopBus() }()
 
 	// Stops before the event bus, which announces the cleanups.
-	defer startCleanup(ctx, logger, stores.policies, configService, domains, bus)()
+	defer startCleanup(ctx, domains.cleanup)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -292,6 +292,8 @@ type caches struct {
 	// policies decide which versions of the artifacts are cleaned up. They
 	// are stored in the database instead of being cached.
 	policies *registry.Policies
+	// cleanup applies the policies. It is nil without a GitHub App.
+	cleanup *registry.Cleanup
 	// refreshes announces the refreshes of the caches by any replica to the
 	// web interface.
 	refreshes *pubsub.Broker[struct{}]
@@ -523,24 +525,36 @@ func openPolicyStore(ctx context.Context, cfg *config) (*registry.Postgres, erro
 	return store, nil
 }
 
-// startCleanup applies the cleanup policies to the artifacts once per hour,
-// on one replica at a time. Without a GitHub App, there are no artifacts to
-// clean up. The returned function stops the cleanup and waits until it
-// stopped.
-func startCleanup(
-	ctx context.Context,
-	logger *slog.Logger,
-	store registry.CleanupStore,
+// newCleanup creates the cleanup policies and, given a GitHub App, the cleanup
+// that applies them. Without a GitHub App, there are no artifacts to clean
+// up, so runs cannot be scheduled.
+func newCleanup(
+	store *registry.Postgres,
 	configService *configuration.Service,
 	domains caches,
 	publisher eventbus.Publisher,
-) func() {
+	logger *slog.Logger,
+) (*registry.Policies, *registry.Cleanup) {
+	opts := make([]registry.PolicyOption, 0, 2) //nolint:mnd // The publisher and the cleanup.
+	opts = append(opts, registry.WithPolicyPublisher(publisher))
+
 	if domains.artifactVersions == nil {
-		return func() {}
+		return registry.NewPolicies(store, logger, opts...), nil
 	}
 
 	cleanup := registry.NewCleanup(store, domains.artifactVersions, domains.artifactManifests, configService,
 		publisher, logger)
+
+	return registry.NewPolicies(store, logger, append(opts, registry.WithCleanup())...), cleanup
+}
+
+// startCleanup applies the cleanup policies to the artifacts once per hour,
+// on one replica at a time, unless cleanup is nil. The returned function
+// stops the cleanup and waits until it stopped.
+func startCleanup(ctx context.Context, cleanup *registry.Cleanup) func() {
+	if cleanup == nil {
+		return func() {}
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})

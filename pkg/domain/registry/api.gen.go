@@ -373,6 +373,9 @@ type ServerInterface interface {
 	// ListCleanupRuns List the last runs of a cleanup policy.
 	// (GET /api/v1/cleanup-policies/{name}/runs)
 	ListCleanupRuns(w http.ResponseWriter, r *http.Request, name string)
+	// ScheduleCleanupRun Schedule a run of a cleanup policy.
+	// (POST /api/v1/cleanup-policies/{name}/runs)
+	ScheduleCleanupRun(w http.ResponseWriter, r *http.Request, name string)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -568,6 +571,32 @@ func (siw *ServerInterfaceWrapper) ListCleanupRuns(w http.ResponseWriter, r *htt
 	handler.ServeHTTP(w, r)
 }
 
+// ScheduleCleanupRun operation middleware
+func (siw *ServerInterfaceWrapper) ScheduleCleanupRun(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ScheduleCleanupRun(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -696,6 +725,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}", wrapper.GetCleanupPolicy)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}", wrapper.SetCleanupPolicy)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}/runs", wrapper.ListCleanupRuns)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/cleanup-policies/{name}/runs", wrapper.ScheduleCleanupRun)
 
 	return m
 }
@@ -1007,6 +1037,39 @@ func (response ListCleanupRunsdefaultApplicationProblemPlusJSONResponse) VisitLi
 	return err
 }
 
+type ScheduleCleanupRunRequestObject struct {
+	Name string `json:"name"`
+}
+
+type ScheduleCleanupRunResponseObject interface {
+	VisitScheduleCleanupRunResponse(w http.ResponseWriter) error
+}
+
+type ScheduleCleanupRun202Response struct {
+}
+
+func (response ScheduleCleanupRun202Response) VisitScheduleCleanupRunResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type ScheduleCleanupRundefaultApplicationProblemPlusJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ScheduleCleanupRundefaultApplicationProblemPlusJSONResponse) VisitScheduleCleanupRunResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
 	// ListArtifacts List all artifacts.
@@ -1033,6 +1096,9 @@ type StrictServerInterface interface {
 	// ListCleanupRuns List the last runs of a cleanup policy.
 	// (GET /api/v1/cleanup-policies/{name}/runs)
 	ListCleanupRuns(ctx context.Context, request ListCleanupRunsRequestObject) (ListCleanupRunsResponseObject, error)
+	// ScheduleCleanupRun Schedule a run of a cleanup policy.
+	// (POST /api/v1/cleanup-policies/{name}/runs)
+	ScheduleCleanupRun(ctx context.Context, request ScheduleCleanupRunRequestObject) (ScheduleCleanupRunResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -1281,6 +1347,32 @@ func (sh *strictHandler) ListCleanupRuns(w http.ResponseWriter, r *http.Request,
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ListCleanupRunsResponseObject); ok {
 		if err := validResponse.VisitListCleanupRunsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ScheduleCleanupRun operation middleware
+func (sh *strictHandler) ScheduleCleanupRun(w http.ResponseWriter, r *http.Request, name string) {
+	var request ScheduleCleanupRunRequestObject
+
+	request.Name = name
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ScheduleCleanupRun(ctx, request.(ScheduleCleanupRunRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ScheduleCleanupRun")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ScheduleCleanupRunResponseObject); ok {
+		if err := validResponse.VisitScheduleCleanupRunResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

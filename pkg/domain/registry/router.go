@@ -219,6 +219,27 @@ func (r *Router) ListCleanupRuns(
 	return ListCleanupRuns200JSONResponse(runs), nil
 }
 
+// ScheduleCleanupRun implements StrictServerInterface.
+func (r *Router) ScheduleCleanupRun(
+	ctx context.Context,
+	req ScheduleCleanupRunRequestObject,
+) (ScheduleCleanupRunResponseObject, error) {
+	err := r.policies.ScheduleRun(ctx, req.Name)
+	if err != nil {
+		status, ok := ErrorStatus(err)
+		if !ok {
+			return nil, fmt.Errorf("failed to schedule run of cleanup policy: %w", err)
+		}
+
+		return ScheduleCleanupRundefaultApplicationProblemPlusJSONResponse{
+			StatusCode: status,
+			Body:       newProblem(status, err),
+		}, nil
+	}
+
+	return ScheduleCleanupRun202Response{}, nil
+}
+
 // ErrorStatus maps domain errors to HTTP status codes. Unknown errors are
 // reported as internal errors by the caller.
 func ErrorStatus(err error) (int, bool) {

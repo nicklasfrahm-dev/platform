@@ -514,7 +514,9 @@ The domains are:
   the last cleanup, and the one that holds the advisory lock applies the
   policies. Dry runs only list the versions they would delete. The last 5
   runs of a policy are kept in the table `cleanup_runs` and shown in the Runs
-  tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. Deleting versions requires
+  tab of its page and at `/api/v1/cleanup-policies/{name}/runs`. A run of a
+  policy can be scheduled there, too: one replica applies it as soon as no
+  other cleanup runs, without delaying the hourly cleanup. Deleting versions requires
   the GitHub App to have write access to the **Packages** permission.
 
 ### Command line
@@ -626,6 +628,7 @@ and payloads are described by the AsyncAPI document
 | `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.                                    |
 | `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                                               |
 | `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                                          |
+| `dev.nicklasfrahm.up.cleanup.requested.v1`     | A run of a cleanup policy was scheduled.                                    |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.

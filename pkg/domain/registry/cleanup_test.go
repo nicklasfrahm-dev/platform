@@ -3,6 +3,7 @@ package registry_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 )
@@ -414,5 +416,149 @@ func TestPoliciesNotifySubscribers(t *testing.T) {
 	case <-changes:
 	case <-time.After(time.Second):
 		t.Fatal("subscriber was not notified")
+	}
+}
+
+// missingPolicy is the name of a policy that does not exist.
+const missingPolicy = "nope"
+
+// recordingPublisher records the events it publishes.
+type recordingPublisher struct {
+	mu     sync.Mutex
+	events []event.Event
+}
+
+func (p *recordingPublisher) Publish(_ context.Context, events ...event.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.events = append(p.events, events...)
+
+	return nil
+}
+
+func TestCleanupApplyPolicy(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryPolicies(cleanupPolicies()...)
+	versions := &fakeVersions{versions: cleanupVersions()}
+	cleanup := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()})
+
+	err := cleanup.ApplyPolicy(t.Context(), "charts")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Only the charts policy ran, which is a dry run.
+	if run := store.lastRun(t, "charts"); run.Deleted != 1 || len(versions.deleted) > 0 {
+		t.Fatalf("got run %+v and deleted %v", run, versions.deleted)
+	}
+
+	if images, _ := store.GetPolicy(t.Context(), imagesPolicy); images.Status.LastRun != nil {
+		t.Fatalf("images policy ran: %+v", images.Status.LastRun)
+	}
+
+	err = cleanup.ApplyPolicy(t.Context(), missingPolicy)
+	if !errors.Is(err, registry.ErrPolicyNotFound) {
+		t.Fatalf("got %v applying a missing policy", err)
+	}
+
+	store.busy = true
+
+	err = cleanup.ApplyPolicy(t.Context(), "charts")
+	if !errors.Is(err, registry.ErrCleanupBusy) {
+		t.Fatalf("got %v while another replica cleans up", err)
+	}
+}
+
+func TestCleanupHandleRequested(t *testing.T) {
+	t.Parallel()
+
+	store := newMemoryPolicies(cleanupPolicies()...)
+	versions := &fakeVersions{versions: cleanupVersions()}
+	cleanup := newCleanup(store, versions, cleanupManifests(), fsSource{fsys: cleanupFiles()})
+
+	publisher := &recordingPublisher{}
+	policies := registry.NewPolicies(store, slog.New(slog.DiscardHandler),
+		registry.WithPolicyPublisher(publisher), registry.WithCleanup())
+
+	err := policies.ScheduleRun(t.Context(), imagesPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(publisher.events) != 1 || publisher.events[0].Type() != registry.EventCleanupRequested ||
+		publisher.events[0].Subject() != imagesPolicy {
+		t.Fatalf("got events %v", publisher.events)
+	}
+
+	err = cleanup.HandleRequested(t.Context(), publisher.events[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(versions.deleted, []int64{1, 13, 11, 12, 2, 21}) {
+		t.Fatalf("deleted %v", versions.deleted)
+	}
+
+	// A request for a policy that was deleted meanwhile is done.
+	err = store.DeletePolicy(t.Context(), imagesPolicy)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = cleanup.HandleRequested(t.Context(), publisher.events[0])
+	if err != nil {
+		t.Fatalf("got %v for a deleted policy", err)
+	}
+}
+
+func TestScheduleRun(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		opts   []registry.PolicyOption
+		policy string
+		status int
+	}{
+		{
+			name:   "scheduled",
+			opts:   []registry.PolicyOption{registry.WithPolicyPublisher(&recordingPublisher{}), registry.WithCleanup()},
+			policy: imagesPolicy,
+			status: http.StatusAccepted,
+		},
+		{
+			name:   "without cleanup",
+			opts:   []registry.PolicyOption{registry.WithPolicyPublisher(&recordingPublisher{})},
+			policy: imagesPolicy,
+			status: http.StatusServiceUnavailable,
+		},
+		{
+			name:   "missing",
+			opts:   []registry.PolicyOption{registry.WithPolicyPublisher(&recordingPublisher{}), registry.WithCleanup()},
+			policy: missingPolicy,
+			status: http.StatusNotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			policies := registry.NewPolicies(newMemoryPolicies(cleanupPolicies()...), slog.New(slog.DiscardHandler),
+				test.opts...)
+			mux := http.NewServeMux()
+			registry.NewRouter(registry.Unconfigured{}, policies).Register(mux)
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost,
+				"/api/v1/cleanup-policies/"+test.policy+"/runs", nil)
+			recorder := httptest.NewRecorder()
+			mux.ServeHTTP(recorder, req)
+
+			if recorder.Code != test.status {
+				t.Fatalf("got %d %s, want %d", recorder.Code, recorder.Body.String(), test.status)
+			}
+		})
 	}
 }

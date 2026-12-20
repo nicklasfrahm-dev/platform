@@ -637,6 +637,23 @@
     });
   }
 
+  // Rows of runs show their details below them when they are clicked. Links
+  // and buttons in the details keep working.
+  document.addEventListener("click", function (event) {
+    var row = event.target.closest("[data-run-toggle]");
+    if (!row || (event.target.closest("a") && !event.target.closest(".run-toggle"))) {
+      return;
+    }
+
+    var detail = document.getElementById(row.dataset.runToggle);
+    if (!detail) {
+      return;
+    }
+
+    detail.hidden = !detail.hidden;
+    row.setAttribute("aria-expanded", String(!detail.hidden));
+  });
+
   // Tags that are not versions are hidden until they are shown. The choice is
   // kept while the server swaps in new content.
   var showHiddenTags = false;

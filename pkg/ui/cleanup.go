@@ -53,6 +53,8 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
 	mux.HandleFunc("GET /app/events/cleanup-policies/{name}", r.stream(r.cleanupRuns, r.policyChanges))
+	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/run",
+		protect.Handler(http.HandlerFunc(r.scheduleCleanupRun)))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/delete",
 		protect.Handler(http.HandlerFunc(r.deleteCleanupPolicy)))
 }
@@ -107,12 +109,54 @@ func (r *Router) cleanupRuns(ctx context.Context, req *http.Request) ([]fragment
 		return nil, fmt.Errorf("%w: %s", registry.ErrPolicyNotFound, req.PathValue("name"))
 	}
 
-	runs, err := r.policies.Runs(ctx, req.PathValue("name"))
+	policy, err := r.policies.Get(ctx, req.PathValue("name"))
 	if err != nil {
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
-	return []fragment{{event: "cleanup-runs", component: components.CleanupRuns(runs.Items)}}, nil
+	runs, err := r.policies.Runs(ctx, policy.Metadata.Name)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // Rendered for the user as is.
+	}
+
+	return []fragment{{
+		event:     "cleanup-runs",
+		component: components.CleanupRuns(policy, runs.Items, r.policies.Runnable()),
+	}}, nil
+}
+
+// scheduleCleanupRun schedules a run of a policy and renders the button that
+// scheduled it, or why it could not. The runs are rendered again once the run
+// finished.
+func (r *Router) scheduleCleanupRun(writer http.ResponseWriter, req *http.Request) {
+	policy, err := r.policy(req.Context(), req.PathValue("name"))
+	if err == nil {
+		err = r.policies.ScheduleRun(req.Context(), policy.Metadata.Name)
+	}
+
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to schedule cleanup run", slog.Any("error", err))
+	}
+
+	if req.Header.Get("Hx-Request") != checked {
+		if err != nil {
+			formError(writer, req, err)
+
+			return
+		}
+
+		redirect(writer, req, string(components.CleanupPolicyURL(policy.Metadata.Name))+"?tab=runs")
+
+		return
+	}
+
+	problem := ""
+	if err != nil {
+		problem = err.Error()
+	}
+
+	runnable := r.policies != nil && r.policies.Runnable()
+	templ.Handler(components.ScheduleRun(policy, runnable, err == nil, problem)).ServeHTTP(writer, req)
 }
 
 // policy returns a stored policy.

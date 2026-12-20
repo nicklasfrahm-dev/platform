@@ -87,7 +87,9 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 
 	var html strings.Builder
 
-	err := components.CleanupRuns([]registry.CleanupRun{run}).Render(t.Context(), &html)
+	policy := registry.CleanupPolicy{Spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 1}}
+
+	err := components.CleanupRuns(policy, []registry.CleanupRun{run}, true).Render(t.Context(), &html)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,8 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 
 	for _, want := range []string{
 		"2 errors in 3 artifacts",
-		"deleted 0 versions · 2 errors",
+		`<span class="run-error-count">`,
+		"Schedule run now",
 		`charts/argocd</a> <span>· 13 versions</span>`,
 		`charts/dex</a> <span>· 1 version</span>`,
 		`<p class="run-error-message">` + invalid + `</p>`,

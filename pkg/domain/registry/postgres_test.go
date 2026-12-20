@@ -201,6 +201,15 @@ func checkLocked(ctx context.Context, t *testing.T, store *registry.Postgres) {
 	if err != nil || ran {
 		t.Errorf("got ran %t and %v while another replica ran the cleanup", ran, err)
 	}
+
+	ran, err = store.Locked(ctx, func(context.Context) error {
+		t.Error("policy ran while another replica cleaned up")
+
+		return nil
+	})
+	if err != nil || ran {
+		t.Errorf("got ran %t and %v applying a policy while another replica cleaned up", ran, err)
+	}
 }
 
 //nolint:paralleltest // The tests share the database.

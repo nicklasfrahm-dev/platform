@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cloudevents/sdk-go/v2/event"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
@@ -22,6 +23,10 @@ const (
 	// due, so that it runs about once per interval even if replicas restart.
 	DefaultCleanupCheck = 5 * time.Minute
 )
+
+// ErrCleanupBusy is returned if a policy cannot be applied right now, as
+// another replica is cleaning up.
+var ErrCleanupBusy = errors.New("another cleanup is running")
 
 // VersionStore reads and deletes the versions of the packages linked to the
 // configuration repository.
@@ -96,6 +101,78 @@ func (c *Cleanup) Run(ctx context.Context, interval, check time.Duration) {
 // the first policy that matches it. Nothing is deleted if the versions in use
 // cannot be determined.
 func (c *Cleanup) Apply(ctx context.Context) error {
+	return c.apply(ctx, "")
+}
+
+// ApplyPolicy applies a single policy to the artifacts that it cleans up,
+// unless another replica is cleaning up, which it reports as
+// ErrCleanupBusy. The hourly cleanup is not delayed.
+func (c *Cleanup) ApplyPolicy(ctx context.Context, name string) error {
+	ran, err := c.store.Locked(ctx, func(ctx context.Context) error {
+		return c.apply(ctx, name)
+	})
+	if err != nil {
+		return err //nolint:wrapcheck // The cleanup adds the context.
+	}
+
+	if !ran {
+		return ErrCleanupBusy
+	}
+
+	return nil
+}
+
+// HandleRequested applies the policy that an event of a requested run names.
+// Errors retry the event, such as while another replica is cleaning up.
+func (c *Cleanup) HandleRequested(ctx context.Context, evt event.Event) error {
+	var request PolicyEventData
+
+	err := evt.DataAs(&request)
+	if err != nil {
+		return fmt.Errorf("failed to decode requested cleanup: %w", err)
+	}
+
+	err = c.ApplyPolicy(ctx, request.Name)
+	if errors.Is(err, ErrPolicyNotFound) {
+		// The policy was deleted meanwhile, so there is nothing to retry.
+		return nil
+	}
+
+	return err
+}
+
+// newRuns starts the runs of the policies, or only of the policy named only if
+// it is set. Policies that cannot be applied report why.
+func newRuns(
+	policies []CleanupPolicy,
+	only string,
+	startedAt time.Time,
+	invalid map[string]error,
+) map[string]*CleanupRun {
+	runs := make(map[string]*CleanupRun, len(policies))
+
+	for _, policy := range policies {
+		name := policy.Metadata.Name
+		if only != "" && name != only {
+			continue
+		}
+
+		runs[name] = &CleanupRun{StartedAt: startedAt, DryRun: policy.Spec.DryRun, Versions: []CleanedVersion{}}
+
+		err, isInvalid := invalid[name]
+		if isInvalid {
+			runs[name].Errors = append(runs[name].Errors, CleanupError{Message: err.Error()})
+		}
+	}
+
+	return runs
+}
+
+// apply applies the policies to all artifacts, or only the policy named only
+// if it is set. Every artifact is cleaned up by the first policy that
+// matches it, so the artifacts of a single policy are those it would clean
+// up together with all other policies.
+func (c *Cleanup) apply(ctx context.Context, only string) error {
 	startedAt := c.now()
 
 	policies, err := c.store.ListPolicies(ctx)
@@ -105,17 +182,9 @@ func (c *Cleanup) Apply(ctx context.Context) error {
 
 	rules, invalid := compileRules(policies)
 
-	runs := make(map[string]*CleanupRun, len(policies))
-	for _, policy := range policies {
-		runs[policy.Metadata.Name] = &CleanupRun{
-			StartedAt: startedAt,
-			DryRun:    policy.Spec.DryRun,
-			Versions:  []CleanedVersion{},
-		}
-	}
-
-	for name, err := range invalid {
-		runs[name].Errors = append(runs[name].Errors, CleanupError{Message: err.Error()})
+	runs := newRuns(policies, only, startedAt, invalid)
+	if len(runs) == 0 {
+		return fmt.Errorf("%w: %s", ErrPolicyNotFound, only)
 	}
 
 	err = c.applyRules(ctx, rules, runs)
@@ -155,13 +224,25 @@ func (c *Cleanup) applyRules(ctx context.Context, rules rules, runs map[string]*
 		return fmt.Errorf("failed to load artifacts: %w", err)
 	}
 
+	return c.cleanArtifacts(ctx, state, rules, inUse, runs)
+}
+
+// cleanArtifacts cleans up every artifact whose policy is running.
+func (c *Cleanup) cleanArtifacts(
+	ctx context.Context,
+	state *State,
+	rules rules,
+	inUse *deployed,
+	runs map[string]*CleanupRun,
+) error {
 	for _, pkg := range state.Packages {
-		matched, ok := rules.match(pkg.Name)
-		if !ok {
+		matched, matches := rules.match(pkg.Name)
+		run, running := runs[matched.name]
+
+		if !matches || !running {
 			continue
 		}
 
-		run := runs[matched.name]
 		run.Artifacts++
 
 		err := c.clean(ctx, state.Owner, pkg.Name, matched.spec, inUse, run)

@@ -373,9 +373,10 @@ func newTestRouterWith(
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
 		Artifacts:     artifacts,
-		Policies:      registry.NewPolicies(newFakePolicyStore(), slog.New(slog.DiscardHandler)),
-		Secrets:       fakeSecrets{},
-		Releases:      fakeReleases{},
+		Policies: registry.NewPolicies(newFakePolicyStore(), slog.New(slog.DiscardHandler),
+			registry.WithPolicyPublisher(&recordingPublisher{}), registry.WithCleanup()),
+		Secrets:  fakeSecrets{},
+		Releases: fakeReleases{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()

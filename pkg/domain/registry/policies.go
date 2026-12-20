@@ -25,6 +25,9 @@ const (
 	// EventCleanupCompleted is published when the cleanup policies were
 	// applied. Its data is a CleanupSummary.
 	EventCleanupCompleted = eventbus.TypePrefix + "cleanup.completed.v1"
+	// EventCleanupRequested is published when a run of a cleanup policy was
+	// requested. Its subject is the name of the policy.
+	EventCleanupRequested = eventbus.TypePrefix + "cleanup.requested.v1"
 	// PolicyEventSource is the source of all cleanup events.
 	PolicyEventSource = "/api/v1/cleanup-policies"
 )
@@ -57,6 +60,10 @@ type PolicyService interface {
 	Delete(ctx context.Context, name string) error
 	// Runs returns the last runs of a policy, newest first.
 	Runs(ctx context.Context, name string) (CleanupRunList, error)
+	// Runnable reports whether runs can be scheduled.
+	Runnable() bool
+	// ScheduleRun schedules a run of a policy.
+	ScheduleRun(ctx context.Context, name string) error
 	// Subscribe notifies the subscriber whenever policies may have changed.
 	Subscribe() (<-chan struct{}, func())
 }
@@ -72,11 +79,21 @@ func WithPolicyPublisher(publisher eventbus.Publisher) PolicyOption {
 	}
 }
 
+// WithCleanup lets runs of policies be scheduled, which a Cleanup handles.
+// Without it, there are no artifacts to clean up, such as without a GitHub
+// App.
+func WithCleanup() PolicyOption {
+	return func(p *Policies) {
+		p.runnable = true
+	}
+}
+
 // Policies manages the cleanup policies in a store.
 type Policies struct {
 	store     PolicyStore
 	logger    *slog.Logger
 	publisher eventbus.Publisher
+	runnable  bool
 	now       func() time.Time
 	changes   *pubsub.Broker[struct{}]
 }
@@ -175,6 +192,43 @@ func (p *Policies) Runs(ctx context.Context, name string) (CleanupRunList, error
 		Metadata:   meta.List(""),
 		Items:      runs,
 	}, nil
+}
+
+// Runnable reports whether runs can be scheduled.
+func (p *Policies) Runnable() bool {
+	return p.runnable && p.publisher != nil
+}
+
+// ScheduleRun schedules a run of a policy, which one replica applies as soon
+// as no other cleanup runs.
+func (p *Policies) ScheduleRun(ctx context.Context, name string) error {
+	_, err := p.store.GetPolicy(ctx, name)
+	if err != nil {
+		return err //nolint:wrapcheck // The store adds the context.
+	}
+
+	if !p.Runnable() {
+		return ErrNotConfigured
+	}
+
+	data := PolicyEventData{Name: name}
+	if user, ok := auth.FromContext(ctx); ok {
+		data.Actor = user.Subject
+	}
+
+	evt, err := eventbus.New(EventCleanupRequested, PolicyEventSource, uuid.NewString(), name, p.now(), data)
+	if err != nil {
+		return fmt.Errorf("failed to create cleanup request: %w", err)
+	}
+
+	err = p.publisher.Publish(ctx, evt)
+	if err != nil {
+		return fmt.Errorf("failed to schedule run of cleanup policy %s: %w", name, err)
+	}
+
+	p.audit(ctx, "Scheduled run of cleanup policy", name)
+
+	return nil
 }
 
 // Subscribe notifies the subscriber whenever policies may have changed.

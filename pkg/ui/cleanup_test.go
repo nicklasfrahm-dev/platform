@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 )
@@ -407,6 +408,37 @@ func TestPreviewCleanupPolicy(t *testing.T) {
 	}
 }
 
+// recordingPublisher records the events that it publishes.
+type recordingPublisher struct {
+	mu     sync.Mutex
+	events []event.Event
+}
+
+func (p *recordingPublisher) Publish(_ context.Context, events ...event.Event) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.events = append(p.events, events...)
+
+	return nil
+}
+
+func TestScheduleCleanupRun(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServer(t)
+
+	resp := postForm(t, server.URL+"/app/cleanup-policies/"+imagesPolicy+"/run", nil, htmxHeader())
+	if resp.status != http.StatusOK || !strings.Contains(resp.body, "Run scheduled") {
+		t.Fatalf("got %d %s", resp.status, resp.body)
+	}
+
+	resp = postForm(t, server.URL+"/app/cleanup-policies/nope/run", nil, htmxHeader())
+	if !strings.Contains(resp.body, "cleanup policy not found") {
+		t.Fatalf("got %d %s for a missing policy", resp.status, resp.body)
+	}
+}
+
 func TestCleanupPolicyRunsTab(t *testing.T) {
 	t.Parallel()
 
@@ -435,25 +467,36 @@ func TestCleanupPolicyRunsTab(t *testing.T) {
 	}
 }
 
+// containsAll fails the test unless data contains every string of want.
+func containsAll(t *testing.T, data string, want ...string) {
+	t.Helper()
+
+	for _, expected := range want {
+		if !strings.Contains(data, expected) {
+			t.Fatalf("does not contain %q:\n%s", expected, data)
+		}
+	}
+}
+
 func TestCleanupStreams(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
 
 	names, data := openStream(t, server.URL+"/app/events/cleanup-policies/"+imagesPolicy).next(t, 3)
-	if strings.Join(names, ",") != strings.Join([]string{evCleanupRuns, evError, evRevision}, ",") ||
-		!strings.Contains(data, "deleted 1 version") || !strings.Contains(data, `<details class="panel run" open>`) ||
-		!strings.Contains(data, "0.1.0") {
-		t.Fatalf("got events %v:\n%s", names, data)
+	if strings.Join(names, ",") != strings.Join([]string{evCleanupRuns, evError, evRevision}, ",") {
+		t.Fatalf("got events %v", names)
 	}
+
+	containsAll(t, data, `data-run-toggle="cleanup-run-0" aria-expanded="true"`, "Deleted 1 version", "0.1.0",
+		"Schedule run now")
 
 	// The policies are a tab of the registry page, which opens on it.
 	_, data = openStream(t, server.URL+registryStream+"?tab=cleanup-policies").next(t, 1)
-	if !strings.Contains(data, `older than 14 days</span><span class="muted">and</span>`) ||
-		!strings.Contains(data, `not among the 5 newest</span><span class="muted">and</span>`) ||
-		!strings.Contains(data, `<span class="chip">not deployed</span>`) ||
-		!strings.Contains(data, `data-tab-panel="cleanup-policies"`) ||
-		!strings.Contains(data, `class="tab active" role="tab" href="?tab=cleanup-policies"`) {
-		t.Fatalf("registry does not open on the cleanup policies:\n%s", data)
-	}
+	containsAll(t, data,
+		`older than 14 days</span><span class="muted">and</span>`,
+		`not among the 5 newest</span><span class="muted">and</span>`,
+		`<span class="chip">not deployed</span>`,
+		`data-tab-panel="cleanup-policies"`,
+		`class="tab active" role="tab" href="?tab=cleanup-policies"`)
 }

@@ -1257,113 +1257,93 @@ a.release-log-tag:hover {
   min-width: 0;
 }
 
-/* A run of a cleanup policy is a panel that expands to show what it deleted. */
-.run > summary {
-  list-style: none;
+/* Runs of a cleanup policy are rows of a table that expand to show what they
+   deleted below them. */
+.run-row {
   cursor: pointer;
 }
 
-.run > summary::-webkit-details-marker {
-  display: none;
+.run-row:hover {
+  background: var(--surface-hover);
 }
 
-.run:not([open]) > summary {
-  border-bottom: none;
+.run-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
 }
 
-.run-summary .icon {
+.run-toggle .icon {
+  width: 16px;
+  height: 16px;
   transform: rotate(-90deg);
   transition: transform 120ms var(--ease);
 }
 
-.run[open] .run-summary .icon {
+.run-row[aria-expanded="true"] .run-toggle .icon {
   transform: none;
 }
 
-/* The errors of a run are collapsed below its fields, one per artifact and
-   cause. */
-.run-errors {
-  margin: 12px 18px;
-  border: 1px solid var(--danger-border);
-  border-radius: var(--radius);
-  background: var(--danger-bg);
-  color: var(--danger-fg);
+.run-detail > td {
+  padding: 4px 18px 16px 50px;
+  background: var(--surface-sunken);
+}
+
+.run-body {
+  display: grid;
+  gap: 10px;
+}
+
+.run-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.run-versions {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   font-size: 13px;
 }
 
-.run-errors > summary {
+.run-versions li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  font-weight: 600;
-  list-style: none;
-  cursor: pointer;
+  gap: 6px 10px;
 }
 
-.run-errors > summary::-webkit-details-marker {
-  display: none;
-}
-
-.run-errors > summary .icon {
-  width: 16px;
-  height: 16px;
-}
-
-.run-errors > summary .icon:last-child {
-  margin-left: auto;
-  transform: rotate(-90deg);
-  transition: transform 120ms var(--ease);
-}
-
-.run-errors[open] > summary .icon:last-child {
-  transform: none;
-}
-
-.run-error-list {
-  display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 2px 12px 12px 36px;
-  list-style: none;
-  overflow-wrap: anywhere;
-}
-
-.run-error-message {
-  margin: 0;
-  font-weight: 500;
-  line-height: 1.5;
-}
-
-.run-error-artifacts {
-  display: grid;
-  gap: 2px;
-  margin: 6px 0 0;
-  padding-left: 18px;
-  color: var(--text-secondary);
-  list-style: disc;
-}
-
-.run-error-artifacts li::marker {
-  color: var(--danger-fg);
-}
-
-.run-error-artifacts a {
-  color: inherit;
-  text-decoration: none;
-}
-
-.run-error-artifacts a:hover {
-  color: var(--danger-fg);
-  text-decoration: underline;
-}
-
-.run-meta {
+.run-error-count {
   display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-error-count .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.run-schedule {
+  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+}
+
+.run-schedule-error {
+  color: var(--danger-fg);
   font-size: 13px;
 }
 

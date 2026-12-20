@@ -604,6 +604,27 @@ paths:
                 $ref: "#/components/schemas/CleanupRunList"
         default:
           $ref: "#/components/responses/Problem"
+    post:
+      tags:
+        - registry
+      operationId: scheduleCleanupRun
+      summary: Schedule a run of a cleanup policy.
+      description: |
+        One replica applies the policy as soon as no other cleanup runs,
+        independently of the hourly cleanup. The run is listed once it
+        finished.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cleanup policy.
+          schema:
+            type: string
+      responses:
+        "202":
+          description: The run was scheduled.
+        default:
+          $ref: "#/components/responses/Problem"
   /api/v1/tasks:
     get:
       tags:

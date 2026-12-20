@@ -56,6 +56,11 @@ func CleanupPolicyURL(name string) templ.SafeURL {
 	return templ.URL(CleanupPoliciesURL + "/" + url.PathEscape(name))
 }
 
+// cleanupRunURL returns where a run of a cleanup policy is scheduled.
+func cleanupRunURL(name string) string {
+	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/run"
+}
+
 // cleanupDeleteURL returns where a cleanup policy is deleted.
 func cleanupDeleteURL(name string) string {
 	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/delete"
@@ -165,20 +170,6 @@ func age(amount int, unit registry.AgeUnit) string {
 	}
 
 	return strconv.Itoa(amount) + " " + option.plural
-}
-
-// runResult summarizes what a run deleted, such as "deleted 2 versions".
-func runResult(run registry.CleanupRun) string {
-	result := "deleted " + plural(run.Deleted, "version")
-	if run.DryRun {
-		result = "would delete " + plural(run.Deleted, "version")
-	}
-
-	if len(run.Errors) > 0 {
-		result += " · " + plural(len(groupErrors(run.Errors)), "error")
-	}
-
-	return result
 }
 
 // errorGroup is an error message with the artifacts that failed with it.
@@ -658,114 +649,181 @@ templ previewPanel(counted bool, count int) {
 	</section>
 }
 
-// CleanupRuns lists the last runs of a policy, newest first, with what they
-// deleted or, in a dry run, would have deleted. Only the newest run is
-// expanded.
-templ CleanupRuns(runs []registry.CleanupRun) {
-	if len(runs) == 0 {
-		@Panel("", nil) {
+// CleanupRuns lists the last runs of a policy in a table, newest first, with
+// a button that schedules a run in its header. Clicking a run shows what it
+// deleted or, in a dry run, would have deleted, and why artifacts failed;
+// the newest run is shown.
+templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, runnable bool) {
+	@IconPanel(atoms.IconTasks, "Runs", ScheduleRun(policy, runnable, false, "")) {
+		if len(runs) == 0 {
 			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs are kept.")
-		}
-	}
-	for i, run := range runs {
-		<details class="panel run" open?={ i == 0 }>
-			<summary class="panel-header run-summary">
-				<span class="panel-title">
-					@atoms.Icon(atoms.IconChevronDown)
-					@atoms.Timestamp(run.FinishedAt)
-				</span>
-				<span class="run-meta">
-					<span class="muted">{ runResult(run) }</span>
-					if run.DryRun {
-						@atoms.Badge("dry run", atoms.ToneWarning)
-					} else {
-						@atoms.Badge("active", atoms.ToneSuccess)
+		} else {
+			<div class="table-wrap">
+				<table class="table runs-table">
+					<thead>
+						<tr>
+							<th class="shrink"><span class="sr-only">Details</span></th>
+							<th>Finished</th>
+							<th>Mode</th>
+							<th class="num">Artifacts</th>
+							<th class="num">Versions</th>
+							<th>Errors</th>
+						</tr>
+					</thead>
+					for i, run := range runs {
+						{{ detail := "cleanup-run-" + strconv.Itoa(i) }}
+						<tbody>
+							<tr class="run-row" data-run-toggle={ detail } aria-expanded={ boolString(i == 0) }>
+								<td class="shrink">
+									<button class="run-toggle" type="button" aria-controls={ detail } aria-label="Show details">
+										@atoms.Icon(atoms.IconChevronDown)
+									</button>
+								</td>
+								<td class="nowrap">
+									@atoms.Timestamp(run.FinishedAt)
+								</td>
+								<td>
+									if run.DryRun {
+										@atoms.Badge("dry run", atoms.ToneWarning)
+									} else {
+										@atoms.Badge("active", atoms.ToneSuccess)
+									}
+								</td>
+								<td class="num">{ strconv.Itoa(run.Artifacts) }</td>
+								<td class="num nowrap">
+									if run.DryRun {
+										<span title="Would have been deleted">{ strconv.Itoa(run.Deleted) }</span>
+									} else {
+										{ strconv.Itoa(run.Deleted) }
+									}
+								</td>
+								<td class="nowrap">
+									if len(run.Errors) > 0 {
+										<span class="run-error-count">
+											@atoms.Icon(atoms.IconAlert)
+											{ strconv.Itoa(len(groupErrors(run.Errors))) }
+										</span>
+									} else {
+										@atoms.Muted("none")
+									}
+								</td>
+							</tr>
+							<tr class="run-detail" id={ detail } hidden?={ i != 0 }>
+								<td colspan="6">
+									@cleanupRun(run)
+								</td>
+							</tr>
+						</tbody>
 					}
-				</span>
-			</summary>
-			@cleanupRun(run)
-		</details>
+				</table>
+			</div>
+		}
 	}
 }
 
-// cleanupRun shows the result of applying a policy.
+// ScheduleRun schedules a run of a policy, which is shown once it finished.
+// Runs that delete versions are confirmed first. Without a GitHub App, there
+// is nothing to run. scheduled is set once the run was scheduled.
+templ ScheduleRun(policy registry.CleanupPolicy, runnable, scheduled bool, problem string) {
+	<div class="run-schedule" id="cleanup-run-schedule">
+		if problem != "" {
+			<span class="run-schedule-error" role="alert">{ problem }</span>
+		}
+		switch  {
+			case scheduled:
+				<button class="button button-small" type="button" disabled>
+					@atoms.Icon(atoms.IconCheck)
+					<span>Run scheduled</span>
+				</button>
+			case !runnable:
+				<button class="button button-small" type="button" disabled title="Runs require a GitHub App.">
+					@atoms.Icon(atoms.IconRocket)
+					<span>Schedule run now</span>
+				</button>
+			default:
+				<form
+					method="post"
+					action={ templ.URL(cleanupRunURL(policy.Metadata.Name)) }
+					hx-post={ cleanupRunURL(policy.Metadata.Name) }
+					hx-target="#cleanup-run-schedule"
+					hx-swap="outerHTML"
+					hx-disabled-elt="find button"
+					if !policy.Spec.DryRun {
+						hx-confirm={ "Run " + registry.PolicyTitle(policy) + " now? It deletes the versions that it matches, which is not a dry run." }
+						data-confirm-title="Run cleanup policy now?"
+						data-confirm-label="Run now"
+						data-confirm-danger
+					}
+				>
+					<button class="button button-small" type="submit">
+						@atoms.Icon(atoms.IconRocket)
+						<span>Schedule run now</span>
+					</button>
+				</form>
+		}
+	</div>
+}
+
+// cleanupRun shows what a run deleted, or would have deleted, and why
+// artifacts failed.
 templ cleanupRun(run registry.CleanupRun) {
-	@Fields() {
-		@Field("Artifacts") {
-			{ strconv.Itoa(run.Artifacts) }
+	<div class="run-body">
+		if len(run.Errors) > 0 {
+			{{ groups := groupErrors(run.Errors) }}
+			<details class="run-errors">
+				<summary>
+					@atoms.Icon(atoms.IconAlert)
+					<span>{ errorSummary(groups) }</span>
+					@atoms.Icon(atoms.IconChevronDown)
+				</summary>
+				<ul class="run-error-list">
+					for _, group := range groups {
+						<li>
+							<p class="run-error-message">{ group.message }</p>
+							if len(group.artifacts) > 0 {
+								<ul class="run-error-artifacts">
+									for _, failure := range group.artifacts {
+										<li>
+											<a class="mono" href={ ArtifactURL(failure.Artifact) }>{ failure.Artifact }</a>
+											if failure.Versions > 0 {
+												<span>· { plural(failure.Versions, "version") }</span>
+											}
+										</li>
+									}
+								</ul>
+							}
+						</li>
+					}
+				</ul>
+			</details>
 		}
-		if run.DryRun {
-			@Field("Would delete") {
-				{ plural(run.Deleted, "version") }
-			}
-		} else {
-			@Field("Deleted") {
-				{ plural(run.Deleted, "version") }
-			}
-		}
-	}
-	if len(run.Errors) > 0 {
-		{{ groups := groupErrors(run.Errors) }}
-		<details class="run-errors">
-			<summary>
-				@atoms.Icon(atoms.IconAlert)
-				<span>{ errorSummary(groups) }</span>
-				@atoms.Icon(atoms.IconChevronDown)
-			</summary>
-			<ul class="run-error-list">
-				for _, group := range groups {
+		if len(run.Versions) > 0 {
+			<p class="run-label">
+				if run.DryRun {
+					Would delete { plural(run.Deleted, "version") }
+				} else {
+					Deleted { plural(run.Deleted, "version") }
+				}
+			</p>
+			<ul class="run-versions">
+				for _, version := range run.Versions {
 					<li>
-						<p class="run-error-message">{ group.message }</p>
-						if len(group.artifacts) > 0 {
-							<ul class="run-error-artifacts">
-								for _, failure := range group.artifacts {
-									<li>
-										<a class="mono" href={ ArtifactURL(failure.Artifact) }>{ failure.Artifact }</a>
-										if failure.Versions > 0 {
-											<span>· { plural(failure.Versions, "version") }</span>
-										}
-									</li>
-								}
-							</ul>
-						}
+						<a class="link mono" href={ ArtifactURL(version.Artifact) } title={ version.Digest }>{ version.Artifact }</a>
+						<span class="chips">
+							for _, tag := range version.Tags {
+								@atoms.Chip(tag)
+							}
+						</span>
+						<span class="muted">pushed</span>
+						@atoms.Timestamp(version.CreatedAt)
 					</li>
 				}
 			</ul>
-		</details>
-	}
-	if len(run.Versions) > 0 {
-		<div class="table-wrap">
-			<table class="table">
-				<thead>
-					<tr>
-						<th>Artifact</th>
-						<th>Tags</th>
-						<th>Pushed</th>
-					</tr>
-				</thead>
-				<tbody>
-					for _, version := range run.Versions {
-						<tr>
-							<td>
-								<a class="link mono" href={ ArtifactURL(version.Artifact) } title={ version.Digest }>{ version.Artifact }</a>
-							</td>
-							<td>
-								<span class="chips">
-									for _, tag := range version.Tags {
-										@atoms.Chip(tag)
-									}
-								</span>
-							</td>
-							<td class="nowrap">
-								@atoms.Timestamp(version.CreatedAt)
-							</td>
-						</tr>
-					}
-				</tbody>
-			</table>
-		</div>
-		if run.Deleted > len(run.Versions) {
-			<p class="panel-footnote">And { plural(run.Deleted-len(run.Versions), "more version") }.</p>
+			if run.Deleted > len(run.Versions) {
+				<p class="muted">And { plural(run.Deleted-len(run.Versions), "more version") }.</p>
+			}
+		} else if len(run.Errors) == 0 {
+			@atoms.Muted("Nothing to delete.")
 		}
-	}
+	</div>
 }

@@ -77,6 +77,8 @@ channels:
         $ref: "#/components/messages/CleanupPolicyDeleted"
       cleanupCompleted:
         $ref: "#/components/messages/CleanupCompleted"
+      cleanupRequested:
+        $ref: "#/components/messages/CleanupRequested"
   replicas:
     address: up_events
     title: Replicas
@@ -122,6 +124,8 @@ channels:
         $ref: "#/components/messages/CleanupPolicyDeleted"
       cleanupCompleted:
         $ref: "#/components/messages/CleanupCompleted"
+      cleanupRequested:
+        $ref: "#/components/messages/CleanupRequested"
   githubWebhook:
     address: /webhooks/github
     title: GitHub webhook
@@ -277,6 +281,16 @@ operations:
     messages:
       - $ref: "#/channels/replicas/messages/artifactPublished"
       - $ref: "#/channels/replicas/messages/cleanupCompleted"
+  runCleanupPolicy:
+    action: receive
+    channel:
+      $ref: "#/channels/replicas"
+    title: Run cleanup policy
+    summary: |
+      Exclusive. One replica applies the cleanup policy as soon as no other
+      cleanup runs, which is retried while one does.
+    messages:
+      - $ref: "#/channels/replicas/messages/cleanupRequested"
   renderCleanupPolicies:
     action: receive
     channel:
@@ -584,6 +598,12 @@ components:
       name: dev.nicklasfrahm.up.cleanuppolicy.deleted.v1
       title: Cleanup policy deleted
       summary: A cleanup policy of the registry was deleted.
+      payload:
+        $ref: "#/components/schemas/CleanupPolicyEvent"
+    CleanupRequested:
+      name: dev.nicklasfrahm.up.cleanup.requested.v1
+      title: Cleanup requested
+      summary: A run of a cleanup policy was scheduled, such as in the web interface.
       payload:
         $ref: "#/components/schemas/CleanupPolicyEvent"
     CleanupCompleted:

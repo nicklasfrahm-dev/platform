@@ -363,8 +363,9 @@ type TaskStatus struct {
 	Phase       TaskPhase    `json:"phase"`
 	PullRequest *PullRequest `json:"pullRequest,omitempty"`
 
-	// Steps The steps that a task executes its plan in, in order, with their
-	// progress. Tasks that open a pull request have no steps.
+	// Steps The steps of an executed task, in order, with their progress: Plan,
+	// which plans the task, then the steps of its plan. Tasks that open a
+	// pull request have no steps.
 	Steps     []TaskStep `json:"steps,omitempty"`
 	UpdatedAt time.Time  `json:"updatedAt"`
 }
@@ -373,7 +374,8 @@ type TaskStatus struct {
 type TaskStep struct {
 	CompletedAt *time.Time `json:"completedAt,omitempty"`
 
-	// Name What the step does, in PascalCase. TalosRollout tasks upgrade a
+	// Name What the step does, in PascalCase. Executed tasks plan with Plan
+	// first. TalosRollout tasks upgrade a
 	// node with UpgradeTalos, wait for it with WaitForUpgrade and apply
 	// its config with ApplyConfig. RegistryCleanup tasks delete the
 	// versions of an artifact with DeleteVersions, record the runs of the

@@ -569,11 +569,10 @@ func TestCleanupRunsShowPendingCleanups(t *testing.T) {
 	server, _ := newTestServerWithTasks(t, tasks)
 
 	_, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/"+imagesPolicy).next(t, 1)
-	containsAll(t, data, "queued", "planning")
+	containsAll(t, data, "queued", `href="/app/tasks/queued-cleanup"`, "planning", `href="/app/tasks/planning-cleanup"`)
 
-	// Only the recorded run links its task, as the others have no steps yet.
-	if strings.Count(data, `href="/app/tasks/`) != 1 || strings.Count(data, `href="/app/tasks/`+cleanupTaskID+`"`) != 1 {
-		t.Fatalf("links a cleanup without a run:\n%s", data)
+	if strings.Count(data, `href="/app/tasks/`+cleanupTaskID+`"`) != 1 || strings.Contains(data, "other-cleanup") {
+		t.Fatalf("shows a recorded or unrelated cleanup:\n%s", data)
 	}
 
 	if strings.Index(data, "planning") > strings.Index(data, "run-row") {

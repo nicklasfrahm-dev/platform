@@ -771,8 +771,8 @@ templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, pen
 }
 
 // pendingRun shows a cleanup that applies a policy but has not recorded its
-// run yet, as it is queued or plans what to delete. Its task has no steps to
-// show yet, so it is linked only once the run is recorded.
+// run yet, as it is queued or plans what to delete, with a link to its task,
+// which shows how it plans.
 templ pendingRun(policy registry.CleanupPolicy, cleanup task.Task) {
 	<tr>
 		<td class="shrink"></td>
@@ -801,8 +801,8 @@ templ pendingRun(policy registry.CleanupPolicy, cleanup task.Task) {
 		<td>
 			@atoms.Muted("–")
 		</td>
-		<td>
-			@atoms.Muted("–")
+		<td class="nowrap">
+			<a class="link" href={ TaskURL(cleanup.Metadata.Name) } title={ cleanup.Metadata.Name }>View</a>
 		</td>
 	</tr>
 }

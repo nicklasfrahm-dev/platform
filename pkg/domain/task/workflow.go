@@ -136,6 +136,20 @@ func (s *Service) run(ctx workflow.Context, input runInput) (runOutput, error) {
 // type and application run one after another, so they need no check for
 // tasks in progress.
 func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (runOutput, error) {
+	// Workflows that planned before the planning was shown resume without
+	// showing it.
+	showPlanning, err := ctx.Patched(planStepPatch)
+	if err != nil {
+		return s.fail(ctx, task, err)
+	}
+
+	if showPlanning {
+		err = s.recordPlanning(ctx, &task)
+		if err != nil {
+			return s.fail(ctx, task, err)
+		}
+	}
+
 	plan, err := workflow.Step(ctx, "plan", func(ctx context.Context) (executionPlan, error) {
 		return planExecution(ctx, executor, task.Spec)
 	})
@@ -159,8 +173,12 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 		return s.fail(ctx, task, err)
 	}
 
+	// The step that planned, if any, runs until the first step of the plan
+	// starts or the task ends.
+	planning := len(task.Status.Steps)
+
 	if patched {
-		task.Status.Steps = pendingSteps(plan.Plan.Steps)
+		task.Status.Steps = append(task.Status.Steps, pendingSteps(plan.Plan.Steps)...)
 	}
 
 	err = s.recordPlanned(ctx, task)
@@ -175,7 +193,7 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 		slog.String("plan", string(plan.Plan.Data)),
 	)
 
-	progress := &stepProgress{service: s, task: &task, enabled: patched}
+	progress := &stepProgress{service: s, task: &task, enabled: patched, offset: planning}
 
 	err = executor.Execute(ctx, task.Spec, plan.Plan.Data, progress)
 	if err != nil {
@@ -183,6 +201,47 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 	}
 
 	return s.completed(ctx, task)
+}
+
+// recordPlanning records and publishes that an executed task started to plan,
+// as its first step, which the task shows while the steps of its plan are
+// not known yet.
+func (s *Service) recordPlanning(ctx workflow.Context, task *Task) error {
+	planning := func(startedAt time.Time) []TaskStep {
+		return []TaskStep{{
+			Name:      planStepName,
+			Target:    task.Spec.Application,
+			Phase:     TaskStepPhaseRunning,
+			StartedAt: &startedAt,
+		}}
+	}
+
+	startedAt, err := workflow.Step(ctx, "record-planning", func(ctx context.Context) (time.Time, error) {
+		now := s.now()
+
+		recorded := *task
+		recorded.Status.Steps = planning(now)
+		recorded.Status.UpdatedAt = now
+
+		_, err := s.put(ctx, recorded)
+		if err != nil {
+			return time.Time{}, err
+		}
+
+		s.publish(ctx, EventUpdated, recorded, "planning")
+
+		return now, nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to record planning: %w", err)
+	}
+
+	// A resumed workflow replays the step without running it, so the task
+	// of the workflow is updated from its output.
+	task.Status.Steps = planning(startedAt)
+	task.Status.UpdatedAt = startedAt
+
+	return nil
 }
 
 // recordPlanned records and publishes that an executed task planned what it

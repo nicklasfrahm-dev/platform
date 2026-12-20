@@ -464,8 +464,11 @@ The domains are:
   delayed list of GitHub does not undo a change. Creating a task (`POST /api/v1/tasks`) returns `201` with
   the `Open` task as soon as its workflow is queued; its progress, such as
   its pull request or why it failed, shows in its status subresource
-  (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
-  such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
+  (`GET /api/v1/tasks/{id}/status`). Executed tasks, such as `TalosRollout`
+  and `RegistryCleanup`, list their steps there (`status.steps`): `Plan`,
+  which shows while the task plans, then the steps of its plan. A task whose
+  change cannot be planned, such as for a chart that is up to date, fails
+  with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled. Read access to **Checks** shows

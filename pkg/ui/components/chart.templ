@@ -85,7 +85,7 @@ templ ChartTable(charts []chart.Chart, instances ChartInstances) {
 templ ChartDetail(c chart.Chart, upgrade ChartUpgrade, release ChartRelease) {
 	<div class="detail">
 		<div class="detail-main">
-			@IconPanel(atoms.IconBoxes, "Dependencies", ChartUpgradeAction(c, upgrade)) {
+			@Panel("Dependencies", ChartUpgradeAction(c, upgrade)) {
 				if len(c.Spec.Dependencies) == 0 {
 					@Empty(atoms.IconHelm, "No dependencies", "This chart does not depend on other charts.")
 				} else {
@@ -127,11 +127,11 @@ templ ChartDetail(c chart.Chart, upgrade ChartUpgrade, release ChartRelease) {
 					</div>
 				}
 			}
-			@IconPanel(atoms.IconScanBox, "Instances", ChartReleaseAction(c, release)) {
+			@Panel("Instances", ChartReleaseAction(c, release)) {
 				@chartInstances(release.Instances)
 			}
 			if len(upgrade.Tasks) > 0 {
-				@IconPanel(atoms.IconTasks, "Open tasks", nil) {
+				@Panel("Open tasks", nil) {
 					@TaskTable(upgrade.Tasks, upgrade.Enabled)
 				}
 			}
@@ -161,7 +161,7 @@ templ ChartDetail(c chart.Chart, upgrade ChartUpgrade, release ChartRelease) {
 						}
 					}
 					@Field("Source") {
-						<a class="link" href={ ConfigurationURL(c.Status.Path) }>{ c.Status.Path }/</a>
+						@atoms.Code(c.Status.Path + "/")
 					}
 				}
 			}
@@ -192,7 +192,7 @@ func checkFailed(c chart.Chart) bool {
 
 // updatesBadge summarizes the upstream versions of a chart's dependencies.
 templ updatesBadge(c chart.Chart) {
-	switch  {
+	switch {
 		case c.Status.Updates > 0:
 			@atoms.Badge(plural(c.Status.Updates, "update"), atoms.ToneWarning)
 		case checkFailed(c):
@@ -280,7 +280,7 @@ templ instanceVersion(tag, latest string, updateAvailable bool, chartName string
 
 // latestVersion shows the latest upstream version of a dependency.
 templ latestVersion(status chart.DependencyStatus) {
-	switch  {
+	switch {
 		case status.Error != "":
 			<span title={ status.Error }>
 				@atoms.Badge("unknown", atoms.ToneNeutral)

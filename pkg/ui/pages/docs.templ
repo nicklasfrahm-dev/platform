@@ -11,7 +11,7 @@ import (
 // URL is the URL the reference is served from.
 templ DocsOverview(ref *apidocs.Reference, baseURL string) {
 	@layouts.Docs("Overview", ref, "") {
-		@components.PageHeader(nil, atoms.IconBook, ref.Title, "")
+		@components.PageHeader(nil, ref.Title, "")
 		<div class="docs-intro">
 			@components.Prose(ref.Description)
 		</div>
@@ -63,7 +63,7 @@ templ DocsOperation(ref *apidocs.Reference, group apidocs.Group, operation apido
 	@layouts.Docs(components.OperationTitle(operation), ref, operation.ID) {
 		<div class="docs-page">
 			<article class="docs-main">
-				@components.PageHeader(docsTrail(group.Name), atoms.IconBook, components.OperationTitle(operation), "")
+				@components.PageHeader(docsTrail(group.Name), components.OperationTitle(operation), "")
 				@components.Endpoint(operation)
 				if operation.Description != "" {
 					<div class="docs-intro">
@@ -134,7 +134,7 @@ templ DocsSchema(ref *apidocs.Reference, schema apidocs.Schema) {
 	@layouts.Docs(schema.Name, ref, components.SchemaPrefix+schema.Name) {
 		<div class="docs-page">
 			<article class="docs-main">
-				@components.PageHeader(docsTrail("Schemas"), atoms.IconBraces, schema.Name, "")
+				@components.PageHeader(docsTrail("Schemas"), schema.Name, "")
 				if len(schema.Schema.Fields) > 0 {
 					if schema.Schema.Description != "" {
 						<div class="docs-intro">
@@ -160,7 +160,7 @@ templ DocsSchema(ref *apidocs.Reference, schema apidocs.Schema) {
 // DocsNotFound is shown for operations and schemas that do not exist.
 templ DocsNotFound(ref *apidocs.Reference) {
 	@layouts.Docs("Not found", ref, "") {
-		@components.PageHeader(docsTrail("Not found"), atoms.IconBook, "Not found", "")
+		@components.PageHeader(docsTrail("Not found"), "Not found", "")
 		@components.Panel("", nil) {
 			@components.Empty(atoms.IconSearch, "There is no such page", "The API reference has no operation or schema with this name.")
 		}

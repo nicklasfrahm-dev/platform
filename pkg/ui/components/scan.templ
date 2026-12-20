@@ -344,7 +344,7 @@ templ artifactVulnerabilities(versions []registry.ArtifactVersion, scans Artifac
 			}
 		}
 	} else {
-		@IconPanel(atoms.IconAlert, "Vulnerabilities", sbomDownload(scans.Name, scans.Selected)) {
+		@Panel("Vulnerabilities", sbomDownload(scans.Name, scans.Selected)) {
 			@scanPicker(versions, scans)
 			if scans.Selected != nil {
 				@scanFields(*scans.Selected)

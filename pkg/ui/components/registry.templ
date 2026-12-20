@@ -270,7 +270,7 @@ templ hiddenTagsToggle(visibility tagVisibility) {
 // artifactTags lists the tagged versions of an artifact. Tags that are not
 // versions are hidden until the user shows them.
 templ artifactTags(versions []registry.ArtifactVersion, visibility tagVisibility, scans ArtifactScans) {
-	@IconPanel(atoms.IconTag, "Tags", hiddenTagsToggle(visibility)) {
+	@Panel("Tags", hiddenTagsToggle(visibility)) {
 		if len(versions) == 0 {
 			@Empty(atoms.IconTag, "No tags", "No version of this artifact has a tag.")
 		} else {

@@ -42,11 +42,6 @@ func TaskRetryURL(id string) templ.SafeURL {
 	return templ.URL(string(TaskURL(id)) + "/retry")
 }
 
-// ConfigurationURL returns the UI page of a configuration directory.
-func ConfigurationURL(dir string) templ.SafeURL {
-	return templ.URL(path.Join("/app/configuration", dir) + "/")
-}
-
 // FileURL returns the API endpoint serving the content of a file.
 func FileURL(file string) templ.SafeURL {
 	return templ.URL("/api/v1/configuration/files?" + url.Values{"path": {file}}.Encode())
@@ -194,26 +189,4 @@ func Trail(section, name string) []Crumb {
 		Crumb{Label: strings.ToLower(section), Href: templ.URL("/app/" + url.PathEscape(section))},
 		Crumb{Label: strings.ToLower(name)},
 	)
-}
-
-// dirCrumb is a directory in the breadcrumb trail of the configuration browser.
-type dirCrumb struct {
-	Label string
-	Dir   string
-}
-
-func dirCrumbs(dir string) []dirCrumb {
-	trail := []dirCrumb{{Label: "repository", Dir: ""}}
-
-	dir = strings.Trim(dir, "/")
-	if dir == "" {
-		return trail
-	}
-
-	segments := strings.Split(dir, "/")
-	for i, segment := range segments {
-		trail = append(trail, dirCrumb{Label: segment, Dir: strings.Join(segments[:i+1], "/")})
-	}
-
-	return trail
 }

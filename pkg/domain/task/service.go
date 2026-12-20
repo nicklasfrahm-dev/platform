@@ -348,35 +348,33 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 		return Task{}, err
 	}
 
-	now := s.now()
+	return s.create(ctx, name, spec)
+}
 
-	created := newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now})
-
-	_, err = s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, s.startOptions(name, spec))
-	if errors.Is(err, workflow.ErrDuplicate) {
-		return Task{}, fmt.Errorf("%w: %s", ErrConflict, deduplicationID(spec))
+// CreateOnce creates the task called name like Create, unless it exists, and
+// returns it. Name must be a UUID v7, so that replicas that create the same
+// task at the same time, such as on a schedule, derive the same name, of
+// which only the first workflow runs.
+func (s *Service) CreateOnce(ctx context.Context, name string, spec TaskSpec) (Task, error) {
+	if !validID(name) {
+		return Task{}, fmt.Errorf("%w: ID %q is not a UUID v7", ErrInvalid, name)
 	}
 
-	if err != nil {
-		return Task{}, fmt.Errorf("failed to start task: %w", err)
+	existing, err := s.records.Get(ctx, name)
+	if err == nil {
+		return existing, nil
 	}
 
-	// The workflow may already have recorded a later phase, which the open
-	// task does not replace.
-	_, err = s.put(ctx, created)
+	if !errors.Is(err, ErrNotFound) {
+		return Task{}, fmt.Errorf("failed to get task %s: %w", name, err)
+	}
+
+	err = s.validate(ctx, spec)
 	if err != nil {
 		return Task{}, err
 	}
 
-	s.logger.InfoContext(ctx, "Queued task",
-		slog.String("id", name),
-		slog.String("type", string(spec.Type)),
-		slog.String("application", spec.Application),
-		slog.String("version", spec.Version),
-		slog.String("targets", FormatTargets(spec.Targets)),
-	)
-
-	return created, nil
+	return s.create(ctx, name, spec)
 }
 
 // Retry creates a new task with the spec of the failed task called name,
@@ -527,6 +525,40 @@ func (s *Service) updateOutdated(ctx context.Context, update func([]PullRequest)
 	}
 
 	s.changes.Publish(struct{}{})
+}
+
+// create starts the workflow of a valid task called name and records it as
+// open.
+func (s *Service) create(ctx context.Context, name string, spec TaskSpec) (Task, error) {
+	now := s.now()
+
+	created := newTask(name, spec, TaskStatus{Phase: TaskPhaseOpen, CreatedAt: now, UpdatedAt: now})
+
+	_, err := s.workflow.Start(ctx, runInput{Spec: spec, CreatedAt: now}, s.startOptions(name, spec))
+	if errors.Is(err, workflow.ErrDuplicate) {
+		return Task{}, fmt.Errorf("%w: %s", ErrConflict, deduplicationID(spec))
+	}
+
+	if err != nil {
+		return Task{}, fmt.Errorf("failed to start task: %w", err)
+	}
+
+	// The workflow may already have recorded a later phase, which the open
+	// task does not replace.
+	_, err = s.put(ctx, created)
+	if err != nil {
+		return Task{}, err
+	}
+
+	s.logger.InfoContext(ctx, "Queued task",
+		slog.String("id", name),
+		slog.String("type", string(spec.Type)),
+		slog.String("application", spec.Application),
+		slog.String("version", spec.Version),
+		slog.String("targets", FormatTargets(spec.Targets)),
+	)
+
+	return created, nil
 }
 
 // validate checks that a task can be created as specified and that no task

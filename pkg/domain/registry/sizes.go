@@ -57,20 +57,53 @@ type Sizes struct {
 	baseURL string
 	client  *http.Client
 
-	mu     sync.Mutex
-	blobs  map[string][]Blob
-	tokens map[string]string
+	mu       sync.Mutex
+	blobs    map[string][]Blob
+	children map[string][]string
+	tokens   map[string]string
 }
 
 // NewSizes creates a client for the registry at baseURL, such as
 // https://ghcr.io.
 func NewSizes(baseURL string) *Sizes {
 	return &Sizes{
-		baseURL: strings.TrimSuffix(baseURL, "/"),
-		client:  telemetry.NewHTTPClient(requestTimeout),
-		blobs:   make(map[string][]Blob),
-		tokens:  make(map[string]string),
+		baseURL:  strings.TrimSuffix(baseURL, "/"),
+		client:   telemetry.NewHTTPClient(requestTimeout),
+		blobs:    make(map[string][]Blob),
+		children: make(map[string][]string),
+		tokens:   make(map[string]string),
 	}
+}
+
+// Children returns the digests of the manifests that the artifact with the
+// given digest references, such as the platforms and attestations of a
+// multi-platform image. Other artifacts have none.
+func (s *Sizes) Children(ctx context.Context, repository, digest string) ([]string, error) {
+	s.mu.Lock()
+	children, cached := s.children[digest]
+	s.mu.Unlock()
+
+	if cached {
+		return children, nil
+	}
+
+	var content manifest
+
+	err := s.get(ctx, repository, "/manifests/"+digest, &content)
+	if err != nil {
+		return nil, err
+	}
+
+	children = make([]string, 0, len(content.Manifests))
+	for _, child := range content.Manifests {
+		children = append(children, child.Digest)
+	}
+
+	s.mu.Lock()
+	s.children[digest] = children
+	s.mu.Unlock()
+
+	return children, nil
 }
 
 // Blobs returns the distinct blobs of the artifact with the given digest in a

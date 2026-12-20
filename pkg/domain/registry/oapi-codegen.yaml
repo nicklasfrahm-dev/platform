@@ -8,3 +8,6 @@ output-options:
   prefer-skip-optional-pointer: true
   # The package serves the operations tagged with its name.
   include-tags: [registry]
+compatibility:
+  # Enum values are named after their type, such as AgeUnitDays.
+  always-prefix-enum-values: true

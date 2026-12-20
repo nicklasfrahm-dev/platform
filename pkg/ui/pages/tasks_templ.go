@@ -63,7 +63,7 @@ func Tasks() templ.Component {
 				}
 				return nil
 			})
-			templ_7745c5c3_Err = components.PageHeader(components.Trail("tasks", ""), atoms.IconTasks, "Tasks", "Changes proposed as pull requests.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.PageHeader(components.Trail("tasks", ""), "Tasks", "Changes proposed as pull requests.").Render(templ.WithChildren(ctx, templ_7745c5c3_Var3), templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -137,7 +137,7 @@ func Task(id string) templ.Component {
 				}()
 			}
 			ctx = templ.InitializeContext(ctx)
-			templ_7745c5c3_Err = components.StreamedPageHeader(components.Trail("tasks", id), atoms.IconTasks, "title", id).Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = components.StreamedPageHeader(components.Trail("tasks", id), "title", id).Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}

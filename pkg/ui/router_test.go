@@ -373,8 +373,10 @@ func newTestRouterWith(
 		Machines:      fakeMachines{},
 		Tasks:         tasks,
 		Artifacts:     artifacts,
-		Secrets:       fakeSecrets{},
-		Releases:      fakeReleases{},
+		Policies: registry.NewPolicies(newFakePolicyStore(), slog.New(slog.DiscardHandler),
+			registry.WithCleanup(noScheduler{})),
+		Secrets:  fakeSecrets{},
+		Releases: fakeReleases{},
 	}, slog.New(slog.DiscardHandler), time.Hour)
 
 	mux := http.NewServeMux()
@@ -407,9 +409,14 @@ func TestPages(t *testing.T) {
 		{path: "/app/settings", stream: "/app/events/settings"},
 		{path: "/app/charts", stream: "/app/events/charts"},
 		{path: "/app/charts/dex", stream: "/app/events/charts/dex"},
-		{path: "/app/registry", stream: registryStream},
+		{path: "/app/registry", stream: registryStream + "?tab="},
+		{path: "/app/registry?tab=cleanup-policies", stream: registryStream + "?tab=cleanup-policies"},
 		{path: "/app/registry/charts/dex", stream: registryStream + "/charts/dex"},
-		{path: "/app/configuration/charts/", stream: "/app/events/configuration/charts/"},
+		{path: "/app/registry/cleanup-policies/new", stream: "/app/events/registry/cleanup-policies"},
+		{
+			path:   "/app/registry/cleanup-policies/" + imagesPolicy,
+			stream: "/app/events/registry/cleanup-policies/" + imagesPolicy,
+		},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},
 		{path: "/app/release-notes", stream: "/app/events/release-notes"},
@@ -568,12 +575,10 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/machines/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},
-		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
+		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexTitle},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
 		{path: registryStream, events: []string{evArtifacts}, want: dexReference},
-		{path: "/app/events/configuration/", events: []string{"entries"}, want: readme},
-		{path: "/app/events/configuration/missing", events: []string{evError}, want: notFound},
 	}
 
 	for _, testCase := range tests {

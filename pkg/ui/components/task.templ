@@ -1,10 +1,13 @@
 package components
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -128,10 +131,12 @@ templ TaskDetail(t task.Task, enabled bool) {
 					}
 				</div>
 			}
-			if t.Spec.Type == task.TalosRollout {
-				@rolloutCommit(t)
-			} else {
-				@pullRequestPanel(t)
+			switch t.Spec.Type {
+				case task.TalosRollout:
+					@rolloutCommit(t)
+				case task.RegistryCleanup:
+				default:
+					@pullRequestPanel(t)
 			}
 			if len(t.Status.Steps) > 0 {
 				@taskSteps(t.Status.Steps)
@@ -469,6 +474,17 @@ templ taskTarget(t task.Task) {
 			}
 		case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 			<a class="link" href={ ClusterURL(t.Spec.Application) }>{ t.Spec.Application }</a>
+		case task.RegistryCleanup:
+			if len(t.Spec.Targets) == 0 {
+				<a class="link" href={ templ.URL(CleanupPoliciesTabURL) }>all cleanup policies</a>
+			} else {
+				for i, target := range t.Spec.Targets {
+					if i > 0 {
+						<span>, </span>
+					}
+					<a class="link" href={ CleanupPolicyURL(target.Service) }>{ target.Service }</a>
+				}
+			}
 		default:
 			<span class="mono">{ t.Spec.Application }</span>
 	}
@@ -652,6 +668,12 @@ func TaskTargetURL(t task.Task) templ.SafeURL {
 		return ChartURL(t.Spec.Application)
 	case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 		return ClusterURL(t.Spec.Application)
+	case task.RegistryCleanup:
+		if len(t.Spec.Targets) == 1 {
+			return CleanupPolicyURL(t.Spec.Targets[0].Service)
+		}
+
+		return templ.URL(CleanupPoliciesTabURL)
 	default:
 		return TaskURL(t.Metadata.Name)
 	}
@@ -677,17 +699,36 @@ func targetsLabel(taskType task.TaskType) string {
 }
 
 // taskTitle is the title of a task's pull request, or of the commit that it
-// rolls out, or what the task does if it has neither.
+// rolls out, or what the task does if it has neither, like the summary
+// without the type and scope of a conventional commit.
 func taskTitle(t task.Task) string {
 	if t.Status.PullRequest != nil && t.Status.PullRequest.Title != "" {
-		return t.Status.PullRequest.Title
+		return plainTitle(t.Status.PullRequest.Title)
 	}
 
 	if t.Status.Commit != nil && t.Status.Commit.Title != "" {
-		return t.Status.Commit.Title
+		return plainTitle(t.Status.Commit.Title)
 	}
 
 	return taskSummary(t)
+}
+
+// conventionalPrefix matches the type and scope of a conventional commit,
+// such as "feat(charts): " or "fix!: ".
+var conventionalPrefix = regexp.MustCompile(`^[a-z]+(\([^()]*\))?!?: +`) //nolint:gochecknoglobals // Compiled once.
+
+// plainTitle returns the description of a conventional commit title, such as
+// "Upgrade dex to 2.45.0" for "feat(charts): upgrade dex to 2.45.0", starting
+// with a capital letter. Other titles are returned as they are.
+func plainTitle(title string) string {
+	description := conventionalPrefix.ReplaceAllString(title, "")
+	if description == title || description == "" {
+		return title
+	}
+
+	first, size := utf8.DecodeRuneInString(description)
+
+	return string(unicode.ToUpper(first)) + description[size:]
 }
 
 // taskSummary describes what a task does.
@@ -712,6 +753,10 @@ func taskSummary(t task.Task) string {
 		return "Upgrade Kubernetes of " + t.Spec.Application
 	case t.Spec.Type == task.TalosUpgrade:
 		return "Upgrade Talos of " + t.Spec.Application
+	case t.Spec.Type == task.RegistryCleanup && len(services) == 0:
+		return "Clean up the registry"
+	case t.Spec.Type == task.RegistryCleanup:
+		return "Apply cleanup policy " + strings.Join(services, ", ")
 	default:
 		return string(t.Spec.Type) + " " + task.FormatTargets(t.Spec.Targets)
 	}

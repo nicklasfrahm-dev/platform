@@ -61,6 +61,10 @@ tags:
       OCI artifacts in the GitHub Container Registry that belong to the
       configuration repository, such as the images of services and the
       published Helm charts. Their names are derived from the repository.
+
+      Cleanup policies delete old versions of the artifacts whose name they
+      match. One replica applies them every hour; versions the configuration
+      repository refers to are kept unless a policy includes them.
   - name: vulnerability
     x-displayName: Vulnerabilities
     description: |
@@ -509,6 +513,117 @@ paths:
               schema:
                 type: string
                 format: binary
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies:
+    get:
+      tags:
+        - registry
+      operationId: listCleanupPolicies
+      summary: List all cleanup policies.
+      responses:
+        "200":
+          description: The cleanup policies in the order they are evaluated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicyList"
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: Name of the cleanup policy.
+        schema:
+          type: string
+    get:
+      tags:
+        - registry
+      operationId: getCleanupPolicy
+      summary: Get a cleanup policy.
+      responses:
+        "200":
+          description: The cleanup policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicy"
+        default:
+          $ref: "#/components/responses/Problem"
+    put:
+      tags:
+        - registry
+      operationId: setCleanupPolicy
+      summary: Create or update a cleanup policy.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetCleanupPolicyRequest"
+      responses:
+        "200":
+          description: The stored cleanup policy.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupPolicy"
+        default:
+          $ref: "#/components/responses/Problem"
+    delete:
+      tags:
+        - registry
+      operationId: deleteCleanupPolicy
+      summary: Delete a cleanup policy.
+      responses:
+        "204":
+          description: The cleanup policy was deleted.
+        default:
+          $ref: "#/components/responses/Problem"
+  /api/v1/cleanup-policies/{name}/runs:
+    get:
+      tags:
+        - registry
+      operationId: listCleanupRuns
+      summary: List the last runs of a cleanup policy.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cleanup policy.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The last 5 runs of the cleanup policy, newest first.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CleanupRunList"
+        default:
+          $ref: "#/components/responses/Problem"
+    post:
+      tags:
+        - registry
+      operationId: scheduleCleanupRun
+      summary: Schedule a run of a cleanup policy.
+      description: |
+        Creates a RegistryCleanup task that applies the policy as soon as no
+        other cleanup runs, independently of the hourly cleanup. The run is
+        listed once it started. While another cleanup is queued, the run is
+        rejected with 409.
+      parameters:
+        - name: name
+          in: path
+          required: true
+          description: Name of the cleanup policy.
+          schema:
+            type: string
+      responses:
+        "202":
+          description: The run was scheduled.
         default:
           $ref: "#/components/responses/Problem"
   /api/v1/tasks:
@@ -1810,6 +1925,217 @@ components:
     Severity:
       type: string
       enum: [Critical, High, Medium, Low, Unknown]
+    CleanupPolicyList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupPolicyList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupPolicy"
+    CleanupPolicy:
+      type: object
+      required: [apiVersion, kind, metadata, spec, status]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupPolicy
+        metadata:
+          $ref: "#/components/schemas/ObjectMeta"
+        spec:
+          $ref: "#/components/schemas/CleanupPolicySpec"
+        status:
+          $ref: "#/components/schemas/CleanupPolicyStatus"
+    SetCleanupPolicyRequest:
+      type: object
+      required: [spec]
+      properties:
+        spec:
+          $ref: "#/components/schemas/CleanupPolicySpec"
+    CleanupPolicySpec:
+      type: object
+      description: |
+        Which tagged versions of the artifacts matching the pattern are deleted
+        by the hourly cleanup. A version is deleted only if every condition
+        that is set allows it, and the newest version of an artifact is always
+        kept. At least one of olderThan and keepLatest must be set.
+        Untagged versions, such as the platforms of a multi-platform image,
+        are only deleted together with the version that references them.
+      required: [pattern]
+      properties:
+        displayName:
+          type: string
+          maxLength: 100
+          description: Human-readable name of the policy. Defaults to its name.
+          example: Images older than two weeks
+        pattern:
+          type: string
+          description: |
+            Regular expression in RE2 syntax that must match the whole name of
+            an artifact, such as images/.* for all images.
+          example: images/.*
+        priority:
+          type: integer
+          description: |
+            Order in which policies are evaluated, lowest first, then by name.
+            Every artifact is cleaned up by the first policy it matches.
+          example: 0
+        olderThan:
+          type: integer
+          minimum: 0
+          description: |
+            Only delete versions pushed more than this many units of
+            olderThanUnit ago. 0 deletes versions regardless of their age.
+          example: 14
+        olderThanUnit:
+          $ref: "#/components/schemas/AgeUnit"
+        keepLatest:
+          type: integer
+          minimum: 0
+          description: |
+            Number of the newest tagged versions that are never deleted. 0 keeps
+            only the newest version.
+          example: 5
+        includeDeployed:
+          type: boolean
+          description: |
+            Also delete versions that the configuration repository refers to,
+            such as the chart version of a release or the image tag in a values
+            file. By default, they are kept.
+        dryRun:
+          type: boolean
+          description: |
+            Only report the versions that would be deleted, in the status,
+            without deleting them.
+    AgeUnit:
+      type: string
+      description: |
+        Unit of the age of versions. Days and months are calendar days and
+        months. Defaults to Days.
+      enum: [Hours, Days, Months]
+    CleanupPolicyStatus:
+      type: object
+      required: [createdAt, updatedAt]
+      properties:
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+          description: When the spec was last changed.
+        lastRun:
+          # Omitted until the policy was applied for the first time.
+          x-go-type-skip-optional-pointer: false
+          $ref: "#/components/schemas/CleanupRun"
+    CleanupRunList:
+      type: object
+      required: [apiVersion, kind, metadata, items]
+      properties:
+        apiVersion:
+          type: string
+          x-go-name: APIVersion
+          example: up.nicklasfrahm.dev/v1
+        kind:
+          type: string
+          example: CleanupRunList
+        metadata:
+          $ref: "#/components/schemas/ListMeta"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CleanupRun"
+    CleanupRun:
+      type: object
+      description: |
+        A cleanup of the artifacts that the policy matched. Runs that are in
+        progress have no finishedAt yet and report the versions they planned
+        to delete in a dry run only.
+      required: [startedAt, artifacts, deleted, dryRun, versions]
+      properties:
+        startedAt:
+          type: string
+          format: date-time
+        finishedAt:
+          type: string
+          format: date-time
+          x-go-type-skip-optional-pointer: false
+        task:
+          type: string
+          description: ID of the RegistryCleanup task that applied the policy.
+          example: 019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d
+        artifacts:
+          type: integer
+          description: Number of artifacts the policy cleaned up.
+        deleted:
+          type: integer
+          description: |
+            Number of tagged versions deleted or, in a dry run, that would have
+            been deleted. Their untagged versions are not counted.
+        dryRun:
+          type: boolean
+          description: Whether the versions were only reported.
+        versions:
+          type: array
+          description: |
+            The deleted versions or, in a dry run, those that would have been
+            deleted, oldest first. Only the first 100 are listed.
+          items:
+            $ref: "#/components/schemas/CleanedVersion"
+        errors:
+          type: array
+          description: |
+            Why the policy, artifacts or versions could not be cleaned up. The
+            versions of an artifact that failed for the same reason are
+            reported once.
+          items:
+            $ref: "#/components/schemas/CleanupError"
+    CleanupError:
+      type: object
+      required: [message]
+      properties:
+        artifact:
+          type: string
+          description: The artifact that could not be cleaned up. Omitted for errors of the whole run.
+          example: charts/argocd
+        message:
+          type: string
+          example: "GitHub API request failed: unexpected status 403 Forbidden: Resource not accessible by integration"
+        versions:
+          type: integer
+          description: The number of versions that could not be deleted. Omitted for errors that are not about deleting versions.
+          example: 13
+    CleanedVersion:
+      type: object
+      required: [artifact, digest, tags, createdAt]
+      properties:
+        artifact:
+          type: string
+          example: images/up
+        digest:
+          type: string
+          example: sha256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+        tags:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+          description: When the version was pushed.
     CreateTaskRequest:
       type: object
       required: [spec]
@@ -1863,15 +2189,20 @@ components:
         Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
         Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
         which the TalosRollout of the merged pull request rolls out.
-      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade]
+        RegistryCleanup applies the cleanup policies to the artifacts of the
+        registry without a pull request: it deletes the versions of one
+        artifact after another, records the runs of the policies and indexes
+        the artifacts again.
+      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup]
     TaskSpec:
       type: object
       required: [type, application]
       description: |
         What the task changes, in a single pull request, unless it is a
-        TalosRollout task. Only one task of a type and application is in
-        progress at a time, while TalosRollout tasks of a cluster are queued
-        and run one after another. ChartUpgrade tasks
+        TalosRollout or RegistryCleanup task. Only one task of a type and
+        application is in progress at a time, while TalosRollout tasks of a
+        cluster and RegistryCleanup tasks are queued and run one after
+        another. ChartUpgrade tasks
         upgrade the dependencies of the chart named by application, those
         their targets name or all of them without targets. ChartRelease tasks
         release the version in charts/ of the chart named by application, to
@@ -1880,13 +2211,18 @@ components:
         cluster named by application, and have neither version nor targets.
         KubernetesUpgrade and TalosUpgrade tasks upgrade the cluster named by
         application to the upgradeVersion of its status, and have neither
-        version nor targets either.
+        version nor targets either. RegistryCleanup tasks have the application
+        registry and apply the cleanup policies their targets name, or all of
+        them without targets. Every replica creates the RegistryCleanup task
+        of every hour, which only the first one does.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
         application:
           type: string
-          description: Chart that the task upgrades or releases, or cluster that it rolls out or upgrades.
+          description: |
+            Chart that the task upgrades or releases, cluster that it rolls out
+            or upgrades, or registry for RegistryCleanup tasks.
           example: cert-manager
         version:
           type: string
@@ -1908,15 +2244,16 @@ components:
         service:
           type: string
           description: |
-            The dependency of the chart that a ChartUpgrade task upgrades, or
-            the service whose instances a ChartRelease task releases to.
+            The dependency of the chart that a ChartUpgrade task upgrades, the
+            service whose instances a ChartRelease task releases to, or the
+            cleanup policy that a RegistryCleanup task applies.
           example: envoy-gateway
         key:
           type: string
           description: |
             For ChartRelease tasks, the dotted path of the value in the
             release files of the instances that holds the version of the
-            chart, chart.tag by default. ChartUpgrade targets have no key.
+            chart, chart.tag by default. Other targets have no key.
           example: image.tag
     TaskPhase:
       type: string
@@ -1948,8 +2285,9 @@ components:
         steps:
           type: array
           description: |
-            The steps that a task executes its plan in, in order, with their
-            progress. Tasks that open a pull request have no steps.
+            The steps of an executed task, in order, with their progress: Plan,
+            which plans the task, then the steps of its plan. Tasks that open a
+            pull request have no steps.
           items:
             $ref: "#/components/schemas/TaskStep"
         createdAt:
@@ -1972,9 +2310,13 @@ components:
         name:
           type: string
           description: |
-            What the step does, in PascalCase. TalosRollout tasks upgrade a
+            What the step does, in PascalCase. Executed tasks plan with Plan
+            first. TalosRollout tasks upgrade a
             node with UpgradeTalos, wait for it with WaitForUpgrade and apply
-            its config with ApplyConfig.
+            its config with ApplyConfig. RegistryCleanup tasks delete the
+            versions of an artifact with DeleteVersions, record the runs of the
+            policies with RecordRuns and index the artifacts again with
+            RefreshArtifacts.
           example: ApplyConfig
         target:
           type: string

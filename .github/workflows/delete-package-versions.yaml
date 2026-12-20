@@ -1,0 +1,68 @@
+name: Delete package versions
+
+# up finds the run that it started by the ID in its name.
+run-name: Delete versions of ${{ inputs.package }}${{ inputs.id != '' && format(' ({0})', inputs.id) || '' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Name of the container package, such as charts/argocd.
+        required: true
+        type: string
+      versions:
+        description: >-
+          Comma-separated IDs of the versions to delete, in order. Deleting stops at
+          the first version that cannot be deleted, so list the untagged versions
+          that a tagged version references after it.
+        required: true
+        type: string
+      id:
+        description: Optional ID that names the run, so that the caller finds it.
+        required: false
+        type: string
+
+# Deleting a version requires the Admin role of the repository in the Actions
+# access of the package, which GitHub Apps cannot be granted.
+permissions:
+  packages: write
+
+jobs:
+  delete:
+    name: Delete versions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          PACKAGE: ${{ inputs.package }}
+          VERSIONS: ${{ inputs.versions }}
+        run: |
+          package=$(jq -rn --arg package "$PACKAGE" '$package | @uri')
+          endpoint="/orgs/$OWNER/packages/container/$package/versions"
+
+          IFS=',' read -ra versions <<<"$VERSIONS"
+          for version in "${versions[@]}"; do
+            version=$(tr -d '[:space:]' <<<"$version")
+            if [[ ! "$version" =~ ^[0-9]+$ ]]; then
+              echo "::error::Invalid version ID: $version"
+              exit 1
+            fi
+
+            if output=$(gh api -X DELETE "$endpoint/$version" 2>&1); then
+              echo "Deleted version $version of $PACKAGE"
+              continue
+            fi
+
+            # GitHub answers 404 also if it refuses to delete a version that
+            # exists, which must stop the versions that it references.
+            if grep -q "HTTP 404" <<<"$output" &&
+              ! check=$(gh api "$endpoint/$version" --silent 2>&1) && grep -q "HTTP 404" <<<"$check"; then
+              echo "Version $version of $PACKAGE is gone"
+              continue
+            fi
+
+            echo "::error::Failed to delete version $version of $PACKAGE: $output"
+            exit 1
+          done

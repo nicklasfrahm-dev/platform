@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -218,17 +219,17 @@ func TestWithRecorded(t *testing.T) {
 }
 
 // patchContext runs the steps of a workflow right away and records their
-// names. It takes patches if patched is set.
+// names. It takes the patches named in patches.
 type patchContext struct {
 	context.Context //nolint:containedctx // A workflow.Context is a context.
 
-	patched bool
+	patches []string
 	steps   []string
 }
 
-func (*patchContext) ID() string                     { return "test" }
-func (*patchContext) Trace() map[string]string       { return nil }
-func (c *patchContext) Patched(string) (bool, error) { return c.patched, nil }
+func (*patchContext) ID() string                          { return "test" }
+func (*patchContext) Trace() map[string]string            { return nil }
+func (c *patchContext) Patched(name string) (bool, error) { return slices.Contains(c.patches, name), nil }
 func (*patchContext) DeprecatePatch(string) error    { return nil }
 
 func (c *patchContext) Step(name string, fn workflow.StepFunc) (json.RawMessage, error) {
@@ -237,38 +238,55 @@ func (c *patchContext) Step(name string, fn workflow.StepFunc) (json.RawMessage,
 	return fn(c.Context)
 }
 
-// TestExecuteStepsPatch checks that only workflows that take the patch of
-// the steps record them, so that workflows that recorded other steps before
-// it resume with the steps they recorded.
-func TestExecuteStepsPatch(t *testing.T) {
-	t.Parallel()
+// stepsPatchTest is a workflow of an executed task that took patches.
+type stepsPatchTest struct {
+	name          string
+	patches       []string
+	wantWorkflow  []string
+	wantStepCount int
+}
 
-	tests := []struct {
-		name          string
-		patched       bool
-		wantWorkflow  []string
-		wantStepCount int
-	}{
+// stepsPatchTests are the workflows that took the patches of the steps,
+// newest first.
+func stepsPatchTests() []stepsPatchTest {
+	steps := []string{
+		"plan", "record-planned", "record-step/0", "upgrade", "record-step/1", "execute", "publish-completed",
+	}
+
+	return []stepsPatchTest{
 		{
-			name:    "patched",
-			patched: true,
-			wantWorkflow: []string{
-				"plan", "record-planned", "record-step/0", "upgrade", "record-step/1", "execute", "publish-completed",
-			},
+			name:          "patched",
+			patches:       []string{"task-plan-step", "task-steps"},
+			wantWorkflow:  append([]string{"record-planning"}, steps...),
+			wantStepCount: 3,
+		},
+		{
+			name:          "planned before the plan step",
+			patches:       []string{"task-steps"},
+			wantWorkflow:  steps,
 			wantStepCount: 2,
 		},
 		{
-			name:         "planned before the patch",
-			wantWorkflow: []string{"plan", "record-planned", "upgrade", "execute", "publish-completed"},
+			name: "planned before the patch",
+			wantWorkflow: slices.DeleteFunc(slices.Clone(steps), func(step string) bool {
+				return strings.HasPrefix(step, "record-step/")
+			}),
 		},
 	}
+}
 
-	for _, test := range tests {
+// TestExecuteStepsPatch checks that only workflows that take the patches of
+// the steps record them, so that workflows that recorded other steps before
+// them resume with the steps they recorded.
+func TestExecuteStepsPatch(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range stepsPatchTests() {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
 			service := newService(t, &fakeStore{}, fakeDriver{})
-			ctx := &patchContext{Context: t.Context(), patched: test.patched}
+			ctx := &patchContext{Context: t.Context(), patches: test.patches}
 			running := task.NewTask("1", talosSpec(), task.TaskStatus{Phase: task.TaskPhaseRunning})
 
 			err := service.Execute(ctx, running, &fakeExecutor{plan: json.RawMessage(executedPlan)})

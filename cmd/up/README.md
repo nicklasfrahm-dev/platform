@@ -424,6 +424,13 @@ The domains are:
     cluster's config patches that are tagged with the old version, which
     must be published already unless the image factory
     (`factory.talos.dev`) builds them. Neither has targets nor a version.
+  - `RegistryCleanup` applies the cleanup policies to the artifacts of the
+    registry without a pull request. Its `application` is `registry` and its
+    targets name the policies it applies, or all of them without targets.
+    Its steps delete the versions of one artifact after another
+    (`DeleteVersions`), record the runs of the policies (`RecordRuns`) and
+    index the artifacts of the registry again (`RefreshArtifacts`). Cleanups
+    run one after another: one is not created while another one is queued.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
   to all of its instances from the page of the chart, and these and the
@@ -438,10 +445,11 @@ The domains are:
   up task create --type TalosRollout --application prd-cph02
   up task create --type KubernetesUpgrade --application prd-cph02
   up task create --type TalosUpgrade --application prd-cph02
+  up task create --type RegistryCleanup --application registry --targets clean-up-outdated-artifacts
   up task status <id>
   ```
 
-  Tasks other than `TalosRollout` are backed by their pull requests, so all
+  Tasks other than `TalosRollout` and `RegistryCleanup` are backed by their pull requests, so all
   replicas see the same tasks and they survive restarts: up commits to the branch `up/tasks/<id>`, opens a
   pull request against `UP_GIT_BRANCH`, labels it `up-task` and records the
   task in a hidden marker in its description. Every task runs as a durable
@@ -456,8 +464,11 @@ The domains are:
   delayed list of GitHub does not undo a change. Creating a task (`POST /api/v1/tasks`) returns `201` with
   the `Open` task as soon as its workflow is queued; its progress, such as
   its pull request or why it failed, shows in its status subresource
-  (`GET /api/v1/tasks/{id}/status`). A task whose change cannot be planned,
-  such as for a chart that is up to date, fails with the reason. Tasks require the GitHub App, which needs read and
+  (`GET /api/v1/tasks/{id}/status`). Executed tasks, such as `TalosRollout`
+  and `RegistryCleanup`, list their steps there (`status.steps`): `Plan`,
+  which shows while the task plans, then the steps of its plan. A task whose
+  change cannot be planned, such as for a chart that is up to date, fails
+  with the reason. Tasks require the GitHub App, which needs read and
   write access to the **Contents** and **Pull requests** repository
   permissions and read access to **Issues**, to list the labelled pull
   requests. Without it, tasks are disabled. Read access to **Checks** shows
@@ -489,6 +500,52 @@ The domains are:
   are not semantic versions, such as `latest` or `artifacthub.io`, are hidden
   until they are shown with a button. Without the GitHub App, the registry is
   unavailable.
+- **cleanup policies**: Delete old versions of artifacts, configured on the
+  registry page or via `/api/v1/cleanup-policies` and stored in the table
+  `cleanup_policies` of the database. The web interface derives the ID of a
+  new policy from its display name, such as `images-older-than-two-weeks`,
+  with a suffix if it is taken. A policy matches artifacts whose whole
+  name matches its RE2 pattern, such as `images/.*`; every artifact is
+  cleaned up by the first policy it matches, by priority and then by name.
+  A tagged version is deleted only if every condition that is set allows
+  it: it is older than `olderThan` hours, calendar days or calendar months
+  (`olderThanUnit`, days by default), it is not among the `keepLatest`
+  newest versions and, unless `includeDeployed` is set, it is not deployed.
+  At least one of `olderThan` and `keepLatest` must be set, and the
+  newest version is always kept. Deployed versions are those the repository
+  refers to: `ghcr.io/<owner>/<name>:<tag>` or `@<digest>` in any file,
+  `repository` and `tag` in YAML, Helm dependencies, the chart of release
+  files, the version and appVersion of `charts/<name>/Chart.yaml`, tags
+  without a repository in `deploy/`, and the latest stable release. Nothing is
+  deleted if the repository cannot be read. With a deleted version, its
+  referrers, such as `sha256-<hash>.sig`, and its untagged platforms and
+  attestations are deleted, unless a kept version references them; if the
+  manifests of a kept version cannot be read anonymously, untagged versions
+  are kept. Cleanups are `RegistryCleanup` [tasks](#architecture), which show
+  their progress per artifact: the plan records what to delete, one step per
+  artifact deletes its versions, then a step records the runs and a last step
+  indexes the artifacts again, so that a cleanup interrupted by a restart
+  resumes after the last artifact it cleaned up. They run one at a time. Every replica creates the cleanup of the
+  current hour every 5 minutes, under a task ID derived from the hour, so
+  that only the first one creates it. Dry runs only list the versions they
+  would delete. The last 5 runs of a policy are kept in the table
+  `cleanup_runs` and shown, from the start of the cleanup and with a link to
+  its task, in the Runs tab of its page, which also lists the cleanups of the
+  policy that are queued or still plan, and at
+  `/api/v1/cleanup-policies/{name}/runs`. A run of a policy can be scheduled
+  there, too, which creates a cleanup of only that policy, unless another
+  cleanup is queued. GitHub Apps cannot be granted the admin access to
+  packages that deleting versions requires, so a cleanup starts the workflow
+  [`delete-package-versions.yaml`](../../.github/workflows/delete-package-versions.yaml)
+  of the configuration repository per artifact, on the served branch, which
+  deletes the versions with the token of the workflow. It takes the package
+  and a comma-separated list of version IDs and stops at the first version it
+  cannot delete, so the untagged versions of a tagged version follow it. The
+  cleanup awaits the run of every artifact, which it finds by its name, and
+  then checks which versions are gone, reporting the others with a link to
+  the run. This requires the GitHub App to have write access to the
+  **Actions** permission and the configuration repository to have the
+  **Admin** role in the **Manage Actions access** of every package.
 
 ### Command line
 
@@ -586,16 +643,20 @@ whose `data` is the API resource they are about. The event types, channels
 and payloads are described by the AsyncAPI document
 [`pkg/eventbus/asyncapi.yaml`](../../pkg/eventbus/asyncapi.yaml).
 
-| Type                                        | Published when                                                              |
-| ------------------------------------------- | --------------------------------------------------------------------------- |
-| `dev.nicklasfrahm.up.revision.updated.v1`   | The served branch moved to a new commit.                                    |
-| `dev.nicklasfrahm.up.task.created.v1`       | The pull request of a task was opened.                                      |
-| `dev.nicklasfrahm.up.task.updated.v1`       | The pull request of a task was rebased, reopened or its auto-merge changed. |
-| `dev.nicklasfrahm.up.task.completed.v1`     | The pull request of a task was merged.                                      |
-| `dev.nicklasfrahm.up.task.failed.v1`        | A task failed or its pull request was closed.                               |
-| `dev.nicklasfrahm.up.task.canceled.v1`      | The base branch superseded a task.                                          |
-| `dev.nicklasfrahm.up.artifact.published.v1` | A version of an image or chart was pushed or tagged.                        |
-| `dev.nicklasfrahm.up.scan.completed.v1`     | The vulnerability scans of an artifact changed.                             |
+| Type                                           | Published when                                                              |
+| ---------------------------------------------- | --------------------------------------------------------------------------- |
+| `dev.nicklasfrahm.up.revision.updated.v1`      | The served branch moved to a new commit.                                    |
+| `dev.nicklasfrahm.up.task.created.v1`          | The pull request of a task was opened.                                      |
+| `dev.nicklasfrahm.up.task.updated.v1`          | The pull request of a task was rebased, reopened or its auto-merge changed. |
+| `dev.nicklasfrahm.up.task.completed.v1`        | The pull request of a task was merged.                                      |
+| `dev.nicklasfrahm.up.task.failed.v1`           | A task failed or its pull request was closed.                               |
+| `dev.nicklasfrahm.up.task.canceled.v1`         | The base branch superseded a task.                                          |
+| `dev.nicklasfrahm.up.artifact.published.v1`    | A version of an image or chart was pushed or tagged.                        |
+| `dev.nicklasfrahm.up.scan.completed.v1`        | The vulnerability scans of an artifact changed.                             |
+| `dev.nicklasfrahm.up.cleanuppolicy.set.v1`     | A cleanup policy was created or updated.                                    |
+| `dev.nicklasfrahm.up.cleanuppolicy.deleted.v1` | A cleanup policy was deleted.                                               |
+| `dev.nicklasfrahm.up.cleanup.started.v1`       | A cleanup started to apply the cleanup policies.                            |
+| `dev.nicklasfrahm.up.cleanup.completed.v1`     | The cleanup policies were applied.                                          |
 
 - **Transport:** Events are stored in the table `events` of the cache's
   database and announced with `NOTIFY up_events` in the same transaction.
@@ -630,7 +691,9 @@ and payloads are described by the AsyncAPI document
   changes, every replica records it and renders the pages showing it again. When a version of an artifact is published, one replica
   rebuilds the artifacts in the cache unless they were refreshed after the
   publication, which coalesces the packages of a release, and every replica
-  renders the pages of the registry again once they were rebuilt.
+  renders the pages of the registry again once they were rebuilt. The same
+  happens after a cleanup. When a cleanup policy changes or the policies were
+  applied, every replica renders them again.
 
 API clients stream all events as server-sent events from `GET /api/v1/events`,
 authenticated like the rest of the API. Every server-sent event is named

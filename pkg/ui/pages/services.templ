@@ -11,7 +11,7 @@ import (
 // Services lists all services.
 templ Services() {
 	@layouts.Base("Services", streamURL("services"), "services") {
-		@components.PageHeader(components.Trail("services", ""), atoms.IconBox, "Services", "The specific configuration of a container.") {
+		@components.PageHeader(components.Trail("services", ""), "Services", "The specific configuration of a container.") {
 			@atoms.Search("Search services", "#services")
 		}
 		@components.Panel("", nil) {
@@ -26,7 +26,7 @@ templ Services() {
 // query parameter selects the tab, which the stream renders as active.
 templ Service(name string, tab string) {
 	@layouts.Base(name, streamURL("services", name)+"?"+url.Values{components.TabParam: {tab}}.Encode(), "services") {
-		@components.PageHeader(components.Trail("services", name), atoms.IconBox, name, "")
+		@components.PageHeader(components.Trail("services", name), name, "")
 		<div class="detail">
 			<div class="detail-main" sse-swap="service-detail">
 				@atoms.Skeleton(4)

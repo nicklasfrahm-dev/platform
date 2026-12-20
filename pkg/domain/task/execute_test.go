@@ -112,13 +112,16 @@ func executedTests() []executedTest {
 			executor:     &fakeExecutor{plan: json.RawMessage(plan)},
 			wantPhase:    task.TaskPhaseCompleted,
 			wantExecuted: 1,
-			wantSteps:    []task.TaskStepPhase{task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded},
+			wantSteps: []task.TaskStepPhase{
+				task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded,
+			},
 		},
 		{
 			name:        "nothing to do",
 			executor:    &fakeExecutor{planErr: fmt.Errorf("%w: nodes run v1.14.8", task.ErrInvalid)},
 			wantPhase:   task.TaskPhaseFailed,
 			wantMessage: "failed to plan task: invalid task: nodes run v1.14.8",
+			wantSteps:   []task.TaskStepPhase{task.TaskStepPhaseFailed},
 		},
 		{
 			name:         "execution fails",
@@ -126,13 +129,16 @@ func executedTests() []executedTest {
 			wantPhase:    task.TaskPhaseFailed,
 			wantMessage:  "failed to execute task: " + errExecute.Error(),
 			wantExecuted: 1,
-			wantSteps:    []task.TaskStepPhase{task.TaskStepPhaseSucceeded, task.TaskStepPhaseFailed},
+			wantSteps: []task.TaskStepPhase{
+				task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded, task.TaskStepPhaseFailed,
+			},
 		},
 	}
 }
 
-// assertSteps checks that the steps of a task ended in the phases of
-// wantSteps, each started and completed.
+// assertSteps checks that the steps of a task, the step that planned it and
+// the planned steps, ended in the phases of wantSteps, each started and
+// completed.
 func (test executedTest) assertSteps(t *testing.T, got []task.TaskStep) {
 	t.Helper()
 
@@ -140,8 +146,10 @@ func (test executedTest) assertSteps(t *testing.T, got []task.TaskStep) {
 		t.Fatalf("got steps %+v, want phases %q", got, test.wantSteps)
 	}
 
+	steps := append([]task.TaskStep{{Name: "Plan", Target: talosSpec().Application}}, plannedSteps()...)
+
 	for i, step := range got {
-		want := plannedSteps()[i]
+		want := steps[i]
 		if step.Name != want.Name || step.Target != want.Target || step.Phase != test.wantSteps[i] ||
 			step.StartedAt == nil || step.CompletedAt == nil || step.CompletedAt.Before(*step.StartedAt) {
 			t.Fatalf("got step %d %+v, want %s %s %s, started and completed",
@@ -354,6 +362,14 @@ func (e *gatedExecutor) Execute(
 	return err //nolint:wrapcheck // The test compares the error of the step.
 }
 
+// executesFirstStep reports whether a task planned and runs the first step
+// of its plan.
+func executesFirstStep(got task.Task) bool {
+	return got.Status.Phase == task.TaskPhaseRunning && len(got.Status.Steps) == 2 &&
+		got.Status.Steps[0].Phase == task.TaskStepPhaseSucceeded &&
+		got.Status.Steps[1].Phase == task.TaskStepPhaseRunning && got.Status.Steps[1].StartedAt != nil
+}
+
 // TestCreateExecutedQueues checks that an executed task of an application
 // that is in progress is queued after it, while only one may wait.
 func TestCreateExecutedQueues(t *testing.T) {
@@ -368,11 +384,9 @@ func TestCreateExecutedQueues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The task shows the step that it executes while it runs.
-	waitForTask(t, service, first.Metadata.Name, func(got task.Task) bool {
-		return got.Status.Phase == task.TaskPhaseRunning && len(got.Status.Steps) == 1 &&
-			got.Status.Steps[0].Phase == task.TaskStepPhaseRunning && got.Status.Steps[0].StartedAt != nil
-	})
+	// The task shows the step that it executes while it runs, after the
+	// step that planned it.
+	waitForTask(t, service, first.Metadata.Name, executesFirstStep)
 
 	second, err := service.Create(t.Context(), talosSpec())
 	if err != nil {
@@ -396,4 +410,97 @@ func TestCreateExecutedQueues(t *testing.T) {
 			return got.Status.Phase == task.TaskPhaseCompleted
 		})
 	}
+}
+
+func TestCreateOnce(t *testing.T) {
+	t.Parallel()
+
+	executor := &fakeExecutor{plan: json.RawMessage(executedPlan)}
+	service := newService(t, &fakeStore{}, fakeDriver{},
+		task.WithExecutors(task.Executors{task.RegistryCleanup: executor}))
+	spec := task.TaskSpec{
+		Type:        task.RegistryCleanup,
+		Application: "registry",
+		Targets:     []task.TaskTarget{{Service: "images"}},
+	}
+
+	const name = "019b3c1e-8a00-7a2f-9c1d-5e2f3a4b6c7d"
+
+	created, err := service.CreateOnce(t.Context(), name, spec)
+	if err != nil || created.Metadata.Name != name {
+		t.Fatalf("CreateOnce() = %+v, %v, want task %s", created, err, name)
+	}
+
+	waitForTask(t, service, name, func(got task.Task) bool { return got.Status.Phase == task.TaskPhaseCompleted })
+
+	// The task exists, so it is neither created nor executed again.
+	again, err := service.CreateOnce(t.Context(), name, spec)
+	if err != nil || again.Status.Phase != task.TaskPhaseCompleted {
+		t.Fatalf("CreateOnce() = %+v, %v, want the completed task", again.Status, err)
+	}
+
+	executor.mu.Lock()
+	defer executor.mu.Unlock()
+
+	if len(executor.executed) != 1 {
+		t.Fatalf("executed %d times, want once", len(executor.executed))
+	}
+
+	// Names must be task IDs, which name their branches.
+	_, err = service.CreateOnce(t.Context(), "cleanup", spec)
+	if !errors.Is(err, task.ErrInvalid) {
+		t.Fatalf("CreateOnce() error = %v, want %v", err, task.ErrInvalid)
+	}
+
+	// Targets of a RegistryCleanup task have no keys.
+	spec.Targets[0].Key = "image.tag"
+
+	_, err = service.Create(t.Context(), spec)
+	if !errors.Is(err, task.ErrInvalid) || !strings.Contains(err.Error(), "have no keys") {
+		t.Fatalf("Create() error = %v, want %v for keys", err, task.ErrInvalid)
+	}
+}
+
+// gatedPlanner plans like its executor once gate is closed.
+type gatedPlanner struct {
+	*fakeExecutor
+
+	gate chan struct{}
+}
+
+func (p *gatedPlanner) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, error) {
+	select {
+	case <-ctx.Done():
+		return task.Plan{}, ctx.Err() //nolint:wrapcheck // The task fails with it.
+	case <-p.gate:
+	}
+
+	return p.fakeExecutor.Plan(ctx, spec)
+}
+
+// TestCreateExecutedShowsPlanning checks that an executed task shows that it
+// plans before the steps of its plan are known.
+func TestCreateExecutedShowsPlanning(t *testing.T) {
+	t.Parallel()
+
+	planner := &gatedPlanner{fakeExecutor: &fakeExecutor{plan: json.RawMessage(executedPlan)}, gate: make(chan struct{})}
+	service := newService(t, &fakeStore{}, fakeDriver{},
+		task.WithExecutors(task.Executors{task.TalosRollout: planner}))
+
+	created, err := service.Create(t.Context(), talosSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForTask(t, service, created.Metadata.Name, func(got task.Task) bool {
+		return len(got.Status.Steps) == 1 && got.Status.Steps[0].Name == "Plan" &&
+			got.Status.Steps[0].Phase == task.TaskStepPhaseRunning && got.Status.Steps[0].StartedAt != nil
+	})
+
+	close(planner.gate)
+
+	waitForTask(t, service, created.Metadata.Name, func(got task.Task) bool {
+		return got.Status.Phase == task.TaskPhaseCompleted && len(got.Status.Steps) == 3 &&
+			got.Status.Steps[0].Phase == task.TaskStepPhaseSucceeded
+	})
 }

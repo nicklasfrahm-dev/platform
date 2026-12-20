@@ -852,18 +852,6 @@ a.page-crumb:hover {
   min-width: 0;
 }
 
-/* The kind of objects a page shows, next to its title. */
-.page-icon {
-  display: grid;
-  flex: none;
-  color: var(--accent);
-}
-
-.page-icon .icon {
-  width: 36px;
-  height: 36px;
-}
-
 .page-title {
   font-size: 28px;
   font-weight: 700;
@@ -1249,6 +1237,187 @@ a.release-log-tag:hover {
   min-width: 0;
 }
 
+/* A stack spaces streamed content like the page, such as a tab bar and the
+   panels of its tabs. */
+.stack {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* Runs of a cleanup policy are rows of a table that expand to show what they
+   deleted below them. */
+.run-row {
+  cursor: pointer;
+}
+
+.run-row:hover {
+  background: var(--surface-hover);
+}
+
+.run-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.run-toggle .icon {
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--ease);
+}
+
+.run-row[aria-expanded="true"] .run-toggle .icon {
+  transform: none;
+}
+
+.run-detail > td {
+  padding: 4px 18px 16px 50px;
+  background: var(--surface-sunken);
+}
+
+/* Every run, and the cleanups that have no run yet, are a tbody of their own. */
+.runs-table tbody:not(:last-child) tr:last-child td {
+  border-bottom: 1px solid var(--border);
+}
+
+.run-body {
+  display: grid;
+  gap: 10px;
+}
+
+.run-label {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.run-versions {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.run-versions li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* The errors of a run are collapsed in its details, grouped by message with
+   the artifacts that failed below. */
+.run-errors {
+  margin: 0;
+  border: 1px solid var(--danger-border);
+  border-radius: var(--radius);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: 13px;
+}
+
+.run-errors > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.run-errors > summary::-webkit-details-marker {
+  display: none;
+}
+
+.run-errors > summary .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.run-errors > summary .icon:last-child {
+  margin-left: auto;
+  transform: rotate(-90deg);
+  transition: transform 120ms var(--ease);
+}
+
+.run-errors[open] > summary .icon:last-child {
+  transform: none;
+}
+
+.run-error-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 2px 12px 12px 36px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.run-error-message {
+  margin: 0;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.run-error-artifacts {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--text-secondary);
+  list-style: disc;
+}
+
+.run-error-artifacts li::marker {
+  color: var(--danger-fg);
+}
+
+.run-error-artifacts a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.run-error-artifacts a:hover {
+  color: var(--danger-fg);
+  text-decoration: underline;
+}
+
+.run-error-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--danger-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.run-error-count .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.run-schedule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.run-schedule-error {
+  color: var(--danger-fg);
+  font-size: 13px;
+}
+
 /* ==========================================================================
    Tabs
    ========================================================================== */
@@ -1457,6 +1626,302 @@ textarea.settings-input {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* ==========================================================================
+   Forms
+   ========================================================================== */
+
+.form {
+  display: grid;
+  gap: 18px;
+  padding: 16px 18px 18px;
+}
+
+/* Errors are swapped into the form; the empty container takes no space, so
+   that it does not add a gap above the first field. */
+.form-error:empty {
+  display: none;
+}
+
+.form-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.form-field-narrow .input {
+  max-width: 160px;
+}
+
+.form-label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.form-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* The ID of a policy is copied when it is clicked. The line keeps the
+   height of the copy button, so that it does not grow when the placeholder
+   is replaced while typing. */
+.form-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-height: 24px;
+}
+
+.form-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.form-group > legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
+
+.form-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+
+.form-check input {
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+/* A condition is a line of a form that its checkbox switches on, with its
+   values inline, such as "older than 14 days", and its hint below. */
+.form-condition {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.form-condition > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+/* Conditions that must all hold are joined by "and", under their
+   checkboxes. */
+.form-condition-and {
+  margin: -4px 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* The texts of a condition are labels of its checkbox. */
+.form-condition-text,
+.form-condition-hint {
+  cursor: pointer;
+}
+
+.form-condition-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 32px;
+}
+
+.form-condition-hint {
+  grid-column: 2;
+}
+
+.input.input-inline {
+  width: 72px;
+  height: 32px;
+}
+
+select.input.input-inline {
+  width: auto;
+  padding-right: 6px;
+}
+
+/* A dropdown is a select element that matches the interface: a button that
+   shows the selected option and a list of options below it. */
+.dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.input.dropdown-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: auto;
+  min-width: 104px;
+  padding: 0 8px 0 10px;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dropdown-trigger .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transition: transform 120ms var(--ease);
+}
+
+.dropdown-trigger[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.dropdown-trigger[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+
+.dropdown-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 20;
+  display: grid;
+  gap: 2px;
+  min-width: 100%;
+  margin: 0;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  list-style: none;
+}
+
+/* The menu is a grid while it is open, which would override the hidden
+   attribute that closes it. */
+.dropdown-menu[hidden] {
+  display: none;
+}
+
+.dropdown-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.dropdown-option:hover,
+.dropdown-option[data-active] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.dropdown-option .icon {
+  width: 14px;
+  height: 14px;
+  visibility: hidden;
+}
+
+.dropdown-option[aria-selected="true"] .icon {
+  visibility: visible;
+}
+
+.input:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  transition: border-color 120ms var(--ease), box-shadow 120ms var(--ease);
+}
+
+.input-mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.input:focus {
+  border-color: var(--accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ring);
+}
+
+.input[readonly] {
+  color: var(--muted);
+}
+
+/* Destructive actions use the colors of alerts. */
+.button-danger {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.button-danger:hover {
+  box-shadow: inset 0 0 0 1px var(--danger-border);
+}
+
+.match-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.match-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ==========================================================================
@@ -1755,9 +2220,6 @@ textarea.settings-input {
   color: var(--muted);
 }
 
-.entry-directory {
-  color: var(--accent);
-}
 
 .visibility-icon {
   display: inline-flex;
@@ -2363,48 +2825,12 @@ textarea.settings-input {
    Breadcrumbs
    ========================================================================== */
 
-.breadcrumbs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-  font-size: 13px;
-}
 
-.breadcrumb {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px;
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  text-decoration: none;
-}
 
-.breadcrumb:hover {
-  background: var(--surface-hover);
-  color: var(--text);
-}
 
-.breadcrumb:last-child {
-  color: var(--text);
-  font-weight: 600;
-}
 
-.breadcrumb .icon {
-  color: var(--accent);
-}
 
-.breadcrumb-separator {
-  display: grid;
-  color: var(--faint);
-}
 
-.breadcrumb-separator .icon {
-  width: 14px;
-  height: 14px;
-}
 
 /* ==========================================================================
    Responsive
@@ -3189,6 +3615,60 @@ textarea.settings-input {
 .search-placeholder {
   flex: 1;
   color: var(--faint);
+}
+
+/* The confirm dialog asks before requests such as deletions are sent. Its
+   body fills it, so that only clicks on the backdrop target the dialog. */
+.confirm {
+  width: min(440px, calc(100vw - 32px));
+  margin: 20vh auto auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
+}
+
+.confirm::backdrop {
+  background: rgba(10, 10, 10, 0.5);
+}
+
+.confirm-body {
+  display: grid;
+  gap: 8px;
+  padding: 20px;
+}
+
+.confirm-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.confirm-message {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.confirm-message strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* A quiet button next to a button that does something, such as Cancel. */
+.button-neutral {
+  background: var(--neutral-bg);
+  color: var(--text);
 }
 
 /* The palette is a modal dialog in the upper third of the window, like the

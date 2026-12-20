@@ -10,10 +10,16 @@
 
   // Morphing a streamed update would close the details that the viewer
   // opened, as the server never renders them open. Details marked with
-  // data-keep-open stay open or closed as the viewer left them.
+  // data-keep-open stay open or closed as the viewer left them, and so do
+  // the rows marked with data-keep-expanded, such as the runs of a cleanup
+  // policy, which only the server's first rendering expands.
   if (window.Idiomorph) {
     window.Idiomorph.defaults.callbacks.beforeAttributeUpdated = function (name, node) {
-      return !(name === "open" && node.hasAttribute("data-keep-open"));
+      if (name === "open" && node.hasAttribute("data-keep-open")) {
+        return false;
+      }
+
+      return !((name === "hidden" || name === "aria-expanded") && node.hasAttribute("data-keep-expanded"));
     };
   }
 
@@ -421,6 +427,256 @@
   });
 
   window.addEventListener("popstate", syncTabs);
+
+  // The inputs of a condition of a form, such as the number of days, are
+  // only used while its checkbox is checked, so they are disabled otherwise.
+  document.addEventListener("change", function (event) {
+    var checkbox = event.target.closest("[data-condition]");
+    if (!checkbox) {
+      return;
+    }
+
+    checkbox
+      .closest(".form-condition")
+      .querySelectorAll("input:not([data-condition]), select, button")
+      .forEach(function (input) {
+        input.disabled = !checkbox.checked;
+      });
+  });
+
+  // Dropdowns select one of a few options like a select element, following
+  // the select-only combobox pattern of WAI-ARIA: the focus stays on the
+  // button, which points at the active option with aria-activedescendant.
+  function dropdownOptions(dropdown) {
+    return Array.prototype.slice.call(dropdown.querySelectorAll('[role="option"]'));
+  }
+
+  function activateOption(dropdown, option) {
+    dropdownOptions(dropdown).forEach(function (candidate) {
+      candidate.toggleAttribute("data-active", candidate === option);
+    });
+
+    var trigger = dropdown.querySelector("[data-dropdown-trigger]");
+    if (option) {
+      trigger.setAttribute("aria-activedescendant", option.id);
+      option.scrollIntoView({ block: "nearest" });
+    } else {
+      trigger.removeAttribute("aria-activedescendant");
+    }
+  }
+
+  function openDropdown(dropdown) {
+    var trigger = dropdown.querySelector("[data-dropdown-trigger]");
+    if (trigger.disabled) {
+      return;
+    }
+
+    closeDropdowns(dropdown);
+    dropdown.querySelector("[data-dropdown-menu]").hidden = false;
+    trigger.setAttribute("aria-expanded", "true");
+    activateOption(dropdown, dropdown.querySelector('[aria-selected="true"]') || dropdownOptions(dropdown)[0]);
+  }
+
+  function closeDropdown(dropdown) {
+    dropdown.querySelector("[data-dropdown-menu]").hidden = true;
+    dropdown.querySelector("[data-dropdown-trigger]").setAttribute("aria-expanded", "false");
+    activateOption(dropdown, null);
+  }
+
+  // closeDropdowns closes all open dropdowns but except.
+  function closeDropdowns(except) {
+    document.querySelectorAll("[data-dropdown]").forEach(function (dropdown) {
+      if (dropdown !== except && !dropdown.querySelector("[data-dropdown-menu]").hidden) {
+        closeDropdown(dropdown);
+      }
+    });
+  }
+
+  function selectOption(dropdown, option) {
+    var input = dropdown.querySelector("[data-dropdown-value]");
+
+    dropdownOptions(dropdown).forEach(function (candidate) {
+      candidate.setAttribute("aria-selected", String(candidate === option));
+    });
+
+    dropdown.querySelector("[data-dropdown-label]").textContent = option.textContent.trim();
+
+    if (input.value !== option.dataset.value) {
+      input.value = option.dataset.value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    closeDropdown(dropdown);
+  }
+
+  document.addEventListener("click", function (event) {
+    var dropdown = event.target.closest("[data-dropdown]");
+    closeDropdowns(dropdown);
+
+    if (!dropdown) {
+      return;
+    }
+
+    var option = event.target.closest('[role="option"]');
+    if (option) {
+      selectOption(dropdown, option);
+      dropdown.querySelector("[data-dropdown-trigger]").focus();
+
+      return;
+    }
+
+    if (event.target.closest("[data-dropdown-trigger]")) {
+      if (dropdown.querySelector("[data-dropdown-menu]").hidden) {
+        openDropdown(dropdown);
+      } else {
+        closeDropdown(dropdown);
+      }
+    }
+  });
+
+  document.addEventListener("keydown", function (event) {
+    var trigger = event.target.closest("[data-dropdown-trigger]");
+    if (!trigger) {
+      return;
+    }
+
+    var dropdown = trigger.closest("[data-dropdown]");
+    var open = !dropdown.querySelector("[data-dropdown-menu]").hidden;
+    var options = dropdownOptions(dropdown);
+    var index = options.indexOf(dropdown.querySelector("[data-active]"));
+
+    switch (event.key) {
+      case "ArrowDown":
+      case "ArrowUp":
+        event.preventDefault();
+
+        if (!open) {
+          openDropdown(dropdown);
+
+          return;
+        }
+
+        var step = event.key === "ArrowDown" ? 1 : -1;
+        activateOption(dropdown, options[Math.min(Math.max(index + step, 0), options.length - 1)]);
+
+        return;
+      case "Home":
+      case "End":
+        if (open) {
+          event.preventDefault();
+          activateOption(dropdown, event.key === "Home" ? options[0] : options[options.length - 1]);
+        }
+
+        return;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+
+        if (open && index >= 0) {
+          selectOption(dropdown, options[index]);
+        } else if (!open) {
+          openDropdown(dropdown);
+        }
+
+        return;
+      case "Escape":
+        if (open) {
+          event.preventDefault();
+          closeDropdown(dropdown);
+        }
+
+        return;
+      case "Tab":
+        if (open) {
+          closeDropdown(dropdown);
+        }
+
+        return;
+    }
+  });
+
+  // Requests of elements with hx-confirm are confirmed in the dialog of the
+  // page instead of the native confirm of the browser. The request is only
+  // sent when the button that confirms submits the dialog; Escape, Cancel and
+  // clicks on the backdrop drop it.
+  var confirmDialog = document.querySelector("[data-confirm-dialog]");
+  var pendingRequest = null;
+
+  // showQuestion shows the question of a confirmation with its subject, such
+  // as the name of the policy, highlighted. It is built from text, so that the
+  // subject cannot add markup.
+  function showQuestion(target, question, subject) {
+    var at = subject ? question.indexOf(subject) : -1;
+
+    if (at < 0) {
+      target.textContent = question;
+
+      return;
+    }
+
+    var highlight = document.createElement("strong");
+    highlight.textContent = subject;
+
+    target.replaceChildren(question.slice(0, at), highlight, question.slice(at + subject.length));
+  }
+
+  document.addEventListener("htmx:confirm", function (event) {
+    if (!event.detail.question || !confirmDialog) {
+      return;
+    }
+
+    event.preventDefault();
+
+    var element = event.detail.elt;
+    var accept = confirmDialog.querySelector("[data-confirm-accept]");
+
+    confirmDialog.querySelector("[data-confirm-title]").textContent = element.dataset.confirmTitle || "Are you sure?";
+    showQuestion(confirmDialog.querySelector("[data-confirm-message]"), event.detail.question, element.dataset.confirmSubject);
+    accept.textContent = element.dataset.confirmLabel || "Confirm";
+    accept.classList.toggle("button-danger", "confirmDanger" in element.dataset);
+
+    pendingRequest = event.detail.issueRequest;
+    confirmDialog.showModal();
+  });
+
+  if (confirmDialog) {
+    confirmDialog.querySelector("form").addEventListener("submit", function (event) {
+      var request = pendingRequest;
+      pendingRequest = null;
+
+      if (request && event.submitter && event.submitter.value === "confirm") {
+        request(true);
+      }
+    });
+
+    confirmDialog.addEventListener("cancel", function () {
+      pendingRequest = null;
+    });
+
+    confirmDialog.addEventListener("click", function (event) {
+      if (event.target === confirmDialog) {
+        pendingRequest = null;
+        confirmDialog.close("cancel");
+      }
+    });
+  }
+
+  // Rows of runs show their details below them when they are clicked. Links
+  // and buttons in the details keep working.
+  document.addEventListener("click", function (event) {
+    var row = event.target.closest("[data-run-toggle]");
+    if (!row || (event.target.closest("a") && !event.target.closest(".run-toggle"))) {
+      return;
+    }
+
+    var detail = document.getElementById(row.dataset.runToggle);
+    if (!detail) {
+      return;
+    }
+
+    detail.hidden = !detail.hidden;
+    row.setAttribute("aria-expanded", String(!detail.hidden));
+  });
 
   // Tags that are not versions are hidden until they are shown. The choice is
   // kept while the server swaps in new content.

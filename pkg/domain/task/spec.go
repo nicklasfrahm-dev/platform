@@ -2,7 +2,6 @@ package task
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -56,7 +55,7 @@ func FormatTargets(targets []TaskTarget) string {
 // validateSpec checks that a task of a supported type can be created as
 // specified.
 func validateSpec(spec TaskSpec) error {
-	if !slices.Contains([]TaskType{ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade}, spec.Type) {
+	if !spec.Type.Valid() {
 		return fmt.Errorf("%w: unsupported type %q", ErrInvalid, spec.Type)
 	}
 
@@ -88,8 +87,8 @@ func validateTargets(spec TaskSpec) error {
 			return fmt.Errorf("%w: target without service", ErrInvalid)
 		}
 
-		if spec.Type == ChartUpgrade && target.Key != "" {
-			return fmt.Errorf("%w: %s targets name dependencies without keys", ErrInvalid, spec.Type)
+		if spec.Type != ChartRelease && target.Key != "" {
+			return fmt.Errorf("%w: %s targets have no keys", ErrInvalid, spec.Type)
 		}
 
 		if services[target.Service] {

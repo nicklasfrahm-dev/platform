@@ -19,7 +19,6 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
-	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/rollout"
 	"github.com/nicklasfrahm-dev/platform/pkg/webhook"
 )
@@ -60,6 +59,8 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 //   - Every replica renders the secrets again when one changed.
 //   - Every replica renders the cached resources again when any replica
 //     refreshed them.
+//   - Every replica renders the cleanup policies again when any replica
+//     changed or applied them.
 //   - One replica forwards a push to the ArgoCD instances of the clusters it
 //     affects, if argoCD is not nil.
 //   - One replica rolls out the clusters a push changes, if rollouts is not
@@ -67,12 +68,9 @@ func openBus(ctx context.Context, cfg *config, logger *slog.Logger) (*eventbus.P
 func subscribe(
 	bus *eventbus.Postgres,
 	configService *configuration.Service,
-	warmers []warmer,
+	domains caches,
 	taskService *task.Service,
 	secretService *secret.Service,
-	artifacts *registry.Cache,
-	refreshes *pubsub.Broker[struct{}],
-	scans *vulnerability.Service,
 	argoCD *argocd.Notifier,
 	rollouts *rollout.Handler,
 ) error {
@@ -91,7 +89,7 @@ func subscribe(
 				return sync(ctx, evt)
 			},
 		},
-		{Name: "warm-caches", Types: revisions, Delivery: eventbus.Exclusive, Handler: warmCaches(sync, warmers)},
+		{Name: "warm-caches", Types: revisions, Delivery: eventbus.Exclusive, Handler: warmCaches(sync, domains.warmers())},
 		{Name: "rebase-tasks", Types: revisions, Delivery: eventbus.Exclusive, Handler: rebaseTasks(sync, taskService)},
 		{Name: "invalidate-tasks", Types: task.EventTypes, Delivery: eventbus.Broadcast, Handler: observeTasks(taskService)},
 		{
@@ -105,7 +103,7 @@ func subscribe(
 			Types:    cache.EventTypes,
 			Delivery: eventbus.Broadcast,
 			Handler: func(context.Context, event.Event) error {
-				refreshes.Publish(struct{}{})
+				domains.refreshes.Publish(struct{}{})
 
 				return nil
 			},
@@ -113,7 +111,8 @@ func subscribe(
 	}
 
 	subscriptions = slices.Concat(subscriptions, pullRequestSubscriptions(taskService),
-		artifactSubscriptions(artifacts), scanSubscriptions(scans), argoCDSubscriptions(argoCD),
+		artifactSubscriptions(domains.cachedArtifacts()), policySubscriptions(domains.policies),
+		scanSubscriptions(domains.scans), argoCDSubscriptions(argoCD),
 		rolloutSubscriptions(rollouts))
 
 	for _, sub := range subscriptions {
@@ -187,9 +186,25 @@ func rolloutSubscriptions(rollouts *rollout.Handler) []eventbus.Subscription {
 	}}
 }
 
-// artifactSubscriptions refresh the artifacts when a version was published:
-// one replica rebuilds them in the cache, which all replicas share, and every
-// replica renders the pages showing them again once they were rebuilt.
+// policySubscriptions render the cleanup policies again on every replica when
+// any replica changed or applied them.
+func policySubscriptions(policies *registry.Policies) []eventbus.Subscription {
+	return []eventbus.Subscription{{
+		Name:     "render-cleanup-policies",
+		Types:    registry.PolicyEventTypes,
+		Delivery: eventbus.Broadcast,
+		Handler: func(context.Context, event.Event) error {
+			policies.Invalidate()
+
+			return nil
+		},
+	}}
+}
+
+// artifactSubscriptions refresh the artifacts when a version was published or
+// versions were cleaned up: one replica rebuilds them in the cache, which all
+// replicas share, and every replica renders the pages showing them again once
+// they were rebuilt.
 // Publications that the cache was already refreshed after, such as the other
 // packages of a release, are coalesced. Without artifacts, there are none.
 func artifactSubscriptions(artifacts *registry.Cache) []eventbus.Subscription {
@@ -197,7 +212,7 @@ func artifactSubscriptions(artifacts *registry.Cache) []eventbus.Subscription {
 		return nil
 	}
 
-	published := []string{registry.EventArtifactPublished}
+	published := []string{registry.EventArtifactPublished, registry.EventCleanupCompleted}
 
 	return []eventbus.Subscription{
 		{
@@ -369,8 +384,7 @@ func startBus(
 	argoCD := newArgoCDNotifier(cfg, configService, logger)
 	rollouts := newRolloutHandler(cfg, configService, secretService, taskService, logger)
 
-	err := subscribe(bus, configService, warmers, taskService, secretService, domains.cachedArtifacts(),
-		domains.refreshes, domains.scans, argoCD, rollouts)
+	err := subscribe(bus, configService, domains, taskService, secretService, argoCD, rollouts)
 	if err != nil {
 		return nil, err
 	}

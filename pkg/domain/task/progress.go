@@ -15,6 +15,15 @@ import (
 // progress of their steps. Workflows that planned before it record none.
 const stepsPatch = "task-steps"
 
+// planStepPatch is the patch of the workflow of executed tasks that shows
+// their planning as their first step, so that a task that plans shows its
+// progress before the steps of its plan are known. Workflows that planned
+// before it show no such step.
+const planStepPatch = "task-plan-step"
+
+// planStepName is the name of the step of an executed task that plans it.
+const planStepName = "Plan"
+
 // stepProgress records the progress of the steps of an executed task, each
 // in a step of its workflow that records and publishes the task, so that all
 // replicas show it.
@@ -25,6 +34,9 @@ type stepProgress struct {
 	task *Task
 	// enabled reports whether the workflow took the stepsPatch.
 	enabled bool
+	// offset is the index of the first step of the plan in the steps of the
+	// task, which follow the step that planned it, if any.
+	offset int
 }
 
 var _ Progress = (*stepProgress)(nil)
@@ -37,7 +49,9 @@ func (p *stepProgress) Start(ctx workflow.Context, index int) error {
 		return nil
 	}
 
-	if index < 0 || index >= len(p.task.Status.Steps) {
+	step := index + p.offset
+
+	if index < 0 || step >= len(p.task.Status.Steps) {
 		p.service.logger.WarnContext(ctx, "Skipped progress of unplanned step",
 			slog.String("id", p.task.Metadata.Name),
 			slog.Int("step", index),
@@ -54,7 +68,7 @@ func (p *stepProgress) Start(ctx workflow.Context, index int) error {
 		now := p.service.now()
 
 		task := *p.task
-		task.Status.Steps = startStep(task.Status.Steps, index, now)
+		task.Status.Steps = startStep(task.Status.Steps, step, now)
 		task.Status.UpdatedAt = now
 
 		_, err := p.service.put(ctx, task)
@@ -72,7 +86,7 @@ func (p *stepProgress) Start(ctx workflow.Context, index int) error {
 
 	// A resumed workflow replays the step without running it, so the task
 	// of the workflow is updated from its output.
-	p.task.Status.Steps = startStep(p.task.Status.Steps, index, startedAt)
+	p.task.Status.Steps = startStep(p.task.Status.Steps, step, startedAt)
 	p.task.Status.UpdatedAt = startedAt
 
 	return nil

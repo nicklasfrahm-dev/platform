@@ -10,7 +10,7 @@ import (
 // lines of asset labels.
 templ Settings() {
 	@layouts.Base("Settings", streamURL("settings"), "settings") {
-		@components.PageHeader(components.Trail("settings", ""), atoms.IconSettings, "Settings", "Stored in this browser.")
+		@components.PageHeader(components.Trail("settings", ""), "Settings", "Stored in this browser.")
 		@components.IconPanel(atoms.IconPrinter, "Asset labels", nil) {
 			@components.LabelSettings()
 		}

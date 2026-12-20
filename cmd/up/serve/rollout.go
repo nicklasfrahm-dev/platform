@@ -55,7 +55,7 @@ func rolloutExecutors(
 	logger *slog.Logger,
 ) task.Executors {
 	if !rolloutEnabled(cfg) || !secretService.Enabled() {
-		return nil
+		return task.Executors{}
 	}
 
 	return task.Executors{

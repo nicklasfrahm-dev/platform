@@ -37,6 +37,11 @@ func TaskURL(id string) templ.SafeURL {
 	return templ.URL(TasksURL + "/" + url.PathEscape(id))
 }
 
+// TaskRetryURL returns where a failed task is retried.
+func TaskRetryURL(id string) templ.SafeURL {
+	return templ.URL(string(TaskURL(id)) + "/retry")
+}
+
 // ConfigurationURL returns the UI page of a configuration directory.
 func ConfigurationURL(dir string) templ.SafeURL {
 	return templ.URL(path.Join("/app/configuration", dir) + "/")

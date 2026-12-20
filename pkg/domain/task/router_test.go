@@ -76,3 +76,61 @@ func TestRouterGetTaskStatusNotFound(t *testing.T) {
 		t.Fatalf("got status %d, want 404", code)
 	}
 }
+
+func TestRouterRetryTask(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		recorded []task.Task
+		code     int
+	}{
+		{
+			name:     "failed task",
+			recorded: []task.Task{retryRecord(retriedTask, upgradeSpec(target), task.TaskPhaseFailed)},
+			code:     http.StatusCreated,
+		},
+		{
+			name:     "running task",
+			recorded: []task.Task{retryRecord(retriedTask, upgradeSpec(target), task.TaskPhaseRunning)},
+			code:     http.StatusUnprocessableEntity,
+		},
+		{
+			name: "equal task running",
+			recorded: []task.Task{
+				retryRecord(retriedTask, upgradeSpec(target), task.TaskPhaseFailed),
+				retryRecord(equalTask, upgradeSpec(target), task.TaskPhaseRunning),
+			},
+			code: http.StatusConflict,
+		},
+		{name: "unknown task", code: http.StatusNotFound},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			records := task.NewMemoryRecords()
+			for _, recorded := range testCase.recorded {
+				_, err := records.Put(t.Context(), recorded)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			service := newRecordingService(t, &fakeStore{}, records, fakeDriver{})
+
+			var retried task.Task
+
+			code := serve(t, service, http.MethodPost, "/api/v1/tasks/"+retriedTask+"/retry", "", &retried)
+			if code != testCase.code {
+				t.Fatalf("got status %d, want %d", code, testCase.code)
+			}
+
+			created := code == http.StatusCreated
+			if created && (retried.Metadata.Name == retriedTask || retried.Status.Phase != task.TaskPhaseOpen) {
+				t.Fatalf("got %+v, want a new open task", retried)
+			}
+		})
+	}
+}

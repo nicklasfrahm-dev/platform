@@ -111,8 +111,9 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 }
 
 // TaskDetail describes a task and its pull request, or the commit that it
-// rolls out.
-templ TaskDetail(t task.Task) {
+// rolls out. Failed tasks offer to retry them. Without enabled, tasks cannot
+// be retried.
+templ TaskDetail(t task.Task, enabled bool) {
 	<div class="detail">
 		<div class="detail-main">
 			if t.Status.Message != "" {
@@ -122,6 +123,9 @@ templ TaskDetail(t task.Task) {
 						<p class="alert-title">Task failed</p>
 						<p class="alert-message">{ t.Status.Message }</p>
 					</div>
+					if t.Status.Phase == task.TaskPhaseFailed {
+						@retryTaskAction(t, enabled)
+					}
 				</div>
 			}
 			if t.Spec.Type == task.TalosRollout {
@@ -366,6 +370,31 @@ templ activeTaskAction(t task.Task, verb string) {
 			<span>{ verb } in <span class="mono">{ t.Metadata.Name }</span></span>
 			@phaseBadge(t.Status.Phase)
 		</a>
+	}
+}
+
+// retryTaskAction retries a failed task, which shows the new task. Errors,
+// such as an equal task in progress, are shown above the task.
+templ retryTaskAction(t task.Task, enabled bool) {
+	if enabled {
+		<form
+			class="alert-action"
+			method="post"
+			action={ TaskRetryURL(t.Metadata.Name) }
+			hx-post={ string(TaskRetryURL(t.Metadata.Name)) }
+			hx-target={ "#" + TaskErrorID }
+			hx-disabled-elt="find button"
+		>
+			<button class="button button-small" type="submit" title="Plan the task again and run it as a new task.">
+				@atoms.Icon(atoms.IconRetry)
+				<span>Retry</span>
+			</button>
+		</form>
+	} else {
+		<button class="button button-small alert-action" type="button" disabled title="Tasks require a GitHub App.">
+			@atoms.Icon(atoms.IconRetry)
+			<span>Retry</span>
+		</button>
 	}
 }
 

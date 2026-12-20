@@ -19,6 +19,10 @@ const (
 	firstGroup  = `id="step-group-0"`
 	secondGroup = `id="step-group-3"`
 	anyGroup    = "step-group"
+	// rolledCluster is the cluster that the tasks roll out.
+	rolledCluster = "prd-cph02"
+	// retryLabel is the label of the button that retries a task.
+	retryLabel = ">Retry<"
 )
 
 // stepsProgressTest is a task with steps in phases and what its progress
@@ -74,13 +78,13 @@ func TestTaskDetailStepsProgress(t *testing.T) {
 
 			rollout := task.Task{
 				Metadata: meta.ObjectMeta{Name: "01a289f2-8dab-78bb-818c-3d92a722c43c"},
-				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: "prd-cph02"},
+				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: rolledCluster},
 				Status:   task.TaskStatus{Phase: task.TaskPhaseRunning, Steps: steps},
 			}
 
 			var html strings.Builder
 
-			err := components.TaskDetail(rollout).Render(t.Context(), &html)
+			err := components.TaskDetail(rollout, true).Render(t.Context(), &html)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -185,13 +189,13 @@ func TestTaskDetailStepGroups(t *testing.T) {
 
 			rollout := task.Task{
 				Metadata: meta.ObjectMeta{Name: "01a289f2-8dab-78bb-818c-3d92a722c43c"},
-				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: "prd-cph02"},
+				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: rolledCluster},
 				Status:   task.TaskStatus{Phase: task.TaskPhaseRunning, Steps: test.steps},
 			}
 
 			var html strings.Builder
 
-			err := components.TaskDetail(rollout).Render(t.Context(), &html)
+			err := components.TaskDetail(rollout, true).Render(t.Context(), &html)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,6 +221,66 @@ func TestTaskDetailStepGroups(t *testing.T) {
 				}
 
 				last = at
+			}
+		})
+	}
+}
+
+// TestTaskDetailRetry checks that only failed tasks offer to retry them, and
+// that the button is disabled without a GitHub App.
+func TestTaskDetailRetry(t *testing.T) {
+	t.Parallel()
+
+	const (
+		taskID = "01a289f2-8dab-78bb-818c-3d92a722c43c"
+		action = `hx-post="/app/tasks/` + taskID + `/retry"`
+	)
+
+	tests := []struct {
+		name    string
+		phase   task.TaskPhase
+		enabled bool
+		want    []string
+		notWant []string
+	}{
+		{name: "failed", phase: task.TaskPhaseFailed, enabled: true, want: []string{action, retryLabel}},
+		{
+			name:    "failed without GitHub App",
+			phase:   task.TaskPhaseFailed,
+			want:    []string{retryLabel, `disabled title="Tasks require a GitHub App."`},
+			notWant: []string{action},
+		},
+		{name: "canceled", phase: task.TaskPhaseCanceled, enabled: true, notWant: []string{retryLabel}},
+		{name: "running", phase: task.TaskPhaseRunning, enabled: true, notWant: []string{retryLabel}},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollout := task.Task{
+				Metadata: meta.ObjectMeta{Name: taskID},
+				Spec:     task.TaskSpec{Type: task.TalosRollout, Application: rolledCluster},
+				Status:   task.TaskStatus{Phase: test.phase, Message: "failed to upgrade alpaca"},
+			}
+
+			var html strings.Builder
+
+			err := components.TaskDetail(rollout, test.enabled).Render(t.Context(), &html)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, want := range test.want {
+				if !strings.Contains(html.String(), want) {
+					t.Errorf("task does not contain %q:\n%s", want, html.String())
+				}
+			}
+
+			for _, notWant := range test.notWant {
+				if strings.Contains(html.String(), notWant) {
+					t.Errorf("task contains %q:\n%s", notWant, html.String())
+				}
 			}
 		})
 	}

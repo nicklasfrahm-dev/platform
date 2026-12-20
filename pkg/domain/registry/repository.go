@@ -53,6 +53,10 @@ var (
 	ErrNotConfigured = errors.New("the registry requires a GitHub App, configure UP_GITHUB_APP_ID")
 	// ErrRequest is returned if the GitHub API answers with an unexpected status.
 	ErrRequest = errors.New("GitHub API request failed")
+	// ErrDeleteRefused is returned if GitHub does not delete a version that
+	// exists. It answers 404 Not Found if the GitHub App lacks admin access
+	// to the package, as if the version did not exist.
+	ErrDeleteRefused = errors.New("GitHub refused to delete the version")
 	// errNotGitHub is returned if the configuration repository is not hosted
 	// on GitHub.
 	errNotGitHub = errors.New("configuration repository is not a GitHub repository")
@@ -243,7 +247,9 @@ func (r *Repository) Versions(ctx context.Context, name string) (*VersionState, 
 }
 
 // DeleteVersion deletes a version of a package of owner by its ID. GitHub
-// refuses to delete the last version of a package.
+// refuses to delete the last version of a package. A version that is already
+// gone fails with an error wrapping errMissing, and one that GitHub refuses
+// to delete with ErrDeleteRefused.
 func (r *Repository) DeleteVersion(ctx context.Context, owner, name string, versionID int64) error {
 	token, err := r.tokens.Token(ctx)
 	if err != nil {
@@ -254,11 +260,28 @@ func (r *Repository) DeleteVersion(ctx context.Context, owner, name string, vers
 		"/versions/" + strconv.FormatInt(versionID, 10)
 
 	err = r.do(ctx, http.MethodDelete, token, endpoint, nil)
+	if errors.Is(err, errMissing) {
+		err = r.refused(ctx, token, endpoint)
+	}
+
 	if err != nil {
 		return fmt.Errorf("failed to delete version %d of %s: %w", versionID, name, err)
 	}
 
 	return nil
+}
+
+// refused tells a version that GitHub refused to delete, as it still exists,
+// from one that is gone, after GitHub answered 404 Not Found to deleting the
+// version at endpoint.
+func (r *Repository) refused(ctx context.Context, token, endpoint string) error {
+	err := r.get(ctx, token, endpoint, nil)
+	if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("%w: it exists, but GitHub answers 404 Not Found to deleting it, "+
+		"which it does if the GitHub App lacks admin access to the package", ErrDeleteRefused)
 }
 
 // attachedPackage reads a package and its newest versions. It reports whether

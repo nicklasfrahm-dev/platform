@@ -285,3 +285,25 @@ func TestTaskDetailRetry(t *testing.T) {
 		})
 	}
 }
+
+func TestPlainTitle(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		title string
+		want  string
+	}{
+		{title: "feat(charts): upgrade dependencies of dex", want: "Upgrade dependencies of dex"},
+		{title: "fix!: drop support for v1", want: "Drop support for v1"},
+		{title: "feat(config): upgrade prd-cph02 to talos v1.14.8 (#623)", want: "Upgrade prd-cph02 to talos v1.14.8 (#623)"},
+		{title: "Roll out prd-cph02", want: "Roll out prd-cph02"},
+		{title: "Merge branch main: update", want: "Merge branch main: update"},
+		{title: "feat: ", want: "feat: "},
+	}
+
+	for _, test := range tests {
+		if got := components.PlainTitle(test.title); got != test.want {
+			t.Errorf("PlainTitle(%q) = %q, want %q", test.title, got, test.want)
+		}
+	}
+}

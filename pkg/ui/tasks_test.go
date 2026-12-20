@@ -23,6 +23,10 @@ const doneTask = "019af5d2-3c4e-7a1b-9c2d-000000000001"
 // dexPullRequest is the title of the pull requests of the fake tasks.
 const dexPullRequest = "feat(charts): upgrade dependencies of dex"
 
+// dexTitle is the title that the fake tasks show for their pull requests,
+// without the type and scope of the conventional commit.
+const dexTitle = "Upgrade dependencies of dex"
+
 // runningTask is the next task the fake creates or that is running.
 const runningTask = "019af5d2-3c4e-7a1b-9c2d-000000000002"
 
@@ -300,7 +304,7 @@ func TestTaskTableTitles(t *testing.T) {
 	}})
 
 	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
-	for _, want := range []string{dexPullRequest, "Upgrade the dependencies of dex"} {
+	for _, want := range []string{dexTitle, "Upgrade the dependencies of dex"} {
 		if !strings.Contains(data, want) {
 			t.Errorf("tasks do not contain %q:\n%s", want, data)
 		}
@@ -474,7 +478,10 @@ func TestTaskRollouts(t *testing.T) {
 	// A rollout is titled by its commit, or by what it does until it
 	// planned one.
 	_, list := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
-	for _, want := range []string{commit.Title, commit.Url, ">9f2c1e4<", "Roll out " + rolledCluster} {
+	// The type and scope of the conventional commit are left out.
+	for _, want := range []string{
+		"Upgrade prd-cph02 to talos v1.14.8", commit.Url, ">9f2c1e4<", "Roll out " + rolledCluster,
+	} {
 		if !strings.Contains(list, want) {
 			t.Errorf("tasks do not contain %q:\n%s", want, list)
 		}

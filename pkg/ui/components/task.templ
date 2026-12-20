@@ -1,10 +1,13 @@
 package components
 
 import (
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
@@ -696,17 +699,36 @@ func targetsLabel(taskType task.TaskType) string {
 }
 
 // taskTitle is the title of a task's pull request, or of the commit that it
-// rolls out, or what the task does if it has neither.
+// rolls out, or what the task does if it has neither, like the summary
+// without the type and scope of a conventional commit.
 func taskTitle(t task.Task) string {
 	if t.Status.PullRequest != nil && t.Status.PullRequest.Title != "" {
-		return t.Status.PullRequest.Title
+		return plainTitle(t.Status.PullRequest.Title)
 	}
 
 	if t.Status.Commit != nil && t.Status.Commit.Title != "" {
-		return t.Status.Commit.Title
+		return plainTitle(t.Status.Commit.Title)
 	}
 
 	return taskSummary(t)
+}
+
+// conventionalPrefix matches the type and scope of a conventional commit,
+// such as "feat(charts): " or "fix!: ".
+var conventionalPrefix = regexp.MustCompile(`^[a-z]+(\([^()]*\))?!?: +`) //nolint:gochecknoglobals // Compiled once.
+
+// plainTitle returns the description of a conventional commit title, such as
+// "Upgrade dex to 2.45.0" for "feat(charts): upgrade dex to 2.45.0", starting
+// with a capital letter. Other titles are returned as they are.
+func plainTitle(title string) string {
+	description := conventionalPrefix.ReplaceAllString(title, "")
+	if description == title || description == "" {
+		return title
+	}
+
+	first, size := utf8.DecodeRuneInString(description)
+
+	return string(unicode.ToUpper(first)) + description[size:]
 }
 
 // taskSummary describes what a task does.

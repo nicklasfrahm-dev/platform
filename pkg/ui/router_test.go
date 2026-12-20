@@ -575,7 +575,7 @@ func TestStreams(t *testing.T) {
 		{path: "/app/events/machines/nope", events: []string{evError}, want: notFound},
 		{path: "/app/events/charts", events: []string{charts}, want: appVersion},
 		{path: "/app/events/charts/dex", events: []string{"chart"}, want: "0.25.0"},
-		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexPullRequest},
+		{path: "/app/events/tasks", events: []string{"tasks"}, want: dexTitle},
 		{path: "/app/events/tasks/" + doneTask, events: []string{"task", "title"}, want: dexPullRequest},
 		{path: "/app/events/tasks/nope", events: []string{evError}, want: notFound},
 		{path: registryStream, events: []string{evArtifacts}, want: dexReference},

@@ -314,7 +314,8 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/tasks/{id}", page(func(req *http.Request) templ.Component {
 		return pages.Task(req.PathValue("id"))
 	}))
-	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges))
+	// Cleanups show the runs they recorded.
+	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges, r.policyChanges))
 	mux.Handle("POST /app/tasks/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.retryTask)))
 }
 
@@ -827,8 +828,14 @@ func (r *Router) taskDetail(ctx context.Context, req *http.Request) ([]fragment,
 		return nil, err //nolint:wrapcheck // Rendered for the user as is.
 	}
 
+	component := components.TaskDetail(detail, r.tasks.Enabled())
+	if detail.Spec.Type == task.RegistryCleanup {
+		component = components.CleanupTaskDetail(detail, r.tasks.Enabled(),
+			r.cleanupResults(ctx, detail.Metadata.Name))
+	}
+
 	return []fragment{
-		{event: "task", component: components.TaskDetail(detail, r.tasks.Enabled())},
+		{event: "task", component: component},
 		{event: "title", component: components.TaskTitle(detail)},
 	}, nil
 }

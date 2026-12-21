@@ -1245,45 +1245,32 @@ a.release-log-tag:hover {
   min-width: 0;
 }
 
-/* Runs of a cleanup policy are rows of a table that expand to show what they
-   deleted below them. */
-.run-row {
-  cursor: pointer;
+/* The results of a cleanup are shown per policy on the page of its task. */
+.run-result {
+  display: grid;
+  gap: 10px;
 }
 
-.run-row:hover {
-  background: var(--surface-hover);
+.run-result + .run-result {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 
-.run-toggle {
-  display: inline-flex;
-  padding: 2px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
-  color: var(--muted);
-  cursor: pointer;
+.run-result-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
 }
 
-.run-toggle .icon {
-  width: 16px;
-  height: 16px;
-  transform: rotate(-90deg);
-  transition: transform 120ms var(--ease);
-}
-
-.run-row[aria-expanded="true"] .run-toggle .icon {
-  transform: none;
-}
-
-.run-detail > td {
-  padding: 4px 18px 16px 50px;
-  background: var(--surface-sunken);
-}
-
-/* Every run, and the cleanups that have no run yet, are a tbody of their own. */
-.runs-table tbody:not(:last-child) tr:last-child td {
-  border-bottom: 1px solid var(--border);
+/* The button that schedules a run stays clickable above the link that
+   stretches over the row of its policy. */
+.row-link .run-schedule {
+  position: relative;
+  z-index: 1;
 }
 
 .run-body {

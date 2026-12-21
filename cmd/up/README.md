@@ -526,8 +526,8 @@ The domains are:
   artifact deletes its versions, then a step records the runs and a last step
   indexes the artifacts again, so that a cleanup interrupted by a restart
   resumes after the last artifact it cleaned up. They run one at a time. Every replica creates the cleanup of the
-  current hour every 5 minutes, under a task ID derived from the hour, so
-  that only the first one creates it. Dry runs only list the versions they
+  current day, from midnight UTC, every 5 minutes, under a task ID derived
+  from the day, so that only the first one creates it. Dry runs only list the versions they
   would delete. The last 5 runs of a policy are kept in the table
   `cleanup_runs` and shown, from the start of the cleanup and with a link to
   its task, in the Runs tab of its page, which also lists the cleanups of the

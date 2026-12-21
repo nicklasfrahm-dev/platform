@@ -186,7 +186,7 @@ type CleanupPolicy struct {
 	Metadata ObjectMeta `json:"metadata"`
 
 	// Spec Which tagged versions of the artifacts matching the pattern are deleted
-	// by the hourly cleanup. A version is deleted only if every condition
+	// by the daily cleanup. A version is deleted only if every condition
 	// that is set allows it, and the newest version of an artifact is always
 	// kept. At least one of olderThan and keepLatest must be set.
 	// Untagged versions, such as the platforms of a multi-platform image,
@@ -209,7 +209,7 @@ type CleanupPolicyList struct {
 }
 
 // CleanupPolicySpec Which tagged versions of the artifacts matching the pattern are deleted
-// by the hourly cleanup. A version is deleted only if every condition
+// by the daily cleanup. A version is deleted only if every condition
 // that is set allows it, and the newest version of an artifact is always
 // kept. At least one of olderThan and keepLatest must be set.
 // Untagged versions, such as the platforms of a multi-platform image,
@@ -345,7 +345,7 @@ type Problem struct {
 // SetCleanupPolicyRequest defines model for SetCleanupPolicyRequest.
 type SetCleanupPolicyRequest struct {
 	// Spec Which tagged versions of the artifacts matching the pattern are deleted
-	// by the hourly cleanup. A version is deleted only if every condition
+	// by the daily cleanup. A version is deleted only if every condition
 	// that is set allows it, and the newest version of an artifact is always
 	// kept. At least one of olderThan and keepLatest must be set.
 	// Untagged versions, such as the platforms of a multi-platform image,

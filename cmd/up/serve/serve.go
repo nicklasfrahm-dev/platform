@@ -569,7 +569,7 @@ func newPolicies(
 }
 
 // startCleanup creates the task that applies the cleanup policies to the
-// artifacts once per hour, unless scheduler is nil. The returned function
+// artifacts once per day, unless scheduler is nil. The returned function
 // stops creating them and waits until it stopped.
 func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler) func() {
 	if scheduler == nil {

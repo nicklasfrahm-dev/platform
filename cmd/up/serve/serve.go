@@ -147,7 +147,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 		Publisher: bus,
 	})
 	domains.cleanup = newCleanup(stores.policies, configService, domains, bus, logger)
-	domains.scans = vulnerability.NewService(stores.scans)
+	domains.scans, domains.scanLoop = newScans(cfg, logger, stores.scans, domains.artifacts, bus)
 
 	taskService, secretService, stopWorkflows, err := newWorkflowServices(ctx, cfg, app, configService, domains,
 		task.NewPostgresRecords(stores.cache.Pool()), logger, bus, fence)
@@ -305,6 +305,9 @@ type caches struct {
 	// scans serves the vulnerability scans of the images, which are stored
 	// in the database instead of a cache.
 	scans *vulnerability.Service
+	// scanLoop scans the images in the background, or is nil if scanning is
+	// disabled.
+	scanLoop *vulnerability.Loop
 }
 
 // registerAPI registers the API routes of every domain on mux.
@@ -500,6 +503,46 @@ func openStore(ctx context.Context, cfg *config) (*cache.Postgres, error) {
 	}
 
 	return store, nil
+}
+
+// newScans serves the vulnerability scans from store and, if scanning is
+// enabled, creates the loop that scans the images in the background. Up still
+// starts if the scanner cannot be created, without scanning.
+func newScans(
+	cfg *config,
+	logger *slog.Logger,
+	store *vulnerability.Postgres,
+	artifacts registry.Reader,
+	publisher eventbus.Publisher,
+) (*vulnerability.Service, *vulnerability.Loop) {
+	service := vulnerability.NewService(store)
+
+	if !cfg.Scan.Enabled {
+		return service, nil
+	}
+
+	if scannerName == "" {
+		logger.Warn("Scanning images is enabled, but up was built without a scanner, build it with -tags scanner")
+
+		return service, nil
+	}
+
+	scanner, err := scanners.New(scannerName, store, cfg.Scan.Dir)
+	if err != nil {
+		logger.Error("Failed to create scanner, images are not scanned", slog.Any("error", err))
+
+		return service, nil
+	}
+
+	loop := vulnerability.NewLoop(scanner, store, artifacts, registry.NewSizes(registry.DefaultRegistryURL),
+		vulnerability.LoopOptions{
+			Interval:     cfg.Scan.Interval,
+			MaxImageSize: cfg.Scan.MaxImageSize,
+			Publisher:    publisher,
+			Logger:       logger.With(slog.String("scanner", scanner.Name())),
+		})
+
+	return service, loop
 }
 
 // openScanStore connects to the database that stores the vulnerability scans

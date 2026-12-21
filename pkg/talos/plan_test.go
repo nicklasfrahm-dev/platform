@@ -23,6 +23,12 @@ const (
 	cpInstaller = "factory.example.com/installer/cp:v1.14.8"
 	// workerInstaller is the installer of the workers of upgradeSource.
 	workerInstaller = "ghcr.io/example/installer/pi5:1.14.8-usb"
+	// extensionsSchematic is a schematic of the image factory with
+	// extensions, unlike talostest.Schematic.
+	extensionsSchematic = "8e8827b5b91420728f8415f3dc200fbf23b425ec07bf27cdc92a676367ee9edf"
+	// extensionsInstaller is the installer of the control plane of
+	// schematicSource.
+	extensionsInstaller = "factory.example.com/metal-installer/" + extensionsSchematic + ":v1.14.8"
 	// lastHost is the host of the last node of testCluster, which has no
 	// name.
 	lastHost = "10.0.0.6"
@@ -48,6 +54,20 @@ func upgradeSource() fstest.MapFS {
 // installerPatch returns a patch that installs image.
 func installerPatch(image string) []byte {
 	return []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: " + image + "\n")
+}
+
+// schematicSource returns upgradeSource, whose control plane installs
+// extensionsInstaller.
+func schematicSource() fstest.MapFS {
+	src := upgradeSource()
+	src["patches/10-role-cp-install.yaml"] = &fstest.MapFile{Data: installerPatch(extensionsInstaller)}
+
+	return src
+}
+
+// upToDate are the versions of nodes that run the version of upgradeSource.
+func upToDate() map[string]string {
+	return map[string]string{alpacaHost: upgradeVersion, elkHost: upgradeVersion, lastHost: upgradeVersion}
 }
 
 // upgradeCalls returns the calls that told nodes to upgrade.
@@ -108,6 +128,34 @@ func TestInstallerImageV1Alpha1(t *testing.T) {
 		_, err = talos.InstallerImage([]byte(config))
 		if err == nil {
 			t.Fatalf("InstallerImage(%q) succeeded, want an error", config)
+		}
+	}
+}
+
+func TestInstallerSchematic(t *testing.T) {
+	t.Parallel()
+
+	digest := "@sha256:" + strings.Repeat("0", 64)
+	tests := []struct {
+		image, want string
+	}{
+		{image: "factory.talos.dev/metal-installer/" + extensionsSchematic + ":v1.14.8", want: extensionsSchematic},
+		{image: "factory.talos.dev/installer/" + extensionsSchematic + ":v1.14.8", want: extensionsSchematic},
+		{image: "factory.talos.dev/installer-secureboot/" + extensionsSchematic + ":v1.14.8", want: extensionsSchematic},
+		{image: "localhost:5000/installer/" + extensionsSchematic + ":v1.14.8", want: extensionsSchematic},
+		{image: "factory.talos.dev/installer/" + extensionsSchematic + digest, want: extensionsSchematic},
+		{image: "factory.talos.dev/installer/" + extensionsSchematic, want: extensionsSchematic},
+		{image: cpInstaller},
+		{image: workerInstaller},
+		{image: "ghcr.io/siderolabs/installer:v1.14.8"},
+		{image: "factory.talos.dev/image/" + extensionsSchematic + ":v1.14.8"},
+		{image: "factory.talos.dev/installer/" + extensionsSchematic[:63] + ":v1.14.8"},
+		{image: ""},
+	}
+
+	for _, test := range tests {
+		if got := talos.InstallerSchematic(test.image); got != test.want {
+			t.Errorf("InstallerSchematic(%q) = %q, want %q", test.image, got, test.want)
 		}
 	}
 }
@@ -177,10 +225,25 @@ func planTests() []planTest {
 			wantImages: map[string]string{},
 		},
 		{
-			name: "up to date",
+			name:       "up to date",
+			nodes:      &talostest.Nodes{Versions: upToDate()},
+			wantImages: map[string]string{},
+		},
+		{
+			// alpaca runs the version from another schematic than its
+			// installer, such as one without its extensions. The workers'
+			// installer is not built by the image factory.
+			name:       "other schematic",
+			nodes:      &talostest.Nodes{Versions: upToDate()},
+			src:        schematicSource(),
+			wantImages: map[string]string{alpacaHost: extensionsInstaller},
+		},
+		{
+			name: "same schematic",
 			nodes: &talostest.Nodes{
-				Versions: map[string]string{alpacaHost: upgradeVersion, elkHost: upgradeVersion, lastHost: upgradeVersion},
+				Versions: upToDate(), Schematics: map[string]string{alpacaHost: extensionsSchematic},
 			},
+			src:        schematicSource(),
 			wantImages: map[string]string{},
 		},
 		{name: "no talosVersion", nodes: &talostest.Nodes{}, src: unpinned, wantImages: map[string]string{}},
@@ -408,5 +471,72 @@ func TestRolloutsWaitUpgradedStuck(t *testing.T) {
 	if !errors.Is(err, talos.ErrNotReady) ||
 		!strings.Contains(err.Error(), "runs Talos "+talostest.Version+", want "+upgradeVersion) {
 		t.Fatalf("WaitUpgraded() error = %v, want alpaca still running %s", err, talostest.Version)
+	}
+}
+
+// upgradeSchematic plans the rollout of schematicSource to nodes, which run
+// its version, and tells alpaca to upgrade, as it runs another schematic than
+// its installer. It returns the rollouts, the plan, alpaca and the bundle.
+func upgradeSchematic(
+	t *testing.T, nodes *talostest.Nodes,
+) (*talos.Rollouts, talos.RolloutPlan, talos.NodeRollout, []byte) {
+	t.Helper()
+
+	rollouts := &talos.Rollouts{Dial: nodes.Dialer, PollInterval: time.Millisecond, ReadyTimeout: 50 * time.Millisecond}
+	bundle := newTestBundle(t)
+
+	plan, err := rollouts.Plan(t.Context(), testCluster, schematicSource(), bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	alpaca := plan.Nodes[0]
+
+	upgraded, err := rollouts.Upgrade(t.Context(), schematicSource(), bundle, plan, alpaca)
+	if err != nil || !upgraded {
+		t.Fatalf("Upgrade() = %t, %v, want alpaca told to upgrade", upgraded, err)
+	}
+
+	want := []string{alpacaHost + " upgrade " + extensionsInstaller}
+	if got := upgradeCalls(nodes); !slices.Equal(got, want) {
+		t.Fatalf("got upgrades %q, want %q", got, want)
+	}
+
+	return rollouts, plan, alpaca, bundle
+}
+
+// TestRolloutsSchematicUpgrade checks that a node that runs the version of
+// its cluster from another schematic is upgraded to the same version, and is
+// not told again once it runs the schematic of its installer.
+func TestRolloutsSchematicUpgrade(t *testing.T) {
+	t.Parallel()
+
+	nodes := &talostest.Nodes{Versions: upToDate()}
+	rollouts, plan, alpaca, bundle := upgradeSchematic(t, nodes)
+
+	err := rollouts.WaitUpgraded(t.Context(), schematicSource(), bundle, plan, alpaca)
+	if err != nil {
+		t.Fatalf("WaitUpgraded() error = %v", err)
+	}
+
+	upgraded, err := rollouts.Upgrade(t.Context(), schematicSource(), bundle, plan, alpaca)
+	if err != nil || upgraded {
+		t.Fatalf("Upgrade() = %t, %v, want alpaca up to date", upgraded, err)
+	}
+}
+
+// TestRolloutsWaitSchematicStuck checks that a node upgraded to the version
+// it runs is awaited until it runs the schematic of its installer, not just
+// the version, which it runs before it rebooted already.
+func TestRolloutsWaitSchematicStuck(t *testing.T) {
+	t.Parallel()
+
+	nodes := &talostest.Nodes{Versions: upToDate(), Stuck: map[string]bool{alpacaHost: true}}
+	rollouts, plan, alpaca, bundle := upgradeSchematic(t, nodes)
+
+	err := rollouts.WaitUpgraded(t.Context(), schematicSource(), bundle, plan, alpaca)
+	if want := `runs Talos schematic "` + talostest.Schematic + `"`; !errors.Is(err, talos.ErrNotReady) ||
+		!strings.Contains(err.Error(), want) {
+		t.Fatalf("WaitUpgraded() error = %v, want %v with %q", err, talos.ErrNotReady, want)
 	}
 }

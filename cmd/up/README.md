@@ -392,11 +392,13 @@ The domains are:
     version. Its workflow plans the rollout in a step, which records the
     nodes in order, the pools of the control plane first, so that no kubelet
     is newer than the API server, and which of them run an older version of
-    Talos than `talosVersion`, with the installer image of their config,
-    which must be tagged with `talosVersion`. Every node is then rolled out
-    in steps: a node that is behind is told to upgrade once all nodes of the
-    cluster are ready, unless it already runs the version, and awaited up to
-    30 minutes until it runs it and is ready again. Then the config of the
+    Talos than `talosVersion`, or that version from another Image Factory
+    schematic than the installer image of their config, such as one without
+    its extensions, with that installer image, which must be tagged with
+    `talosVersion`. Every node is then rolled out in steps: a node that is
+    behind is told to upgrade once all nodes of the cluster are ready, unless
+    it already runs the version from the schematic, and awaited up to 30
+    minutes until it runs both and is ready again. Then the config of the
     served commit is applied to it, which also changes its version of
     Kubernetes (`kubernetesVersion`) and its settings, and it is awaited
     until it is ready again. An upgraded node drains itself, installs the

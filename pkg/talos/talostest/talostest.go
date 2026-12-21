@@ -27,6 +27,10 @@ const (
 	// Version is the version of Talos that nodes run, unless Versions sets
 	// another.
 	Version = "v1.14.7"
+	// Schematic is the schematic that nodes run, unless Schematics sets
+	// another: the one of the image factory without extensions, which the
+	// generated configs install.
+	Schematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
 )
 
 // Nodes simulates the Talos API of nodes by their host. Its fields script
@@ -46,6 +50,10 @@ type Nodes struct {
 	// missing. An upgrade installs the version of the tag of its image,
 	// without a suffix such as -sd.
 	Versions map[string]string
+	// Schematics are the schematics that the hosts run, or Schematic if
+	// missing. An upgrade installs the schematic of its image, or none if
+	// the image factory did not build it.
+	Schematics map[string]string
 	// Stuck are the hosts whose upgrades fail on the node, so that they keep
 	// running their version.
 	Stuck map[string]bool
@@ -187,8 +195,13 @@ func (c *node) Upgrade(_ context.Context, image string) error {
 		nodes.Versions = map[string]string{}
 	}
 
+	if nodes.Schematics == nil {
+		nodes.Schematics = map[string]string{}
+	}
+
 	version, _, _ := strings.Cut(image[strings.LastIndex(image, ":")+1:], "-")
 	nodes.Versions[c.host] = "v" + strings.TrimPrefix(version, "v")
+	nodes.Schematics[c.host] = talos.InstallerSchematic(image)
 
 	return nil
 }
@@ -208,6 +221,22 @@ func (c *node) Version(context.Context) (string, error) {
 	}
 
 	return cmp.Or(nodes.Versions[c.host], Version), nil
+}
+
+func (c *node) Schematic(context.Context) (string, error) {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	nodes.record(c.host, "schematic")
+
+	schematic, ok := nodes.Schematics[c.host]
+	if !ok {
+		return Schematic, nil
+	}
+
+	return schematic, nil
 }
 
 func (*node) Close() error {

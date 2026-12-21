@@ -98,6 +98,22 @@ func (a *Applier) Version(ctx context.Context, host string) (string, error) {
 	return version, err
 }
 
+// Schematic returns the schematic of the image factory that the image of
+// the node at host was built from, or empty if it was not built by one.
+func (a *Applier) Schematic(ctx context.Context, host string) (string, error) {
+	var schematic string
+
+	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		var err error
+
+		schematic, err = node.Schematic(ctx)
+
+		return err //nolint:wrapcheck // The node describes its errors.
+	})
+
+	return schematic, err
+}
+
 // Ready returns nil if Talos reports the node at host as running and ready,
 // or why it is not.
 func (a *Applier) Ready(ctx context.Context, host string) error {
@@ -142,11 +158,13 @@ func (a *Applier) WaitReady(ctx context.Context, host string) error {
 	return a.waitFor(ctx, host, ready)
 }
 
-// WaitVersion waits until the node at host runs version of Talos and Talos
-// reports it as running and ready, or until ctx is done. It is how an
-// upgraded node is awaited, which runs the previous version until it
-// rebooted.
-func (a *Applier) WaitVersion(ctx context.Context, host, version string) error {
+// WaitInstalled waits until the node at host runs version of Talos from the
+// schematic of the installer image, if it has one, and Talos reports it as
+// running and ready, or until ctx is done. It is how an upgraded node is
+// awaited, which runs the previous version and schematic until it rebooted.
+func (a *Applier) WaitInstalled(ctx context.Context, host, version, image string) error {
+	want := InstallerSchematic(image)
+
 	return a.waitFor(ctx, host, func(ctx context.Context, node Node) error {
 		running, err := node.Version(ctx)
 		if err != nil {
@@ -155,6 +173,17 @@ func (a *Applier) WaitVersion(ctx context.Context, host, version string) error {
 
 		if !SameVersion(running, version) {
 			return fmt.Errorf("%w %s, want %s", errRuns, running, version)
+		}
+
+		if want != "" {
+			schematic, err := node.Schematic(ctx)
+			if err != nil {
+				return err //nolint:wrapcheck // The node describes its errors.
+			}
+
+			if schematic != want {
+				return fmt.Errorf("%w schematic %q, want %q", errRuns, schematic, want)
+			}
 		}
 
 		return ready(ctx, node)

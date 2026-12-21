@@ -41,7 +41,7 @@ templ CleanupPolicy(form components.CleanupForm) {
 // cleanupPolicy shows the form of a policy next to the artifacts it matches.
 templ cleanupPolicy(form components.CleanupForm, title string) {
 	@components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
-		"Deletes old versions of the matching artifacts every hour.")
+		"Deletes old versions of the matching artifacts on a schedule, daily by default.")
 	<div class="detail">
 		<div class="detail-main">
 			@components.CleanupPolicyForm(form)

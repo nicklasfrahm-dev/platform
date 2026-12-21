@@ -628,7 +628,7 @@ components:
       title: Cleanup completed
       summary: |
         A RegistryCleanup task applied the cleanup policies to the artifacts
-        and indexed them again, which happens once per hour and for every run
+        and indexed them again, which happens once per cleanup interval, daily by default, and for every run
         that is scheduled. The result of every policy is stored in its status
         and its runs.
       payload:

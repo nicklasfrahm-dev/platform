@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	// DefaultCleanupInterval is how often the cleanup policies are applied.
-	DefaultCleanupInterval = time.Hour
+	// DefaultCleanupInterval is how often the cleanup policies are applied:
+	// once per day, from midnight UTC.
+	DefaultCleanupInterval = 24 * time.Hour
 	// DefaultCleanupCheck is how often replicas create the cleanup of the
 	// current interval, which only the first one does, so that it runs once
 	// per interval even if replicas restart.

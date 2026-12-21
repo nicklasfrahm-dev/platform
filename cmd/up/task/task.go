@@ -73,7 +73,7 @@ const createLong = "Create a task, which plans its change and opens its pull req
 	"of the next one, which also tags the installer images of the config patches with it.\n\n" +
 	"RegistryCleanup tasks apply the cleanup policies that their targets name, or all of them without " +
 	"targets, to the artifacts of the registry, with registry as --application. The server creates " +
-	"one every hour."
+	"one every UP_CLEANUP_INTERVAL, daily by default."
 
 // newCreateCommand returns the command that creates a task.
 func newCreateCommand(configPath *string) *cobra.Command {

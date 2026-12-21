@@ -12,6 +12,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 )
 
@@ -47,6 +48,7 @@ var (
 		"only one of UP_GITHUB_APP_PRIVATE_KEY and UP_GITHUB_APP_PRIVATE_KEY_FILE may be set",
 	)
 	errMissingDatabaseURL = errors.New("UP_DATABASE_URL must be set")
+	errInvalidInterval    = errors.New("UP_CLEANUP_INTERVAL must be positive")
 )
 
 // config is the configuration of the server, read from the environment.
@@ -61,6 +63,9 @@ type config struct {
 	GitBranch string
 	// GitMaxAge is how long a snapshot is served without revalidation.
 	GitMaxAge time.Duration
+	// CleanupInterval is how often the cleanup policies of the registry are
+	// applied.
+	CleanupInterval time.Duration
 	// GitHubApp holds the optional GitHub App credentials.
 	GitHubApp *gitHubAppConfig
 	// GitHubWebhookSecret verifies the webhooks of the GitHub App. Without
@@ -131,11 +136,9 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		return nil, fmt.Errorf("invalid UP_LOG_LEVEL: %w", err)
 	}
 
-	if value := getenv("UP_GIT_MAX_AGE"); value != "" {
-		cfg.GitMaxAge, err = time.ParseDuration(value)
-		if err != nil {
-			return nil, fmt.Errorf("invalid UP_GIT_MAX_AGE: %w", err)
-		}
+	err = loadDurations(cfg, getenv)
+	if err != nil {
+		return nil, err
 	}
 
 	err = loadPushConfig(cfg, getenv)
@@ -302,4 +305,40 @@ func privateKey(key, keyFile string) ([]byte, error) {
 	}
 
 	return data, nil
+}
+
+// loadDurations reads how long snapshots are served and how often the
+// cleanup policies are applied.
+func loadDurations(cfg *config, getenv func(string) string) error {
+	var err error
+
+	if value := getenv("UP_GIT_MAX_AGE"); value != "" {
+		cfg.GitMaxAge, err = time.ParseDuration(value)
+		if err != nil {
+			return fmt.Errorf("invalid UP_GIT_MAX_AGE: %w", err)
+		}
+	}
+
+	cfg.CleanupInterval, err = cleanupInterval(getenv("UP_CLEANUP_INTERVAL"))
+
+	return err
+}
+
+// cleanupInterval parses UP_CLEANUP_INTERVAL, a positive duration such as 24h,
+// which defaults to registry.DefaultCleanupInterval.
+func cleanupInterval(value string) (time.Duration, error) {
+	if value == "" {
+		return registry.DefaultCleanupInterval, nil
+	}
+
+	interval, err := time.ParseDuration(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid UP_CLEANUP_INTERVAL: %w", err)
+	}
+
+	if interval <= 0 {
+		return 0, fmt.Errorf("%w, got %s", errInvalidInterval, value)
+	}
+
+	return interval, nil
 }

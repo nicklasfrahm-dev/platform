@@ -185,7 +185,7 @@ func cleanupPolicy(form components.CleanupForm, title string, tab string) templ.
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		templ_7745c5c3_Err = components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
-			"Deletes old versions of the matching artifacts every day.").Render(ctx, templ_7745c5c3_Buffer)
+			"Deletes old versions of the matching artifacts on a schedule, daily by default.").Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

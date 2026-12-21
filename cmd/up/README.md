@@ -526,8 +526,9 @@ The domains are:
   artifact deletes its versions, then a step records the runs and a last step
   indexes the artifacts again, so that a cleanup interrupted by a restart
   resumes after the last artifact it cleaned up. They run one at a time. Every replica creates the cleanup of the
-  current day, from midnight UTC, every 5 minutes, under a task ID derived
-  from the day, so that only the first one creates it. Dry runs only list the versions they
+  current interval (`UP_CLEANUP_INTERVAL`, a day by default, counted from
+  midnight UTC) every 5 minutes, under a task ID derived from the interval,
+  so that only the first one creates it. Dry runs only list the versions they
   would delete. The last 5 runs of a policy are kept in the table
   `cleanup_runs` and shown, from the start of the cleanup and with a link to
   its task, in the Runs tab of its page, which also lists the cleanups of the
@@ -880,6 +881,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_GIT_URL`                                  | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                        |
 | `UP_GIT_BRANCH`                               | `main`                                             | Branch to serve.                                          |
 | `UP_GIT_MAX_AGE`                              | `1m`                                               | Age after which the snapshot is revalidated.              |
+| `UP_CLEANUP_INTERVAL`                         | `24h`                                              | How often the cleanup policies of the registry apply.     |
 | `UP_GITHUB_APP_ID`                            |                                                    | GitHub App ID. Omit for anonymous access.                 |
 | `UP_GITHUB_APP_INSTALLATION_ID`               |                                                    | Installation ID of the GitHub App.                        |
 | `UP_GITHUB_APP_PRIVATE_KEY_FILE`              |                                                    | Path to the PEM-encoded private key of the app.           |

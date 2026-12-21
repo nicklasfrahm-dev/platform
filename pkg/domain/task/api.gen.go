@@ -157,7 +157,8 @@ type CreateTaskRequest struct {
 	// version nor targets either. RegistryCleanup tasks have the application
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
-	// of every day, which only the first one does.
+	// of every cleanup interval, daily by default, which only the first one
+	// does.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -241,7 +242,8 @@ type Task struct {
 	// version nor targets either. RegistryCleanup tasks have the application
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
-	// of every day, which only the first one does.
+	// of every cleanup interval, daily by default, which only the first one
+	// does.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -303,7 +305,8 @@ type TaskPhase string
 // version nor targets either. RegistryCleanup tasks have the application
 // registry and apply the cleanup policies their targets name, or all of
 // them without targets. Every replica creates the RegistryCleanup task
-// of every day, which only the first one does.
+// of every cleanup interval, daily by default, which only the first one
+// does.
 type TaskSpec struct {
 	// Application Chart that the task upgrades or releases, cluster that it rolls out
 	// or upgrades, or registry for RegistryCleanup tasks.

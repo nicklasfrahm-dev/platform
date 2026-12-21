@@ -380,7 +380,7 @@ templ NewCleanupPolicyButton() {
 // evaluated.
 templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
 	if len(policies) == 0 {
-		@Empty(atoms.IconTrash, "No cleanup policies", "Delete old versions of artifacts every day, such as the images older than two weeks.")
+		@Empty(atoms.IconTrash, "No cleanup policies", "Delete old versions of artifacts on a schedule, such as the images older than two weeks.")
 	} else {
 		<div class="table-wrap">
 			<table class="table">
@@ -682,7 +682,7 @@ templ previewPanel(counted bool, count int) {
 templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, pending []task.Task, runnable bool) {
 	@Panel("Runs", ScheduleRun(policy, runnable, false, "")) {
 		if len(runs) == 0 && len(pending) == 0 {
-			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every day. The last 5 runs are kept.")
+			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied on a schedule, daily by default. The last 5 runs are kept.")
 		} else {
 			<div class="table-wrap">
 				<table class="table runs-table">

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/mod/semver"
@@ -167,7 +168,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	defer func() { stopWorkflows(); stopBus() }()
 
 	// Stops before the workflows, which run the cleanups.
-	defer startCleanup(ctx, scheduler)()
+	defer startCleanup(ctx, scheduler, cfg.CleanupInterval)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -569,9 +570,9 @@ func newPolicies(
 }
 
 // startCleanup creates the task that applies the cleanup policies to the
-// artifacts once per day, unless scheduler is nil. The returned function
+// artifacts once per interval, unless scheduler is nil. The returned function
 // stops creating them and waits until it stopped.
-func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler) func() {
+func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler, interval time.Duration) func() {
 	if scheduler == nil {
 		return func() {}
 	}
@@ -582,7 +583,7 @@ func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler) fun
 	go func() {
 		defer close(done)
 
-		scheduler.Run(ctx, registry.DefaultCleanupInterval, registry.DefaultCleanupCheck)
+		scheduler.Run(ctx, interval, registry.DefaultCleanupCheck)
 	}()
 
 	return func() {

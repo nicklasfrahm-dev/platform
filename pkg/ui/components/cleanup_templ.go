@@ -705,7 +705,7 @@ func CleanupPolicyTable(policies []registry.CleanupPolicy) templ.Component {
 		ctx = templ.InitializeContext(ctx)
 		ctx = templ.ClearChildren(ctx)
 		if len(policies) == 0 {
-			templ_7745c5c3_Err = Empty(atoms.IconTrash, "No cleanup policies", "Delete old versions of artifacts every day, such as the images older than two weeks.").Render(ctx, templ_7745c5c3_Buffer)
+			templ_7745c5c3_Err = Empty(atoms.IconTrash, "No cleanup policies", "Delete old versions of artifacts on a schedule, such as the images older than two weeks.").Render(ctx, templ_7745c5c3_Buffer)
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
@@ -1968,7 +1968,7 @@ func CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, pend
 			}
 			ctx = templ.InitializeContext(ctx)
 			if len(runs) == 0 && len(pending) == 0 {
-				templ_7745c5c3_Err = Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every day. The last 5 runs are kept.").Render(ctx, templ_7745c5c3_Buffer)
+				templ_7745c5c3_Err = Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied on a schedule, daily by default. The last 5 runs are kept.").Render(ctx, templ_7745c5c3_Buffer)
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

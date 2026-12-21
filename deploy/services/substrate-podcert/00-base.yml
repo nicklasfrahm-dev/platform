@@ -1,0 +1,9 @@
+substrate-podcert:
+  enabled: true
+
+bootstrap:
+  enabled: true
+  caPools:
+    - service-dns-ca-pool
+    - pod-identity-ca-pool
+    - postgres-ca-pool

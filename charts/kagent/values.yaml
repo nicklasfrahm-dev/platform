@@ -1,0 +1,262 @@
+# cluster, environment, location, tenant and domain are automatically
+# injected by the `argocd-apps` chart. No need to set them manually.
+platform:
+  tenant: "kagent"
+
+# Every release enables the dependencies of its namespace, see the
+# deploy/services of the releases of this chart:
+# - podcertificate-controller-system: substrate-podcert
+# - ate-system: substrate-crds and substrate, and substrate-atelet in a release
+#   of its own, as it defines the same templates as substrate
+# - kagent: kagent-crds and kagent
+kagent-crds:
+  enabled: false
+
+kagent:
+  enabled: false
+  controller:
+    # Mount the rotating PodIdentity credentials of Substrate.
+    substrateClientCertificate:
+      enabled: true
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: null
+        memory: 512Mi
+  config:
+    substrate:
+      apiEndpoint: dns:///api.ate-system.svc:443
+      routerUrl: https://atenet-router.ate-system.svc:443
+      # Must match substrate.ateApi.actorJWTIssuer.
+      actorJwtIssuer: https://idp.ate-system.svc
+  database:
+    postgres:
+      ownerConnectionStringSecretRef:
+        name: kagent-postgres-owner
+        key: ownerConnectionString
+      readWriteConnectionStringSecretRef:
+        name: kagent-postgres-readwrite
+        key: readWriteConnectionString
+  harnesses:
+    enabled: true
+    snapshotLocation: s3://ate-snapshots/kagent/
+  examples:
+    enabled: true
+  substrateWorkerPool:
+    create: true
+    workerImage: ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.1.0
+    template:
+      nodeSelector:
+        kubernetes.io/arch: amd64
+  ui:
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: null
+        memory: 512Mi
+  kagent-tools:
+    tools:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: null
+          memory: 256Mi
+
+substrate-crds:
+  enabled: false
+
+substrate-podcert:
+  enabled: false
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      cpu: null
+      memory: 128Mi
+
+substrate-atelet:
+  enabled: false
+  atelet:
+    # Every node of the WorkerPool of kagent needs an atelet.
+    nodeSelector:
+      kubernetes.io/arch: amd64
+    resources:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        cpu: null
+        memory: 512Mi
+  objectStorePlugin:
+    node:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 128Mi
+
+substrate:
+  enabled: false
+  # substrate-atelet runs atelet, and the snapshots are stored in a bucket of
+  # snapshotBucket instead of RustFS.
+  atelet:
+    enabled: false
+    storageBackend: s3
+  rustfs:
+    enabled: false
+  preview:
+    - PerTemplateSnapshotLocation
+    - GoldenEgressPolicy
+  ateApi:
+    authorization:
+      bootstrapOwners:
+        - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+        - system:serviceaccount:ate-system:ate-client
+    resources:
+      requests:
+        cpu: 100m
+        memory: 512Mi
+      limits:
+        cpu: null
+        memory: 512Mi
+  atenetRouter:
+    ingressAllowedSPIFFEIDs:
+      - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+    agentgateway:
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: null
+          memory: 256Mi
+  atenetEgress:
+    serviceDNSHostname: "*.kagent.svc"
+    agentgateway:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          cpu: null
+          memory: 256Mi
+  credentialProvider:
+    namespacePolicies:
+      - atespace: kagent
+        allowedNamespaces:
+          - kagent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        cpu: null
+        memory: 128Mi
+  ateController:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 256Mi
+      limits:
+        cpu: null
+        memory: 256Mi
+  ateIdpServer:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 128Mi
+      limits:
+        memory: 128Mi
+  objectStorePlugin:
+    control:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 128Mi
+        limits:
+          memory: 128Mi
+
+# Creates the key pairs and credentials that kagent and Substrate expect to
+# exist in the namespace, as `kagent install` does, unless they exist. Keys are
+# never rotated, and the CAs expire after a year.
+bootstrap:
+  enabled: false
+  images:
+    openssl: alpine/openssl:3.5.9
+    kubectl: alpine/k8s:1.37.3
+  # CA pools of Substrate, as kubernetes.io/tls secrets with a pool key.
+  caPools: []
+  # JWT authority pools of Substrate, with their public keys as jwks.
+  jwtPools: []
+  # Secrets with the root certificates of a CA pool as ca.crt.
+  caCertificates: []
+  # - name: actor-id-ca-certs
+  #   pool: actor-id-ca-pool
+  # PostgreSQL logins: the basic-auth secret of a managed role of
+  # CloudNativePG and the secret with the connection string for the login.
+  postgresLogins: []
+  # - user: kagent_owner_user
+  #   loginSecret: kagent-postgres-owner-login
+  #   connectionSecret:
+  #     name: kagent-postgres-owner
+  #     key: ownerConnectionString
+  #   host: kagent-postgres-cluster-rw
+  #   port: 5432
+  #   database: kagent
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi
+    limits:
+      memory: 128Mi
+
+# The authentication of the Substrate API, which the substrate chart mounts
+# but does not create. It trusts the ServiceAccount tokens of the cluster.
+apiAuthentication:
+  enabled: false
+  # Defaults to the issuer of the cluster, https://oidc.<cluster>.<domain>.
+  issuer: ""
+  audience: api.ate-system.svc
+
+# The bucket of the snapshots of Substrate, claimed from Rook. The claim's
+# Secret, named after it, holds AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY.
+snapshotBucket:
+  enabled: false
+  name: ate-snapshots
+  bucketName: ate-snapshots
+  storageClassName: ceph-bucket
+
+# Admits the traffic of a CloudNativePG cluster in a namespace that denies
+# ingress by default, as ate-system does.
+postgresNetworkPolicy:
+  enabled: false
+  # The cnpg.io/cluster label of the instances.
+  cluster: ""
+  # Pods in the namespace that connect to the database.
+  clients: []
+  # - app: ate-api-server
+  operator:
+    namespace: platform
+    podLabels:
+      app.kubernetes.io/name: cloudnative-pg
+
+# Secrets of kagent, managed with
+#   up secret set KEY --env <environment> --svc <release name>
+# The External Secrets Operator syncs the secrets in the folder
+# /<tenant>/<release name> of the secret store into the Secret
+# <release name>-secrets, such as the API key of the LLM provider.
+secrets:
+  enabled: false
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: infisical
+  path: ""

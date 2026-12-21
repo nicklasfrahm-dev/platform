@@ -1,6 +1,25 @@
 cluster: prd-cph02
 
 tenants:
+  # kagent runs its agents on Agent Substrate (ate-system), whose sandbox
+  # workers run in kagent as root with SYS_ADMIN and NET_ADMIN, which the
+  # "baseline" Pod Security Standard disallows. ate.dev/api-access admits the
+  # namespace to the Substrate API.
+  kagent:
+    enabled: true
+    namespace:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+        ate.dev/api-access: "true"
+  # atelet supervises the sandbox workers of every node via hostPath mounts.
+  ate-system:
+    enabled: true
+    namespace:
+      labels:
+        pod-security.kubernetes.io/enforce: privileged
+  # Signs the pod certificates that Substrate and kagent authenticate with.
+  podcertificate-controller-system:
+    enabled: true
   kontinuum:
     enabled: true
   llm:

@@ -1,0 +1,50 @@
+{{- with .Values.postgresNetworkPolicy }}
+{{- if .enabled }}
+{{- if not .cluster }}
+{{- fail "postgresNetworkPolicy.cluster is required when postgresNetworkPolicy.enabled=true" }}
+{{- end }}
+# The substrate chart denies all ingress in its namespace. This admits the
+# instances of a CloudNativePG cluster, which replicate from each other, the
+# pods that connect to it and the operator, which reads their status.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-postgres" $.Release.Name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      cnpg.io/cluster: {{ .cluster | quote }}
+  policyTypes:
+    - Ingress
+  ingress:
+    # Replication and the join jobs of new instances.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: {{ .cluster | quote }}
+      ports:
+        - protocol: TCP
+          port: postgresql
+    {{- with .clients }}
+    - from:
+        {{- range . }}
+        - podSelector:
+            matchLabels: {{- toYaml . | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: postgresql
+    {{- end }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .operator.namespace | quote }}
+          podSelector:
+            matchLabels: {{- toYaml .operator.podLabels | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: status
+{{- end }}
+{{- end }}

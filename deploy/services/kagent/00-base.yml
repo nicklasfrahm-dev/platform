@@ -1,0 +1,41 @@
+kagent-crds:
+  enabled: true
+
+kagent:
+  enabled: true
+  # OpenCode Go, through its OpenAI-compatible Chat Completions API.
+  providers:
+    default: openAI
+    openAI:
+      provider: OpenAI
+      model: kimi-k3.1-pro
+      apiKeySecretRef: kagent-secrets
+      apiKeySecretKey: OPENCODE_API_KEY
+      config:
+        baseUrl: https://opencode.ai/inference/go/openai/v1
+        apiFormat: chatCompletions
+
+# Set with `up secret set OPENCODE_API_KEY --env prd --svc kagent`.
+secrets:
+  enabled: true
+
+# The logins of the roles of kagent-postgres.
+bootstrap:
+  enabled: true
+  postgresLogins:
+    - user: kagent_owner_user
+      loginSecret: kagent-postgres-owner-login
+      connectionSecret:
+        name: kagent-postgres-owner
+        key: ownerConnectionString
+      host: kagent-postgres-cluster-rw
+      port: 5432
+      database: kagent
+    - user: kagent_readwrite_user
+      loginSecret: kagent-postgres-readwrite-login
+      connectionSecret:
+        name: kagent-postgres-readwrite
+        key: readWriteConnectionString
+      host: kagent-postgres-cluster-rw
+      port: 5432
+      database: kagent

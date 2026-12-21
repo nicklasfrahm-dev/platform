@@ -1,0 +1,45 @@
+# The database of kagent, with the roles, logins and schema of
+# go/core/pkg/postgressetup/setup.sql of kagent. kagent's bootstrap creates
+# the passwords of the logins and the connection strings that kagent reads.
+cluster:
+  cluster:
+    initdb:
+      database: kagent
+      owner: kagent
+      postInitApplicationSQL:
+        - CREATE ROLE kagent_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+        - CREATE ROLE kagent_readwrite NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+        - CREATE SCHEMA kagent AUTHORIZATION kagent_owner
+        - REVOKE CREATE ON SCHEMA public FROM PUBLIC
+        - REVOKE ALL ON SCHEMA kagent FROM PUBLIC
+        - GRANT USAGE ON SCHEMA kagent TO kagent_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO kagent_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO kagent_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT EXECUTE ON ROUTINES TO kagent_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE kagent_owner IN SCHEMA kagent GRANT USAGE ON TYPES TO kagent_readwrite
+    roles:
+      - name: kagent_owner_user
+        ensure: present
+        login: true
+        inherit: false
+        inRoles:
+          - kagent_owner
+        passwordSecret:
+          name: kagent-postgres-owner-login
+      - name: kagent_readwrite_user
+        ensure: present
+        login: true
+        inherit: false
+        inRoles:
+          - kagent_readwrite
+        passwordSecret:
+          name: kagent-postgres-readwrite-login
+    instances: 2
+    storage:
+      size: 5Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        memory: 512Mi

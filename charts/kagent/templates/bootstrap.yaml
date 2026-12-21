@@ -1,0 +1,148 @@
+{{- if .Values.bootstrap.enabled }}
+{{- $name := printf "%s-bootstrap" .Release.Name }}
+{{- $users := list }}
+{{- range .Values.bootstrap.postgresLogins }}
+{{- $users = append $users .user }}
+{{- end }}
+{{- $certificates := list }}
+{{- range .Values.bootstrap.caCertificates }}
+{{- $certificates = append $certificates (printf "%s=%s" .name .pool) }}
+{{- end }}
+# The bootstrap runs before every sync, as Argo CD runs the pre-install and
+# pre-upgrade hooks of Helm as PreSync hooks, so the secrets exist before the
+# workloads that mount them.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  generate.sh: |
+    {{- .Files.Get "files/generate.sh" | nindent 4 }}
+  apply.sh: |
+    {{- .Files.Get "files/apply.sh" | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+rules:
+  # Secrets are only created, never changed.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name | quote }}
+    namespace: {{ .Release.Namespace | quote }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 3
+  template:
+    metadata:
+      labels: {{- include "kagent-umbrella.labels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name | quote }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      {{- $env := list
+        (dict "name" "WORK_DIR" "value" "/work")
+        (dict "name" "HOME" "value" "/work")
+        (dict "name" "CA_POOLS" "value" (join " " .Values.bootstrap.caPools))
+        (dict "name" "JWT_POOLS" "value" (join " " .Values.bootstrap.jwtPools))
+        (dict "name" "CA_CERTIFICATES" "value" (join " " $certificates))
+        (dict "name" "POSTGRES_USERS" "value" (join " " $users))
+        (dict "name" "POSTGRES_LOGINS" "value" (.Values.bootstrap.postgresLogins | toJson))
+      }}
+      {{- $securityContext := dict
+        "allowPrivilegeEscalation" false
+        "readOnlyRootFilesystem" true
+        "capabilities" (dict "drop" (list "ALL"))
+      }}
+      # The key material is generated in a container with openssl and only
+      # leaves the pod as the secrets that do not exist yet.
+      initContainers:
+        - name: generate
+          image: {{ .Values.bootstrap.images.openssl | quote }}
+          command: ["/bin/sh", "/scripts/generate.sh"]
+          env: {{- toYaml $env | nindent 12 }}
+          securityContext: {{- toYaml $securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: work
+              mountPath: /work
+      containers:
+        - name: apply
+          image: {{ .Values.bootstrap.images.kubectl | quote }}
+          command: ["/bin/bash", "/scripts/apply.sh"]
+          env: {{- toYaml $env | nindent 12 }}
+          securityContext: {{- toYaml $securityContext | nindent 12 }}
+          resources: {{- toYaml .Values.bootstrap.resources | nindent 12 }}
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+            - name: work
+              mountPath: /work
+      volumes:
+        - name: scripts
+          configMap:
+            name: {{ $name | quote }}
+        - name: work
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+{{- end }}

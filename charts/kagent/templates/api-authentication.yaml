@@ -1,0 +1,17 @@
+{{- if .Values.apiAuthentication.enabled }}
+# The ate-api-server of the substrate chart reads its JWT providers from this
+# ConfigMap, which `kagent install` creates. The issuer of the cluster serves
+# its discovery document publicly, so no in-cluster CA or token is needed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ate-api-authentication
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+data:
+  authentication.yaml: |-
+    jwtProviders:
+    - name: kubernetes
+      issuer: {{ include "kagent-umbrella.issuer" . }}
+      audiences: [{{ .Values.apiAuthentication.audience }}]
+{{- end }}

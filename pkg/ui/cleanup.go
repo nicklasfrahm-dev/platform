@@ -89,7 +89,7 @@ func (r *Router) registryPolicies(ctx context.Context) components.RegistryPolici
 		return components.RegistryPolicies{}
 	}
 
-	result := components.RegistryPolicies{Enabled: true}
+	result := components.RegistryPolicies{Enabled: true, Runnable: r.policies.Runnable()}
 
 	policies, err := r.policies.List(ctx)
 	if err != nil {
@@ -129,13 +129,33 @@ func (r *Router) cleanupPolicyPage(writer http.ResponseWriter, req *http.Request
 		return
 	}
 
-	form := components.CleanupForm{
-		Name:     policy.Metadata.Name,
-		Spec:     policy.Spec,
-		Exists:   true,
-		Runnable: r.policies.Runnable(),
-	}
+	form := components.CleanupForm{Name: policy.Metadata.Name, Spec: policy.Spec, Exists: true}
 	templ.Handler(pages.CleanupPolicy(form)).ServeHTTP(writer, req)
+}
+
+// cleanupResults returns the runs that the RegistryCleanup task called taskID
+// recorded. The task still renders if they cannot be listed.
+func (r *Router) cleanupResults(ctx context.Context, taskID string) []registry.CleanupRun {
+	if r.policies == nil {
+		return nil
+	}
+
+	runs, err := r.policies.AllRuns(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list cleanup runs", slog.Any("error", err))
+
+		return nil
+	}
+
+	var results []registry.CleanupRun
+
+	for _, run := range runs.Items {
+		if run.Task == taskID {
+			results = append(results, run)
+		}
+	}
+
+	return results
 }
 
 // pendingCleanups returns the cleanups in progress that have not recorded

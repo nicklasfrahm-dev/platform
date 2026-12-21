@@ -10,16 +10,10 @@
 
   // Morphing a streamed update would close the details that the viewer
   // opened, as the server never renders them open. Details marked with
-  // data-keep-open stay open or closed as the viewer left them, and so do
-  // the rows marked with data-keep-expanded, such as the runs of a cleanup
-  // policy, which only the server's first rendering expands.
+  // data-keep-open stay open or closed as the viewer left them.
   if (window.Idiomorph) {
     window.Idiomorph.defaults.callbacks.beforeAttributeUpdated = function (name, node) {
-      if (name === "open" && node.hasAttribute("data-keep-open")) {
-        return false;
-      }
-
-      return !((name === "hidden" || name === "aria-expanded") && node.hasAttribute("data-keep-expanded"));
+      return !(name === "open" && node.hasAttribute("data-keep-open"));
     };
   }
 
@@ -661,22 +655,6 @@
     });
   }
 
-  // Rows of runs show their details below them when they are clicked. Links
-  // and buttons in the details keep working.
-  document.addEventListener("click", function (event) {
-    var row = event.target.closest("[data-run-toggle]");
-    if (!row || (event.target.closest("a") && !event.target.closest(".run-toggle"))) {
-      return;
-    }
-
-    var detail = document.getElementById(row.dataset.runToggle);
-    if (!detail) {
-      return;
-    }
-
-    detail.hidden = !detail.hidden;
-    row.setAttribute("aria-expanded", String(!detail.hidden));
-  });
 
   // Tags that are not versions are hidden until they are shown. The choice is
   // kept while the server swaps in new content.

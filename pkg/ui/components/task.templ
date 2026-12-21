@@ -114,8 +114,8 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 }
 
 // TaskDetail describes a task and its pull request, or the commit that it
-// rolls out. Failed tasks offer to retry them. Without enabled, tasks cannot
-// be retried.
+// rolls out, or, for RegistryCleanup tasks, its children. Failed tasks offer
+// to retry them. Without enabled, tasks cannot be retried.
 templ TaskDetail(t task.Task, enabled bool) {
 	<div class="detail">
 		<div class="detail-main">
@@ -135,6 +135,7 @@ templ TaskDetail(t task.Task, enabled bool) {
 				case task.TalosRollout:
 					@rolloutCommit(t)
 				case task.RegistryCleanup:
+					{ children... }
 				default:
 					@pullRequestPanel(t)
 			}

@@ -3,7 +3,8 @@
 // is created for every changed cluster whose secret bundle was imported,
 // which Rollouts executes. It rolls out the nodes one after another in a
 // durable workflow: a node that runs an older version of Talos than its
-// cluster is upgraded first, then the config of the served commit is applied
+// cluster, or that version from another schematic than its installer, is
+// upgraded first, then the config of the served commit is applied
 // to it, which also changes its settings and version of Kubernetes. Clusters
 // without a secret bundle are left alone, so that they can still be managed
 // with `up talos`.

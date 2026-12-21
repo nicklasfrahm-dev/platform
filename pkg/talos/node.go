@@ -9,6 +9,7 @@ import (
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 )
 
@@ -30,6 +31,9 @@ type Node interface {
 	// Version returns the version of Talos that the node runs, such as
 	// v1.14.8, or an error unless the Talos API of the node responds.
 	Version(ctx context.Context) (string, error)
+	// Schematic returns the schematic of the image factory that the image
+	// of the node was built from, or empty if it was not built by one.
+	Schematic(ctx context.Context) (string, error)
 	// Close closes the connection to the node.
 	Close() error
 }
@@ -162,6 +166,23 @@ func (n *clientNode) Version(ctx context.Context) (string, error) {
 	}
 
 	return "", errNoVersion
+}
+
+// Schematic returns the version of the extension that the image factory adds
+// to the images it builds, which is their schematic.
+func (n *clientNode) Schematic(ctx context.Context) (string, error) {
+	statuses, err := safe.StateListAll[*runtime.ExtensionStatus](n.target(ctx), n.client.COSI)
+	if err != nil {
+		return "", fmt.Errorf("failed to get extensions: %w", err)
+	}
+
+	for status := range statuses.All() {
+		if metadata := status.TypedSpec().Metadata; metadata.Name == constants.ImageFactorySchematicExtensionName {
+			return metadata.Version, nil
+		}
+	}
+
+	return "", nil
 }
 
 func (n *clientNode) Close() error {

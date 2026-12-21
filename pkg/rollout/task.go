@@ -20,10 +20,11 @@ import (
 // Rollouts executes TalosRollout tasks, which roll out the cluster named by
 // their application from the served commit. The plan records the nodes in
 // the order they are rolled out, the control plane first, and which of them
-// run an older version of Talos than the cluster pins, with the installer
-// image of their config. Every node is then rolled out in steps, one after
-// another: a node that is behind is told to upgrade once all nodes are ready
-// and awaited until it runs the new version, then its config is applied,
+// run an older version of Talos than the cluster pins, or that version from
+// another schematic than the installer image of their config, with that
+// image. Every node is then rolled out in steps, one after another: a node
+// that is behind is told to upgrade once all nodes are ready and awaited
+// until it runs the new version and schematic, then its config is applied,
 // which also changes its settings and version of Kubernetes, and awaited
 // until it is ready. The plan lists these steps, which the task shows as
 // its progress. As the workflow of the task is durable, a rollout that

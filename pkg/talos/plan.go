@@ -3,6 +3,8 @@ package talos
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,8 +35,9 @@ var (
 // they are rolled out, the pools of the control plane first, so that no
 // kubelet is newer than the API server. Every node gets the config of the
 // served commit, which also changes its version of Kubernetes, after it was
-// upgraded to the version of Talos of the cluster if it runs an older one.
-// It is recorded, so it holds no secrets.
+// upgraded to the version of Talos of the cluster if it runs an older one, or
+// that version from another schematic than its installer, such as one with
+// other extensions. It is recorded, so it holds no secrets.
 type RolloutPlan struct {
 	// Cluster is the name of the cluster.
 	Cluster string `json:"cluster"`
@@ -94,9 +97,10 @@ type Rollouts struct {
 
 // Plan plans the rollout of the cluster called name, whose directory src
 // contains its meta.yaml and patches/, with secretBundle. Nodes that respond
-// with an older version of Talos than the cluster pins are upgraded with the
-// installer of their config, which must be tagged with that version. Nodes
-// that run a newer version are never downgraded.
+// with an older version of Talos than the cluster pins, or with that version
+// from another schematic than the installer of their config, are upgraded
+// with that installer, which must be tagged with that version. Nodes that run
+// a newer version are never downgraded.
 func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundle []byte) (RolloutPlan, error) {
 	cls, configs, err := generateRollout(name, src, secretBundle)
 	if err != nil {
@@ -118,12 +122,10 @@ func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundl
 			// a new node in maintenance mode.
 			rollout.From, _ = applier.Version(ctx, node.Host)
 
-			if Behind(rollout.From, plan.TalosVersion) {
-				rollout.Image, err = nodeInstaller(
-					NodeConfig(configs.Pools[pool.Name], cls.Hostname(node)), plan.TalosVersion)
-				if err != nil {
-					return RolloutPlan{}, fmt.Errorf("failed to plan upgrade of %s: %w", nodeLabel(node), err)
-				}
+			rollout.Image, err = upgradeImage(ctx, applier,
+				NodeConfig(configs.Pools[pool.Name], cls.Hostname(node)), node.Host, rollout.From, plan.TalosVersion)
+			if err != nil {
+				return RolloutPlan{}, fmt.Errorf("failed to plan upgrade of %s: %w", nodeLabel(node), err)
 			}
 
 			plan.Nodes = append(plan.Nodes, rollout)
@@ -155,8 +157,9 @@ func rolloutOrder(pool cluster.MetaPool) int {
 
 // Upgrade tells the planned node to upgrade with its image, once all nodes
 // of the cluster in src are ready, unless the node already runs the version
-// of plan. It reports whether the node was told to upgrade. Telling a node
-// again while it upgrades is harmless, as Talos runs one upgrade at a time.
+// of plan from the schematic of its image. It reports whether the node was
+// told to upgrade. Telling a node again while it upgrades is harmless, as
+// Talos runs one upgrade at a time.
 func (r *Rollouts) Upgrade(
 	ctx context.Context,
 	src fs.FS,
@@ -188,8 +191,9 @@ func (r *Rollouts) Upgrade(
 		return false, err
 	}
 
-	if !Behind(running, plan.TalosVersion) {
-		return false, nil
+	upgrade, err := outdated(ctx, applier, node.Host, running, plan.TalosVersion, node.Image)
+	if err != nil || !upgrade {
+		return false, err
 	}
 
 	err = applier.Upgrade(ctx, node.Host, node.Image)
@@ -201,7 +205,7 @@ func (r *Rollouts) Upgrade(
 }
 
 // WaitUpgraded waits until the planned node runs the version of Talos of
-// plan and is ready.
+// plan from the schematic of its image and is ready.
 func (r *Rollouts) WaitUpgraded(
 	ctx context.Context,
 	src fs.FS,
@@ -217,7 +221,7 @@ func (r *Rollouts) WaitUpgraded(
 	ctx, cancel := context.WithTimeout(ctx, r.readyTimeout())
 	defer cancel()
 
-	return r.applier(member.configs).WaitVersion(ctx, node.Host, plan.TalosVersion)
+	return r.applier(member.configs).WaitInstalled(ctx, node.Host, plan.TalosVersion, node.Image)
 }
 
 // Apply applies the config of the planned node in src to it and waits until
@@ -292,19 +296,89 @@ func (r *Rollouts) readyTimeout() time.Duration {
 	return cmp.Or(r.ReadyTimeout, ReadyTimeout)
 }
 
-// nodeInstaller returns the installer image of the config of a node, which
-// must be tagged with version.
-func nodeInstaller(config []byte, version string) (string, error) {
+// upgradeImage returns the installer image of config that the node at host,
+// which runs the version of Talos running, is upgraded with to run target
+// before config is applied, or empty if it is not upgraded, see outdated. A
+// node that did not respond is not upgraded. The image must be tagged with
+// target.
+func upgradeImage(ctx context.Context, applier *Applier, config []byte, host, running, target string) (string, error) {
+	if running == "" {
+		return "", nil
+	}
+
 	image, err := InstallerImage(config)
+	if errors.Is(err, errNoInstaller) && !Behind(running, target) {
+		return "", nil
+	}
+
 	if err != nil {
 		return "", err
 	}
 
-	if !taggedWith(image, version) {
-		return "", fmt.Errorf("%w %s: %s", ErrInstallerVersion, version, image)
+	upgrade, err := outdated(ctx, applier, host, running, target, image)
+	if err != nil || !upgrade {
+		return "", err
+	}
+
+	if !taggedWith(image, target) {
+		return "", fmt.Errorf("%w %s: %s", ErrInstallerVersion, target, image)
 	}
 
 	return image, nil
+}
+
+// outdated reports whether the node at host, which runs the version of Talos
+// running, must be upgraded with image to run target: if it runs an older
+// version, or target from another schematic of the image factory than image,
+// such as one with other extensions. Nodes that run a newer version are never
+// downgraded.
+func outdated(ctx context.Context, applier *Applier, host, running, target, image string) (bool, error) {
+	if Behind(running, target) {
+		return true, nil
+	}
+
+	want := InstallerSchematic(image)
+	if want == "" || running == "" || !SameVersion(running, target) {
+		return false, nil
+	}
+
+	schematic, err := applier.Schematic(ctx, host)
+	if err != nil {
+		return false, err
+	}
+
+	return schematic != want, nil
+}
+
+// InstallerSchematic returns the schematic of an installer image of the
+// image factory, such as factory.talos.dev/metal-installer/<schematic>:v1.14.8,
+// or empty for other images.
+func InstallerSchematic(image string) string {
+	image, _, _ = strings.Cut(image, "@")
+
+	if colon := strings.LastIndex(image, ":"); colon >= 0 && !strings.Contains(image[colon:], "/") {
+		image = image[:colon]
+	}
+
+	elements := strings.Split(image, "/")
+	if len(elements) < 3 { //nolint:mnd // The registry, the installer and the schematic.
+		return ""
+	}
+
+	repository, schematic := elements[len(elements)-2], elements[len(elements)-1]
+	if !strings.Contains(repository, "installer") || !isSchematic(schematic) {
+		return ""
+	}
+
+	return schematic
+}
+
+// isSchematic reports whether id is the ID of a schematic, which is the hex
+// encoded SHA-256 of its definition.
+func isSchematic(id string) bool {
+	_, err := hex.DecodeString(id)
+
+	return err == nil && len(id) == hex.EncodedLen(sha256.Size)
 }
 
 // InstallerImage returns the installer image that config installs: the one

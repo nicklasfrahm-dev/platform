@@ -42,7 +42,7 @@ templ CleanupPolicy(form components.CleanupForm, tab string) {
 // runs in a second tab.
 templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
 	@components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
-		"Deletes old versions of the matching artifacts every hour.")
+		"Deletes old versions of the matching artifacts on a schedule, daily by default.")
 	<div class="detail">
 		<div class="detail-main">
 			if form.Exists {

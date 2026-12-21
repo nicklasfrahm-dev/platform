@@ -63,8 +63,9 @@ tags:
       published Helm charts. Their names are derived from the repository.
 
       Cleanup policies delete old versions of the artifacts whose name they
-      match. One replica applies them every hour; versions the configuration
-      repository refers to are kept unless a policy includes them.
+      match. One replica applies them on a schedule, daily by default;
+      versions the configuration repository refers to are kept unless a
+      policy includes them.
   - name: vulnerability
     x-displayName: Vulnerabilities
     description: |
@@ -611,7 +612,7 @@ paths:
       summary: Schedule a run of a cleanup policy.
       description: |
         Creates a RegistryCleanup task that applies the policy as soon as no
-        other cleanup runs, independently of the hourly cleanup. The run is
+        other cleanup runs, independently of the scheduled cleanup. The run is
         listed once it started. While another cleanup is queued, the run is
         rejected with 409.
       parameters:
@@ -1969,7 +1970,7 @@ components:
       type: object
       description: |
         Which tagged versions of the artifacts matching the pattern are deleted
-        by the hourly cleanup. A version is deleted only if every condition
+        by the scheduled cleanup. A version is deleted only if every condition
         that is set allows it, and the newest version of an artifact is always
         kept. At least one of olderThan and keepLatest must be set.
         Untagged versions, such as the platforms of a multi-platform image,
@@ -2214,7 +2215,8 @@ components:
         version nor targets either. RegistryCleanup tasks have the application
         registry and apply the cleanup policies their targets name, or all of
         them without targets. Every replica creates the RegistryCleanup task
-        of every hour, which only the first one does.
+        of every cleanup interval, daily by default, which only the first one
+        does.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"

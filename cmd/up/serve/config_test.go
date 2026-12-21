@@ -12,12 +12,14 @@ import (
 	"github.com/nicklasfrahm-dev/platform/cmd/up/internal/clienttest"
 	"github.com/nicklasfrahm-dev/platform/pkg/auth"
 	"github.com/nicklasfrahm-dev/platform/pkg/discovery"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 )
 
 const (
 	envLogLevel     = "UP_LOG_LEVEL"
 	envTalosRollout = "UP_TALOS_ROLLOUT"
 	envMaxAge       = "UP_GIT_MAX_AGE"
+	envCleanup      = "UP_CLEANUP_INTERVAL"
 	envAppID        = "UP_GITHUB_APP_ID"
 	envPrivateKey   = "UP_GITHUB_APP_PRIVATE_KEY"
 	// envInstallationID is the variable of the GitHub App installation.
@@ -56,14 +58,15 @@ func TestLoadConfigDefaults(t *testing.T) {
 	}
 
 	want := config{
-		Addr:         defaultAddr,
-		LogLevel:     slog.LevelInfo,
-		GitURL:       defaultGitURL,
-		GitBranch:    defaultBranch,
-		GitMaxAge:    defaultMaxAge,
-		EndOfLifeURL: "https://endoflife.date",
-		DatabaseURL:  testDatabaseURL,
-		OIDC:         auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
+		Addr:            defaultAddr,
+		LogLevel:        slog.LevelInfo,
+		GitURL:          defaultGitURL,
+		GitBranch:       defaultBranch,
+		GitMaxAge:       defaultMaxAge,
+		CleanupInterval: registry.DefaultCleanupInterval,
+		EndOfLifeURL:    "https://endoflife.date",
+		DatabaseURL:     testDatabaseURL,
+		OIDC:            auth.Config{IssuerURL: defaultIssuer, ClientID: defaultClientID, RedirectURL: defaultRedirect},
 		ClientAuthentication: discovery.Authentication{
 			Type: discovery.AuthenticationOIDC,
 			OIDC: &discovery.OIDC{
@@ -82,12 +85,15 @@ func TestLoadConfigDefaults(t *testing.T) {
 func TestLoadConfigOverrides(t *testing.T) {
 	t.Parallel()
 
-	cfg, err := loadConfig(lookup(map[string]string{envLogLevel: "debug", envMaxAge: "5m", "UP_GIT_BRANCH": "dev"}))
+	cfg, err := loadConfig(lookup(map[string]string{
+		envLogLevel: "debug", envMaxAge: "5m", "UP_GIT_BRANCH": "dev", envCleanup: "6h",
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if cfg.LogLevel != slog.LevelDebug || cfg.GitMaxAge != 5*time.Minute || cfg.GitBranch != "dev" {
+	if cfg.LogLevel != slog.LevelDebug || cfg.GitMaxAge != 5*time.Minute || cfg.GitBranch != "dev" ||
+		cfg.CleanupInterval != 6*time.Hour {
 		t.Fatalf("unexpected overrides: %+v", cfg)
 	}
 }
@@ -205,6 +211,8 @@ func TestLoadConfigErrors(t *testing.T) {
 	}{
 		{name: "invalid log level", env: map[string]string{envLogLevel: "loud"}},
 		{name: "invalid max age", env: map[string]string{envMaxAge: "soon"}},
+		{name: "invalid cleanup interval", env: map[string]string{envCleanup: "daily"}},
+		{name: "negative cleanup interval", env: map[string]string{envCleanup: "-1h"}},
 		{name: "invalid talos rollout", env: map[string]string{envTalosRollout: "sometimes"}},
 		{name: "incomplete github app", env: map[string]string{envAppID: "1"}},
 		{name: "github app without key", env: map[string]string{

@@ -415,7 +415,7 @@ func TestPages(t *testing.T) {
 		{path: "/app/registry/cleanup-policies/new", stream: "/app/events/registry/cleanup-policies"},
 		{
 			path:   "/app/registry/cleanup-policies/" + imagesPolicy,
-			stream: "/app/events/registry/cleanup-policies/" + imagesPolicy,
+			stream: "/app/events/registry/cleanup-policies",
 		},
 		{path: "/app/tasks", stream: "/app/events/tasks"},
 		{path: "/app/tasks/" + doneTask, stream: "/app/events/tasks/" + doneTask},

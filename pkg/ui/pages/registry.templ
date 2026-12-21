@@ -9,9 +9,9 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/layouts"
 )
 
-// Registry lists the OCI artifacts linked to the repository and the cleanup
-// policies that delete their old versions. The tab selects the tab that is
-// shown first.
+// Registry lists the OCI artifacts linked to the repository, the cleanup
+// policies that delete their old versions and their last runs. The tab
+// selects the tab that is shown first.
 templ Registry(tab string) {
 	@layouts.Base("Registry", withQuery(streamURL("registry"), url.Values{components.TabParam: {tab}}), "registry") {
 		@components.PageHeader(components.Trail("registry", ""), "Registry", "The OCI artifacts published from the repository.") {
@@ -25,41 +25,26 @@ templ Registry(tab string) {
 
 // CleanupPolicy creates a cleanup policy or edits a stored one. The form is
 // rendered with the page, so that changes of the policy do not overwrite what
-// is being typed; only its last run is streamed.
-templ CleanupPolicy(form components.CleanupForm, tab string) {
+// is being typed. The runs of the policies are a tab of the registry page.
+templ CleanupPolicy(form components.CleanupForm) {
 	if form.Exists {
-		@layouts.Base(form.Title(), streamURL("registry", components.CleanupPoliciesTab, form.Name), "registry") {
-			@cleanupPolicy(form, form.Title(), tab)
+		@layouts.Base(form.Title(), streamURL("registry", components.CleanupPoliciesTab), "registry") {
+			@cleanupPolicy(form, form.Title())
 		}
 	} else {
 		@layouts.Base("New cleanup policy", streamURL("registry", components.CleanupPoliciesTab), "registry") {
-			@cleanupPolicy(form, "New cleanup policy", tab)
+			@cleanupPolicy(form, "New cleanup policy")
 		}
 	}
 }
 
-// cleanupPolicy shows the form of a policy and, once it is stored, its last
-// runs in a second tab.
-templ cleanupPolicy(form components.CleanupForm, title string, tab string) {
+// cleanupPolicy shows the form of a policy next to the artifacts it matches.
+templ cleanupPolicy(form components.CleanupForm, title string) {
 	@components.PageHeader(components.CleanupPolicyTrail(form.Name), title,
 		"Deletes old versions of the matching artifacts on a schedule, daily by default.")
 	<div class="detail">
 		<div class="detail-main">
-			if form.Exists {
-				{{ tabs := components.CleanupPolicyTabs() }}
-				{{ active := components.SelectTab(tabs, tab) }}
-				@components.Tabs(tabs, active)
-				@components.TabPanel(tabs[0].ID, active) {
-					@components.CleanupPolicyForm(form)
-				}
-				@components.TabPanel(tabs[1].ID, active) {
-					<div class="stack" sse-swap="cleanup-runs">
-						@atoms.Skeleton(4)
-					</div>
-				}
-			} else {
-				@components.CleanupPolicyForm(form)
-			}
+			@components.CleanupPolicyForm(form)
 		</div>
 		<aside class="detail-aside">
 			<div id={ components.CleanupPreviewID }>

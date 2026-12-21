@@ -50,6 +50,8 @@ type PolicyStore interface {
 	DeletePolicy(ctx context.Context, name string) error
 	// ListRuns returns the last runs of a policy, newest first.
 	ListRuns(ctx context.Context, name string) ([]CleanupRun, error)
+	// ListAllRuns returns the last runs of all policies, newest first.
+	ListAllRuns(ctx context.Context) ([]CleanupRun, error)
 }
 
 // CleanupStore persists cleanup policies and the runs that applied them.
@@ -209,23 +211,51 @@ func (p *Postgres) RecordRuns(ctx context.Context, runs map[string]CleanupRun) e
 // ListRuns implements PolicyStore.
 func (p *Postgres) ListRuns(ctx context.Context, name string) ([]CleanupRun, error) {
 	rows, err := p.pool.Query(ctx,
-		"SELECT run FROM cleanup_runs WHERE policy = $1 ORDER BY started_at DESC LIMIT $2", name, MaxCleanupRuns)
+		"SELECT policy, run FROM cleanup_runs WHERE policy = $1 ORDER BY started_at DESC LIMIT $2",
+		name, MaxCleanupRuns)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query runs of cleanup policy %s: %w", name, err)
 	}
 
-	runs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CleanupRun, error) {
-		var run CleanupRun
-
-		err := row.Scan(&run)
-
-		return run, err //nolint:wrapcheck // Wrapped below.
-	})
+	runs, err := pgx.CollectRows(rows, scanRun)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read runs of cleanup policy %s: %w", name, err)
 	}
 
 	return runs, nil
+}
+
+// ListAllRuns implements PolicyStore. Every policy keeps MaxCleanupRuns runs,
+// so they are not limited further.
+func (p *Postgres) ListAllRuns(ctx context.Context) ([]CleanupRun, error) {
+	rows, err := p.pool.Query(ctx, "SELECT policy, run FROM cleanup_runs ORDER BY started_at DESC, policy")
+	if err != nil {
+		return nil, fmt.Errorf("failed to query cleanup runs: %w", err)
+	}
+
+	runs, err := pgx.CollectRows(rows, scanRun)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read cleanup runs: %w", err)
+	}
+
+	return runs, nil
+}
+
+// scanRun reads a run and the name of its policy.
+func scanRun(row pgx.CollectableRow) (CleanupRun, error) {
+	var (
+		policy string
+		run    CleanupRun
+	)
+
+	err := row.Scan(&policy, &run)
+	if err != nil {
+		return CleanupRun{}, err //nolint:wrapcheck // The callers add the context.
+	}
+
+	run.Policy = policy
+
+	return run, nil
 }
 
 // migrate applies the migrations of the registry.

@@ -78,7 +78,7 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 		invalid   = "invalid cleanup policy"
 	)
 
-	run := registry.CleanupRun{Errors: []registry.CleanupError{
+	run := registry.CleanupRun{Policy: "images", Errors: []registry.CleanupError{
 		{Artifact: "charts/argocd", Message: forbidden, Versions: 13},
 		{Artifact: "charts/dex", Message: forbidden, Versions: 1},
 		{Message: invalid},
@@ -87,9 +87,9 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 
 	var html strings.Builder
 
-	policy := registry.CleanupPolicy{Spec: registry.CleanupPolicySpec{Pattern: ".*", KeepLatest: 1}}
+	policies := components.RegistryPolicies{Enabled: true, Runs: []registry.CleanupRun{run}}
 
-	err := components.CleanupRuns(policy, []registry.CleanupRun{run}, nil, true).Render(t.Context(), &html)
+	err := components.CleanupRuns(policies).Render(t.Context(), &html)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,7 +102,7 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 	for _, want := range []string{
 		"2 errors in 3 artifacts",
 		`<span class="run-error-count">`,
-		"Schedule run now",
+		`href="/app/registry/cleanup-policies/images">images</a>`,
 		`charts/argocd</a> <span>· 13 versions</span>`,
 		`charts/dex</a> <span>· 1 version</span>`,
 		`<p class="run-error-message">` + invalid + `</p>`,
@@ -110,5 +110,20 @@ func TestCleanupRunsGroupErrors(t *testing.T) {
 		if !strings.Contains(html.String(), want) {
 			t.Fatalf("runs do not contain %q:\n%s", want, html.String())
 		}
+	}
+}
+
+func TestCleanupRunsEmpty(t *testing.T) {
+	t.Parallel()
+
+	var html strings.Builder
+
+	err := components.CleanupRuns(components.RegistryPolicies{Enabled: true}).Render(t.Context(), &html)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(html.String(), "Not applied yet") {
+		t.Fatalf("runs without any:\n%s", html.String())
 	}
 }

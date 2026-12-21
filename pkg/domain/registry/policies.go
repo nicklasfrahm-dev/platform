@@ -63,6 +63,8 @@ type PolicyService interface {
 	Delete(ctx context.Context, name string) error
 	// Runs returns the last runs of a policy, newest first.
 	Runs(ctx context.Context, name string) (CleanupRunList, error)
+	// AllRuns returns the last runs of all policies, newest first.
+	AllRuns(ctx context.Context) (CleanupRunList, error)
 	// Runnable reports whether runs can be scheduled.
 	Runnable() bool
 	// ScheduleRun schedules a run of a policy.
@@ -176,6 +178,30 @@ func (p *Policies) Delete(ctx context.Context, name string) error {
 	return nil
 }
 
+// AllRuns returns the last runs of all policies, newest first.
+func (p *Policies) AllRuns(ctx context.Context) (CleanupRunList, error) {
+	runs, err := p.store.ListAllRuns(ctx)
+	if err != nil {
+		return CleanupRunList{}, err //nolint:wrapcheck // The store adds the context.
+	}
+
+	return newRunList(runs), nil
+}
+
+// newRunList returns runs as a list resource.
+func newRunList(runs []CleanupRun) CleanupRunList {
+	if runs == nil {
+		runs = []CleanupRun{}
+	}
+
+	return CleanupRunList{
+		APIVersion: meta.APIVersion,
+		Kind:       KindCleanupRunList,
+		Metadata:   meta.List(""),
+		Items:      runs,
+	}
+}
+
 // Runs returns the last runs of a policy, newest first, or
 // ErrPolicyNotFound.
 func (p *Policies) Runs(ctx context.Context, name string) (CleanupRunList, error) {
@@ -189,16 +215,7 @@ func (p *Policies) Runs(ctx context.Context, name string) (CleanupRunList, error
 		return CleanupRunList{}, err //nolint:wrapcheck // The store adds the context.
 	}
 
-	if runs == nil {
-		runs = []CleanupRun{}
-	}
-
-	return CleanupRunList{
-		APIVersion: meta.APIVersion,
-		Kind:       KindCleanupRunList,
-		Metadata:   meta.List(""),
-		Items:      runs,
-	}, nil
+	return newRunList(runs), nil
 }
 
 // Runnable reports whether runs can be scheduled.

@@ -169,6 +169,17 @@ func recordRun(t *testing.T, store *registry.Postgres, started time.Time, delete
 	}
 }
 
+// checkAllRuns checks that the runs of all policies are the runs of the images
+// policy of TestPostgresRuns, which name their policy.
+func checkAllRuns(t *testing.T, store *registry.Postgres) {
+	t.Helper()
+
+	all, err := store.ListAllRuns(t.Context())
+	if err != nil || len(all) != registry.MaxCleanupRuns || all[0].Policy != imagesPolicy || all[0].Deleted != 6 {
+		t.Fatalf("got runs %+v and %v of all policies", all, err)
+	}
+}
+
 //nolint:paralleltest // The tests share the database.
 func TestPostgresRuns(t *testing.T) {
 	store := openTestStore(t)
@@ -190,6 +201,8 @@ func TestPostgresRuns(t *testing.T) {
 		runs[len(runs)-1].Deleted != 2 {
 		t.Fatalf("got runs %+v, want the 5 newest, newest first", runs)
 	}
+
+	checkAllRuns(t, store)
 
 	err = store.DeletePolicy(ctx, imagesPolicy)
 	if err != nil {

@@ -13,10 +13,10 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
 )
 
 const (
-	evCleanupRuns = "cleanup-runs"
 	// imagesPolicy is the cleanup policy that the test router starts with.
 	imagesPolicy = "images"
 	// policiesTab is the tab of the registry page with the cleanup policies.
@@ -121,6 +121,17 @@ func (s *fakePolicyStore) ListRuns(_ context.Context, name string) ([]registry.C
 			{Artifact: upImageArtifact, Digest: "sha256:old", Tags: []string{"0.1.0"}, CreatedAt: finished},
 		},
 	}}, nil
+}
+
+// ListAllRuns returns the run of the images policy.
+func (s *fakePolicyStore) ListAllRuns(ctx context.Context) ([]registry.CleanupRun, error) {
+	runs, err := s.ListRuns(ctx, imagesPolicy)
+
+	for i := range runs {
+		runs[i].Policy = imagesPolicy
+	}
+
+	return runs, err
 }
 
 func (s *fakePolicyStore) DeletePolicy(_ context.Context, name string) error {
@@ -481,31 +492,18 @@ func TestScheduleCleanupRun(t *testing.T) {
 	}
 }
 
-func TestCleanupPolicyRunsTab(t *testing.T) {
+func TestCleanupPolicyPage(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
 
-	body := get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy+"?tab=runs")
-	for _, want := range []string{
-		`class="tab active" role="tab" href="?tab=runs"`,
-		`data-tab-panel="runs"><div class="stack" sse-swap="cleanup-runs">`,
-		`data-tab-panel="policy" hidden`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("page does not open on the runs:\n%s", body)
-		}
-	}
+	// The page of a policy shows its form, which schedules runs, while its
+	// runs are a tab of the registry page.
+	body := get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy)
+	containsAll(t, body, "Schedule run now", "Delete", `id="cleanup-run-schedule"`)
 
-	// Policies that did not run yet say so.
-	resp := postForm(t, server.URL+"/app/registry/cleanup-policies", policyForm("create", "", "Charts", "charts/.*"), nil)
-	if resp.status != http.StatusSeeOther {
-		t.Fatalf("got %d %s", resp.status, resp.body)
-	}
-
-	_, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/charts").next(t, 1)
-	if !strings.Contains(data, "Not applied yet") {
-		t.Fatalf("runs of a new policy:\n%s", data)
+	if strings.Contains(body, "data-tab-panel") || strings.Contains(body, `sse-swap="cleanup-runs"`) {
+		t.Fatalf("policy page has tabs:\n%s", body)
 	}
 }
 
@@ -525,13 +523,12 @@ func TestCleanupStreams(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	names, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/"+imagesPolicy).next(t, 3)
-	if strings.Join(names, ",") != strings.Join([]string{evCleanupRuns, evError, evRevision}, ",") {
-		t.Fatalf("got events %v", names)
-	}
-
+	// The runs of the policies are a tab of the registry page, which opens
+	// on it.
+	_, data := openStream(t, server.URL+registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
 	containsAll(t, data, `aria-expanded="true" data-keep-expanded`, "Deleted 1 version", "0.1.0",
-		"Schedule run now", "finished", "1m0s", `href="/app/tasks/`+cleanupTaskID+`"`)
+		`href="/app/registry/cleanup-policies/images">images</a>`, "finished", "1m0s",
+		`href="/app/tasks/`+cleanupTaskID+`"`, `class="tab active" role="tab" href="?tab=cleanup-runs"`)
 
 	// The policies are a tab of the registry page, which opens on it.
 	_, data = openStream(t, server.URL+registryStream+"?tab=cleanup-policies").next(t, 1)
@@ -549,7 +546,8 @@ func TestCleanupRunsShowPendingCleanups(t *testing.T) {
 	tasks := newFakeTasks()
 
 	// A queued cleanup of the images policy, a running one of all policies,
-	// one that recorded its run already and one of another policy.
+	// one that recorded its run already and one of another policy, which all
+	// show, except the one with a run.
 	for _, cleanup := range []struct {
 		name    string
 		phase   task.TaskPhase
@@ -568,14 +566,15 @@ func TestCleanupRunsShowPendingCleanups(t *testing.T) {
 
 	server, _ := newTestServerWithTasks(t, tasks)
 
-	_, data := openStream(t, server.URL+"/app/events/registry/cleanup-policies/"+imagesPolicy).next(t, 1)
-	containsAll(t, data, "queued", `href="/app/tasks/queued-cleanup"`, "planning", `href="/app/tasks/planning-cleanup"`)
+	_, data := openStream(t, server.URL+registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
+	containsAll(t, data, "queued", `href="/app/tasks/queued-cleanup"`, "planning", `href="/app/tasks/planning-cleanup"`,
+		`href="/app/tasks/other-cleanup"`, `<span class="muted">all</span>`)
 
-	if strings.Count(data, `href="/app/tasks/`+cleanupTaskID+`"`) != 1 || strings.Contains(data, "other-cleanup") {
-		t.Fatalf("shows a recorded or unrelated cleanup:\n%s", data)
+	if strings.Count(data, `href="/app/tasks/`+cleanupTaskID+`"`) != 1 {
+		t.Fatalf("shows a cleanup that recorded its run:\n%s", data)
 	}
 
 	if strings.Index(data, "planning") > strings.Index(data, "run-row") {
-		t.Fatalf("does not show the 2 pending cleanups of the policy above its run:\n%s", data)
+		t.Fatalf("does not show the pending cleanups above the runs:\n%s", data)
 	}
 }

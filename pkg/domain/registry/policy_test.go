@@ -1,6 +1,7 @@
 package registry_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -459,6 +460,26 @@ func (s *memoryPolicies) ListRuns(_ context.Context, name string) ([]registry.Cl
 	defer s.mu.Unlock()
 
 	return slices.Clone(s.runs[name]), nil
+}
+
+func (s *memoryPolicies) ListAllRuns(context.Context) ([]registry.CleanupRun, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	var all []registry.CleanupRun
+
+	for name, runs := range s.runs {
+		for _, run := range runs {
+			run.Policy = name
+			all = append(all, run)
+		}
+	}
+
+	slices.SortFunc(all, func(a, b registry.CleanupRun) int {
+		return cmp.Or(b.StartedAt.Compare(a.StartedAt), strings.Compare(a.Policy, b.Policy))
+	})
+
+	return all, nil
 }
 
 // lastRun returns the last run of a policy.

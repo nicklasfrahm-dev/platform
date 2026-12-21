@@ -294,7 +294,12 @@ type CleanupRun struct {
 	// reported once.
 	Errors     []CleanupError `json:"errors,omitempty"`
 	FinishedAt *time.Time     `json:"finishedAt,omitempty"`
-	StartedAt  time.Time      `json:"startedAt"`
+
+	// Policy Name of the cleanup policy of the run.
+	//
+	// Example: clean-up-outdated-artifacts
+	Policy    string    `json:"policy,omitempty"`
+	StartedAt time.Time `json:"startedAt"`
 
 	// Task ID of the RegistryCleanup task that applied the policy.
 	//

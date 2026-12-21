@@ -6,6 +6,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 )
 
@@ -31,12 +32,14 @@ const (
 	CleanupPoliciesTab = "cleanup-policies"
 	// CleanupPoliciesTabURL is the registry page showing the cleanup policies.
 	CleanupPoliciesTabURL = "/app/registry?" + TabParam + "=" + CleanupPoliciesTab
+	// CleanupRunsTab is the tab of the registry page that lists the last
+	// runs of the cleanup policies.
+	CleanupRunsTab = "cleanup-runs"
+	// CleanupRunsTabURL is the registry page showing the runs of the cleanup
+	// policies.
+	CleanupRunsTabURL = "/app/registry?" + TabParam + "=" + CleanupRunsTab
 	// artifactsTab is the tab of the registry page that lists the artifacts.
 	artifactsTab = "artifacts"
-	// cleanupPolicyTab is the tab of the page of a policy with its form.
-	cleanupPolicyTab = "policy"
-	// cleanupRunsTab is the tab of the page of a policy with its last runs.
-	cleanupRunsTab = "runs"
 
 	// CleanupNameURL renders the name that a display name is saved as.
 	CleanupNameURL = CleanupPoliciesURL + "/name"
@@ -85,13 +88,20 @@ func cleanupDeleteURL(name string) string {
 	return CleanupPoliciesURL + "/" + url.PathEscape(name) + "/delete"
 }
 
-// RegistryPolicies are the cleanup policies that the registry page shows.
+// RegistryPolicies are the cleanup policies that the registry page shows,
+// with their last runs.
 type RegistryPolicies struct {
 	// Enabled is set if cleanup policies are configured, which adds the tabs.
 	Enabled bool
 	Items   []registry.CleanupPolicy
 	// Problem explains why the policies could not be listed.
 	Problem string
+	// Runs are the last runs of all policies, newest first.
+	Runs []registry.CleanupRun
+	// Pending are the cleanups in progress that did not record runs yet.
+	Pending []task.Task
+	// RunsProblem explains why the runs could not be listed.
+	RunsProblem string
 }
 
 // RegistryTabs returns the tabs of the registry page.
@@ -99,6 +109,7 @@ func RegistryTabs(artifacts int, policies RegistryPolicies) []Tab {
 	return []Tab{
 		{ID: artifactsTab, Label: "Artifacts", Icon: atoms.IconPackage, Count: artifacts},
 		{ID: CleanupPoliciesTab, Label: "Cleanup policies", Icon: atoms.IconTrash, Count: len(policies.Items)},
+		{ID: CleanupRunsTab, Label: "Cleanup runs", Icon: atoms.IconTasks, Count: len(policies.Runs) + len(policies.Pending)},
 	}
 }
 
@@ -108,6 +119,13 @@ type CleanupForm struct {
 	Spec registry.CleanupPolicySpec
 	// Exists is set if the policy is stored, whose name cannot be changed.
 	Exists bool
+	// Runnable is set if runs of the stored policy can be scheduled.
+	Runnable bool
+}
+
+// Policy returns the stored policy of the form.
+func (f CleanupForm) Policy() registry.CleanupPolicy {
+	return registry.CleanupPolicy{Metadata: meta.ObjectMeta{Name: f.Name}, Spec: f.Spec}
 }
 
 // Title is the display name of the policy, or its name if it has none.
@@ -237,15 +255,6 @@ func errorSummary(groups []errorGroup) string {
 	return summary
 }
 
-// CleanupPolicyTabs are the tabs of the page of a stored policy: its form and
-// its last runs.
-func CleanupPolicyTabs() []Tab {
-	return []Tab{
-		{ID: cleanupPolicyTab, Label: "Policy", Icon: atoms.IconTrash, NoCount: true},
-		{ID: cleanupRunsTab, Label: "Runs", Icon: atoms.IconTasks, NoCount: true},
-	}
-}
-
 // conditionID returns the ID of the checkbox of a condition.
 func conditionID(name string) string {
 	return "condition-" + name
@@ -335,8 +344,8 @@ templ lastRunSummary(run *registry.CleanupRun) {
 	}
 }
 
-// RegistryContent lists the artifacts and, in a second tab, the cleanup
-// policies. The tab selects the tab that is shown first.
+// RegistryContent lists the artifacts and, in further tabs, the cleanup
+// policies and their last runs. The tab selects the tab that is shown first.
 templ RegistryContent(artifacts []registry.Artifact, policies RegistryPolicies, tab string) {
 	if policies.Enabled {
 		{{ tabs := RegistryTabs(len(artifacts), policies) }}
@@ -353,6 +362,9 @@ templ RegistryContent(artifacts []registry.Artifact, policies RegistryPolicies, 
 					@CleanupPolicyTable(policies.Items)
 				}
 			}
+		}
+		@TabPanel(CleanupRunsTab, active) {
+			@CleanupRuns(policies)
 		}
 	} else {
 		@artifactPanel(artifacts)
@@ -429,7 +441,7 @@ templ CleanupPolicyTable(policies []registry.CleanupPolicy) {
 // previewed while they are typed. Every condition is a line of its own that
 // is switched on with a checkbox.
 templ CleanupPolicyForm(form CleanupForm) {
-	@Panel("Policy", deleteCleanupPolicy(form)) {
+	@Panel("Policy", policyActions(form)) {
 		<form
 			class="form"
 			method="post"
@@ -594,6 +606,16 @@ templ NamePreview(name string) {
 }
 
 // deleteCleanupPolicy deletes a stored policy after a confirmation.
+// policyActions schedules a run of a stored policy and deletes it.
+templ policyActions(form CleanupForm) {
+	if form.Exists {
+		<div class="run-schedule">
+			@ScheduleRun(form.Policy(), form.Runnable, false, "")
+			@deleteCleanupPolicy(form)
+		</div>
+	}
+}
+
 templ deleteCleanupPolicy(form CleanupForm) {
 	if form.Exists {
 		<form
@@ -671,113 +693,137 @@ templ previewPanel(counted bool, count int) {
 	</section>
 }
 
-// CleanupRuns lists the last runs of a policy in a table, newest first, with
-// a button that schedules a run in its header. The cleanups that apply the
-// policy but have not recorded a run yet, as they are queued or plan what to
-// delete, come first. Runs link to their task, which shows its progress.
+// CleanupRuns lists the last runs of all policies in a table, newest first.
+// The cleanups that did not record runs yet, as they are queued or plan what
+// to delete, come first. Runs link to their task, which shows its progress.
 // Clicking a run shows what it deleted or, in a dry run, would have deleted,
-// and why artifacts failed; the newest run is shown. Runs are identified by
-// when they started, so that they stay expanded or collapsed as the viewer
-// left them when the runs are rendered again.
-templ CleanupRuns(policy registry.CleanupPolicy, runs []registry.CleanupRun, pending []task.Task, runnable bool) {
-	@Panel("Runs", ScheduleRun(policy, runnable, false, "")) {
-		if len(runs) == 0 && len(pending) == 0 {
-			@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs are kept.")
-		} else {
-			<div class="table-wrap">
-				<table class="table runs-table">
-					<thead>
-						<tr>
-							<th class="shrink"><span class="sr-only">Details</span></th>
-							<th>Started</th>
-							<th>Status</th>
-							<th>Duration</th>
-							<th>Mode</th>
-							<th class="num">Artifacts</th>
-							<th class="num">Versions</th>
-							<th>Errors</th>
-							<th>Task</th>
-						</tr>
-					</thead>
-					if len(pending) > 0 {
-						<tbody>
-							for _, cleanup := range pending {
-								@pendingRun(policy, cleanup)
-							}
-						</tbody>
-					}
-					for i, run := range runs {
-						{{ detail := "cleanup-run-" + strconv.FormatInt(run.StartedAt.UnixNano(), 10) }}
-						<tbody>
-							<tr class="run-row" data-run-toggle={ detail } aria-expanded={ boolString(i == 0) } data-keep-expanded>
-								<td class="shrink">
-									<button class="run-toggle" type="button" aria-controls={ detail } aria-label="Show details">
-										@atoms.Icon(atoms.IconChevronDown)
-									</button>
-								</td>
-								<td class="nowrap">
-									@atoms.Timestamp(run.StartedAt)
-								</td>
-								<td>
-									@runStatus(run)
-								</td>
-								<td class="nowrap">
-									if run.FinishedAt != nil {
-										{ formatDuration(run.FinishedAt.Sub(run.StartedAt)) }
-									} else {
-										@atoms.Muted("–")
-									}
-								</td>
-								<td>
-									@runMode(run.DryRun)
-								</td>
-								<td class="num">{ strconv.Itoa(run.Artifacts) }</td>
-								<td class="num nowrap">
-									if run.DryRun {
-										<span title="Would have been deleted">{ strconv.Itoa(run.Deleted) }</span>
-									} else {
-										{ strconv.Itoa(run.Deleted) }
-									}
-								</td>
-								<td class="nowrap">
-									if len(run.Errors) > 0 {
-										<span class="run-error-count">
-											@atoms.Icon(atoms.IconAlert)
-											{ strconv.Itoa(len(groupErrors(run.Errors))) }
-										</span>
-									} else {
-										@atoms.Muted("none")
-									}
-								</td>
-								<td class="nowrap">
-									if run.Task != "" {
-										<a class="link" href={ TaskURL(run.Task) } title={ run.Task }>View</a>
-									} else {
-										@atoms.Muted("none")
-									}
-								</td>
+// and why artifacts failed; the newest run is shown.
+templ CleanupRuns(policies RegistryPolicies) {
+	@Panel("Cleanup runs", nil) {
+		switch  {
+			case policies.RunsProblem != "":
+				@Alert(policies.RunsProblem)
+			case len(policies.Runs) == 0 && len(policies.Pending) == 0:
+				@Empty(atoms.IconTasks, "Not applied yet", "Cleanup policies are applied every hour. The last 5 runs of every policy are kept.")
+			default:
+				<div class="table-wrap">
+					<table class="table runs-table">
+						<thead>
+							<tr>
+								<th class="shrink"><span class="sr-only">Details</span></th>
+								<th>Started</th>
+								<th>Policy</th>
+								<th>Status</th>
+								<th>Duration</th>
+								<th>Mode</th>
+								<th class="num">Artifacts</th>
+								<th class="num">Versions</th>
+								<th>Errors</th>
+								<th>Task</th>
 							</tr>
-							<tr class="run-detail" id={ detail } hidden?={ i != 0 } data-keep-expanded>
-								<td colspan="9">
-									@cleanupRun(run)
-								</td>
-							</tr>
-						</tbody>
-					}
-				</table>
-			</div>
+						</thead>
+						if len(policies.Pending) > 0 {
+							<tbody>
+								for _, cleanup := range policies.Pending {
+									@pendingRun(cleanup)
+								}
+							</tbody>
+						}
+						for i, run := range policies.Runs {
+							@cleanupRunRows(run, i == 0)
+						}
+					</table>
+				</div>
 		}
 	}
 }
 
-// pendingRun shows a cleanup that applies a policy but has not recorded its
-// run yet, as it is queued or plans what to delete, with a link to its task,
-// which shows how it plans.
-templ pendingRun(policy registry.CleanupPolicy, cleanup task.Task) {
+// cleanupRunRows shows a run and, below it, its details, which are expanded
+// if expanded is set. Runs are identified by their policy and when they
+// started, so that they stay expanded or collapsed as the viewer left them
+// when the runs are rendered again.
+templ cleanupRunRows(run registry.CleanupRun, expanded bool) {
+	{{ detail := "cleanup-run-" + run.Policy + "-" + strconv.FormatInt(run.StartedAt.UnixNano(), 10) }}
+	<tbody>
+		<tr class="run-row" data-run-toggle={ detail } aria-expanded={ boolString(expanded) } data-keep-expanded>
+			<td class="shrink">
+				<button class="run-toggle" type="button" aria-controls={ detail } aria-label="Show details">
+					@atoms.Icon(atoms.IconChevronDown)
+				</button>
+			</td>
+			<td class="nowrap">
+				@atoms.Timestamp(run.StartedAt)
+			</td>
+			<td>
+				<a class="link" href={ CleanupPolicyURL(run.Policy) }>{ run.Policy }</a>
+			</td>
+			<td>
+				@runStatus(run)
+			</td>
+			<td class="nowrap">
+				if run.FinishedAt != nil {
+					{ formatDuration(run.FinishedAt.Sub(run.StartedAt)) }
+				} else {
+					@atoms.Muted("–")
+				}
+			</td>
+			<td>
+				@runMode(run.DryRun)
+			</td>
+			<td class="num">{ strconv.Itoa(run.Artifacts) }</td>
+			<td class="num nowrap">
+				if run.DryRun {
+					<span title="Would have been deleted">{ strconv.Itoa(run.Deleted) }</span>
+				} else {
+					{ strconv.Itoa(run.Deleted) }
+				}
+			</td>
+			<td class="nowrap">
+				if len(run.Errors) > 0 {
+					<span class="run-error-count">
+						@atoms.Icon(atoms.IconAlert)
+						{ strconv.Itoa(len(groupErrors(run.Errors))) }
+					</span>
+				} else {
+					@atoms.Muted("none")
+				}
+			</td>
+			<td class="nowrap">
+				if run.Task != "" {
+					<a class="link" href={ TaskURL(run.Task) } title={ run.Task }>View</a>
+				} else {
+					@atoms.Muted("none")
+				}
+			</td>
+		</tr>
+		<tr class="run-detail" id={ detail } hidden?={ !expanded } data-keep-expanded>
+			<td colspan="10">
+				@cleanupRun(run)
+			</td>
+		</tr>
+	</tbody>
+}
+
+// pendingRun shows a cleanup that has not recorded its runs yet, as it is
+// queued or plans what to delete, with the policies it applies and a link to
+// its task, which shows how it plans.
+templ pendingRun(cleanup task.Task) {
 	<tr>
 		<td class="shrink"></td>
 		<td class="nowrap">
 			@atoms.Timestamp(cleanup.Status.CreatedAt)
+		</td>
+		<td>
+			if len(cleanup.Spec.Targets) == 0 {
+				@atoms.Muted("all")
+			} else {
+				for i, target := range cleanup.Spec.Targets {
+					if i > 0 {
+						<span>, </span>
+					}
+					<a class="link" href={ CleanupPolicyURL(target.Service) }>{ target.Service }</a>
+				}
+			}
 		</td>
 		<td>
 			if cleanup.Status.Phase == task.TaskPhaseOpen {
@@ -786,21 +832,11 @@ templ pendingRun(policy registry.CleanupPolicy, cleanup task.Task) {
 				@atoms.Badge("planning", atoms.ToneInfo)
 			}
 		</td>
-		<td>
-			@atoms.Muted("–")
-		</td>
-		<td>
-			@runMode(policy.Spec.DryRun)
-		</td>
-		<td class="num">
-			@atoms.Muted("–")
-		</td>
-		<td class="num">
-			@atoms.Muted("–")
-		</td>
-		<td>
-			@atoms.Muted("–")
-		</td>
+		for range 5 {
+			<td>
+				@atoms.Muted("–")
+			</td>
+		}
 		<td class="nowrap">
 			<a class="link" href={ TaskURL(cleanup.Metadata.Name) } title={ cleanup.Metadata.Name }>View</a>
 		</td>
@@ -825,9 +861,10 @@ templ runStatus(run registry.CleanupRun) {
 	}
 }
 
-// ScheduleRun schedules a run of a policy, which is shown once it started.
-// Runs that delete versions are confirmed first. Without a GitHub App, there
-// is nothing to run. scheduled is set once the run was scheduled.
+// ScheduleRun schedules a run of a policy, which the runs of the registry
+// show once it was scheduled. Runs that delete versions are confirmed first.
+// Without a GitHub App, there is nothing to run. scheduled is set once the run
+// was scheduled, which then links the runs.
 templ ScheduleRun(policy registry.CleanupPolicy, runnable, scheduled bool, problem string) {
 	<div class="run-schedule" id="cleanup-run-schedule">
 		if problem != "" {
@@ -835,10 +872,10 @@ templ ScheduleRun(policy registry.CleanupPolicy, runnable, scheduled bool, probl
 		}
 		switch  {
 			case scheduled:
-				<button class="button button-small" type="button" disabled>
+				<a class="button button-small" href={ templ.URL(CleanupRunsTabURL) }>
 					@atoms.Icon(atoms.IconCheck)
-					<span>Run scheduled</span>
-				</button>
+					<span>Run scheduled, view runs</span>
+				</a>
 			case !runnable:
 				<button class="button button-small" type="button" disabled title="Runs require a GitHub App.">
 					@atoms.Icon(atoms.IconRocket)

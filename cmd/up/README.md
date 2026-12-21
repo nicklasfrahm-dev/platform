@@ -530,11 +530,11 @@ The domains are:
   that only the first one creates it. Dry runs only list the versions they
   would delete. The last 5 runs of a policy are kept in the table
   `cleanup_runs` and shown, from the start of the cleanup and with a link to
-  its task, in the Runs tab of its page, which also lists the cleanups of the
-  policy that are queued or still plan, and at
+  its task, in the Cleanup runs tab of the registry page, which also lists
+  the cleanups that are queued or still plan, and at
   `/api/v1/cleanup-policies/{name}/runs`. A run of a policy can be scheduled
-  there, too, which creates a cleanup of only that policy, unless another
-  cleanup is queued. GitHub Apps cannot be granted the admin access to
+  there and on the page of the policy, which creates a cleanup of only that
+  policy, unless another cleanup is queued. GitHub Apps cannot be granted the admin access to
   packages that deleting versions requires, so a cleanup starts the workflow
   [`delete-package-versions.yaml`](../../.github/workflows/delete-package-versions.yaml)
   of the configuration repository per artifact, on the served branch, which

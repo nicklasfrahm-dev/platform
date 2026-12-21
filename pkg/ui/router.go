@@ -325,8 +325,10 @@ func (r *Router) registerRegistry(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/registry", page(func(req *http.Request) templ.Component {
 		return pages.Registry(req.URL.Query().Get(components.TabParam))
 	}))
+	// The runs of the cleanup policies show the cleanups before they record
+	// them.
 	mux.HandleFunc("GET /app/events/registry",
-		r.stream(r.artifactList, r.cacheChanges, r.artifactChanges, r.policyChanges))
+		r.stream(r.artifactList, r.cacheChanges, r.artifactChanges, r.policyChanges, r.cleanupChanges))
 
 	r.registerCleanupPolicies(mux)
 
@@ -932,8 +934,8 @@ func (r *Router) artifactChanges() (<-chan struct{}, func()) {
 	return r.artifacts.Subscribe()
 }
 
-// artifactList renders the artifacts and the cleanup policies in the tabs of
-// the registry page.
+// artifactList renders the artifacts, the cleanup policies and their runs in
+// the tabs of the registry page.
 func (r *Router) artifactList(ctx context.Context, req *http.Request) ([]fragment, error) {
 	artifacts, err := r.artifacts.List(ctx)
 	if err != nil {

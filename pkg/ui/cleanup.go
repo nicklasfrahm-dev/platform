@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -40,8 +39,8 @@ var (
 )
 
 // registerCleanupPolicies registers the pages that create and edit the
-// cleanup policies of the registry. Their forms are rendered with the page;
-// only the last run of a policy is streamed.
+// cleanup policies of the registry. Their forms are rendered with the page,
+// while their runs are a tab of the registry page.
 func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	protect := http.NewCrossOriginProtection()
 
@@ -49,7 +48,7 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	mux.Handle("GET "+components.CleanupPoliciesURL,
 		http.RedirectHandler(components.CleanupPoliciesTabURL, http.StatusSeeOther))
 	mux.HandleFunc("GET "+components.NewCleanupPolicyURL, page(func(*http.Request) templ.Component {
-		return pages.CleanupPolicy(components.NewCleanupForm(), "")
+		return pages.CleanupPolicy(components.NewCleanupForm())
 	}))
 	mux.HandleFunc("GET /app/events/registry/cleanup-policies", r.stream(noFragments))
 	mux.Handle("POST "+components.CleanupPoliciesURL, protect.Handler(http.HandlerFunc(r.setCleanupPolicy)))
@@ -57,9 +56,6 @@ func (r *Router) registerCleanupPolicies(mux *http.ServeMux) {
 	mux.Handle("POST "+components.CleanupNameURL, protect.Handler(http.HandlerFunc(r.previewCleanupName)))
 
 	mux.HandleFunc("GET "+components.CleanupPoliciesURL+"/{name}", r.cleanupPolicyPage)
-	// The runs show the cleanups that apply the policy before they record them.
-	mux.HandleFunc("GET /app/events/registry/cleanup-policies/{name}",
-		r.stream(r.cleanupRuns, r.policyChanges, r.taskChanges))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/run",
 		protect.Handler(http.HandlerFunc(r.scheduleCleanupRun)))
 	mux.Handle("POST "+components.CleanupPoliciesURL+"/{name}/delete",
@@ -75,21 +71,48 @@ func (r *Router) policyChanges() (<-chan struct{}, func()) {
 	return r.policies.Subscribe()
 }
 
-// registryPolicies lists the cleanup policies of the registry page. Artifacts
-// still render if they cannot be listed, which the tab shows instead.
+// cleanupChanges subscribes to changes of the tasks, which include the
+// cleanups, if there are tasks.
+func (r *Router) cleanupChanges() (<-chan struct{}, func()) {
+	if r.tasks == nil {
+		return nil, func() {}
+	}
+
+	return r.tasks.Subscribe()
+}
+
+// registryPolicies lists the cleanup policies of the registry page and their
+// runs. Artifacts still render if they cannot be listed, which the tabs show
+// instead.
 func (r *Router) registryPolicies(ctx context.Context) components.RegistryPolicies {
 	if r.policies == nil {
 		return components.RegistryPolicies{}
 	}
 
+	result := components.RegistryPolicies{Enabled: true}
+
 	policies, err := r.policies.List(ctx)
 	if err != nil {
 		r.logger.WarnContext(ctx, "Failed to list cleanup policies", slog.Any("error", err))
 
-		return components.RegistryPolicies{Enabled: true, Problem: err.Error()}
+		result.Problem = err.Error()
+	} else {
+		result.Items = policies.Items
 	}
 
-	return components.RegistryPolicies{Enabled: true, Items: policies.Items}
+	runs, err := r.policies.AllRuns(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to list cleanup runs", slog.Any("error", err))
+
+		result.RunsProblem = err.Error()
+
+		return result
+	}
+
+	result.Runs = runs.Items
+	result.Pending = r.pendingCleanups(ctx, runs.Items)
+
+	return result
 }
 
 // cleanupPolicyPage renders the form of a stored policy.
@@ -106,38 +129,23 @@ func (r *Router) cleanupPolicyPage(writer http.ResponseWriter, req *http.Request
 		return
 	}
 
-	form := components.CleanupForm{Name: policy.Metadata.Name, Spec: policy.Spec, Exists: true}
-	templ.Handler(pages.CleanupPolicy(form, req.URL.Query().Get(components.TabParam))).ServeHTTP(writer, req)
+	form := components.CleanupForm{
+		Name:     policy.Metadata.Name,
+		Spec:     policy.Spec,
+		Exists:   true,
+		Runnable: r.policies.Runnable(),
+	}
+	templ.Handler(pages.CleanupPolicy(form)).ServeHTTP(writer, req)
 }
 
-// cleanupRuns renders the last runs of a policy.
-func (r *Router) cleanupRuns(ctx context.Context, req *http.Request) ([]fragment, error) {
-	if r.policies == nil {
-		return nil, fmt.Errorf("%w: %s", registry.ErrPolicyNotFound, req.PathValue("name"))
+// pendingCleanups returns the cleanups in progress that have not recorded
+// any of runs yet, newest first. The runs still render if the tasks cannot be
+// listed.
+func (r *Router) pendingCleanups(ctx context.Context, runs []registry.CleanupRun) []task.Task {
+	if r.tasks == nil {
+		return nil
 	}
 
-	policy, err := r.policies.Get(ctx, req.PathValue("name"))
-	if err != nil {
-		return nil, err //nolint:wrapcheck // Rendered for the user as is.
-	}
-
-	runs, err := r.policies.Runs(ctx, policy.Metadata.Name)
-	if err != nil {
-		return nil, err //nolint:wrapcheck // Rendered for the user as is.
-	}
-
-	pending := r.pendingCleanups(ctx, policy.Metadata.Name, runs.Items)
-
-	return []fragment{{
-		event:     "cleanup-runs",
-		component: components.CleanupRuns(policy, runs.Items, pending, r.policies.Runnable()),
-	}}, nil
-}
-
-// pendingCleanups returns the cleanups in progress that apply the policy
-// called name but have not recorded a run of it in runs yet, newest first.
-// The runs still render if the tasks cannot be listed.
-func (r *Router) pendingCleanups(ctx context.Context, name string, runs []registry.CleanupRun) []task.Task {
 	tasks, err := r.tasks.List(ctx)
 	if err != nil {
 		r.logger.WarnContext(ctx, "Failed to list cleanups", slog.Any("error", err))
@@ -153,7 +161,7 @@ func (r *Router) pendingCleanups(ctx context.Context, name string, runs []regist
 	var pending []task.Task
 
 	for _, cleanup := range task.InProgress(tasks.Items, registry.CleanupSpec()) {
-		if !recorded[cleanup.Metadata.Name] && appliesPolicy(cleanup.Spec, name) {
+		if !recorded[cleanup.Metadata.Name] {
 			pending = append(pending, cleanup)
 		}
 	}
@@ -161,19 +169,9 @@ func (r *Router) pendingCleanups(ctx context.Context, name string, runs []regist
 	return pending
 }
 
-// appliesPolicy reports whether a cleanup applies the policy called name,
-// which cleanups without targets apply with all others.
-func appliesPolicy(spec task.TaskSpec, name string) bool {
-	if len(spec.Targets) == 0 {
-		return true
-	}
-
-	return slices.ContainsFunc(spec.Targets, func(target task.TaskTarget) bool { return target.Service == name })
-}
-
 // scheduleCleanupRun schedules a run of a policy and renders the button that
-// scheduled it, or why it could not. The runs are rendered again once the run
-// finished.
+// scheduled it, or why it could not. The runs tab of the registry shows the
+// run.
 func (r *Router) scheduleCleanupRun(writer http.ResponseWriter, req *http.Request) {
 	policy, err := r.policy(req.Context(), req.PathValue("name"))
 	if err == nil {
@@ -191,7 +189,7 @@ func (r *Router) scheduleCleanupRun(writer http.ResponseWriter, req *http.Reques
 			return
 		}
 
-		redirect(writer, req, string(components.CleanupPolicyURL(policy.Metadata.Name))+"?tab=runs")
+		redirect(writer, req, components.CleanupRunsTabURL)
 
 		return
 	}

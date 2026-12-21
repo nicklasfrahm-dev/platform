@@ -2073,6 +2073,10 @@ components:
           type: string
           format: date-time
           x-go-type-skip-optional-pointer: false
+        policy:
+          type: string
+          description: Name of the cleanup policy of the run.
+          example: clean-up-outdated-artifacts
         task:
           type: string
           description: ID of the RegistryCleanup task that applied the policy.

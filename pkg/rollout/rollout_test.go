@@ -310,14 +310,20 @@ func (c *stepContext) Step(name string, fn workflow.StepFunc) (json.RawMessage, 
 	return fn(c.Context)
 }
 
-// stepProgress records the steps of the plan that start among the steps of
-// its context, as start/<index>.
+// stepProgress records the steps of the plan that start or drift among the
+// steps of its context, as start/<index> and drifted/<index>.
 type stepProgress struct {
 	ctx *stepContext
 }
 
 func (p stepProgress) Start(_ workflow.Context, index int) error {
 	p.ctx.steps = append(p.ctx.steps, "start/"+strconv.Itoa(index))
+
+	return nil
+}
+
+func (p stepProgress) Drift(_ workflow.Context, index int) error {
+	p.ctx.steps = append(p.ctx.steps, "drifted/"+strconv.Itoa(index))
 
 	return nil
 }
@@ -519,4 +525,103 @@ func upgradeCalls(nodes *talostest.Nodes) []string {
 	}
 
 	return calls
+}
+
+// The host of the node b of cph02 in driftRepository, the version of Talos
+// that its nodes run, and the steps that start the rollout of the node a and
+// apply its config.
+const (
+	driftHost    = "10.0.20.2"
+	driftVersion = "v1.14.8"
+	start0       = "start/0"
+	applyA       = "apply/a"
+)
+
+// driftRepository is upgradeRepository with the nodes a and b of cph02,
+// which run its version of Talos.
+func driftRepository() fstest.MapFS {
+	fsys := upgradeRepository()
+	nodeB := "      - name: b\n        host: " + driftHost + "\n"
+	fsys[cph02Meta] = &fstest.MapFile{
+		Data: []byte(meta(cph02, cph02Host) + nodeB + "talosVersion: " + driftVersion + "\n"),
+	}
+
+	return fsys
+}
+
+// rolloutDriftTest is a rollout of the nodes a and b of driftRepository, of
+// which a fails, the steps that it executes, whether it drifts and the hosts
+// that configs are applied to.
+type rolloutDriftTest struct {
+	name        string
+	nodes       *talostest.Nodes
+	wantSteps   []string
+	wantDrift   bool
+	wantApplied []string
+}
+
+func rolloutDriftTests() []rolloutDriftTest {
+	upToDate := map[string]string{cph02Host: driftVersion, driftHost: driftVersion}
+
+	return []rolloutDriftTest{
+		{
+			name:        "unreachable node is skipped",
+			nodes:       &talostest.Nodes{Versions: upToDate, Unreachable: map[string]bool{cph02Host: true}},
+			wantSteps:   []string{start0, applyA, "drift/a", "drifted/0", "start/1", "apply/b"},
+			wantDrift:   true,
+			wantApplied: []string{driftHost},
+		},
+		{
+			name:      "rejected config fails the rollout",
+			nodes:     &talostest.Nodes{Versions: upToDate, Reject: map[string]bool{cph02Host: true}},
+			wantSteps: []string{start0, applyA, "drift/a"},
+		},
+	}
+}
+
+func TestRolloutsExecuteDrift(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range rolloutDriftTests() {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			rollouts := rollout.NewRollouts(rollout.Options{
+				Source:       &staticSource{fsys: driftRepository()},
+				Bundles:      staticBundles{bundles: map[string]string{cph02: newBundle(t)}},
+				Dial:         test.nodes.Dialer,
+				PollInterval: time.Millisecond,
+				Logger:       slog.New(slog.DiscardHandler),
+			})
+			spec := task.TaskSpec{Type: task.TalosRollout, Application: cph02}
+
+			plan, err := rollouts.Plan(t.Context(), spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx := &stepContext{Context: t.Context()}
+
+			err = rollouts.Execute(ctx, spec, plan.Data, stepProgress{ctx: ctx})
+			if err == nil {
+				t.Fatal("got no error, want the rollout to fail")
+			}
+
+			if drift := errors.Is(err, task.ErrDrift); drift != test.wantDrift {
+				t.Fatalf("got drift %t, want %t: %v", drift, test.wantDrift, err)
+			}
+
+			if test.wantDrift && !errors.Is(err, talos.ErrUnreachable) {
+				t.Fatalf("got error %v, want it to wrap %v", err, talos.ErrUnreachable)
+			}
+
+			if !slices.Equal(ctx.steps, test.wantSteps) {
+				t.Fatalf("got steps %q, want %q", ctx.steps, test.wantSteps)
+			}
+
+			if applied := test.nodes.AppliedHosts(); !slices.Equal(applied, test.wantApplied) {
+				t.Fatalf("got configs applied to %q, want %q", applied, test.wantApplied)
+			}
+		})
+	}
 }

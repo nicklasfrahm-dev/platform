@@ -1087,6 +1087,10 @@ a.release-log-tag:hover {
   color: var(--danger-fg);
 }
 
+.step-drifted .step-marker {
+  color: var(--warning-fg);
+}
+
 .step-dot {
   width: 8px;
   height: 8px;

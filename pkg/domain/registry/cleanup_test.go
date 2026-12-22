@@ -208,6 +208,10 @@ func (p *recordingProgress) Start(_ workflow.Context, index int) error {
 	return nil
 }
 
+func (*recordingProgress) Drift(workflow.Context, int) error {
+	return nil
+}
+
 func TestCleanupApply(t *testing.T) {
 	t.Parallel()
 

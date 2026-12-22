@@ -27,7 +27,10 @@ import (
 // until it runs the new version and schematic, then its config is applied,
 // which also changes its settings and version of Kubernetes, and awaited
 // until it is ready. The plan lists these steps, which the task shows as
-// its progress. As the workflow of the task is durable, a rollout that
+// its progress. Nodes that cannot be reached to apply their config are
+// skipped and their step drifted, which fails the task once the other nodes
+// are rolled out, so that a retry or the next rollout applies it. As the
+// workflow of the task is durable, a rollout that
 // drains the node of the replica running it resumes on another replica,
 // after its last completed step.
 type Rollouts struct {
@@ -159,6 +162,10 @@ func (r *Rollouts) Execute(
 		return nil
 	}
 
+	// The errors of the nodes that could not be reached, which are skipped,
+	// or nil for those that were rolled out, which errors.Join leaves out.
+	drifted := make([]error, 0, len(plan.Nodes))
+
 	for _, node := range plan.Nodes {
 		attrs := make([]any, 0, 4) //nolint:mnd // The attributes of a node and its outcome.
 		attrs = append(attrs, slog.String("pool", node.Pool), slog.String("node", node.Name),
@@ -176,19 +183,74 @@ func (r *Rollouts) Execute(
 			return err
 		}
 
-		maintenance, err := workflow.Step(ctx, "apply/"+node.Label(), func(ctx context.Context) (bool, error) {
-			src, bundle, err := r.source(ctx, spec.Application)
-			if err != nil {
-				return false, err
-			}
-
-			return r.rollouts.Apply(ctx, src, bundle, plan, node)
+		err = r.apply(ctx, logger, spec, plan, node, attrs, func() error {
+			return progress.Drift(ctx, next-1)
 		})
-		if err != nil {
-			return fmt.Errorf("failed to apply config to %s: %w", node.Label(), err)
+		if err != nil && !errors.Is(err, task.ErrDrift) {
+			return err
 		}
 
-		logger.InfoContext(ctx, "Rolled out node", append(attrs, slog.Bool("maintenance", maintenance))...)
+		drifted = append(drifted, err)
+	}
+
+	return errors.Join(drifted...)
+}
+
+// apply applies the config of node in a step. A node that cannot be reached
+// is skipped, which records its drift with drift and returns an error that
+// wraps task.ErrDrift, so that the rollout continues with the next node.
+func (r *Rollouts) apply(
+	ctx workflow.Context,
+	logger *slog.Logger,
+	spec task.TaskSpec,
+	plan talos.RolloutPlan,
+	node talos.NodeRollout,
+	attrs []any,
+	drift func() error,
+) error {
+	maintenance, err := workflow.Step(ctx, "apply/"+node.Label(), func(ctx context.Context) (bool, error) {
+		src, bundle, err := r.source(ctx, spec.Application)
+		if err != nil {
+			return false, err
+		}
+
+		return r.rollouts.Apply(ctx, src, bundle, plan, node)
+	})
+	if err != nil {
+		driftErr := r.drift(ctx, node, err, drift)
+		if driftErr != nil {
+			return driftErr
+		}
+
+		logger.WarnContext(ctx, "Skipped unreachable node", append(attrs, slog.Any("error", err))...)
+
+		return fmt.Errorf("%w on %s, retry once it is reachable: %w", task.ErrDrift, node.Label(), err)
+	}
+
+	logger.InfoContext(ctx, "Rolled out node", append(attrs, slog.Bool("maintenance", maintenance))...)
+
+	return nil
+}
+
+// drift records with record that the config of node could not be applied
+// for err, or returns err if the node was reachable. Whether it was is
+// recorded in a step, as a resumed workflow replays the error of the failed
+// step of the application without its type.
+func (r *Rollouts) drift(ctx workflow.Context, node talos.NodeRollout, err error, record func() error) error {
+	unreachable, stepErr := workflow.Step(ctx, "drift/"+node.Label(), func(context.Context) (bool, error) {
+		return errors.Is(err, talos.ErrUnreachable), nil
+	})
+	if stepErr != nil {
+		return fmt.Errorf("failed to record drift of %s: %w", node.Label(), stepErr)
+	}
+
+	if !unreachable {
+		return fmt.Errorf("failed to apply config to %s: %w", node.Label(), err)
+	}
+
+	stepErr = record()
+	if stepErr != nil {
+		return fmt.Errorf("failed to record drift of %s: %w", node.Label(), stepErr)
 	}
 
 	return nil

@@ -2,6 +2,7 @@ package components
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,9 +96,13 @@ const (
 	// ChoreFailing chores have a pull request that is not merged
 	// automatically, as its checks failed.
 	ChoreFailing ChoreState = "failing"
+	// ChoreExecuting chores have a task that executes its plan, such as a
+	// rollout, without a pull request.
+	ChoreExecuting ChoreState = "executing"
 )
 
-// ChoreAction is a task that a button starts, which opens a pull request.
+// ChoreAction is a task that a button starts, which opens a pull request or,
+// for a rollout, is executed.
 type ChoreAction struct {
 	Spec task.TaskSpec
 	// Label names the button and Description explains what the task does.
@@ -121,11 +126,13 @@ type ChoreSources struct {
 
 // NewChores lists the operational debt of the platform, the most urgent
 // first: task pull requests without auto-merge, pull requests with
-// auto-merge that need to be updated by hand, clusters running outdated
-// Kubernetes or Talos versions, charts with dependency updates and charts that
-// are not released to all of their instances.
+// auto-merge that need to be updated by hand, clusters with nodes whose
+// config drifted, clusters running outdated Kubernetes or Talos versions,
+// charts with dependency updates and charts that are not released to all of
+// their instances.
 func NewChores(sources ChoreSources) []Chore {
 	chores := concat(
+		driftChores(sources.Tasks, sources.TasksEnabled),
 		kubernetesChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
 		talosChores(sources.Clusters, sources.Tasks, sources.TasksEnabled),
 		dependencyChores(sources.Charts, sources.Tasks, sources.TasksEnabled),
@@ -341,6 +348,8 @@ func (c Chore) Progress() string {
 		}
 
 		return "Merging " + pullRequestLabel(*c.PullRequest)
+	case ChoreExecuting:
+		return "Rolling out"
 	case ChoreOpen, ChoreReview, ChoreFailing:
 		return ""
 	default:
@@ -383,6 +392,115 @@ func withTask(chore Chore, tasks []task.Task, spec task.TaskSpec, action ChoreAc
 	}
 
 	return chore
+}
+
+// driftChores lists the clusters with nodes that a TalosRollout task could
+// not reach to apply their config, whose steps drifted. A node drifts until a
+// later rollout of its cluster runs the drifted step again, such as a retry or
+// the rollout of the next push, or completes, which a button starts or the
+// chore links to while it is in progress.
+func driftChores(tasks []task.Task, enabled bool) []Chore {
+	rollouts := map[string][]task.Task{}
+
+	for _, item := range tasks {
+		if item.Spec.Type == task.TalosRollout {
+			rollouts[item.Spec.Application] = append(rollouts[item.Spec.Application], item)
+		}
+	}
+
+	chores := make([]Chore, 0, len(rollouts))
+
+	for _, name := range slices.Sorted(maps.Keys(rollouts)) {
+		nodes, drifted := driftedTargets(rollouts[name])
+		if len(nodes) == 0 {
+			continue
+		}
+
+		chore := Chore{
+			Priority: PriorityHigh,
+			Icon:     atoms.IconUnplug,
+			Title:    "Apply the config of " + name + " to " + plural(len(nodes), "drifted node"),
+			Detail:   strings.Join(nodes, ", ") + " could not be reached, so a rollout skipped their config.",
+			Href:     TaskURL(drifted),
+		}
+
+		spec := task.TaskSpec{Type: task.TalosRollout, Application: name}
+
+		active := task.InProgress(tasks, spec)
+		if len(active) == 0 {
+			chore.Action = &ChoreAction{
+				Spec:        spec,
+				Label:       "Retry",
+				Description: "Roll out " + name + " again, which applies the config to its drifted nodes.",
+				Enabled:     enabled,
+			}
+		} else {
+			chore.Task = active[0].Metadata.Name
+			chore.Href = TaskURL(chore.Task)
+			chore.State = ChoreExecuting
+
+			if active[0].Status.Phase == task.TaskPhaseOpen {
+				chore.State = ChoreQueued
+			}
+		}
+
+		chores = append(chores, chore)
+	}
+
+	return chores
+}
+
+// driftedTarget is a step of a rollout by its name and target, such as the
+// application of the config of a node.
+type driftedTarget struct{ name, target string }
+
+// driftedTargets returns the targets of the drifted steps of the rollouts of
+// a cluster, in order, and the last rollout that drifted one of them. A step
+// that succeeds in a later rollout, or a rollout that completes, resolves
+// the drift.
+func driftedTargets(rollouts []task.Task) ([]string, string) {
+	rollouts = slices.Clone(rollouts)
+	slices.SortStableFunc(rollouts, func(a, b task.Task) int {
+		return cmp.Or(a.Status.CreatedAt.Compare(b.Status.CreatedAt), cmp.Compare(a.Metadata.Name, b.Metadata.Name))
+	})
+
+	var (
+		drifted []driftedTarget
+		last    string
+	)
+
+	for _, rollout := range rollouts {
+		if rollout.Status.Phase == task.TaskPhaseCompleted {
+			drifted = nil
+
+			continue
+		}
+
+		for _, step := range rollout.Status.Steps {
+			key := driftedTarget{name: step.Name, target: step.Target}
+
+			switch step.Phase {
+			case task.TaskStepPhaseDrifted:
+				if !slices.Contains(drifted, key) {
+					drifted = append(drifted, key)
+				}
+
+				last = rollout.Metadata.Name
+			case task.TaskStepPhaseSucceeded:
+				drifted = slices.DeleteFunc(drifted, func(d driftedTarget) bool { return d == key })
+			case task.TaskStepPhasePending, task.TaskStepPhaseRunning, task.TaskStepPhaseFailed:
+			}
+		}
+	}
+
+	targets := make([]string, 0, len(drifted))
+	for _, d := range drifted {
+		if !slices.Contains(targets, d.target) {
+			targets = append(targets, d.target)
+		}
+	}
+
+	return targets, last
 }
 
 // dependencyChores lists the charts with dependency updates, which a task

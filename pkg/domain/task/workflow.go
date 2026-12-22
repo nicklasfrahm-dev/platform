@@ -487,9 +487,16 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 	task.Status.Phase = TaskPhaseFailed
 	task.Status.Message = err.Error()
 
+	// A task that drifted executed its plan, so the step that ran last
+	// succeeded.
+	settled := TaskStepPhaseFailed
+	if errors.Is(err, ErrDrift) {
+		settled = TaskStepPhaseSucceeded
+	}
+
 	_, publishErr := workflow.Step(ctx, "publish-failure", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
-		task.Status.Steps = settleSteps(task.Status.Steps, TaskStepPhaseFailed, task.Status.UpdatedAt)
+		task.Status.Steps = settleSteps(task.Status.Steps, settled, task.Status.UpdatedAt)
 
 		_, err := s.put(ctx, task)
 		if err != nil {

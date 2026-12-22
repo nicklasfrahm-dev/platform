@@ -87,6 +87,7 @@ func (e TaskPhase) Valid() bool {
 
 // Defines values for TaskStepPhase.
 const (
+	TaskStepPhaseDrifted   TaskStepPhase = "Drifted"
 	TaskStepPhaseFailed    TaskStepPhase = "Failed"
 	TaskStepPhasePending   TaskStepPhase = "Pending"
 	TaskStepPhaseRunning   TaskStepPhase = "Running"
@@ -96,6 +97,8 @@ const (
 // Valid indicates whether the value is a known member of the TaskStepPhase enum.
 func (e TaskStepPhase) Valid() bool {
 	switch e {
+	case TaskStepPhaseDrifted:
+		return true
 	case TaskStepPhaseFailed:
 		return true
 	case TaskStepPhasePending:
@@ -390,7 +393,11 @@ type TaskStep struct {
 	Name string `json:"name"`
 
 	// Phase Pending steps have not started yet. Running steps are in progress.
-	// Succeeded steps are done. Failed steps failed the task.
+	// Succeeded steps are done. Failed steps failed the task. Drifted steps
+	// could not reach their target, such as a node of a TalosRollout task
+	// that is down, which the task skipped. The task then fails once it
+	// executed its other steps, and the drift lasts until a later task
+	// executes the step, such as a retry or the next rollout.
 	Phase     TaskStepPhase `json:"phase"`
 	StartedAt *time.Time    `json:"startedAt,omitempty"`
 
@@ -401,7 +408,11 @@ type TaskStep struct {
 }
 
 // TaskStepPhase Pending steps have not started yet. Running steps are in progress.
-// Succeeded steps are done. Failed steps failed the task.
+// Succeeded steps are done. Failed steps failed the task. Drifted steps
+// could not reach their target, such as a node of a TalosRollout task
+// that is down, which the task skipped. The task then fails once it
+// executed its other steps, and the drift lasts until a later task
+// executes the step, such as a retry or the next rollout.
 type TaskStepPhase string
 
 // TaskTarget defines model for TaskTarget.

@@ -2306,8 +2306,12 @@ components:
       type: string
       description: |
         Pending steps have not started yet. Running steps are in progress.
-        Succeeded steps are done. Failed steps failed the task.
-      enum: [Pending, Running, Succeeded, Failed]
+        Succeeded steps are done. Failed steps failed the task. Drifted steps
+        could not reach their target, such as a node of a TalosRollout task
+        that is down, which the task skipped. The task then fails once it
+        executed its other steps, and the drift lasts until a later task
+        executes the step, such as a retry or the next rollout.
+      enum: [Pending, Running, Succeeded, Failed, Drifted]
     TaskStep:
       type: object
       description: A step that a task executes its plan in.

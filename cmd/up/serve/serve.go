@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +28,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/identity"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/machine"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/patch"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/registry"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
@@ -35,6 +37,7 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+	"github.com/nicklasfrahm-dev/platform/pkg/gomodule"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
@@ -167,8 +170,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	// closing it, also if serving fails.
 	defer func() { stopWorkflows(); stopBus() }()
 
-	// Stops before the workflows, which run the cleanups.
+	// Stops before the workflows, which run the cleanups and upgrades.
 	defer startCleanup(ctx, scheduler, cfg.CleanupInterval)()
+	defer startPatchUpgrades(ctx, app != nil, domains.patchService, taskService, logger)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -286,6 +290,9 @@ type caches struct {
 	// clusterService plans the upgrades of clusters, which need their current
 	// meta.yaml and config patches instead of the cached clusters.
 	clusterService *cluster.Service
+	// patchService plans the upgrades of the patches to new Talos releases.
+	// It is nil without the go command, which upgrades their installers.
+	patchService *patch.Service
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
 	artifacts registry.Watcher
@@ -375,10 +382,12 @@ func newCaches(
 	)
 
 	serviceService := service.NewService(service.NewRepository(configService))
+	// The clusters and patches follow the same Talos releases.
+	talosReleases := releases.NewTags(releases.DefaultTTL)
 	clusterService := cluster.NewService(
 		cluster.NewRepository(configService),
 		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
-		releases.NewTags(releases.DefaultTTL),
+		talosReleases,
 	)
 
 	return caches{
@@ -388,6 +397,7 @@ func newCaches(
 		serviceService:    serviceService,
 		clusterService:    clusterService,
 		clusters:          cluster.NewCache(clusterService, opts),
+		patchService:      newPatchService(configService, talosReleases, opts.Logger),
 		machines:          machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
 		artifacts:         artifacts,
 		artifactVersions:  artifactVersions,
@@ -592,6 +602,51 @@ func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler, int
 	}
 }
 
+// newPatchService creates the service that plans the upgrades of the
+// patches, which upgrade their installers with the go command, or nil if it
+// is not installed.
+func newPatchService(
+	configService *configuration.Service,
+	talosReleases patch.ReleaseSource,
+	logger *slog.Logger,
+) *patch.Service {
+	toolchain, err := gomodule.NewToolchain(filepath.Join(os.TempDir(), "up-gomodule"))
+	if err != nil {
+		logger.Warn("Patches are not upgraded", slog.Any("error", err))
+
+		return nil
+	}
+
+	return patch.NewService(configService, talosReleases,
+		patch.NewTalosPkgs(telemetry.NewHTTPClient(talosContentTimeout), patch.DefaultTalosContentURL), toolchain)
+}
+
+// startPatchUpgrades creates the PatchUpgrade task of every newer stable
+// Talos release, unless patches is nil or tasks are not enabled, as they open
+// pull requests as the GitHub App. The returned function stops creating them
+// and waits until it stopped.
+func startPatchUpgrades(ctx context.Context, enabled bool, patches *patch.Service, tasks *task.Service,
+	logger *slog.Logger,
+) func() {
+	if !enabled || patches == nil {
+		return func() {}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		patch.NewScheduler(patches, tasks, logger).Run(ctx, patch.DefaultCheck)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // newWorkflowEngine creates the engine that runs the workflows of tasks
 // durably in the database. The workflows outlive ctx, so that they are
 // stopped by a shutdown and taken over by another replica or resumed on the
@@ -731,6 +786,10 @@ func newTaskService(
 		task.KubernetesUpgrade: task.NewKubernetesUpgradeDriver(domains.clusterService),
 		task.TalosUpgrade: task.NewTalosUpgradeDriver(domains.clusterService,
 			helmrepo.NewOCIDriver(telemetry.NewHTTPClient(registryTimeout))),
+	}
+
+	if domains.patchService != nil {
+		drivers[task.PatchUpgrade] = patch.NewDriver(domains.patchService)
 	}
 
 	var store task.Store

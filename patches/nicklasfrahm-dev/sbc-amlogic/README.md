@@ -16,7 +16,7 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 
 - `installers/odroid-c4/src` — the overlay installer, on the current overlay
   API (`context` arguments, `talos/pkg/machinery` matching the Talos release
-  in `package.nix`, started from `sbc-allwinner`'s `pine64` installer). Every disk gets
+  in `../talos.json`, started from `sbc-allwinner`'s `pine64` installer). Every disk gets
   the single-microSD partition offset and the `gpt` kernel arg (Talos fixes
   those before the installer sees the install disk). The installer then picks
   the layout from the install disk:
@@ -44,8 +44,7 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
 `package.nix` has these outputs:
 
 - `installerAmd64` / `installerArm64` — the installer binary for each arch,
-  for the same reason as `sbc-raspberrypi`'s (`imager` runs one and embeds
-  the other).
+  because `imager` runs one and embeds the other (see `package.nix`).
 - `uboot` — mainline u-boot (nixpkgs' default version) built with
   `odroid-c4_defconfig` and a patch that powers the VL817 USB hub's 5V rail in
   `misc_init_r` (so u-boot can enumerate and boot from USB; see
@@ -74,12 +73,10 @@ from ([sbc-template](https://github.com/siderolabs/sbc-template)):
   lays out the single-microSD GPT in place (relocates the primary header, writes
   the FIP at sector 1, moves the backup GPT to the card's end). Pure to build,
   needs a card to run (x86-64 only, as it embeds the `uboot` FIP).
-- `buildImage` / `publishInstaller` — like `sbc-raspberrypi`'s: drive
-  Docker and Talos' `imager`. `buildImage` produces one disk image for every
+- `buildImage` / `publishInstaller` — drive Docker and Talos' `imager`. `buildImage` produces one disk image for every
   layout, and `publishInstaller` pushes one installer tag. Pure to build, not to
   run.
-  Unlike `sbc-raspberrypi`, there's no upstream overlay image to splice into, so
-  the overlay image is built from scratch, with the DTB copied from the
+  There's no upstream overlay image to splice into, so the overlay image is built from scratch, with the DTB copied from the
   `siderolabs/kernel` image matching the Talos release.
 
 ## Quickstart
@@ -176,14 +173,14 @@ variables if you need a different pin than `package.nix`'s defaults.
 
 ## Upgrading
 
-Same as `sbc-raspberrypi` (see its README): `talosctl upgrade` needs an
-installer image with the overlay baked in, and Image Factory can't serve a
-self-built overlay. CI runs `publishInstaller` on every push to `main` that
-touches `patches/`, which pushes one tag for every layout:
+`talosctl upgrade` needs an installer image with the overlay baked in, and
+Image Factory can't serve a self-built overlay. CI runs `publishInstaller` on
+every push to `main` that touches `patches/`, which pushes one tag for every
+layout. `<talos>` is `talosVersion` in `../talos.json` without its `v`:
 
 ```bash
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.9
+  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:<talos>
 ```
 
 The `-sd` tag earlier versions published for the single-microSD layout is no
@@ -208,9 +205,9 @@ with the installer image:
 The Amlogic BootROM loads the FIP image (BL2, the DDR firmware, BL31 and
 u-boot, ~1.2 MiB) from sector 1 of the SD card (u-boot's
 `doc/board/amlogic/boot-flow.rst`) - exactly where a GPT primary header and its
-partition entries normally live. The hybrid-MBR fix `sbc-raspberrypi` uses for
-the Pi 3 doesn't help: there the collision was only in the MBR, here it is the
-GPT itself, and Talos can't do without GPT.
+partition entries normally live. A hybrid MBR, which fixes the
+same kind of collision on the Raspberry Pi 3, doesn't help: there the collision
+is only in the MBR, here it is the GPT itself, and Talos can't do without GPT.
 
 The overlay resolves the collision by keeping the FIP at sector 1 and relocating
 the GPT so nothing reads or writes a primary header there. Every consumer falls

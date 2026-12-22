@@ -42,11 +42,12 @@ func (s *memoryStore) Get(context.Context, string) (domain.Task, error) {
 	return domain.Task{}, domain.ErrNotFound
 }
 
-func (*memoryStore) Commit(context.Context, domain.Change) (string, error) { return "commit", nil }
-func (*memoryStore) Branch(context.Context, domain.Task, string) error     { return nil }
-func (*memoryStore) Label(context.Context, domain.PullRequest) error       { return nil }
-func (*memoryStore) DeleteBranch(context.Context, domain.Task) error       { return nil }
-func (*memoryStore) Cancel(context.Context, domain.Task, string) error     { return nil }
+func (*memoryStore) Commit(context.Context, domain.Change) (string, error)     { return "commit", nil }
+func (*memoryStore) Branch(context.Context, domain.Task, string) error         { return nil }
+func (*memoryStore) Label(context.Context, domain.PullRequest) error           { return nil }
+func (*memoryStore) EnableAutoMerge(context.Context, domain.PullRequest) error { return nil }
+func (*memoryStore) DeleteBranch(context.Context, domain.Task) error           { return nil }
+func (*memoryStore) Cancel(context.Context, domain.Task, string) error         { return nil }
 func (*memoryStore) Rebase(context.Context, domain.Task, domain.Change) (bool, error) {
 	return false, nil
 }

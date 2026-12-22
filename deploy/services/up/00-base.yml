@@ -15,9 +15,9 @@ expose:
     request: "1h"
 
 resources:
-  # CPU p99 is 10m; memory spikes to ~195MiB.
+  # CPU p99 is 10m; memory spikes to ~195MiB, plus ~32MiB per go command of a PatchUpgrade.
   cpu: 20m
-  memory: 256Mi
+  memory: 320Mi
 
 # A fixed pair of replicas: up serves a few long-lived event streams, which
 # do not need autoscaling, and every replica revalidates the repository on

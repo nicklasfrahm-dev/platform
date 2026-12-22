@@ -18,13 +18,12 @@
 # See README.md in this directory for why each of these exists.
 let
   version = "0.1.0";
-  # The Talos release these artifacts are built against. Keep in sync with
-  # ghcr.io/siderolabs/imager's tag.
-  talosVersion = "v1.14.9";
-  # The siderolabs/pkgs version that Talos release is built from
-  # (pkg/machinery/gendata/data/pkgs in siderolabs/talos). Its kernel image
-  # ships the DTB, the same way upstream's overlays source theirs.
-  pkgsVersion = "v1.14.0-74-g0d77e64";
+  # The Talos release these artifacts are built against (ghcr.io/siderolabs/
+  # imager's tag), the siderolabs/pkgs version it is built from (its kernel
+  # image ships the DTB, the same way upstream's overlays source theirs) and
+  # the installer's vendorHash. up's PatchUpgrade task keeps them current,
+  # see ../../README.md.
+  inherit (lib.importJSON ../talos.json) talosVersion pkgsVersion vendorHashes;
   # Where `publishInstaller` pushes to. Override at runtime with
   # NANOPI_R5S_INSTALLER_IMAGE if you don't want this one.
   installerImage = "ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s";
@@ -39,10 +38,10 @@ let
     hash = "sha256-CgGTTGsR0ptrCffYw6A1iujOeQHvVEywqtiqTnxsZjw=";
   };
 
-  # Same reasoning as sbc-raspberrypi's package.nix: imager pulls the
-  # overlay for its own arch (to run the installer) and for arm64 (to embed
-  # it in the installer image), so both arches are built, natively when the
-  # build machine matches and cross-compiled otherwise.
+  # Same reasoning as sbc-amlogic's package.nix: imager pulls the overlay
+  # for its own arch (to run the installer) and for arm64 (to embed it in
+  # the installer image), so both arches are built, natively when the build
+  # machine matches and cross-compiled otherwise.
   goFor = {
     amd64 = if stdenv.buildPlatform.isx86_64 then buildGoModule else pkgsCross.gnu64.buildGoModule;
     arm64 =
@@ -59,11 +58,11 @@ let
       inherit version;
 
       src = ./installers/nanopi-r5s/src;
-      vendorHash = "sha256-jdtPFMO2YZR+07ohQcC2+5tLQSu3mR+oTzJpEzS66tU=";
+      vendorHash = vendorHashes."sbc-rockchip/installers/nanopi-r5s/src";
 
       env.CGO_ENABLED = 0;
 
-      # Fully static on both arches, see sbc-raspberrypi's package.nix.
+      # Fully static on both arches, see sbc-amlogic's package.nix.
       ldflags = [ "-linkmode=internal" ];
 
       meta = {

@@ -1,9 +1,14 @@
 substrate-podcert:
   enabled: true
 
-bootstrap:
-  enabled: true
+pki:
   caPools:
-    - service-dns-ca-pool
-    - pod-identity-ca-pool
-    - postgres-ca-pool
+    service-dns-ca-pool:
+      keys: ["1"]
+      active: "1"
+    pod-identity-ca-pool:
+      keys: ["1"]
+      active: "1"
+    postgres-ca-pool:
+      keys: ["1"]
+      active: "1"

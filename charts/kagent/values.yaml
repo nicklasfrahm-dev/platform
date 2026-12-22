@@ -184,39 +184,43 @@ substrate:
         limits:
           memory: 128Mi
 
-# Creates the key pairs and credentials that kagent and Substrate expect to
-# exist in the namespace, as `kagent install` does, unless they exist. Keys are
-# never rotated, and the CAs expire after a year.
-bootstrap:
-  enabled: false
-  images:
-    openssl: alpine/openssl:3.5.9
-    kubectl: alpine/k8s:1.37.3
-  # CA pools of Substrate, as kubernetes.io/tls secrets with a pool key.
-  caPools: []
-  # JWT authority pools of Substrate, with their public keys as jwks.
-  jwtPools: []
-  # Secrets with the root certificates of a CA pool as ca.crt.
-  caCertificates: []
-  # - name: actor-id-ca-certs
-  #   pool: actor-id-ca-pool
-  # PostgreSQL logins: the basic-auth secret of a managed role of
-  # CloudNativePG and the secret with the connection string for the login.
-  postgresLogins: []
-  # - user: kagent_owner_user
-  #   loginSecret: kagent-postgres-owner-login
-  #   connectionSecret:
-  #     name: kagent-postgres-owner
-  #     key: ownerConnectionString
-  #   host: kagent-postgres-cluster-rw
-  #   port: 5432
-  #   database: kagent
-  resources:
-    requests:
-      cpu: 10m
-      memory: 128Mi
-    limits:
-      memory: 128Mi
+# The key pools of Substrate, which `kagent install` would create. cert-manager
+# issues a self-signed ECDSA P-384 CA per key ID, and the External Secrets
+# Operator renders them into the pool format of Substrate, which reloads it.
+# cert-manager renews the certificates before they expire with the same key,
+# which Substrate trusts, so renewals keep issued certificates and JWTs valid.
+# Keys are rotated in stages, as Substrate expects: add a key ID, wait until
+# its trust propagated, make it active, wait until everything it replaced
+# expired, then remove the old key ID.
+pki:
+  # Validity of the CA certificates, and how long before expiry they renew.
+  duration: 8760h
+  renewBefore: 2160h
+  # How often the pools pick up renewed certificates.
+  refreshInterval: 1h
+  # CA pools, as kubernetes.io/tls Secrets whose pool key holds every CA and
+  # whose TLS key pair is the active CA.
+  caPools: {}
+  # actor-id-ca-pool:
+  #   keys: ["1"]
+  #   active: "1"
+  # JWT authority pools, with ES384 keys.
+  jwtPools: {}
+  # Secrets with the root certificates of every CA of a pool as ca.crt.
+  caCertificates: {}
+  # actor-id-ca-certs: actor-id-ca-pool
+
+# PostgreSQL logins with passwords that the External Secrets Operator
+# generates once. Every Secret holds the username and password, which a
+# managed role of CloudNativePG reads, and the connection string of the login.
+postgresLogins: []
+# - user: kagent_owner_user
+#   secret:
+#     name: kagent-postgres-owner
+#     key: ownerConnectionString
+#   host: kagent-postgres-cluster-rw
+#   port: 5432
+#   database: kagent
 
 # The authentication of the Substrate API, which the substrate chart mounts
 # but does not create. It trusts the ServiceAccount tokens of the cluster.

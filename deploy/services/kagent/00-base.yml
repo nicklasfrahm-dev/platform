@@ -20,22 +20,18 @@ secrets:
   enabled: true
 
 # The logins of the roles of kagent-postgres.
-bootstrap:
-  enabled: true
-  postgresLogins:
-    - user: kagent_owner_user
-      loginSecret: kagent-postgres-owner-login
-      connectionSecret:
-        name: kagent-postgres-owner
-        key: ownerConnectionString
-      host: kagent-postgres-cluster-rw
-      port: 5432
-      database: kagent
-    - user: kagent_readwrite_user
-      loginSecret: kagent-postgres-readwrite-login
-      connectionSecret:
-        name: kagent-postgres-readwrite
-        key: readWriteConnectionString
-      host: kagent-postgres-cluster-rw
-      port: 5432
-      database: kagent
+postgresLogins:
+  - user: kagent_owner_user
+    secret:
+      name: kagent-postgres-owner
+      key: ownerConnectionString
+    host: kagent-postgres-cluster-rw
+    port: 5432
+    database: kagent
+  - user: kagent_readwrite_user
+    secret:
+      name: kagent-postgres-readwrite
+      key: readWriteConnectionString
+    host: kagent-postgres-cluster-rw
+    port: 5432
+    database: kagent

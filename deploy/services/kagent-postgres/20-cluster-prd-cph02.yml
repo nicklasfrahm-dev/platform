@@ -1,6 +1,6 @@
 # The database of kagent, with the roles, logins and schema of
-# go/core/pkg/postgressetup/setup.sql of kagent. kagent's bootstrap creates
-# the passwords of the logins and the connection strings that kagent reads.
+# go/core/pkg/postgressetup/setup.sql of kagent. The postgresLogins of the
+# kagent release generate the passwords and connection strings of the logins.
 cluster:
   cluster:
     initdb:
@@ -25,7 +25,7 @@ cluster:
         inRoles:
           - kagent_owner
         passwordSecret:
-          name: kagent-postgres-owner-login
+          name: kagent-postgres-owner
       - name: kagent_readwrite_user
         ensure: present
         login: true
@@ -33,7 +33,7 @@ cluster:
         inRoles:
           - kagent_readwrite
         passwordSecret:
-          name: kagent-postgres-readwrite-login
+          name: kagent-postgres-readwrite
     instances: 2
     storage:
       size: 5Gi

@@ -1,8 +1,8 @@
 # The database of Agent Substrate, with the roles, logins and schema of
-# pkg/postgressetup/setup.sql of Substrate. Substrate's bootstrap creates the
-# passwords of the logins and the connection strings that ate-api-server
-# reads. ate-system denies ingress by default, see postgresNetworkPolicy of
-# the substrate release.
+# pkg/postgressetup/setup.sql of Substrate. The postgresLogins of the substrate
+# release generate the passwords and connection strings of the logins, which
+# ate-api-server reads. ate-system denies ingress by default, see
+# postgresNetworkPolicy of the substrate release.
 cluster:
   cluster:
     initdb:
@@ -27,7 +27,7 @@ cluster:
         inRoles:
           - substrate_owner
         passwordSecret:
-          name: substrate-postgres-owner-login
+          name: substrate-postgres-owner
       - name: substrate_readwrite_user
         ensure: present
         login: true
@@ -35,7 +35,7 @@ cluster:
         inRoles:
           - substrate_readwrite
         passwordSecret:
-          name: substrate-postgres-readwrite-login
+          name: substrate-postgres-readwrite
     instances: 2
     storage:
       size: 5Gi

@@ -4,34 +4,37 @@ substrate-crds:
 substrate:
   enabled: true
 
-bootstrap:
-  enabled: true
+pki:
   caPools:
-    - actor-id-ca-pool
-    - egress-mitm-ca-pool
+    actor-id-ca-pool:
+      keys: ["1"]
+      active: "1"
+    egress-mitm-ca-pool:
+      keys: ["1"]
+      active: "1"
   jwtPools:
-    - actor-id-jwt-pool
+    actor-id-jwt-pool:
+      keys: ["1"]
+      active: "1"
   caCertificates:
-    - name: actor-id-ca-certs
-      pool: actor-id-ca-pool
-  # The logins of the roles of substrate-postgres.
-  postgresLogins:
-    - user: substrate_owner_user
-      loginSecret: substrate-postgres-owner-login
-      connectionSecret:
-        name: substrate-postgres-owner
-        key: ownerConnectionString
-      host: substrate-postgres-cluster-rw
-      port: 5432
-      database: substrate
-    - user: substrate_readwrite_user
-      loginSecret: substrate-postgres-readwrite-login
-      connectionSecret:
-        name: substrate-postgres-readwrite
-        key: readWriteConnectionString
-      host: substrate-postgres-cluster-rw
-      port: 5432
-      database: substrate
+    actor-id-ca-certs: actor-id-ca-pool
+
+# The logins of the roles of substrate-postgres.
+postgresLogins:
+  - user: substrate_owner_user
+    secret:
+      name: substrate-postgres-owner
+      key: ownerConnectionString
+    host: substrate-postgres-cluster-rw
+    port: 5432
+    database: substrate
+  - user: substrate_readwrite_user
+    secret:
+      name: substrate-postgres-readwrite
+      key: readWriteConnectionString
+    host: substrate-postgres-cluster-rw
+    port: 5432
+    database: substrate
 
 apiAuthentication:
   enabled: true

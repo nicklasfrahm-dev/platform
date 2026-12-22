@@ -18,7 +18,8 @@ import (
 // TasksURL is where tasks are listed and created.
 const TasksURL = "/app/tasks"
 
-// TaskErrorID is the element that shows why a task could not be created.
+// TaskErrorID is the element that shows why a task could not be created,
+// retried or deleted.
 const TaskErrorID = "task-error"
 
 // ChartUpgrade is the state of the upgrade of a chart's dependencies.
@@ -72,6 +73,7 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 						<th>State</th>
 						<th>Change</th>
 						<th class="hide-sm">Created</th>
+						<th class="shrink"><span class="sr-only">Delete</span></th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
@@ -100,6 +102,11 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 							</td>
 							<td class="hide-sm">
 								@atoms.Timestamp(t.Status.CreatedAt)
+							</td>
+							<td class="shrink">
+								if task.Ended(t.Status.Phase) {
+									@deleteTaskAction(t)
+								}
 							</td>
 							<td class="shrink row-chevron">
 								@atoms.Icon(atoms.IconChevron)
@@ -404,6 +411,29 @@ templ retryTaskAction(t task.Task, enabled bool) {
 			<span>Retry</span>
 		</button>
 	}
+}
+
+// deleteTaskAction deletes a task that ended after a confirmation. The event
+// stream of the page then renders the tasks without it. Errors are shown
+// above the tasks.
+templ deleteTaskAction(t task.Task) {
+	<form
+		class="row-action"
+		method="post"
+		action={ TaskDeleteURL(t.Metadata.Name) }
+		hx-post={ string(TaskDeleteURL(t.Metadata.Name)) }
+		hx-target={ "#" + TaskErrorID }
+		hx-confirm={ "Delete the task " + taskTitle(t) + "? Its pull request is not changed." }
+		data-confirm-title="Delete task?"
+		data-confirm-subject={ taskTitle(t) }
+		data-confirm-label="Delete"
+		data-confirm-danger
+		hx-disabled-elt="find button"
+	>
+		<button class="icon-button" type="submit" title="Delete task" aria-label={ "Delete " + taskTitle(t) }>
+			@atoms.Icon(atoms.IconTrash)
+		</button>
+	</form>
 }
 
 // ChartUpgradeAction links the task upgrading a chart or offers to start one

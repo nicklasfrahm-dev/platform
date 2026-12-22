@@ -2,12 +2,14 @@ package ui_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -119,6 +121,27 @@ func (f *fakeTasks) Retry(ctx context.Context, name string) (task.Task, error) {
 	}
 
 	return f.Create(ctx, failed.Spec)
+}
+
+func (f *fakeTasks) Delete(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for index, t := range f.tasks {
+		if t.Metadata.Name != name {
+			continue
+		}
+
+		if !task.Ended(t.Status.Phase) {
+			return fmt.Errorf("%w: not ended", task.ErrInvalid)
+		}
+
+		f.tasks = slices.Delete(f.tasks, index, index+1)
+
+		return nil
+	}
+
+	return fmt.Errorf("%w: %s", task.ErrNotFound, name)
 }
 
 // taskResponse is the response to a submitted task form.
@@ -628,5 +651,106 @@ func TestRetryTask(t *testing.T) {
 				t.Errorf("body does not contain %q:\n%s", testCase.body, resp.body)
 			}
 		})
+	}
+}
+
+// The bodies of the responses to task forms that failed, by htmx and by a
+// plain form.
+const (
+	alertBody   = `role="alert"`
+	invalidBody = "invalid task"
+)
+
+type deleteTaskTest struct {
+	name     string
+	id       string
+	header   http.Header
+	status   int
+	location string
+	body     string
+	// deleted and kept report whether the task is deleted or kept.
+	deleted, kept bool
+}
+
+func deleteTaskTests() []deleteTaskTest {
+	htmx := htmxHeader()
+
+	return []deleteTaskTest{
+		// The event stream renders the tasks without the deleted one.
+		{name: "completed by htmx", id: doneTask, header: htmx, status: http.StatusNoContent, deleted: true},
+		{name: "failed by form", id: failedTask, status: http.StatusSeeOther, location: "/app/tasks", deleted: true},
+		{
+			name: "running by htmx", id: runningTask, header: htmx,
+			status: http.StatusOK, body: alertBody, kept: true,
+		},
+		{
+			name: "running by form", id: runningTask,
+			status: http.StatusUnprocessableEntity, body: invalidBody, kept: true,
+		},
+		{name: "unknown task", id: retriedTask, status: http.StatusNotFound, body: "task not found"},
+		{name: "other origin", id: doneTask, header: crossSite(), status: http.StatusForbidden, kept: true},
+	}
+}
+
+func TestDeleteTask(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range deleteTaskTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tasks := newFakeTasks()
+			tasks.tasks = append(tasks.tasks,
+				newFakeTask(failedTask, task.TaskPhaseFailed),
+				newFakeTask(runningTask, task.TaskPhaseRunning),
+			)
+
+			server, _ := newTestServerWithTasks(t, tasks)
+
+			resp := postForm(t, server, "/app/tasks/"+testCase.id+"/delete", url.Values{}, testCase.header)
+			if resp.status != testCase.status {
+				t.Fatalf("got status %d, want %d: %s", resp.status, testCase.status, resp.body)
+			}
+
+			if got := resp.header.Get("Location"); got != testCase.location {
+				t.Errorf("got Location %q, want %q", got, testCase.location)
+			}
+
+			if !strings.Contains(resp.body, testCase.body) {
+				t.Errorf("body does not contain %q:\n%s", testCase.body, resp.body)
+			}
+
+			_, err := tasks.Get(t.Context(), testCase.id)
+			if testCase.deleted && !errors.Is(err, task.ErrNotFound) {
+				t.Errorf("got %v, want the task deleted", err)
+			}
+
+			if testCase.kept && err != nil {
+				t.Errorf("got %v, want the task kept", err)
+			}
+		})
+	}
+}
+
+// TestTaskTableDelete checks that only tasks that ended can be deleted.
+func TestTaskTableDelete(t *testing.T) {
+	t.Parallel()
+
+	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
+		newFakeTask(doneTask, task.TaskPhaseCompleted),
+		newFakeTask(failedTask, task.TaskPhaseFailed),
+		newFakeTask(runningTask, task.TaskPhaseRunning),
+	}})
+
+	_, data := openStream(t, server, "/app/events/tasks").next(t, 3)
+
+	for _, id := range []string{doneTask, failedTask} {
+		if !strings.Contains(data, "/app/tasks/"+id+"/delete") {
+			t.Errorf("task %s cannot be deleted:\n%s", id, data)
+		}
+	}
+
+	if strings.Contains(data, "/app/tasks/"+runningTask+"/delete") {
+		t.Errorf("running task %s can be deleted:\n%s", runningTask, data)
 	}
 }

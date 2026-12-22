@@ -45,6 +45,23 @@ var _ Progress = (*stepProgress)(nil)
 // planned before the steps were recorded, nothing is recorded. A step that
 // is not planned is only logged, as a rollout must not fail for its progress.
 func (p *stepProgress) Start(ctx workflow.Context, index int) error {
+	return p.record(ctx, index, "step", startStep)
+}
+
+// Drift implements Progress, like Start.
+func (p *stepProgress) Drift(ctx workflow.Context, index int) error {
+	return p.record(ctx, index, "drift", driftStep)
+}
+
+// record records and publishes the steps that change returns for the step
+// of the plan at index, in the step of the workflow called record-<kind>/
+// followed by index.
+func (p *stepProgress) record(
+	ctx workflow.Context,
+	index int,
+	kind string,
+	change func(steps []TaskStep, index int, when time.Time) []TaskStep,
+) error {
 	if !p.enabled || len(p.task.Status.Steps) == 0 {
 		return nil
 	}
@@ -61,14 +78,14 @@ func (p *stepProgress) Start(ctx workflow.Context, index int) error {
 		return nil
 	}
 
-	occurrence := "step:" + strconv.Itoa(index)
-	name := "record-step/" + strconv.Itoa(index)
+	occurrence := kind + ":" + strconv.Itoa(index)
+	name := "record-" + kind + "/" + strconv.Itoa(index)
 
-	startedAt, err := workflow.Step(ctx, name, func(ctx context.Context) (time.Time, error) {
+	recordedAt, err := workflow.Step(ctx, name, func(ctx context.Context) (time.Time, error) {
 		now := p.service.now()
 
 		task := *p.task
-		task.Status.Steps = startStep(task.Status.Steps, step, now)
+		task.Status.Steps = change(task.Status.Steps, step, now)
 		task.Status.UpdatedAt = now
 
 		_, err := p.service.put(ctx, task)
@@ -86,8 +103,8 @@ func (p *stepProgress) Start(ctx workflow.Context, index int) error {
 
 	// A resumed workflow replays the step without running it, so the task
 	// of the workflow is updated from its output.
-	p.task.Status.Steps = startStep(p.task.Status.Steps, step, startedAt)
-	p.task.Status.UpdatedAt = startedAt
+	p.task.Status.Steps = change(p.task.Status.Steps, step, recordedAt)
+	p.task.Status.UpdatedAt = recordedAt
 
 	return nil
 }
@@ -125,6 +142,16 @@ func startStep(steps []TaskStep, index int, when time.Time) []TaskStep {
 	started[index].CompletedAt = nil
 
 	return started
+}
+
+// driftStep returns steps with the step at index drifted at when.
+func driftStep(steps []TaskStep, index int, when time.Time) []TaskStep {
+	drifted := slices.Clone(steps)
+
+	drifted[index].Phase = TaskStepPhaseDrifted
+	drifted[index].CompletedAt = &when
+
+	return drifted
 }
 
 // settleSteps returns steps with the running steps ended in phase at when.

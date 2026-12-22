@@ -305,6 +305,8 @@ templ stepMarker(phase task.TaskStepPhase) {
 			@atoms.Icon(atoms.IconCheck)
 		case task.TaskStepPhaseFailed:
 			@atoms.Icon(atoms.IconAlert)
+		case task.TaskStepPhaseDrifted:
+			@atoms.Icon(atoms.IconUnplug)
 		default:
 			<span class="step-dot"></span>
 	}
@@ -637,9 +639,9 @@ func succeededSteps(steps []task.TaskStep) int {
 }
 
 // stepsTone is the tone of the progress of steps: danger once one failed,
-// success once all succeeded.
+// warning once one drifted, success once all succeeded.
 func stepsTone(steps []task.TaskStep) atoms.Tone {
-	succeeded := 0
+	succeeded, drifted := 0, false
 
 	for _, step := range steps {
 		switch step.Phase {
@@ -647,8 +649,14 @@ func stepsTone(steps []task.TaskStep) atoms.Tone {
 			return atoms.ToneDanger
 		case task.TaskStepPhaseSucceeded:
 			succeeded++
+		case task.TaskStepPhaseDrifted:
+			drifted = true
 		case task.TaskStepPhasePending, task.TaskStepPhaseRunning:
 		}
+	}
+
+	if drifted {
+		return atoms.ToneWarning
 	}
 
 	if succeeded == len(steps) {

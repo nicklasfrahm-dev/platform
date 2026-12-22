@@ -47,6 +47,10 @@ var (
 	ErrConflict = errors.New("task already exists")
 	// ErrDisabled is returned if tasks cannot be created without a GitHub App.
 	ErrDisabled = errors.New("tasks require a GitHub App")
+	// ErrDrift is wrapped by the error of executors that executed their plan
+	// but skipped the steps they recorded as drifted, which fails the task
+	// without failing the step that ran last.
+	ErrDrift = errors.New("config drift")
 )
 
 // Change is a set of file changes a task proposes in a pull request.
@@ -97,6 +101,10 @@ type Progress interface {
 	// completes the step that runs before it. It runs as a step of ctx, so
 	// it is called from the workflow, never from inside a step.
 	Start(ctx workflow.Context, index int) error
+	// Drift records that the step of the plan at index, which runs, could
+	// not reach its target, so that a later task executes it. Like Start, it
+	// runs as a step of ctx.
+	Drift(ctx workflow.Context, index int) error
 }
 
 // Plan is the plan of an executed task.

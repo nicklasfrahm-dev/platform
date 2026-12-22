@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/talos"
 )
@@ -44,6 +46,9 @@ type Nodes struct {
 	Maintenance map[string]bool
 	// Unready are the hosts that are never ready.
 	Unready map[string]bool
+	// Unreachable are the hosts whose Talos API cannot be reached, also in
+	// maintenance mode, so that configs cannot be applied to them.
+	Unreachable map[string]bool
 	// Down is how many calls of Version fail before the nodes respond.
 	Down int
 	// Versions are the versions of Talos that the hosts run, or Version if
@@ -136,6 +141,11 @@ func (c *node) ApplyConfiguration(_ context.Context, config []byte) error {
 	}
 
 	nodes.record(c.host, call)
+
+	if nodes.Unreachable[c.host] {
+		//nolint:wrapcheck // The error of the Talos API of a node without a route to it.
+		return status.Error(codes.Unavailable, "connection error: no route to host")
+	}
 
 	if nodes.Reject[c.host] || nodes.Maintenance[c.host] != c.maintenance {
 		return ErrRejected

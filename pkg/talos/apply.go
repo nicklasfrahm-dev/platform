@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"gopkg.in/yaml.v3"
 )
 
@@ -33,6 +35,9 @@ var (
 	// ErrNotReady is returned if Talos does not report a node as ready in
 	// time.
 	ErrNotReady = errors.New("node is not ready")
+	// ErrUnreachable is returned if a config could not be applied to a node,
+	// as neither its Talos API nor its maintenance mode could be reached.
+	ErrUnreachable = errors.New("node is unreachable")
 
 	errStage = errors.New("stage is")
 	errRuns  = errors.New("runs Talos")
@@ -61,11 +66,27 @@ func (a *Applier) Apply(ctx context.Context, host string, config []byte) (bool, 
 	}
 
 	maintenanceErr := a.call(ctx, ApplyTimeout, a.Dialer.DialMaintenance, host, apply)
-	if maintenanceErr != nil {
-		return false, fmt.Errorf("%w, also in maintenance mode: %w", err, maintenanceErr)
+	if maintenanceErr == nil {
+		return true, nil
 	}
 
-	return true, nil
+	if unreachable(err) && unreachable(maintenanceErr) {
+		return false, fmt.Errorf("%w: %w, also in maintenance mode: %w", ErrUnreachable, err, maintenanceErr)
+	}
+
+	return false, fmt.Errorf("%w, also in maintenance mode: %w", err, maintenanceErr)
+}
+
+// unreachable reports whether err is from a node that could not be reached,
+// such as without a route to it, unlike from a node that rejected a request.
+func unreachable(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+
+	code := status.Code(err)
+
+	return code == codes.Unavailable || code == codes.DeadlineExceeded
 }
 
 // Reboot reboots the node at host.

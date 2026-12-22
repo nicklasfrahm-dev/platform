@@ -59,7 +59,7 @@ let
       inherit version;
 
       src = ./installers/nanopi-r5s/src;
-      vendorHash = "sha256-DcEn3lHpA7iLEDcCfw6rjWmEbtsC8IThiJXVaLB+s8E=";
+      vendorHash = "sha256-jdtPFMO2YZR+07ohQcC2+5tLQSu3mR+oTzJpEzS66tU=";
 
       env.CGO_ENABLED = 0;
 

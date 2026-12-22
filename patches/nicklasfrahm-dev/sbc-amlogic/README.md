@@ -183,7 +183,7 @@ touches `patches/`, which pushes one tag for every layout:
 
 ```bash
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.8
+  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4:1.14.9
 ```
 
 The `-sd` tag earlier versions published for the single-microSD layout is no

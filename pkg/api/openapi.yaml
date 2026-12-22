@@ -2197,8 +2197,11 @@ components:
         RegistryCleanup applies the cleanup policies to the artifacts of the
         registry without a pull request: it deletes the versions of one
         artifact after another, records the runs of the policies and indexes
-        the artifacts again.
-      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup]
+        the artifacts again. PatchUpgrade upgrades the Talos overlays under
+        patches/ to the latest stable Talos release, with the pkgs version and
+        talos/pkg/machinery of that release, and enables auto-merge on its pull
+        request.
+      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup, PatchUpgrade]
     TaskSpec:
       type: object
       required: [type, application]
@@ -2220,7 +2223,10 @@ components:
         registry and apply the cleanup policies their targets name, or all of
         them without targets. Every replica creates the RegistryCleanup task
         of every cleanup interval, daily by default, which only the first one
-        does.
+        does. PatchUpgrade tasks upgrade the patches/<application>/talos.json
+        of the organization named by application, and have neither version
+        nor targets. Every replica creates the PatchUpgrade task of every
+        newer stable Talos release, which only the first one does.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
@@ -2228,7 +2234,8 @@ components:
           type: string
           description: |
             Chart that the task upgrades or releases, cluster that it rolls out
-            or upgrades, or registry for RegistryCleanup tasks.
+            or upgrades, registry for RegistryCleanup tasks, or the
+            organization under patches/ that a PatchUpgrade task upgrades.
           example: cert-manager
         version:
           type: string

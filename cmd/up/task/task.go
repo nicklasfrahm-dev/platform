@@ -73,7 +73,12 @@ const createLong = "Create a task, which plans its change and opens its pull req
 	"of the next one, which also tags the installer images of the config patches with it.\n\n" +
 	"RegistryCleanup tasks apply the cleanup policies that their targets name, or all of them without " +
 	"targets, to the artifacts of the registry, with registry as --application. The server creates " +
-	"one every UP_CLEANUP_INTERVAL, daily by default."
+	"one every UP_CLEANUP_INTERVAL, daily by default.\n\n" +
+	"PatchUpgrade tasks upgrade the Talos overlays under patches/ of the organization named by " +
+	"--application, such as nicklasfrahm-dev, to the latest stable Talos release: they bump the Talos and " +
+	"pkgs versions of its talos.json, upgrade talos/pkg/machinery in its installers, recompute their " +
+	"vendorHash and enable auto-merge on the pull request. The server creates one for every newer " +
+	"stable Talos release."
 
 // newCreateCommand returns the command that creates a task.
 func newCreateCommand(configPath *string) *cobra.Command {
@@ -91,7 +96,8 @@ func newCreateCommand(configPath *string) *cobra.Command {
 			"  up task create --type ChartRelease --application cert-manager --version 1.19.1\n" +
 			"  up task create --type TalosRollout --application prd-cph02\n" +
 			"  up task create --type KubernetesUpgrade --application prd-cph02\n" +
-			"  up task create --type TalosUpgrade --application prd-cph02",
+			"  up task create --type TalosUpgrade --application prd-cph02\n" +
+			"  up task create --type PatchUpgrade --application nicklasfrahm-dev",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			targets, err := domain.ParseTargets(opts.targets)
@@ -113,9 +119,11 @@ func newCreateCommand(configPath *string) *cobra.Command {
 
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.taskType, "type", "t", "",
-		"type of the task, ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade or TalosUpgrade (required)")
+		"type of the task, ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade or "+
+			"PatchUpgrade (required)")
 	flags.StringVarP(&opts.application, "application", "a", "",
-		"chart that the task upgrades or releases, or cluster it rolls out or upgrades (required)")
+		"chart that the task upgrades or releases, cluster it rolls out or upgrades, or organization "+
+			"under patches/ it upgrades (required)")
 	flags.StringVar(&opts.version, "version", "",
 		"version that a ChartRelease task releases instead of the one in charts/")
 	flags.StringVar(&opts.targets, "targets", "", "targets, such as cert-manager,envoy-gateway:image.tag")

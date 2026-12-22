@@ -433,6 +433,27 @@ The domains are:
     (`DeleteVersions`), record the runs of the policies (`RecordRuns`) and
     index the artifacts of the registry again (`RefreshArtifacts`). Cleanups
     run one after another: one is not created while another one is queued.
+  - `PatchUpgrade` upgrades the Talos overlays under `patches/` of the
+    organization named by `application`, such as `nicklasfrahm-dev`, to the
+    latest stable Talos release, minor releases included, in a pull request
+    with auto-merge, so that it squash merges once CI built the patches,
+    which then publishes their installer images. Its `talos.json` pins the
+    release, the siderolabs/pkgs version that the release is built from
+    (read from `pkg/machinery/gendata/data/pkgs` in siderolabs/talos at its
+    tag) and the `vendorHash` of every installer module it lists. Every
+    module requires the `talos/pkg/machinery` of the release, which up
+    upgrades with the `go` command (`go get` and `go mod tidy`) before it
+    vendors the module (`go mod vendor`) and hashes the vendored files as Nix
+    does. Without the `go` command, the patches are not upgraded. Every
+    replica checks for a newer stable release hourly and creates its task
+    under an ID derived from the organization and the release, so that each
+    release is upgraded to once, even if its task failed or its pull request
+    was closed; retry a failed one to try again. While a pull request is
+    open, newer releases rebase it instead. It has neither targets nor a
+    version. It runs without anyone creating or merging it, and the
+    installer images it publishes are what a `TalosUpgrade` of a cluster
+    that uses them waits for. Auto-merge relies on the required checks of
+    the base branch, which include building the patches.
 
   The web interface starts a `ChartUpgrade` of a chart and a `ChartRelease`
   to all of its instances from the page of the chart, and these and the
@@ -448,6 +469,7 @@ The domains are:
   up task create --type KubernetesUpgrade --application prd-cph02
   up task create --type TalosUpgrade --application prd-cph02
   up task create --type RegistryCleanup --application registry --targets clean-up-outdated-artifacts
+  up task create --type PatchUpgrade --application nicklasfrahm-dev
   up task status <id>
   ```
 

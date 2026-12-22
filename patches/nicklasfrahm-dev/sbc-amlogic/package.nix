@@ -16,13 +16,12 @@
 # See README.md in this directory for why each of these exists.
 let
   version = "0.1.0";
-  # The Talos release these artifacts are built against. Keep in sync with
-  # ghcr.io/siderolabs/imager's tag.
-  talosVersion = "v1.14.8";
-  # The siderolabs/pkgs version that Talos release is built from
-  # (pkg/machinery/gendata/data/pkgs in siderolabs/talos). Its kernel image
-  # ships the DTB, the same way upstream's overlays source theirs.
-  pkgsVersion = "v1.14.0-70-g192ef25";
+  # The Talos release these artifacts are built against (ghcr.io/siderolabs/
+  # imager's tag), the siderolabs/pkgs version it is built from (its kernel
+  # image ships the DTB, the same way upstream's overlays source theirs) and
+  # the installer's vendorHash. up's PatchUpgrade task keeps them current,
+  # see ../../README.md.
+  inherit (lib.importJSON ../talos.json) talosVersion pkgsVersion vendorHashes;
   # Where `publishInstaller` pushes to. Override at runtime with
   # ODROID_C4_INSTALLER_IMAGE if you don't want this one.
   installerImage = "ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4";
@@ -35,10 +34,14 @@ let
     hash = "sha256-PNZhsr3ZPXCDihq+iVsigrN9rRD5Ad7c18n8Vv4jTyk=";
   };
 
-  # Same reasoning as sbc-raspberrypi's package.nix: imager pulls the
-  # overlay for its own arch (to run the installer) and for arm64 (to embed
-  # it in the installer image), so both arches are built, natively when the
-  # build machine matches and cross-compiled otherwise.
+  # imager pulls the overlay twice: for its own arch, to run the installer
+  # while assembling a disk image, and for arm64, to embed it in the
+  # installer image that Talos runs on the board during install and upgrade.
+  # An amd64-only overlay builds a working disk image but an installer image
+  # that fails with "exec format error" mid-upgrade, so both arches are
+  # built, natively when the build machine matches and cross-compiled
+  # otherwise. A plain GOARCH in `env` doesn't work - nixpkgs' Go setup hook
+  # resets it.
   goFor = {
     amd64 = if stdenv.buildPlatform.isx86_64 then buildGoModule else pkgsCross.gnu64.buildGoModule;
     arm64 =
@@ -55,11 +58,14 @@ let
       inherit version;
 
       src = ./installers/odroid-c4/src;
-      vendorHash = "sha256-F3jk93BfSlQTOPH5XwBcVEHiEEEewvAZoKW4bFq7iaA=";
+      vendorHash = vendorHashes."sbc-amlogic/installers/odroid-c4/src";
 
       env.CGO_ENABLED = 0;
 
-      # Fully static on both arches, see sbc-raspberrypi's package.nix.
+      # Force Go's internal linker. nixpkgs' cross toolchain otherwise links
+      # externally through the cross gcc even with CGO off, producing a
+      # binary that needs libc.so.6 at a /nix/store loader path - which
+      # doesn't exist on a Talos node. Internal + CGO off is fully static.
       ldflags = [ "-linkmode=internal" ];
 
       meta = {

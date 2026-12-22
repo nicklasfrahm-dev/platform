@@ -140,7 +140,7 @@ func TestSecretsTab(t *testing.T) {
 
 			server := newSecretsServer(t, test.secrets)
 
-			names, data := openStream(t, server.URL+test.path).next(t, 2)
+			names, data := openStream(t, server, test.path).next(t, 2)
 			if names[1] != evServiceDetail {
 				t.Fatalf("got events %v, want %s", names, evServiceDetail)
 			}
@@ -197,7 +197,7 @@ func TestRevealSecret(t *testing.T) {
 
 			maps.Copy(req.Header, test.header)
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := server.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -247,7 +247,7 @@ func TestMaskSecret(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := server.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -309,7 +309,7 @@ func TestSecretValue(t *testing.T) {
 
 			maps.Copy(req.Header, test.header)
 
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := server.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -375,7 +375,7 @@ func TestClusterSecretsTab(t *testing.T) {
 
 			server := newSecretsServer(t, test.secrets)
 
-			names, data := openStream(t, server.URL+test.path).next(t, 1)
+			names, data := openStream(t, server, test.path).next(t, 1)
 			if names[0] != evCluster {
 				t.Fatalf("got events %v, want %s", names, evCluster)
 			}

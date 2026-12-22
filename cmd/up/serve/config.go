@@ -37,6 +37,9 @@ const (
 	// registryTimeout bounds the requests of a TalosUpgrade task that check
 	// that its installer images are published.
 	registryTimeout = 10 * time.Second
+	// talosContentTimeout bounds reading the pkgs version of a Talos release
+	// for a PatchUpgrade task.
+	talosContentTimeout = 10 * time.Second
 )
 
 var (

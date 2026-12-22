@@ -63,6 +63,9 @@ type Change struct {
 	Base string
 	// Files maps the paths of regular files to their new content.
 	Files map[string][]byte
+	// AutoMerge enables auto-merge on the pull request, which squash merges
+	// it once its required checks pass.
+	AutoMerge bool
 }
 
 // Driver plans the change of a type of task, which changes all of its
@@ -166,6 +169,10 @@ type PullRequests interface {
 	// Outdated returns the open pull requests with auto-merge that
 	// UpdatePullRequests could not bring up to date and still are not.
 	Outdated(ctx context.Context) ([]PullRequest, error)
+	// EnableAutoMerge enables auto-merge on the pull request of a task, so
+	// that it squash merges once its required checks pass, or merges it if
+	// they already passed.
+	EnableAutoMerge(ctx context.Context, pullRequest PullRequest) error
 }
 
 // Option configures a service.
@@ -273,9 +280,20 @@ func (s *Service) Invalidate() {
 
 // Observe records a task as an event reported it, such as one that another
 // replica created or whose pull request was merged, and notifies the
-// subscribers if it changed the records.
+// subscribers if it changed the records. A webhook reports only the pull
+// request, so the task keeps what its record knows besides.
 func (s *Service) Observe(ctx context.Context, task Task) error {
-	_, err := s.put(ctx, task)
+	before, err := s.records.Get(ctx, task.Metadata.Name)
+
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return fmt.Errorf("failed to read task %s: %w", task.Metadata.Name, err)
+	default:
+		task = withUntracked(withRecorded(task, before), before)
+	}
+
+	_, err = s.put(ctx, task)
 
 	return err
 }
@@ -708,7 +726,7 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 
 		if known {
-			task = withRecorded(task, before)
+			task = withUntracked(withRecorded(task, before), before)
 		}
 
 		stored, err := s.put(ctx, task)
@@ -782,6 +800,31 @@ func sameStatus(a, b TaskStatus) bool {
 	}
 
 	return a.PullRequest == nil || *a.PullRequest == *b.PullRequest
+}
+
+// withUntracked dates task no earlier than its record before if they differ
+// only in what GitHub does not update a pull request for: whether auto-merge
+// is enabled and the state of its checks. A replica dates the record with its
+// own clock, often later than GitHub dated the pull request, which would
+// otherwise keep these changes from ever being recorded.
+func withUntracked(task, before Task) Task {
+	if task.Status.UpdatedAt.Before(before.Status.UpdatedAt) && sameStatus(tracked(task.Status), tracked(before.Status)) {
+		task.Status.UpdatedAt = before.Status.UpdatedAt
+	}
+
+	return task
+}
+
+// tracked returns status without what GitHub does not update its pull
+// request for.
+func tracked(status TaskStatus) TaskStatus {
+	if status.PullRequest != nil {
+		pull := *status.PullRequest
+		pull.AutoMerge, pull.Checks = false, ""
+		status.PullRequest = &pull
+	}
+
+	return status
 }
 
 // publish publishes an event of a task on a best-effort basis: the records

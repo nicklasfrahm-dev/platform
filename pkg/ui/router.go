@@ -75,6 +75,8 @@ type TaskService interface {
 	Create(ctx context.Context, spec task.TaskSpec) (task.Task, error)
 	// Retry creates a new task with the spec of a failed task.
 	Retry(ctx context.Context, id string) (task.Task, error)
+	// Delete deletes a task that ended, so that it is no longer listed.
+	Delete(ctx context.Context, id string) error
 	// Outdated returns the open pull requests with auto-merge that could
 	// not be brought up to date with the base branch.
 	Outdated() []task.PullRequest
@@ -317,6 +319,7 @@ func (r *Router) registerTasks(mux *http.ServeMux) {
 	// Cleanups show the runs they recorded.
 	mux.HandleFunc("GET /app/events/tasks/{id}", r.stream(r.taskDetail, r.taskChanges, r.policyChanges))
 	mux.Handle("POST /app/tasks/{id}/retry", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.retryTask)))
+	mux.Handle("POST /app/tasks/{id}/delete", http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.deleteTask)))
 }
 
 // registerRegistry registers the pages and event streams of the registry and
@@ -903,7 +906,31 @@ func (r *Router) retryTask(writer http.ResponseWriter, req *http.Request) {
 	http.Redirect(writer, req, target, http.StatusSeeOther)
 }
 
-// taskError reports why a task could not be created or retried: forms
+// deleteTask deletes a task that ended. Htmx leaves the page as it is, as its
+// event stream renders the tasks without it, and plain forms are redirected
+// to the tasks. Errors are reported like those of createTask.
+func (r *Router) deleteTask(writer http.ResponseWriter, req *http.Request) {
+	htmx := req.Header.Get("Hx-Request") == checked
+
+	err := r.tasks.Delete(req.Context(), req.PathValue("id"))
+	if err != nil {
+		r.logger.WarnContext(req.Context(), "Failed to delete task",
+			slog.String("id", req.PathValue("id")), slog.Any("error", err))
+		taskError(writer, req, htmx, err)
+
+		return
+	}
+
+	if htmx {
+		writer.WriteHeader(http.StatusNoContent)
+
+		return
+	}
+
+	http.Redirect(writer, req, components.TasksURL, http.StatusSeeOther)
+}
+
+// taskError reports why a task could not be created, retried or deleted: forms
 // submitted by htmx receive an alert that is swapped into the page, plain
 // forms the error as text with its status.
 func taskError(writer http.ResponseWriter, req *http.Request, htmx bool, err error) {

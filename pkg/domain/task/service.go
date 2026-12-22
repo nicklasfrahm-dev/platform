@@ -41,6 +41,8 @@ const (
 var (
 	// ErrNotFound is returned if a task does not exist.
 	ErrNotFound = errors.New("task not found")
+	// ErrDeleted is returned if a task was deleted. It wraps ErrNotFound.
+	ErrDeleted = fmt.Errorf("%w: deleted", ErrNotFound)
 	// ErrInvalid is returned if a task cannot be created as specified.
 	ErrInvalid = errors.New("invalid task")
 	// ErrConflict is returned if an equal task is already open or running.
@@ -281,11 +283,17 @@ func (s *Service) Invalidate() {
 // Observe records a task as an event reported it, such as one that another
 // replica created or whose pull request was merged, and notifies the
 // subscribers if it changed the records. A webhook reports only the pull
-// request, so the task keeps what its record knows besides.
+// request, so the task keeps what its record knows besides. Deleted tasks
+// are not recorded, but notify the subscribers, as the event may report the
+// deletion by another replica.
 func (s *Service) Observe(ctx context.Context, task Task) error {
 	before, err := s.records.Get(ctx, task.Metadata.Name)
 
 	switch {
+	case errors.Is(err, ErrDeleted):
+		s.changes.Publish(struct{}{})
+
+		return nil
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		return fmt.Errorf("failed to read task %s: %w", task.Metadata.Name, err)
@@ -338,10 +346,10 @@ func (s *Service) List(ctx context.Context) (TaskList, error) {
 
 // Get returns the task with the given ID. A task without a record, such as
 // one whose pull request has not been reconciled yet, is read from its pull
-// request and recorded.
+// request and recorded. Deleted tasks are not found.
 func (s *Service) Get(ctx context.Context, name string) (Task, error) {
 	task, err := s.records.Get(ctx, name)
-	if !errors.Is(err, ErrNotFound) || s.store == nil || !validID(name) {
+	if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrDeleted) || s.store == nil || !validID(name) {
 		return task, err //nolint:wrapcheck // Records describe the error.
 	}
 
@@ -380,14 +388,15 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 // CreateOnce creates the task called name like Create, unless it exists, and
 // returns it. Name must be a UUID v7, so that replicas that create the same
 // task at the same time, such as on a schedule, derive the same name, of
-// which only the first workflow runs.
+// which only the first workflow runs. A task that was deleted is not created
+// again and returned empty.
 func (s *Service) CreateOnce(ctx context.Context, name string, spec TaskSpec) (Task, error) {
 	if !validID(name) {
 		return Task{}, fmt.Errorf("%w: ID %q is not a UUID v7", ErrInvalid, name)
 	}
 
 	existing, err := s.records.Get(ctx, name)
-	if err == nil {
+	if err == nil || errors.Is(err, ErrDeleted) {
 		return existing, nil
 	}
 
@@ -444,6 +453,40 @@ func (s *Service) Retry(ctx context.Context, name string) (Task, error) {
 	)
 
 	return created, nil
+}
+
+// Delete deletes the task called name once it ended, so that it is no longer
+// listed. Its pull request and workflow are left as they are, but do not
+// record the task again.
+func (s *Service) Delete(ctx context.Context, name string) error {
+	deleted, err := s.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+
+	if !Ended(deleted.Status.Phase) {
+		return fmt.Errorf("%w: task %s is %s, only tasks that ended can be deleted",
+			ErrInvalid, name, deleted.Status.Phase)
+	}
+
+	err = s.records.Delete(ctx, name)
+	if err != nil {
+		return err //nolint:wrapcheck // Records describe the error.
+	}
+
+	s.changes.Publish(struct{}{})
+	s.publish(ctx, EventDeleted, deleted, "")
+
+	s.logger.InfoContext(ctx, "Deleted task", slog.String("id", name))
+
+	return nil
+}
+
+// Ended reports whether a task in phase completed, failed or was canceled.
+func Ended(phase TaskPhase) bool {
+	_, ended := terminalEvent(phase)
+
+	return ended
 }
 
 // Rebase plans the change of every running task again, on top of the

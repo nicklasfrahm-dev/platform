@@ -12,6 +12,7 @@ templ Tasks() {
 		@components.PageHeader(components.Trail("tasks", ""), "Tasks", "Changes proposed as pull requests.") {
 			@atoms.Search("Search tasks", "#tasks")
 		}
+		<div id={ components.TaskErrorID } class="task-error"></div>
 		@components.Panel("", nil) {
 			<div id="tasks" sse-swap="tasks">
 				@atoms.Skeleton(8)

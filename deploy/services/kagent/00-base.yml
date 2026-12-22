@@ -8,7 +8,7 @@ kagent:
     default: openAI
     openAI:
       provider: OpenAI
-      model: kimi-k3.1-pro
+      model: deepseek-v4.1-flash
       apiKeySecretRef: kagent-secrets
       apiKeySecretKey: OPENCODE_API_KEY
       config:

@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -133,19 +134,19 @@ func taskForm(taskType string) url.Values {
 }
 
 // postTask submits the form that creates a task without following redirects.
-func postTask(t *testing.T, server string, form url.Values, header http.Header) taskResponse {
+func postTask(t *testing.T, server *httptest.Server, form url.Values, header http.Header) taskResponse {
 	t.Helper()
 
-	return postForm(t, server+"/app/tasks", form, header)
+	return postForm(t, server, "/app/tasks", form, header)
 }
 
-// postForm submits a form to target without following redirects.
-func postForm(t *testing.T, target string, form url.Values, header http.Header) taskResponse {
+// postForm submits a form to path on server without following redirects.
+func postForm(t *testing.T, server *httptest.Server, path string, form url.Values, header http.Header) taskResponse {
 	t.Helper()
 
 	body := strings.NewReader(form.Encode())
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, target, body)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL+path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,10 @@ func postForm(t *testing.T, target string, form url.Values, header http.Header) 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	maps.Copy(req.Header, header)
 
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{
+		Transport:     server.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -207,7 +211,7 @@ func TestCreateTask(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postTask(t, server.URL, testCase.form, testCase.header)
+			resp := postTask(t, server, testCase.form, testCase.header)
 			if resp.status != testCase.status {
 				t.Fatalf("got status %d, want %d: %s", resp.status, testCase.status, resp.body)
 			}
@@ -266,7 +270,7 @@ func TestChartUpgradeAction(t *testing.T) {
 
 			server, _ := newTestServerWithTasks(t, testCase.tasks)
 
-			_, data := openStream(t, server.URL+"/app/events/charts/dex").next(t, 3)
+			_, data := openStream(t, server, "/app/events/charts/dex").next(t, 3)
 			for _, want := range testCase.want {
 				if !strings.Contains(data, want) {
 					t.Errorf("chart does not contain %q:\n%s", want, data)
@@ -285,7 +289,7 @@ func TestTaskTableDisabled(t *testing.T) {
 
 	server, _ := newTestServerWithTasks(t, &fakeTasks{})
 
-	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	_, data := openStream(t, server, "/app/events/tasks").next(t, 3)
 	if !strings.Contains(data, "GitHub App") {
 		t.Fatalf("tasks do not explain that a GitHub App is missing:\n%s", data)
 	}
@@ -303,7 +307,7 @@ func TestTaskTableTitles(t *testing.T) {
 		failed,
 	}})
 
-	_, data := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	_, data := openStream(t, server, "/app/events/tasks").next(t, 3)
 	for _, want := range []string{dexTitle, "Upgrade the dependencies of dex"} {
 		if !strings.Contains(data, want) {
 			t.Errorf("tasks do not contain %q:\n%s", want, data)
@@ -317,7 +321,7 @@ func TestTaskPageTitle(t *testing.T) {
 	server, _ := newTestServer(t)
 
 	// The ID is shown until the stream sends the title of the task.
-	body := get(t, server.URL+"/app/tasks/"+doneTask)
+	body := get(t, server, "/app/tasks/"+doneTask)
 
 	want := `<span sse-swap="title" hx-swap="innerHTML" data-document-title>` + doneTask + `</span>`
 	if !strings.Contains(body, want) {
@@ -356,7 +360,7 @@ func TestChartReleaseAction(t *testing.T) {
 
 			server, _ := newTestServerWithTasks(t, testCase.tasks)
 
-			_, data := openStream(t, server.URL+"/app/events/charts/dex").next(t, 3)
+			_, data := openStream(t, server, "/app/events/charts/dex").next(t, 3)
 			for _, want := range testCase.want {
 				if !strings.Contains(data, want) {
 					t.Errorf("chart does not contain %q:\n%s", want, data)
@@ -372,7 +376,7 @@ func TestChartTableRelease(t *testing.T) {
 	server, _ := newTestServer(t)
 
 	// The only instance of the chart deploys an older version.
-	_, data := openStream(t, server.URL+"/app/events/charts").next(t, 3)
+	_, data := openStream(t, server, "/app/events/charts").next(t, 3)
 	if !strings.Contains(data, "pending release") {
 		t.Fatalf("charts do not show the pending release:\n%s", data)
 	}
@@ -397,7 +401,7 @@ func TestInstanceVersionLinksChart(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			_, data := openStream(t, server.URL+testCase.path).next(t, testCase.events)
+			_, data := openStream(t, server, testCase.path).next(t, testCase.events)
 			if !strings.Contains(data, link) || !strings.Contains(data, dexLatest+" available") {
 				t.Errorf("newer version does not link the chart:\n%s", data)
 			}
@@ -427,7 +431,7 @@ func TestTaskStreamRendersChanges(t *testing.T) {
 
 	tasks := newFakeTasks()
 	server, _ := newTestServerWithTasks(t, tasks)
-	stream := openStream(t, server.URL+"/app/events/tasks")
+	stream := openStream(t, server, "/app/events/tasks")
 
 	stream.next(t, 3)
 
@@ -477,7 +481,7 @@ func TestTaskRollouts(t *testing.T) {
 
 	// A rollout is titled by its commit, or by what it does until it
 	// planned one.
-	_, list := openStream(t, server.URL+"/app/events/tasks").next(t, 3)
+	_, list := openStream(t, server, "/app/events/tasks").next(t, 3)
 	// The type and scope of the conventional commit are left out.
 	for _, want := range []string{
 		"Upgrade prd-cph02 to talos v1.14.8", commit.Url, ">9f2c1e4<", "Roll out " + rolledCluster,
@@ -487,7 +491,7 @@ func TestTaskRollouts(t *testing.T) {
 		}
 	}
 
-	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
+	_, detail := openStream(t, server, "/app/events/tasks/"+plannedRollout).next(t, 4)
 	for _, want := range []string{"Commit", commit.Url, `href="/app/clusters/` + rolledCluster + `"`} {
 		if !strings.Contains(detail, want) {
 			t.Errorf("task does not contain %q:\n%s", want, detail)
@@ -524,7 +528,7 @@ func TestTaskSteps(t *testing.T) {
 
 	// A running task shows its steps, how far it got and how long the
 	// completed steps took.
-	_, detail := openStream(t, server.URL+"/app/events/tasks/"+plannedRollout).next(t, 4)
+	_, detail := openStream(t, server, "/app/events/tasks/"+plannedRollout).next(t, 4)
 	for _, want := range []string{
 		"Steps", ">1/3<", node, ">41s<", `class="spinner"`, `datetime="2026-12-18T16:19:06Z"`,
 		`id="step-0"`, " 1 pending step</summary>", "data-keep-open", "lucide-chevron-right",
@@ -544,7 +548,7 @@ func TestTaskSteps(t *testing.T) {
 	}
 
 	// Tasks without steps show none.
-	_, queued := openStream(t, server.URL+"/app/events/tasks/"+queuedRollout).next(t, 4)
+	_, queued := openStream(t, server, "/app/events/tasks/"+queuedRollout).next(t, 4)
 	if strings.Contains(queued, `class="steps"`) {
 		t.Errorf("task without steps shows steps:\n%s", queued)
 	}
@@ -607,7 +611,7 @@ func TestRetryTask(t *testing.T) {
 
 			server, _ := newTestServerWithTasks(t, tasks)
 
-			resp := postForm(t, server.URL+"/app/tasks/"+testCase.id+"/retry", url.Values{}, testCase.header)
+			resp := postForm(t, server, "/app/tasks/"+testCase.id+"/retry", url.Values{}, testCase.header)
 			if resp.status != testCase.status {
 				t.Fatalf("got status %d, want %d: %s", resp.status, testCase.status, resp.body)
 			}

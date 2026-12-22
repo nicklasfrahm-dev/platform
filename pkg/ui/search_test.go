@@ -50,7 +50,7 @@ func TestSearch(t *testing.T) {
 
 			server, _, _ := newTestRouterWith(t, testCase.tasks, testCase.artifacts)
 
-			body := get(t, server.URL+"/app/search")
+			body := get(t, server, "/app/search")
 			for _, want := range testCase.want {
 				if !strings.Contains(body, want) {
 					t.Errorf("search results do not contain %s:\n%s", want, body)
@@ -73,7 +73,7 @@ func TestSearchPalette(t *testing.T) {
 
 	// Every page can open the palette, which lists the pages before it loads
 	// the resources.
-	body := get(t, server.URL+"/app/services")
+	body := get(t, server, "/app/services")
 	for _, want := range []string{
 		`data-search-open`,
 		`data-search-palette data-search-url="/app/search"`,

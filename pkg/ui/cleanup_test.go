@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -235,7 +236,7 @@ func TestSetCleanupPolicy(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postForm(t, server.URL+"/app/registry/cleanup-policies", test.form, test.header)
+			resp := postForm(t, server, "/app/registry/cleanup-policies", test.form, test.header)
 			if resp.status != test.status || !strings.Contains(resp.body, test.want) {
 				t.Fatalf("got %d %s, want %d containing %q", resp.status, resp.body, test.status, test.want)
 			}
@@ -248,7 +249,7 @@ func TestSetCleanupPolicy(t *testing.T) {
 				t.Fatalf("got redirect to %q, want the cleanup policies", got)
 			}
 
-			checkStoredPolicy(t, server.URL, test.stored, test.form)
+			checkStoredPolicy(t, server, test.stored, test.form)
 		})
 	}
 }
@@ -256,10 +257,10 @@ func TestSetCleanupPolicy(t *testing.T) {
 // checkStoredPolicy checks that the page of a stored policy shows the values
 // of its form. The number of newest versions to keep is not switched on, so
 // its input is disabled.
-func checkStoredPolicy(t *testing.T, server, name string, form url.Values) {
+func checkStoredPolicy(t *testing.T, server *httptest.Server, name string, form url.Values) {
 	t.Helper()
 
-	body := get(t, server+"/app/registry/cleanup-policies/"+name)
+	body := get(t, server, "/app/registry/cleanup-policies/"+name)
 
 	for _, want := range []string{
 		`value="` + form.Get("displayName") + `"`,
@@ -282,7 +283,7 @@ func TestNewCleanupPolicyPage(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
-	body := get(t, server.URL+"/app/registry/cleanup-policies/new")
+	body := get(t, server, "/app/registry/cleanup-policies/new")
 
 	// Every option is off until it is chosen; the conditions suggest values.
 	if strings.Contains(body, "checked data-condition") {
@@ -325,7 +326,7 @@ func TestPreviewCleanupName(t *testing.T) {
 			server, _ := newTestServer(t)
 
 			form := url.Values{"displayName": {test.displayName}}
-			resp := postForm(t, server.URL+"/app/registry/cleanup-policies/name", form, nil)
+			resp := postForm(t, server, "/app/registry/cleanup-policies/name", form, nil)
 
 			// Names are copied when they are clicked; the placeholder is not.
 			want := `data-copy="` + test.want + `"`
@@ -344,19 +345,19 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 	t.Parallel()
 
 	server, _ := newTestServer(t)
-	target := server.URL + "/app/registry/cleanup-policies/" + imagesPolicy
+	target := "/app/registry/cleanup-policies/" + imagesPolicy
 
-	resp := postForm(t, target+"/delete", nil, htmxHeader())
+	resp := postForm(t, server, target+"/delete", nil, htmxHeader())
 	if resp.status != http.StatusOK || resp.header.Get("Hx-Redirect") != policiesTab {
 		t.Fatalf("got %d %s", resp.status, resp.body)
 	}
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+target, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	gone, err := http.DefaultClient.Do(req)
+	gone, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +368,7 @@ func TestDeleteCleanupPolicy(t *testing.T) {
 		t.Fatalf("got status %d for a deleted policy", gone.StatusCode)
 	}
 
-	resp = postForm(t, target+"/delete", nil, nil)
+	resp = postForm(t, server, target+"/delete", nil, nil)
 	if resp.status != http.StatusNotFound {
 		t.Fatalf("got %d deleting a missing policy", resp.status)
 	}
@@ -409,7 +410,7 @@ func TestPreviewCleanupPolicy(t *testing.T) {
 
 			server, _ := newTestServer(t)
 
-			resp := postForm(t, server.URL+"/app/registry/cleanup-policies/preview", test.form, nil)
+			resp := postForm(t, server, "/app/registry/cleanup-policies/preview", test.form, nil)
 
 			for _, want := range test.want {
 				if !strings.Contains(resp.body, want) {
@@ -440,11 +441,11 @@ func TestCleanupPolicyTrail(t *testing.T) {
 
 	tabs := `<a class="page-crumb" href="/app/registry">registry</a>`
 
-	containsAll(t, get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy), tabs,
+	containsAll(t, get(t, server, "/app/registry/cleanup-policies/"+imagesPolicy), tabs,
 		`<a class="page-crumb" href="/app/registry?tab=cleanup-policies">cleanup policies</a>`,
 		`<span class="page-crumb current" aria-current="page">`+imagesPolicy+`</span>`)
 
-	containsAll(t, get(t, server.URL+"/app/registry/cleanup-policies/new"), tabs,
+	containsAll(t, get(t, server, "/app/registry/cleanup-policies/new"), tabs,
 		`<span class="page-crumb current" aria-current="page">new</span>`,
 		`<h1 class="page-title">New cleanup policy</h1>`)
 }
@@ -459,7 +460,10 @@ func TestCleanupPoliciesRedirect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := &http.Client{
+		Transport:     server.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -473,7 +477,7 @@ func TestCleanupPoliciesRedirect(t *testing.T) {
 	}
 
 	// Artifacts are still served below the registry.
-	get(t, server.URL+"/app/registry/charts/dex")
+	get(t, server, "/app/registry/charts/dex")
 }
 
 func TestScheduleCleanupRun(t *testing.T) {
@@ -481,13 +485,13 @@ func TestScheduleCleanupRun(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	resp := postForm(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy+"/run", nil, htmxHeader())
+	resp := postForm(t, server, "/app/registry/cleanup-policies/"+imagesPolicy+"/run", nil, htmxHeader())
 	if resp.status != http.StatusOK || !strings.Contains(resp.body, "Scheduled") ||
 		!strings.Contains(resp.body, `id="cleanup-run-schedule-images"`) {
 		t.Fatalf("got %d %s", resp.status, resp.body)
 	}
 
-	resp = postForm(t, server.URL+"/app/registry/cleanup-policies/nope/run", nil, htmxHeader())
+	resp = postForm(t, server, "/app/registry/cleanup-policies/nope/run", nil, htmxHeader())
 	if !strings.Contains(resp.body, "cleanup policy not found") {
 		t.Fatalf("got %d %s for a missing policy", resp.status, resp.body)
 	}
@@ -500,7 +504,7 @@ func TestCleanupPolicyPage(t *testing.T) {
 
 	// The page of a policy shows its form, while its runs are a tab of the
 	// registry page and the list of policies schedules them.
-	body := get(t, server.URL+"/app/registry/cleanup-policies/"+imagesPolicy)
+	body := get(t, server, "/app/registry/cleanup-policies/"+imagesPolicy)
 	containsAll(t, body, "Delete")
 
 	if strings.Contains(body, "data-tab-panel") || strings.Contains(body, "Run now") {
@@ -526,7 +530,7 @@ func TestCleanupStreams(t *testing.T) {
 
 	// The runs of the policies are a tab of the registry page, which opens
 	// on it.
-	_, data := openStream(t, server.URL+registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
+	_, data := openStream(t, server, registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
 	// Clicking a run opens its task.
 	containsAll(t, data,
 		`<tr class="row-link"><td class="nowrap"><a class="cell-title" href="/app/tasks/`+cleanupTaskID+`"`,
@@ -534,7 +538,7 @@ func TestCleanupStreams(t *testing.T) {
 		`class="tab active" role="tab" href="?tab=cleanup-runs"`)
 
 	// The policies are a tab of the registry page, which opens on it.
-	_, data = openStream(t, server.URL+registryStream+"?tab=cleanup-policies").next(t, 1)
+	_, data = openStream(t, server, registryStream+"?tab=cleanup-policies").next(t, 1)
 	containsAll(t, data,
 		`older than 14 days</span><span class="muted">and</span>`,
 		`not among the 5 newest</span><span class="muted">and</span>`,
@@ -556,7 +560,7 @@ func TestCleanupTaskShowsResults(t *testing.T) {
 	server, _ := newTestServerWithTasks(t, tasks)
 
 	// The task of a cleanup shows what its runs deleted.
-	_, data := openStream(t, server.URL+"/app/events/tasks/"+cleanupTaskID).next(t, 1)
+	_, data := openStream(t, server, "/app/events/tasks/"+cleanupTaskID).next(t, 1)
 	containsAll(t, data, "Results", `href="/app/registry/cleanup-policies/images">images</a>`,
 		"Deleted 1 version", "0.1.0")
 }
@@ -587,7 +591,7 @@ func TestCleanupRunsShowPendingCleanups(t *testing.T) {
 
 	server, _ := newTestServerWithTasks(t, tasks)
 
-	_, data := openStream(t, server.URL+registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
+	_, data := openStream(t, server, registryStream+"?tab="+components.CleanupRunsTab).next(t, 1)
 	containsAll(t, data, "queued", `href="/app/tasks/queued-cleanup"`, "planning", `href="/app/tasks/planning-cleanup"`,
 		`href="/app/tasks/other-cleanup"`, `<span class="muted">all</span>`)
 

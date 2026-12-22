@@ -20,11 +20,11 @@ let
   version = "0.1.0";
   # The Talos release these artifacts are built against. Keep in sync with
   # ghcr.io/siderolabs/imager's tag.
-  talosVersion = "v1.14.8";
+  talosVersion = "v1.14.9";
   # The siderolabs/pkgs version that Talos release is built from
   # (pkg/machinery/gendata/data/pkgs in siderolabs/talos). Its kernel image
   # ships the DTB, the same way upstream's overlays source theirs.
-  pkgsVersion = "v1.14.0-70-g192ef25";
+  pkgsVersion = "v1.14.0-74-g0d77e64";
   # Where `publishInstaller` pushes to. Override at runtime with
   # NANOPI_R5S_INSTALLER_IMAGE if you don't want this one.
   installerImage = "ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s";
@@ -59,7 +59,7 @@ let
       inherit version;
 
       src = ./installers/nanopi-r5s/src;
-      vendorHash = "sha256-DcEn3lHpA7iLEDcCfw6rjWmEbtsC8IThiJXVaLB+s8E=";
+      vendorHash = "sha256-jdtPFMO2YZR+07ohQcC2+5tLQSu3mR+oTzJpEzS66tU=";
 
       env.CGO_ENABLED = 0;
 

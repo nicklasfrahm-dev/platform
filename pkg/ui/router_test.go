@@ -426,7 +426,7 @@ func TestPages(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			body := get(t, server.URL+testCase.path)
+			body := get(t, server, testCase.path)
 			if !strings.Contains(body, `sse-connect="`+testCase.stream+`"`) {
 				t.Fatalf("page does not connect to %s:\n%s", testCase.stream, body)
 			}
@@ -444,12 +444,12 @@ func TestStatic(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	if body := get(t, server.URL+"/app/static/app.css"); !strings.Contains(body, ":root") {
+	if body := get(t, server, "/app/static/app.css"); !strings.Contains(body, ":root") {
 		t.Fatal("stylesheet not served")
 	}
 
 	// The layout must reference the vendored scripts, which must be served.
-	page := get(t, server.URL+"/app/")
+	page := get(t, server, "/app/")
 	for _, script := range []string{
 		"/app/static/vendor/htmx-2.0.4.min.js",
 		"/app/static/vendor/htmx-ext-sse-2.2.4.js",
@@ -459,7 +459,7 @@ func TestStatic(t *testing.T) {
 			t.Fatalf("layout does not load %s", script)
 		}
 
-		if get(t, server.URL+script) == "" {
+		if get(t, server, script) == "" {
 			t.Fatalf("%s is empty", script)
 		}
 	}
@@ -469,7 +469,7 @@ func TestStatic(t *testing.T) {
 	}
 
 	// The stylesheet must reference the vendored fonts, which must be served.
-	css := get(t, server.URL+"/app/static/app.css")
+	css := get(t, server, "/app/static/app.css")
 	for _, font := range []string{
 		"vendor/fonts/inter-5.1.1-latin-wght-normal.woff2",
 		"vendor/fonts/jetbrains-mono-5.1.2-latin-wght-normal.woff2",
@@ -483,7 +483,7 @@ func TestStatic(t *testing.T) {
 			t.Fatalf("layout does not preload %s", font)
 		}
 
-		if get(t, server.URL+"/app/static/"+font) == "" {
+		if get(t, server, "/app/static/"+font) == "" {
 			t.Fatalf("%s is empty", font)
 		}
 	}
@@ -506,7 +506,7 @@ func TestStaticCaching(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			status, header := request(t, server.URL+testCase.path, "")
+			status, header := request(t, server, testCase.path, "")
 			etag := header.Get("ETag")
 
 			if status != http.StatusOK || etag == "" || header.Get("Cache-Control") != testCase.cache {
@@ -514,19 +514,19 @@ func TestStaticCaching(t *testing.T) {
 					status, etag, header.Get("Cache-Control"), testCase.cache)
 			}
 
-			if status, _ := request(t, server.URL+testCase.path, etag); status != http.StatusNotModified {
+			if status, _ := request(t, server, testCase.path, etag); status != http.StatusNotModified {
 				t.Fatalf("got %d for a cached copy, want %d", status, http.StatusNotModified)
 			}
 		})
 	}
 }
 
-// request gets url, optionally only if it does not match the ETag, and
-// returns the status and headers of the response.
-func request(t *testing.T, url, etag string) (int, http.Header) {
+// request gets path from server, optionally only if it does not match the
+// ETag, and returns the status and headers of the response.
+func request(t *testing.T, server *httptest.Server, path, etag string) (int, http.Header) {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -535,7 +535,7 @@ func request(t *testing.T, url, etag string) (int, http.Header) {
 		req.Header.Set("If-None-Match", etag)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -585,7 +585,7 @@ func TestStreams(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			stream := openStream(t, server.URL+testCase.path)
+			stream := openStream(t, server, testCase.path)
 
 			// Successful renders clear the error area; every stream ends
 			// with the revision shown in the header.
@@ -614,7 +614,7 @@ func TestRegistryIcons(t *testing.T) {
 	server, _ := newTestServer(t)
 
 	// Charts and container images are told apart by their icons.
-	_, data := openStream(t, server.URL+registryStream).next(t, 1)
+	_, data := openStream(t, server, registryStream).next(t, 1)
 	for _, want := range []string{"lucide-helm", "lucide-container"} {
 		if !strings.Contains(data, want) {
 			t.Fatalf("artifacts do not contain %q:\n%s", want, data)
@@ -670,7 +670,7 @@ func TestArtifactDetail(t *testing.T) {
 		t.Run(test.path, func(t *testing.T) {
 			t.Parallel()
 
-			names, data := openStream(t, server.URL+test.path).next(t, 1)
+			names, data := openStream(t, server, test.path).next(t, 1)
 			if names[0] != test.event {
 				t.Fatalf("got events %v, want %s", names, test.event)
 			}
@@ -704,7 +704,7 @@ func TestRegistryUnconfigured(t *testing.T) {
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 
-	names, data := openStream(t, server.URL+registryStream).next(t, 2)
+	names, data := openStream(t, server, registryStream).next(t, 2)
 	if names[0] != evError || !strings.Contains(data, "GitHub App") {
 		t.Fatalf("got events %v, want an error explaining the GitHub App:\n%s", names, data)
 	}
@@ -714,7 +714,7 @@ func TestStreamRendersNewRevisions(t *testing.T) {
 	t.Parallel()
 
 	server, events := newTestServer(t)
-	stream := openStream(t, server.URL+"/app/events/charts")
+	stream := openStream(t, server, "/app/events/charts")
 
 	stream.next(t, 3)
 	events.Publish(configuration.Revision{Commit: "def"})
@@ -730,7 +730,7 @@ func TestRegistryStreamRendersPublishedArtifacts(t *testing.T) {
 
 	artifacts := fakeArtifacts{changes: pubsub.NewBroker[struct{}]()}
 	server, _, _ := newTestRouterWith(t, newFakeTasks(), artifacts)
-	stream := openStream(t, server.URL+"/app/events/registry")
+	stream := openStream(t, server, "/app/events/registry")
 
 	stream.next(t, 3)
 
@@ -768,11 +768,11 @@ func TestStreamRendersOnlyChanges(t *testing.T) {
 
 	// Tasks change on GitHub, yet heartbeats only keep the connection alive
 	// instead of rendering them again.
-	tasks := openStream(t, server.URL+"/app/events/tasks")
+	tasks := openStream(t, server, "/app/events/tasks")
 	tasks.next(t, 3)
 	tasks.heartbeats(t, 3)
 
-	stream := openStream(t, server.URL+"/app/events/charts")
+	stream := openStream(t, server, "/app/events/charts")
 	stream.next(t, 3)
 	stream.heartbeats(t, 3)
 
@@ -788,7 +788,7 @@ func TestStreamEndsOnClose(t *testing.T) {
 	t.Parallel()
 
 	server, router, _ := newTestRouter(t)
-	stream := openStream(t, server.URL+"/app/events/charts")
+	stream := openStream(t, server, "/app/events/charts")
 
 	stream.next(t, 3)
 	router.Close()
@@ -803,15 +803,15 @@ func TestStreamEndsOnClose(t *testing.T) {
 	}
 }
 
-func get(t *testing.T, url string) string {
+func get(t *testing.T, server *httptest.Server, path string) string {
 	t.Helper()
 
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -824,7 +824,7 @@ func get(t *testing.T, url string) string {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("got status %d for %s", resp.StatusCode, url)
+		t.Fatalf("got status %d for %s", resp.StatusCode, path)
 	}
 
 	return string(body)
@@ -835,18 +835,18 @@ type eventStream struct {
 	scanner *bufio.Scanner
 }
 
-func openStream(t *testing.T, url string) *eventStream {
+func openStream(t *testing.T, server *httptest.Server, path string) *eventStream {
 	t.Helper()
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	t.Cleanup(cancel)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := server.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -939,7 +939,7 @@ func TestBreadcrumbs(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			body := get(t, server.URL+testCase.path)
+			body := get(t, server, testCase.path)
 			for _, want := range testCase.want {
 				if !strings.Contains(body, want) {
 					t.Errorf("breadcrumbs do not contain %s", want)
@@ -968,7 +968,7 @@ func TestLandingReasons(t *testing.T) {
 		t.Run(testCase.reason, func(t *testing.T) {
 			t.Parallel()
 
-			body := get(t, server.URL+auth.HomePath+"?"+url.Values{auth.ReasonParam: {testCase.reason}}.Encode())
+			body := get(t, server, auth.HomePath+"?"+url.Values{auth.ReasonParam: {testCase.reason}}.Encode())
 			if !strings.Contains(body, `href="`+auth.LoginPath+`"`) {
 				t.Fatalf("landing page does not offer to sign in:\n%s", body)
 			}
@@ -986,7 +986,7 @@ func TestAccount(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	if body := get(t, server.URL+"/app/"); strings.Contains(body, `class="account"`) {
+	if body := get(t, server, "/app/"); strings.Contains(body, `class="account"`) {
 		t.Fatal("account shown without authentication")
 	}
 
@@ -1011,7 +1011,7 @@ func TestLanding(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	body := get(t, server.URL+"/")
+	body := get(t, server, "/")
 	for _, want := range []string{"control plane", `href="` + auth.LoginPath + `"`, "Machines"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("landing page does not contain %s:\n%s", want, body)

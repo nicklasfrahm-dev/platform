@@ -218,7 +218,7 @@ func TestArtifactScans(t *testing.T) {
 
 			server := newTestServerWithScans(t, newFakeScans())
 
-			_, data := openStream(t, server.URL+upStream+test.query).next(t, 3)
+			_, data := openStream(t, server, upStream+test.query).next(t, 3)
 
 			for _, want := range test.want {
 				if !strings.Contains(data, want) {
@@ -257,7 +257,7 @@ func TestArtifactScansPassFilter(t *testing.T) {
 			scans := newFakeScans()
 			server := newTestServerWithScans(t, scans)
 
-			_, data := openStream(t, server.URL+upStream+"?scan="+amd64Digest+test.query).next(t, 3)
+			_, data := openStream(t, server, upStream+"?scan="+amd64Digest+test.query).next(t, 3)
 
 			if filters := scans.requestedFilters(); len(filters) != 1 || filters[0] != test.want {
 				t.Fatalf("Vulnerabilities() got filters %v, want [%s]", filters, test.want)
@@ -276,7 +276,7 @@ func TestArtifactScansPassContinueToken(t *testing.T) {
 	scans := newFakeScans()
 	server := newTestServerWithScans(t, scans)
 
-	openStream(t, server.URL+upStream+"?scan="+amd64Digest+"&continue="+nextToken).next(t, 3)
+	openStream(t, server, upStream+"?scan="+amd64Digest+"&continue="+nextToken).next(t, 3)
 
 	tokens := scans.requestedTokens()
 	if len(tokens) != 1 || tokens[0] != nextToken {
@@ -289,7 +289,7 @@ func TestArtifactWithoutScans(t *testing.T) {
 
 	server, _ := newTestServer(t)
 
-	_, data := openStream(t, server.URL+upStream).next(t, 3)
+	_, data := openStream(t, server, upStream).next(t, 3)
 	if strings.Contains(data, "Vulnerabilities") {
 		t.Fatalf("artifact shows vulnerabilities without scans:\n%s", data)
 	}
@@ -300,7 +300,7 @@ func TestArtifactStreamRendersScans(t *testing.T) {
 
 	scans := newFakeScans()
 	server := newTestServerWithScans(t, scans)
-	stream := openStream(t, server.URL+upStream)
+	stream := openStream(t, server, upStream)
 
 	stream.next(t, 3)
 

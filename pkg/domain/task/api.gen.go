@@ -114,6 +114,7 @@ const (
 	ChartRelease      TaskType = "ChartRelease"
 	ChartUpgrade      TaskType = "ChartUpgrade"
 	KubernetesUpgrade TaskType = "KubernetesUpgrade"
+	PatchUpgrade      TaskType = "PatchUpgrade"
 	RegistryCleanup   TaskType = "RegistryCleanup"
 	TalosRollout      TaskType = "TalosRollout"
 	TalosUpgrade      TaskType = "TalosUpgrade"
@@ -127,6 +128,8 @@ func (e TaskType) Valid() bool {
 	case ChartUpgrade:
 		return true
 	case KubernetesUpgrade:
+		return true
+	case PatchUpgrade:
 		return true
 	case RegistryCleanup:
 		return true
@@ -158,7 +161,10 @@ type CreateTaskRequest struct {
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
 	// of every cleanup interval, daily by default, which only the first one
-	// does.
+	// does. PatchUpgrade tasks upgrade the patches/<application>/talos.json
+	// of the organization named by application, and have neither version
+	// nor targets. Every replica creates the PatchUpgrade task of every
+	// newer stable Talos release, which only the first one does.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -243,7 +249,10 @@ type Task struct {
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
 	// of every cleanup interval, daily by default, which only the first one
-	// does.
+	// does. PatchUpgrade tasks upgrade the patches/<application>/talos.json
+	// of the organization named by application, and have neither version
+	// nor targets. Every replica creates the PatchUpgrade task of every
+	// newer stable Talos release, which only the first one does.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -306,10 +315,14 @@ type TaskPhase string
 // registry and apply the cleanup policies their targets name, or all of
 // them without targets. Every replica creates the RegistryCleanup task
 // of every cleanup interval, daily by default, which only the first one
-// does.
+// does. PatchUpgrade tasks upgrade the patches/<application>/talos.json
+// of the organization named by application, and have neither version
+// nor targets. Every replica creates the PatchUpgrade task of every
+// newer stable Talos release, which only the first one does.
 type TaskSpec struct {
 	// Application Chart that the task upgrades or releases, cluster that it rolls out
-	// or upgrades, or registry for RegistryCleanup tasks.
+	// or upgrades, registry for RegistryCleanup tasks, or the
+	// organization under patches/ that a PatchUpgrade task upgrades.
 	//
 	//
 	// Example: cert-manager
@@ -331,7 +344,10 @@ type TaskSpec struct {
 	// RegistryCleanup applies the cleanup policies to the artifacts of the
 	// registry without a pull request: it deletes the versions of one
 	// artifact after another, records the runs of the policies and indexes
-	// the artifacts again.
+	// the artifacts again. PatchUpgrade upgrades the Talos overlays under
+	// patches/ to the latest stable Talos release, with the pkgs version and
+	// talos/pkg/machinery of that release, and enables auto-merge on its pull
+	// request.
 	Type TaskType `json:"type"`
 
 	// Version Version of the chart that a ChartRelease task releases instead of
@@ -436,7 +452,10 @@ type TaskTarget struct {
 // RegistryCleanup applies the cleanup policies to the artifacts of the
 // registry without a pull request: it deletes the versions of one
 // artifact after another, records the runs of the policies and indexes
-// the artifacts again.
+// the artifacts again. PatchUpgrade upgrades the Talos overlays under
+// patches/ to the latest stable Talos release, with the pkgs version and
+// talos/pkg/machinery of that release, and enables auto-merge on its pull
+// request.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

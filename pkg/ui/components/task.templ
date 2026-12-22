@@ -475,6 +475,8 @@ templ taskTarget(t task.Task) {
 			}
 		case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 			<a class="link" href={ ClusterURL(t.Spec.Application) }>{ t.Spec.Application }</a>
+		case task.PatchUpgrade:
+			<span class="mono">{ "patches/" + t.Spec.Application }</span>
 		case task.RegistryCleanup:
 			if len(t.Spec.Targets) == 0 {
 				<a class="link" href={ templ.URL(CleanupPoliciesTabURL) }>all cleanup policies</a>
@@ -754,6 +756,8 @@ func taskSummary(t task.Task) string {
 		return "Upgrade Kubernetes of " + t.Spec.Application
 	case t.Spec.Type == task.TalosUpgrade:
 		return "Upgrade Talos of " + t.Spec.Application
+	case t.Spec.Type == task.PatchUpgrade:
+		return "Upgrade Talos of the " + t.Spec.Application + " patches"
 	case t.Spec.Type == task.RegistryCleanup && len(services) == 0:
 		return "Clean up the registry"
 	case t.Spec.Type == task.RegistryCleanup:

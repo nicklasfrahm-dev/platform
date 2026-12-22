@@ -59,6 +59,9 @@ type Change struct {
 	Base string
 	// Files maps the paths of regular files to their new content.
 	Files map[string][]byte
+	// AutoMerge enables auto-merge on the pull request, which squash merges
+	// it once its required checks pass.
+	AutoMerge bool
 }
 
 // Driver plans the change of a type of task, which changes all of its
@@ -158,6 +161,10 @@ type PullRequests interface {
 	// Outdated returns the open pull requests with auto-merge that
 	// UpdatePullRequests could not bring up to date and still are not.
 	Outdated(ctx context.Context) ([]PullRequest, error)
+	// EnableAutoMerge enables auto-merge on the pull request of a task, so
+	// that it squash merges once its required checks pass, or merges it if
+	// they already passed.
+	EnableAutoMerge(ctx context.Context, pullRequest PullRequest) error
 }
 
 // Option configures a service.

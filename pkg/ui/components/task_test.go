@@ -310,12 +310,12 @@ func TestPlainTitle(t *testing.T) {
 	}
 }
 
-func TestTaskDetailPatchUpgrade(t *testing.T) {
+func TestTaskDetailTalosRelease(t *testing.T) {
 	t.Parallel()
 
 	upgrade := task.Task{
 		Metadata: meta.ObjectMeta{Name: "01a289f2-8dab-78bb-818c-3d92a722c43d"},
-		Spec:     task.TaskSpec{Type: task.PatchUpgrade, Application: "nicklasfrahm-dev"},
+		Spec:     task.TaskSpec{Type: task.TalosRelease, Application: "nicklasfrahm-dev"},
 		Status:   task.TaskStatus{Phase: task.TaskPhaseOpen},
 	}
 

@@ -74,11 +74,12 @@ const createLong = "Create a task, which plans its change and opens its pull req
 	"RegistryCleanup tasks apply the cleanup policies that their targets name, or all of them without " +
 	"targets, to the artifacts of the registry, with registry as --application. The server creates " +
 	"one every UP_CLEANUP_INTERVAL, daily by default.\n\n" +
-	"PatchUpgrade tasks upgrade the Talos overlays under patches/ of the organization named by " +
-	"--application, such as nicklasfrahm-dev, to the latest stable Talos release: they bump the Talos and " +
-	"pkgs versions of its talos.json, upgrade talos/pkg/machinery in its installers, recompute their " +
-	"vendorHash and enable auto-merge on the pull request. The server creates one for every newer " +
-	"stable Talos release."
+	"TalosRelease tasks adopt the latest stable Talos release for the Talos overlays under patches/ of " +
+	"the organization named by --application, such as nicklasfrahm-dev: they bump the Talos and pkgs " +
+	"versions of its talos.json, upgrade talos/pkg/machinery in its installers, recompute their " +
+	"vendorHash, upgrade talos/pkg/machinery in the root module, so that up knows which upgrades the " +
+	"release supports, and enable auto-merge on the pull request. The server creates one for every " +
+	"newer stable Talos release."
 
 // newCreateCommand returns the command that creates a task.
 func newCreateCommand(configPath *string) *cobra.Command {
@@ -97,7 +98,7 @@ func newCreateCommand(configPath *string) *cobra.Command {
 			"  up task create --type TalosRollout --application prd-cph02\n" +
 			"  up task create --type KubernetesUpgrade --application prd-cph02\n" +
 			"  up task create --type TalosUpgrade --application prd-cph02\n" +
-			"  up task create --type PatchUpgrade --application nicklasfrahm-dev",
+			"  up task create --type TalosRelease --application nicklasfrahm-dev",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			targets, err := domain.ParseTargets(opts.targets)
@@ -120,7 +121,7 @@ func newCreateCommand(configPath *string) *cobra.Command {
 	flags := cmd.Flags()
 	flags.StringVarP(&opts.taskType, "type", "t", "",
 		"type of the task, ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade or "+
-			"PatchUpgrade (required)")
+			"TalosRelease (required)")
 	flags.StringVarP(&opts.application, "application", "a", "",
 		"chart that the task upgrades or releases, cluster it rolls out or upgrades, or organization "+
 			"under patches/ it upgrades (required)")

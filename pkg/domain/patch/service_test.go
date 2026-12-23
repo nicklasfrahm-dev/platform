@@ -29,6 +29,9 @@ const (
 	latestTalos  = "v1.15.0"
 	// latestPkgs is the pkgs version of latestTalos.
 	latestPkgs = "v1.15.0-12-gabcdef0"
+	// rootMachinery is the talos/pkg/machinery of the root module before the
+	// upgrade.
+	rootMachinery = "v1.14.7"
 	// upToDate names the test cases of patches that are up to date.
 	upToDate = "up to date"
 
@@ -41,6 +44,12 @@ const (
 	goSumB    = "patches/" + organization + "/" + moduleB + "/go.sum"
 	versionsA = "patches/" + organization + "/talos.json"
 )
+
+// rootGoMod returns the go.mod of the root module, which requires
+// talos/pkg/machinery at version.
+func rootGoMod(version string) string {
+	return "module root\n\nrequire " + patch.MachineryModule + " " + version + "\n"
+}
 
 var errBoom = errors.New("boom")
 
@@ -76,6 +85,8 @@ func patchesFS() fstest.MapFS {
 		goSumA:                                {Data: []byte("sum a\n")},
 		goModB:                                {Data: []byte("module b\n")},
 		goSumB:                                {Data: []byte("sum " + latestTalos + "\n")},
+		"go.mod":                              {Data: []byte(rootGoMod(rootMachinery))},
+		"go.sum":                              {Data: []byte("sum root\n")},
 		"patches/zeta/talos.json":             {Data: []byte(talosJSON)},
 		"patches/without-talos/README.md":     {Data: []byte("No Talos release.\n")},
 		"patches/without-talos/x/package.nix": {Data: []byte("{}\n")},
@@ -146,6 +157,28 @@ func (m *fakeModules) Upgrade(_ context.Context, src fs.FS, module, version stri
 	}, nil
 }
 
+// Require upgrades the root module by appending the version to its go.mod,
+// with a go.sum derived from the version and without a vendorHash.
+func (m *fakeModules) Require(_ context.Context, src fs.FS, module, version string) (gomodule.Upgrade, error) {
+	goMod, err := fs.ReadFile(src, "go.mod")
+	if err != nil {
+		return gomodule.Upgrade{}, fmt.Errorf("failed to read go.mod: %w", err)
+	}
+
+	m.mu.Lock()
+	m.calls = append(m.calls, "root "+module+"@"+version)
+	m.mu.Unlock()
+
+	if m.err != nil {
+		return gomodule.Upgrade{}, m.err
+	}
+
+	return gomodule.Upgrade{
+		GoMod: []byte(string(goMod) + "// " + version + "\n"),
+		GoSum: []byte("sum " + version + "\n"),
+	}, nil
+}
+
 // stableTags are Talos tags whose latest stable release is latestTalos.
 func stableTags() []string {
 	return []string{olderTalos, currentTalos, latestTalos, "v1.15.1-beta.0", "v1.16.0-alpha.1", "1.14.10+build"}
@@ -176,8 +209,14 @@ func TestPlanUpgrade(t *testing.T) {
 	}
 
 	upgraded := patch.MachineryModule + "@" + latestTalos
-	if wantCalls := []string{"a " + upgraded, "b " + upgraded}; !slices.Equal(modules.calls, wantCalls) {
+
+	wantCalls := []string{"a " + upgraded, "b " + upgraded, "root " + upgraded}
+	if !slices.Equal(modules.calls, wantCalls) {
 		t.Errorf("got module upgrades %v, want %v", modules.calls, wantCalls)
+	}
+
+	if upgrade.RootMachinery != rootMachinery {
+		t.Errorf("got root machinery %q, want %q", upgrade.RootMachinery, rootMachinery)
 	}
 
 	// The go.sum of module b already is that of the upgrade.
@@ -186,10 +225,52 @@ func TestPlanUpgrade(t *testing.T) {
 		goModA:    "module a\n// " + latestTalos + "\n",
 		goSumA:    "sum " + latestTalos + "\n",
 		goModB:    "module b\n// " + latestTalos + "\n",
+		"go.mod":  rootGoMod(rootMachinery) + "// " + latestTalos + "\n",
+		"go.sum":  "sum " + latestTalos + "\n",
 	})
 
 	if got := upgrade.Modules(); !slices.Equal(got, []string{moduleA, moduleB}) {
 		t.Errorf("got modules %v, want %v", got, []string{moduleA, moduleB})
+	}
+}
+
+func TestPlanUpgradeRootUnchanged(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		goMod string
+	}{
+		{name: "no root module"},
+		{name: "without talos/pkg/machinery", goMod: "module root\n"},
+		{name: "at the release", goMod: rootGoMod(latestTalos)},
+		{name: "newer than the release", goMod: rootGoMod("v1.16.0")},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			fsys := patchesFS()
+			delete(fsys, "go.mod")
+
+			if testCase.goMod != "" {
+				fsys["go.mod"] = &fstest.MapFile{Data: []byte(testCase.goMod)}
+			}
+
+			modules := &fakeModules{}
+
+			upgrade, err := newService(fsys, stableTags(), nil, modules).PlanUpgrade(t.Context(), organization)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if upgrade.RootMachinery != "" || upgrade.Files["go.mod"] != nil || upgrade.Files["go.sum"] != nil ||
+				slices.ContainsFunc(modules.calls, func(call string) bool { return strings.HasPrefix(call, "root ") }) {
+				t.Errorf("got root machinery %q, files %v and module upgrades %v, want the root module unchanged",
+					upgrade.RootMachinery, slices.Sorted(maps.Keys(upgrade.Files)), modules.calls)
+			}
+		})
 	}
 }
 

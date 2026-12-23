@@ -172,7 +172,7 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 
 	// Stops before the workflows, which run the cleanups and upgrades.
 	defer startCleanup(ctx, scheduler, cfg.CleanupInterval)()
-	defer startPatchUpgrades(ctx, app != nil, domains.patchService, taskService, logger)()
+	defer startTalosReleases(ctx, app != nil, domains.patchService, taskService, logger)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -621,11 +621,11 @@ func newPatchService(
 		patch.NewTalosPkgs(telemetry.NewHTTPClient(talosContentTimeout), patch.DefaultTalosContentURL), toolchain)
 }
 
-// startPatchUpgrades creates the PatchUpgrade task of every newer stable
+// startTalosReleases creates the TalosRelease task of every newer stable
 // Talos release, unless patches is nil or tasks are not enabled, as they open
 // pull requests as the GitHub App. The returned function stops creating them
 // and waits until it stopped.
-func startPatchUpgrades(ctx context.Context, enabled bool, patches *patch.Service, tasks *task.Service,
+func startTalosReleases(ctx context.Context, enabled bool, patches *patch.Service, tasks *task.Service,
 	logger *slog.Logger,
 ) func() {
 	if !enabled || patches == nil {
@@ -789,7 +789,7 @@ func newTaskService(
 	}
 
 	if domains.patchService != nil {
-		drivers[task.PatchUpgrade] = patch.NewDriver(domains.patchService)
+		drivers[task.TalosRelease] = patch.NewDriver(domains.patchService)
 	}
 
 	var store task.Store

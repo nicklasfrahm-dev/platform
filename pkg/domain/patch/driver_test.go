@@ -20,10 +20,13 @@ func (p fakePlanner) PlanUpgrade(context.Context, string) (patch.Upgrade, error)
 	return p.upgrade, p.err
 }
 
-func TestDriverPlan(t *testing.T) {
-	t.Parallel()
+// rootRow is the row of the description that pins the talos/pkg/machinery
+// of the root module.
+const rootRow = "| `talos/pkg/machinery` of the root module | v1.14.7 | v1.15.0 |"
 
-	upgrade := patch.Upgrade{
+// driverUpgrade is an upgrade of the patches and the root module.
+func driverUpgrade() patch.Upgrade {
+	return patch.Upgrade{
 		Organization: organization,
 		Revision:     baseCommit,
 		From: patch.Versions{
@@ -34,10 +37,15 @@ func TestDriverPlan(t *testing.T) {
 			TalosVersion: latestTalos, PkgsVersion: latestPkgs,
 			VendorHashes: map[string]string{moduleA: "sha256-a-new"},
 		},
-		Files: map[string][]byte{versionsA: []byte(wantTalosJSON)},
+		RootMachinery: rootMachinery,
+		Files:         map[string][]byte{versionsA: []byte(wantTalosJSON)},
 	}
+}
 
-	change, err := patch.NewDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), patch.Spec(organization))
+func TestDriverPlan(t *testing.T) {
+	t.Parallel()
+
+	change, err := patch.NewDriver(fakePlanner{upgrade: driverUpgrade()}).Plan(t.Context(), patch.Spec(organization))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +63,28 @@ func TestDriverPlan(t *testing.T) {
 		"| `talosVersion` | v1.14.9 | v1.15.0 |",
 		"| `pkgsVersion` | v1.14.0-74-g0d77e64 | " + latestPkgs + " |",
 		"| `vendorHash` of `" + moduleA + "` | `sha256-a-old` | `sha256-a-new` |",
+		"The root module requires that `talos/pkg/machinery` too",
+		rootRow,
 	} {
 		if !strings.Contains(change.Description, want) {
 			t.Errorf("got description\n%s\nwant it to contain %s", change.Description, want)
 		}
+	}
+}
+
+func TestDriverPlanWithoutRoot(t *testing.T) {
+	t.Parallel()
+
+	upgrade := driverUpgrade()
+	upgrade.RootMachinery = ""
+
+	change, err := patch.NewDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), patch.Spec(organization))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if strings.Contains(change.Description, "root module") {
+		t.Errorf("got description\n%s\nwant it not to mention the root module", change.Description)
 	}
 }
 
@@ -92,7 +118,7 @@ func TestSpec(t *testing.T) {
 	t.Parallel()
 
 	spec := patch.Spec(organization)
-	if spec.Type != task.PatchUpgrade || spec.Application != organization || spec.Version != "" || spec.Targets != nil {
-		t.Fatalf("got %+v, want a PatchUpgrade of %s", spec, organization)
+	if spec.Type != task.TalosRelease || spec.Application != organization || spec.Version != "" || spec.Targets != nil {
+		t.Fatalf("got %+v, want a TalosRelease of %s", spec, organization)
 	}
 }

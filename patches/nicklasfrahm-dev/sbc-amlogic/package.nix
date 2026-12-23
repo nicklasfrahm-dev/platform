@@ -19,7 +19,7 @@ let
   # The Talos release these artifacts are built against (ghcr.io/siderolabs/
   # imager's tag), the siderolabs/pkgs version it is built from (its kernel
   # image ships the DTB, the same way upstream's overlays source theirs) and
-  # the installer's vendorHash. up's PatchUpgrade task keeps them current,
+  # the installer's vendorHash. up's TalosRelease task keeps them current,
   # see ../../README.md.
   inherit (lib.importJSON ../talos.json) talosVersion pkgsVersion vendorHashes;
   # Where `publishInstaller` pushes to. Override at runtime with

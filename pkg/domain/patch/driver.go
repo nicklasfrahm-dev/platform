@@ -16,7 +16,7 @@ type Planner interface {
 
 // Driver upgrades the patches of an organization to the latest stable Talos
 // release and enables auto-merge on the pull request, so that it merges
-// once CI built the patches. It implements PatchUpgrade tasks.
+// once CI built the patches. It implements TalosRelease tasks.
 type Driver struct {
 	patches Planner
 }
@@ -28,9 +28,9 @@ func NewDriver(patches Planner) *Driver {
 	return &Driver{patches: patches}
 }
 
-// Spec returns the spec of the PatchUpgrade task of organization.
+// Spec returns the spec of the TalosRelease task of organization.
 func Spec(organization string) task.TaskSpec {
-	return task.TaskSpec{Type: task.PatchUpgrade, Application: organization}
+	return task.TaskSpec{Type: task.TalosRelease, Application: organization}
 }
 
 // Plan implements task.Driver. The application is the organization under
@@ -50,13 +50,24 @@ func (d *Driver) Plan(ctx context.Context, spec task.TaskSpec) (task.Change, err
 	var body strings.Builder
 
 	fmt.Fprintf(&body, "Builds the `%s` patches against Talos %s instead of %s, with the pkgs version and "+
-		"`talos/pkg/machinery` of that release.\n\n", upgrade.Organization, after.TalosVersion, before.TalosVersion)
-	body.WriteString("| Pin | From | To |\n| --- | --- | --- |\n")
+		"`talos/pkg/machinery` of that release.", upgrade.Organization, after.TalosVersion, before.TalosVersion)
+
+	if upgrade.RootMachinery != "" {
+		body.WriteString(" The root module requires that `talos/pkg/machinery` too, so that up knows which " +
+			"upgrades the release supports.")
+	}
+
+	body.WriteString("\n\n| Pin | From | To |\n| --- | --- | --- |\n")
 	fmt.Fprintf(&body, "| `talosVersion` | %s | %s |\n", before.TalosVersion, after.TalosVersion)
 	fmt.Fprintf(&body, "| `pkgsVersion` | %s | %s |\n", before.PkgsVersion, after.PkgsVersion)
 
 	for _, dir := range upgrade.Modules() {
 		fmt.Fprintf(&body, "| `vendorHash` of `%s` | `%s` | `%s` |\n", dir, before.VendorHashes[dir], after.VendorHashes[dir])
+	}
+
+	if upgrade.RootMachinery != "" {
+		fmt.Fprintf(&body, "| `talos/pkg/machinery` of the root module | %s | %s |\n",
+			upgrade.RootMachinery, after.TalosVersion)
 	}
 
 	body.WriteString("\nAuto-merge is enabled, so this merges once CI built the patches, which then publishes " +

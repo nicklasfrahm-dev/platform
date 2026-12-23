@@ -73,13 +73,14 @@ The `nicklasfrahm-dev` overlays build against one Talos release, pinned in
   Go module's directory relative to `nicklasfrahm-dev/`. Each of these
   modules requires the `talos/pkg/machinery` of `talosVersion`.
 
-up's `PatchUpgrade` task keeps the file current: when a newer stable Talos
+up's `TalosRelease` task keeps the file current: when a newer stable Talos
 release is out, it opens a pull request that bumps both versions, upgrades
 `talos/pkg/machinery` in every installer module listed in `vendorHashes`
 (`go get` and `go mod tidy`), recomputes their `vendorHash` from
-`go mod vendor`, and enables auto-merge, so the pull request merges once CI
-built every output. To upgrade by hand, do the same and take the
-`vendorHash` Nix reports on a mismatch.
+`go mod vendor`, upgrades `talos/pkg/machinery` in the root module, so that
+up knows which upgrades the release supports, and enables auto-merge, so the
+pull request merges once CI built every output. To upgrade by hand, do the
+same and take the `vendorHash` Nix reports on a mismatch.
 
 ## CI
 

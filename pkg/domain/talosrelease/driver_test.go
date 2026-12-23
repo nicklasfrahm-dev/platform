@@ -1,4 +1,4 @@
-package patch_test
+package talosrelease_test
 
 import (
 	"context"
@@ -6,17 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nicklasfrahm-dev/platform/pkg/domain/patch"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/talosrelease"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 )
 
 // fakePlanner plans a fixed upgrade or fails.
 type fakePlanner struct {
-	upgrade patch.Upgrade
+	upgrade talosrelease.Upgrade
 	err     error
 }
 
-func (p fakePlanner) PlanUpgrade(context.Context, string) (patch.Upgrade, error) {
+func (p fakePlanner) PlanUpgrade(context.Context, string) (talosrelease.Upgrade, error) {
 	return p.upgrade, p.err
 }
 
@@ -25,15 +25,15 @@ func (p fakePlanner) PlanUpgrade(context.Context, string) (patch.Upgrade, error)
 const rootRow = "| `talos/pkg/machinery` of the root module | v1.14.7 | v1.15.0 |"
 
 // driverUpgrade is an upgrade of the patches and the root module.
-func driverUpgrade() patch.Upgrade {
-	return patch.Upgrade{
+func driverUpgrade() talosrelease.Upgrade {
+	return talosrelease.Upgrade{
 		Organization: organization,
 		Revision:     baseCommit,
-		From: patch.Versions{
+		From: talosrelease.Versions{
 			TalosVersion: currentTalos, PkgsVersion: "v1.14.0-74-g0d77e64",
 			VendorHashes: map[string]string{moduleA: "sha256-a-old"},
 		},
-		To: patch.Versions{
+		To: talosrelease.Versions{
 			TalosVersion: latestTalos, PkgsVersion: latestPkgs,
 			VendorHashes: map[string]string{moduleA: "sha256-a-new"},
 		},
@@ -45,7 +45,8 @@ func driverUpgrade() patch.Upgrade {
 func TestDriverPlan(t *testing.T) {
 	t.Parallel()
 
-	change, err := patch.NewDriver(fakePlanner{upgrade: driverUpgrade()}).Plan(t.Context(), patch.Spec(organization))
+	change, err := talosrelease.NewDriver(fakePlanner{upgrade: driverUpgrade()}).
+		Plan(t.Context(), talosrelease.Spec(organization))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +79,7 @@ func TestDriverPlanWithoutRoot(t *testing.T) {
 	upgrade := driverUpgrade()
 	upgrade.RootMachinery = ""
 
-	change, err := patch.NewDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), patch.Spec(organization))
+	change, err := talosrelease.NewDriver(fakePlanner{upgrade: upgrade}).Plan(t.Context(), talosrelease.Spec(organization))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,9 +97,9 @@ func TestDriverPlanErrors(t *testing.T) {
 		err         error
 		wantInvalid bool
 	}{
-		{name: upToDate, err: patch.ErrUpToDate, wantInvalid: true},
-		{name: "not found", err: patch.ErrNotFound, wantInvalid: true},
-		{name: "invalid talos.json", err: patch.ErrInvalidVersions, wantInvalid: true},
+		{name: upToDate, err: talosrelease.ErrUpToDate, wantInvalid: true},
+		{name: "not found", err: talosrelease.ErrNotFound, wantInvalid: true},
+		{name: "invalid talos.json", err: talosrelease.ErrInvalidVersions, wantInvalid: true},
 		{name: "transient", err: errBoom},
 	}
 
@@ -106,7 +107,7 @@ func TestDriverPlanErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := patch.NewDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), patch.Spec(organization))
+			_, err := talosrelease.NewDriver(fakePlanner{err: testCase.err}).Plan(t.Context(), talosrelease.Spec(organization))
 			if !errors.Is(err, testCase.err) || errors.Is(err, task.ErrInvalid) != testCase.wantInvalid {
 				t.Fatalf("got %v, want %v, invalid %t", err, testCase.err, testCase.wantInvalid)
 			}
@@ -117,7 +118,7 @@ func TestDriverPlanErrors(t *testing.T) {
 func TestSpec(t *testing.T) {
 	t.Parallel()
 
-	spec := patch.Spec(organization)
+	spec := talosrelease.Spec(organization)
 	if spec.Type != task.TalosRelease || spec.Application != organization || spec.Version != "" || spec.Targets != nil {
 		t.Fatalf("got %+v, want a TalosRelease of %s", spec, organization)
 	}

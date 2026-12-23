@@ -1,4 +1,4 @@
-package patch_test
+package talosrelease_test
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/nicklasfrahm-dev/platform/pkg/domain/patch"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/talosrelease"
 )
 
 func TestTalosPkgs(t *testing.T) {
@@ -45,13 +45,13 @@ func TestTalosPkgs(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			got, err := patch.NewTalosPkgs(server.Client(), server.URL+"/").PkgsVersion(t.Context(), testCase.version)
+			got, err := talosrelease.NewTalosPkgs(server.Client(), server.URL+"/").PkgsVersion(t.Context(), testCase.version)
 			if (err != nil) != testCase.wantErr {
 				t.Fatalf("got %q, %v, want error %t", got, err, testCase.wantErr)
 			}
 
-			if err != nil && !errors.Is(err, patch.ErrPkgs) {
-				t.Fatalf("got %v, want %v", err, patch.ErrPkgs)
+			if err != nil && !errors.Is(err, talosrelease.ErrPkgs) {
+				t.Fatalf("got %v, want %v", err, talosrelease.ErrPkgs)
 			}
 
 			if got != testCase.want {

@@ -1,4 +1,4 @@
-package patch_test
+package talosrelease_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"testing/fstest"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
-	"github.com/nicklasfrahm-dev/platform/pkg/domain/patch"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/talosrelease"
 	"github.com/nicklasfrahm-dev/platform/pkg/gomodule"
 )
 
@@ -48,7 +48,7 @@ const (
 // rootGoMod returns the go.mod of the root module, which requires
 // talos/pkg/machinery at version.
 func rootGoMod(version string) string {
-	return "module root\n\nrequire " + patch.MachineryModule + " " + version + "\n"
+	return "module root\n\nrequire " + talosrelease.MachineryModule + " " + version + "\n"
 }
 
 var errBoom = errors.New("boom")
@@ -184,8 +184,8 @@ func stableTags() []string {
 	return []string{olderTalos, currentTalos, latestTalos, "v1.15.1-beta.0", "v1.16.0-alpha.1", "1.14.10+build"}
 }
 
-func newService(fsys fs.FS, tags []string, pkgsErr error, modules *fakeModules) *patch.Service {
-	return patch.NewService(fakeConfig{fsys: fsys}, fakeReleases{tags: tags}, fakePkgs{err: pkgsErr}, modules)
+func newService(fsys fs.FS, tags []string, pkgsErr error, modules *fakeModules) *talosrelease.Service {
+	return talosrelease.NewService(fakeConfig{fsys: fsys}, fakeReleases{tags: tags}, fakePkgs{err: pkgsErr}, modules)
 }
 
 func TestPlanUpgrade(t *testing.T) {
@@ -208,7 +208,7 @@ func TestPlanUpgrade(t *testing.T) {
 			upgrade.From, upgrade.To, currentTalos, latestTalos, latestPkgs)
 	}
 
-	upgraded := patch.MachineryModule + "@" + latestTalos
+	upgraded := talosrelease.MachineryModule + "@" + latestTalos
 
 	wantCalls := []string{"a " + upgraded, "b " + upgraded, "root " + upgraded}
 	if !slices.Equal(modules.calls, wantCalls) {
@@ -309,23 +309,23 @@ func TestPlanUpgradeErrors(t *testing.T) {
 		modulesErr   error
 		want         error
 	}{
-		{name: upToDate, tags: []string{currentTalos, "v1.15.0-rc.0"}, want: patch.ErrUpToDate},
-		{name: "newer than the latest release", tags: []string{olderTalos}, want: patch.ErrUpToDate},
-		{name: "no talos.json", organization: "without-talos", want: patch.ErrNotFound},
-		{name: "unknown organization", organization: "missing", want: patch.ErrNotFound},
-		{name: "path as organization", organization: "../patches", want: patch.ErrNotFound},
-		{name: "nested organization", organization: "nicklasfrahm-dev/sbc-a", want: patch.ErrNotFound},
-		{name: "malformed talos.json", fsys: invalid("{"), want: patch.ErrInvalidVersions},
-		{name: "unknown field", fsys: invalid(`{"talosVersion":"v1.14.9","extra":1}`), want: patch.ErrInvalidVersions},
-		{name: "invalid version", fsys: invalid(`{"talosVersion":"latest"}`), want: patch.ErrInvalidVersions},
+		{name: upToDate, tags: []string{currentTalos, "v1.15.0-rc.0"}, want: talosrelease.ErrUpToDate},
+		{name: "newer than the latest release", tags: []string{olderTalos}, want: talosrelease.ErrUpToDate},
+		{name: "no talos.json", organization: "without-talos", want: talosrelease.ErrNotFound},
+		{name: "unknown organization", organization: "missing", want: talosrelease.ErrNotFound},
+		{name: "path as organization", organization: "../patches", want: talosrelease.ErrNotFound},
+		{name: "nested organization", organization: "nicklasfrahm-dev/sbc-a", want: talosrelease.ErrNotFound},
+		{name: "malformed talos.json", fsys: invalid("{"), want: talosrelease.ErrInvalidVersions},
+		{name: "unknown field", fsys: invalid(`{"talosVersion":"v1.14.9","extra":1}`), want: talosrelease.ErrInvalidVersions},
+		{name: "invalid version", fsys: invalid(`{"talosVersion":"latest"}`), want: talosrelease.ErrInvalidVersions},
 		{
 			name: "module outside of the organization",
 			fsys: invalid(`{"talosVersion":"v1.14.9","vendorHashes":{"../x":"sha256-x"}}`),
-			want: patch.ErrInvalidVersions,
+			want: talosrelease.ErrInvalidVersions,
 		},
 		{name: "pkgs version unavailable", pkgsErr: errBoom, want: errBoom},
 		{name: "module upgrade fails", modulesErr: errBoom, want: errBoom},
-		{name: "no stable release", tags: []string{"v1.15.0-beta.0"}, want: patch.ErrNoRelease},
+		{name: "no stable release", tags: []string{"v1.15.0-beta.0"}, want: talosrelease.ErrNoRelease},
 	}
 
 	for _, testCase := range tests {
@@ -408,13 +408,13 @@ func TestStatus(t *testing.T) {
 func TestStatusErrors(t *testing.T) {
 	t.Parallel()
 
-	_, err := patch.NewService(fakeConfig{fsys: patchesFS()}, fakeReleases{err: errBoom}, fakePkgs{}, &fakeModules{}).
-		Status(t.Context(), organization)
+	_, err := talosrelease.NewService(fakeConfig{fsys: patchesFS()}, fakeReleases{err: errBoom}, fakePkgs{},
+		&fakeModules{}).Status(t.Context(), organization)
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("got %v, want %v", err, errBoom)
 	}
 
-	_, err = patch.NewService(fakeConfig{err: errBoom}, fakeReleases{}, fakePkgs{}, &fakeModules{}).
+	_, err = talosrelease.NewService(fakeConfig{err: errBoom}, fakeReleases{}, fakePkgs{}, &fakeModules{}).
 		Organizations(t.Context())
 	if !errors.Is(err, errBoom) {
 		t.Fatalf("got %v, want %v", err, errBoom)

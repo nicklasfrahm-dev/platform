@@ -1,8 +1,8 @@
-// Package patch implements the patch domain: the Talos release that the
-// overlays under patches/ build against, pinned in a talos.json per
-// organization, and the TalosRelease tasks that keep it and the
-// talos/pkg/machinery of the root module current.
-package patch
+// Package talosrelease implements the Talos release domain: the Talos
+// release that the overlays under patches/ build against, pinned in a
+// talos.json per organization, and the TalosRelease tasks that adopt newer
+// releases for it and the talos/pkg/machinery of the root module.
+package talosrelease
 
 import (
 	"bytes"

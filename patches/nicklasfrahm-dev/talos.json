@@ -1,8 +1,8 @@
 {
-  "talosVersion": "v1.14.9",
-  "pkgsVersion": "v1.14.0-74-g0d77e64",
+  "talosVersion": "v1.15.0",
+  "pkgsVersion": "v1.15.0-11-g5d965ca",
   "vendorHashes": {
-    "sbc-amlogic/installers/odroid-c4/src": "sha256-GG36PnJ0UENXpsTYsn1BzXBpq8cMi5y2aM5Qcf1XjQ4=",
-    "sbc-rockchip/installers/nanopi-r5s/src": "sha256-jdtPFMO2YZR+07ohQcC2+5tLQSu3mR+oTzJpEzS66tU="
+    "sbc-amlogic/installers/odroid-c4/src": "sha256-0Vqf1p5hrMWt2oTHw9fCXDTs3mpUw4vhAvxoq4eKM2E=",
+    "sbc-rockchip/installers/nanopi-r5s/src": "sha256-gffI7KZkBUmALVHOlDCrM47c95jTcvuH6w6cECsvSKc="
   }
 }

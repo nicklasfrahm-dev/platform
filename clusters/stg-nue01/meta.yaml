@@ -1,7 +1,7 @@
 name: stg-nue01
 endpoint: https://stg-nue01.nicklasfrahm.dev:6443
 domain: nicklasfrahm.dev
-kubernetesVersion: v1.37.4
+kubernetesVersion: v1.38.0
 talosVersion: v1.15.0
 # Public certificate authority of the Kubernetes API, for kubeconfigs.
 certificateAuthority: |

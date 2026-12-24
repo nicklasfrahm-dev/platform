@@ -134,7 +134,7 @@ func loadConfig(getenv func(string) string) (*config, error) {
 		return nil, errMissingDatabaseURL
 	}
 
-	err := cfg.LogLevel.UnmarshalText([]byte(envOr("UP_LOG_LEVEL", "info")))
+	err := cfg.LogLevel.UnmarshalText([]byte(envOr("UP_LOG_LEVEL", "warn")))
 	if err != nil {
 		return nil, fmt.Errorf("invalid UP_LOG_LEVEL: %w", err)
 	}

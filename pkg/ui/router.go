@@ -666,8 +666,9 @@ func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragme
 }
 
 // clusterRollout finds the rollout of a cluster in progress, the running one
-// before those that are queued. Clusters still render without it if the
-// tasks cannot be loaded.
+// before those that are queued, or else its last rollout if it failed, until
+// a later one succeeds. Clusters still render without it if the tasks cannot
+// be loaded.
 func (r *Router) clusterRollout(ctx context.Context, name string) *task.Task {
 	tasks, err := r.tasks.List(ctx)
 	if err != nil {
@@ -676,14 +677,28 @@ func (r *Router) clusterRollout(ctx context.Context, name string) *task.Task {
 		return nil
 	}
 
-	rollouts := task.InProgress(tasks.Items, task.TaskSpec{Type: task.TalosRollout, Application: name})
-	if len(rollouts) == 0 {
+	spec := task.TaskSpec{Type: task.TalosRollout, Application: name}
+
+	rollouts := task.InProgress(tasks.Items, spec)
+	if len(rollouts) > 0 {
+		running := slices.IndexFunc(rollouts, func(t task.Task) bool { return t.Status.Phase == task.TaskPhaseRunning })
+
+		return &rollouts[max(running, 0)]
+	}
+
+	var last *task.Task
+
+	for i, rollout := range tasks.Items {
+		if task.Overlaps(rollout.Spec, spec) && (last == nil || rollout.Status.CreatedAt.After(last.Status.CreatedAt)) {
+			last = &tasks.Items[i]
+		}
+	}
+
+	if last == nil || last.Status.Phase != task.TaskPhaseFailed {
 		return nil
 	}
 
-	running := slices.IndexFunc(rollouts, func(t task.Task) bool { return t.Status.Phase == task.TaskPhaseRunning })
-
-	return &rollouts[max(running, 0)]
+	return last
 }
 
 // revealClusterSecretBundle renders the secret bundle of a cluster in place

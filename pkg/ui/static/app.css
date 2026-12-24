@@ -2986,6 +2986,11 @@ select.input.input-inline {
   color: var(--info-fg);
 }
 
+.rollout-summary-failed {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
 .cluster-rollout {
   display: grid;
   gap: 10px;

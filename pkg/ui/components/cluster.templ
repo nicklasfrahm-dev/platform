@@ -148,31 +148,47 @@ func clusterRollouts(rollout *task.Task) (*task.Task, *task.Task) {
 }
 
 // talosRolloutSummary explains in a sentence that the nodes do not run the
-// Talos version that the cluster pins until its rollout completed.
+// Talos version that the cluster pins until its rollout completed, or may
+// not run it as its last rollout failed.
 func talosRolloutSummary(version string, rollout task.Task) string {
 	target := "Talos"
 	if version != "" {
 		target += " " + version
 	}
 
-	if rollout.Status.Phase == task.TaskPhaseOpen {
+	switch rollout.Status.Phase {
+	case task.TaskPhaseOpen:
 		return "A rollout of " + target + " to the nodes is queued."
+	case task.TaskPhaseFailed:
+		return "The rollout of " + target + " to the nodes failed."
+	default:
+		return "Rolling out " + target + " to the nodes."
 	}
-
-	return "Rolling out " + target + " to the nodes."
 }
 
-// rolloutLabel describes a rollout in progress by whether it started.
+// rolloutSummaryClass colors the summary of a rollout: red if it failed.
+func rolloutSummaryClass(rollout task.Task) string {
+	if rollout.Status.Phase == task.TaskPhaseFailed {
+		return "lifecycle-summary rollout-summary rollout-summary-failed"
+	}
+
+	return "lifecycle-summary rollout-summary"
+}
+
+// rolloutLabel describes a rollout by whether it started or failed.
 func rolloutLabel(rollout task.Task) string {
-	if rollout.Status.Phase == task.TaskPhaseOpen {
+	switch rollout.Status.Phase {
+	case task.TaskPhaseOpen:
 		return "Rollout queued"
+	case task.TaskPhaseFailed:
+		return "Rollout failed"
+	default:
+		return "Rolling out"
 	}
-
-	return "Rolling out"
 }
 
-// clusterRollout links the rollout of a cluster that is in progress and
-// shows how many of its steps succeeded once it planned them.
+// clusterRollout links the rollout of a cluster that is in progress or
+// failed, and shows how many of its steps succeeded once it planned them.
 templ clusterRollout(t task.Task) {
 	<div class="cluster-rollout">
 		<a class="panel-action" href={ TaskURL(t.Metadata.Name) }>
@@ -405,7 +421,8 @@ templ ClusterTable(clusters []cluster.Cluster) {
 
 // ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
 // link to the machines they run on. Secrets reports whether a secret provider
-// is configured. Rollout is the rollout of the cluster in progress, if any.
+// is configured. Rollout is the rollout of the cluster in progress, or its
+// last one if it failed, if any.
 templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool, rollout *task.Task) {
 	{{ tabs := ClusterTabs(c) }}
 	{{ active := SelectTab(tabs, tab) }}
@@ -532,7 +549,7 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 			}
 			@IconPanel(atoms.IconTalos, "Talos", Talos(c.Status.Talos)) {
 				if talosRollout != nil {
-					<p class="lifecycle-summary rollout-summary">
+					<p class={ rolloutSummaryClass(*talosRollout) }>
 						{ talosRolloutSummary(c.Spec.TalosVersion, *talosRollout) }
 					</p>
 					@clusterRollout(*talosRollout)

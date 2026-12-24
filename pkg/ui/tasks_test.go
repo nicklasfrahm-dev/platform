@@ -494,6 +494,64 @@ func clusterRolloutStateTests() []clusterRolloutTest {
 	}
 }
 
+// createdAt returns rollout as created seconds after the epoch.
+func createdAt(rollout task.Task, seconds int64) task.Task {
+	rollout.Status.CreatedAt = time.Unix(seconds, 0)
+
+	return rollout
+}
+
+// clusterRolloutFailedTests are rollouts of which the last one failed, which
+// the cluster shows until a later one succeeds.
+func clusterRolloutFailedTests() []clusterRolloutTest {
+	const rolloutFailed = "Rollout failed"
+
+	steps := rolloutSteps(task.TaskStepPhaseFailed)
+	failed := createdAt(clusterRollout(plannedRollout, location, task.TaskPhaseFailed, nil, steps), 1)
+	completed := clusterRollout(doneTask, location, task.TaskPhaseCompleted, nil,
+		rolloutSteps(task.TaskStepPhaseSucceeded))
+	queued := clusterRollout(queuedRollout, location, task.TaskPhaseOpen, nil, nil)
+	kubernetes := clusterRollout(plannedRollout, location, task.TaskPhaseFailed,
+		[]task.TaskUpgrade{task.TaskUpgradeKubernetes}, steps)
+
+	return []clusterRolloutTest{
+		{
+			name:  "failed",
+			tasks: []task.Task{failed},
+			want: []string{
+				`href="/app/tasks/` + plannedRollout + `"`, rolloutFailed, "steps-progress-danger",
+				"rollout-summary-failed", "The rollout of Talos v1.14.7 to the nodes failed.",
+			},
+			panel: talosPanel,
+		},
+		{
+			name:   "failed kubernetes",
+			tasks:  []task.Task{kubernetes},
+			want:   []string{rolloutFailed, talosSummaryClass},
+			absent: []string{"rollout-summary-failed"},
+			panel:  kubernetesPanel,
+		},
+		{
+			name:   "succeeded after failure",
+			tasks:  []task.Task{failed, createdAt(completed, 2)},
+			absent: []string{clusterRolloutClass},
+		},
+		{
+			name:  "failed after success",
+			tasks: []task.Task{createdAt(completed, 0), failed},
+			want:  []string{rolloutFailed},
+			panel: talosPanel,
+		},
+		{
+			name:   "retry queued",
+			tasks:  []task.Task{failed, createdAt(queued, 2)},
+			want:   []string{"Rollout queued"},
+			absent: []string{rolloutFailed},
+			panel:  talosPanel,
+		},
+	}
+}
+
 // assertRolloutPanel checks that the panel of a cluster shows its rollout.
 func assertRolloutPanel(t *testing.T, data, panel string) {
 	t.Helper()
@@ -510,12 +568,14 @@ func assertRolloutPanel(t *testing.T, data, panel string) {
 }
 
 // TestClusterRollout checks that a cluster links its rollout in progress,
-// the running one before those that are queued, with how far it got, in the
-// panel of what it upgrades.
+// the running one before those that are queued, or its last one if it
+// failed, with how far it got, in the panel of what it upgrades.
 func TestClusterRollout(t *testing.T) {
 	t.Parallel()
 
-	for _, testCase := range slices.Concat(clusterRolloutPanelTests(), clusterRolloutStateTests()) {
+	tests := slices.Concat(clusterRolloutPanelTests(), clusterRolloutStateTests(), clusterRolloutFailedTests())
+
+	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 

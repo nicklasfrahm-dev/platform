@@ -908,7 +908,7 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | Variable                                      | Default                                            | Description                                               |
 | --------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------- |
 | `UP_ADDR`                                     | `:8080`                                            | Address to listen on.                                     |
-| `UP_LOG_LEVEL`                                | `info`                                             | One of `debug`, `info`, `warn` or `error`.                |
+| `UP_LOG_LEVEL`                                | `warn`                                             | One of `debug`, `info`, `warn` or `error`.                |
 | `UP_GIT_URL`                                  | `https://github.com/nicklasfrahm-dev/platform.git` | GitOps repository.                                        |
 | `UP_GIT_BRANCH`                               | `main`                                             | Branch to serve.                                          |
 | `UP_GIT_MAX_AGE`                              | `1m`                                               | Age after which the snapshot is revalidated.              |

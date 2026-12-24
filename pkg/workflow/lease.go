@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"slices"
 	"time"
 
@@ -47,9 +48,16 @@ const (
 var leaseMigrations embed.FS
 
 // ErrFenced is the cause passed to DBOSConfig.OnFenced if the engine could
-// not renew its lease in time and stopped its workflows, which other
-// executors take over.
+// not renew its lease in time and could not stop its workflows either.
 var ErrFenced = errors.New("workflow lease lost")
+
+// ErrUnavailable is returned while the engine stopped its workflows, as it
+// lost its lease, until it renewed the lease and launched them again.
+var ErrUnavailable = errors.New("workflow engine unavailable")
+
+// errClosing is returned if the engine shuts down while it launches its
+// workflows again.
+var errClosing = errors.New("workflow engine is shutting down")
 
 // errNoRecovery is returned if DBOS cannot recover the workflows of other
 // executors.
@@ -240,7 +248,9 @@ func (d *DBOS) renew(ctx context.Context) error {
 // was not renewed for a share of the TTL, the engine stops its workflows
 // before the lease expires and other executors take them over. As every
 // renewal is bounded to its interval, that is noticed at most half of the
-// TTL after the last renewal.
+// TTL after the last renewal. The engine keeps renewing the lease and
+// launches the workflows again once it did, so that a database that is
+// unavailable for a while degrades the engine instead of stopping it.
 func (d *DBOS) keepLease(ctx context.Context, renewed time.Time) {
 	ticker := time.NewTicker(d.ttl / renewalsPerTTL)
 	defer ticker.Stop()
@@ -254,14 +264,7 @@ func (d *DBOS) keepLease(ctx context.Context, renewed time.Time) {
 		case <-ticker.C:
 		}
 
-		if time.Since(renewed) > d.ttl/fenceShare {
-			cause := fmt.Errorf("%w: not renewed since %s", ErrFenced, renewed.Format(time.RFC3339))
-			if err != nil {
-				cause = fmt.Errorf("%w: %w", cause, err)
-			}
-
-			go d.fence(cause) //nolint:contextcheck // The engine shuts down beyond the loop that ends here.
-
+		if !d.fenceOverdue(renewed, err) {
 			return
 		}
 
@@ -269,31 +272,82 @@ func (d *DBOS) keepLease(ctx context.Context, renewed time.Time) {
 		sent := time.Now()
 
 		err = d.renew(ctx)
-		if err == nil {
-			renewed = sent
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+
+			d.logger.WarnContext(ctx, "Failed to renew workflow lease", slog.Any("error", err))
 
 			continue
 		}
 
-		if ctx.Err() != nil {
+		renewed = sent
+
+		if !d.relaunchFenced(ctx) {
 			return
 		}
-
-		d.logger.WarnContext(ctx, "Failed to renew workflow lease", slog.Any("error", err))
 	}
 }
 
-// shutdown shuts down the engine, see Shutdown.
+// fenceOverdue stops the workflows if the lease was not renewed for a share
+// of the TTL since renewed, where err is why the last renewal failed. It
+// reports whether the engine keeps renewing the lease.
+func (d *DBOS) fenceOverdue(renewed time.Time, err error) bool {
+	if d.isFenced() || time.Since(renewed) <= d.ttl/fenceShare {
+		return true
+	}
+
+	cause := fmt.Errorf("%w: not renewed since %s", ErrFenced, renewed.Format(time.RFC3339))
+	if err != nil {
+		cause = fmt.Errorf("%w: %w", cause, err)
+	}
+
+	return d.fence(cause)
+}
+
+// relaunchFenced launches the workflows again once the lease was renewed, if
+// they were stopped as it was lost. It reports whether the engine keeps
+// renewing the lease.
+func (d *DBOS) relaunchFenced(ctx context.Context) bool {
+	if !d.isFenced() {
+		return true
+	}
+
+	err := d.relaunch()
+	if errors.Is(err, errClosing) {
+		return false
+	}
+
+	if err != nil {
+		d.logger.WarnContext(ctx, "Failed to launch workflows again", slog.Any("error", err))
+	}
+
+	return true
+}
+
+// isFenced reports whether the workflows are stopped, as the engine lost its
+// lease.
+func (d *DBOS) isFenced() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	return d.fenced
+}
+
+// shutdown shuts down the engine, see Shutdown. Workflows that are launched
+// again at once shut down on their own.
 func (d *DBOS) shutdown(timeout time.Duration) error {
 	d.mu.Lock()
-	renewing, reaping := d.renewing, d.reaping
+	d.closing = true
+	dbosCtx, renewing, reaping := d.ctx, d.renewing, d.reaping
 	d.mu.Unlock()
 
 	// The workflows of others are no longer taken over, but the lease is
 	// renewed while the workflows of the engine stop.
 	reaping.stop()
 
-	err := dbos.Shutdown(d.ctx, timeout)
+	err := dbos.Shutdown(dbosCtx, timeout)
 
 	renewing.stop()
 
@@ -315,18 +369,91 @@ func (d *DBOS) shutdown(timeout time.Duration) error {
 }
 
 // fence stops the workflows of the engine, as its lease is about to expire,
-// and reports it.
-func (d *DBOS) fence(cause error) {
+// so that other executors can take them over. It reports whether they
+// stopped. If they did not, they might run twice once other executors took
+// them over, which OnFenced reports, so that the process exits.
+func (d *DBOS) fence(cause error) bool {
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+
+		return false
+	}
+
+	d.fenced = true
+	dbosCtx, reaping := d.ctx, d.reaping
+	d.reaping = nil
+	d.mu.Unlock()
+
 	d.logger.Error("Stopping workflows, as their lease was lost", slog.Any("error", cause))
 
-	err := d.Shutdown(d.ttl / fenceShare)
-	if err != nil {
-		d.logger.Error("Failed to stop workflows", slog.Any("error", err))
+	reaping.stop()
+
+	err := dbos.Shutdown(dbosCtx, d.ttl/fenceShare)
+	if err == nil {
+		return true
 	}
+
+	d.logger.Error("Failed to stop workflows", slog.Any("error", err))
 
 	if d.onFenced != nil {
 		d.onFenced(cause)
 	}
+
+	return false
+}
+
+// relaunch launches the workflows again once the lease was renewed after it
+// was lost. DBOS cannot launch a context that was shut down again, so the
+// workflows and queues are registered with a new one, which resumes the
+// pending workflows of the engine like a process that restarted.
+func (d *DBOS) relaunch() error {
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+
+		return errClosing
+	}
+
+	workflows, queues := maps.Clone(d.workflows), maps.Clone(d.queues)
+	d.mu.Unlock()
+
+	dbosCtx, err := dbos.NewContext(d.base, d.config)
+	if err != nil {
+		return fmt.Errorf("failed to create workflow engine: %w", err)
+	}
+
+	for name, workflow := range workflows {
+		dbos.RegisterWorkflow(dbosCtx, workflow.run, dbos.WithWorkflowName(name), dbos.WithInstance(workflow))
+	}
+
+	for name, registered := range queues {
+		queues[name], err = registerQueue(dbosCtx, name, registered.partitioned)
+		if err != nil {
+			return errors.Join(err, dbos.Shutdown(dbosCtx, d.ttl/fenceShare))
+		}
+	}
+
+	// A failed launch shuts the context down.
+	err = dbos.Launch(dbosCtx)
+	if err != nil {
+		return fmt.Errorf("failed to launch workflow engine: %w", err)
+	}
+
+	d.mu.Lock()
+	if d.closing {
+		d.mu.Unlock()
+
+		return errors.Join(errClosing, dbos.Shutdown(dbosCtx, d.ttl/fenceShare))
+	}
+
+	d.ctx, d.queues, d.fenced = dbosCtx, queues, false
+	d.reaping = startLoop(d.base, d.reapEvery)
+	d.mu.Unlock()
+
+	d.logger.Warn("Launched workflows again, as their lease was renewed")
+
+	return nil
 }
 
 // reapEvery takes over the workflows of stale executors right away and then
@@ -357,7 +484,11 @@ func (d *DBOS) reap(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, d.ttl/reapsPerTTL)
 	defer cancel()
 
-	pending, err := dbos.ListWorkflows(dbos.From(d.ctx, ctx),
+	d.mu.Lock()
+	dbosCtx := d.ctx
+	d.mu.Unlock()
+
+	pending, err := dbos.ListWorkflows(dbos.From(dbosCtx, ctx),
 		dbos.WithFilterStatus(dbos.WorkflowStatusPending),
 		dbos.WithFilterAppVersion(d.version),
 		dbos.WithFilterLoadInput(false),
@@ -377,7 +508,7 @@ func (d *DBOS) reap(ctx context.Context) error {
 		return nil
 	}
 
-	recovery, ok := d.ctx.(recoverer)
+	recovery, ok := dbosCtx.(recoverer)
 	if !ok {
 		return errNoRecovery
 	}

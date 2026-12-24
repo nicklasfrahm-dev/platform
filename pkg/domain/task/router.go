@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
 	"github.com/nicklasfrahm-dev/platform/pkg/problem"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 var _ StrictServerInterface = (*Router)(nil)
@@ -131,7 +132,8 @@ func ErrorStatus(err error) (int, bool) {
 		return http.StatusUnprocessableEntity, true
 	case errors.Is(err, ErrConflict):
 		return http.StatusConflict, true
-	case errors.Is(err, ErrDisabled), errors.Is(err, configuration.ErrUnavailable):
+	case errors.Is(err, ErrDisabled), errors.Is(err, configuration.ErrUnavailable),
+		errors.Is(err, workflow.ErrUnavailable):
 		return http.StatusServiceUnavailable, true
 	default:
 		return 0, false

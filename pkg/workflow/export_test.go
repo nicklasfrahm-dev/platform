@@ -35,16 +35,27 @@ func (d *DBOS) StopLease() {
 // workflows once it expired.
 func (d *DBOS) Crash(timeout time.Duration) error {
 	d.mu.Lock()
-	renewing, reaping := d.renewing, d.reaping
+	dbosCtx, renewing, reaping := d.ctx, d.renewing, d.reaping
 	d.mu.Unlock()
 
 	reaping.stop()
 	renewing.stop()
 
-	err := dbos.Shutdown(d.ctx, timeout)
+	err := dbos.Shutdown(dbosCtx, timeout)
 	if err != nil {
 		return fmt.Errorf("failed to crash workflow engine: %w", err)
 	}
 
 	return nil
+}
+
+// Fence stops the workflows of the engine like a lost lease and reports
+// whether they stopped.
+func (d *DBOS) Fence() bool {
+	return d.fence(ErrFenced)
+}
+
+// Relaunch launches the workflows of the engine again like a renewed lease.
+func (d *DBOS) Relaunch() error {
+	return d.relaunch()
 }

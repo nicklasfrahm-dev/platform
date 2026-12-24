@@ -399,11 +399,31 @@ The domains are:
     behind is told to upgrade once all nodes of the cluster are ready, unless
     it already runs the version from the schematic, and awaited up to 30
     minutes until it runs both and is ready again. Then the config of the
-    served commit is applied to it, which also changes its version of
-    Kubernetes (`kubernetesVersion`) and its settings, and it is awaited
-    until it is ready again. An upgraded node drains itself, installs the
-    image and reboots, so the rollout goes on if it drains the replica that
-    runs the workflow, which another replica resumes. Nodes are never
+    served commit is applied to it, which changes its settings, and it is
+    awaited until it is ready again. A rollout that changes the version of
+    Kubernetes (`kubernetesVersion`) upgrades it as `talosctl upgrade-k8s`
+    does. Planning fails unless every node runs, once upgraded, a version
+    of Talos that supports it, it is a patch or the next minor version of
+    the oldest kubelet, and the cluster uses no flag, feature gate,
+    admission plugin or API version that it removes. The configs keep the
+    images of Kubernetes that the nodes run, and once they are applied, the
+    new images are pulled on every node and every component is upgraded on
+    every node that runs it, each before the next: `kube-apiserver`,
+    `kube-controller-manager` and `kube-scheduler` on the control plane,
+    then the kubelets, the control plane first. Every component is awaited
+    until the Kubernetes API reports its mirror pod, or its node with the
+    version of the kubelet, as ready. As with `talosctl upgrade-k8s`, nodes
+    are not drained, as their pods keep running while a component restarts.
+    Last, the bootstrap manifests that Talos renders, such as CoreDNS and
+    the inline manifests of the config, are synced with server-side apply,
+    with the defaults of `talosctl upgrade-k8s`: objects that belong to no
+    other inventory are adopted, objects that the manifests no longer
+    contain are pruned, objects whose immutable fields changed are not
+    recreated, and the changed objects are awaited up to 5 minutes.
+    A worker that cannot be reached is skipped, but Kubernetes is only
+    upgraded with the whole control plane. An upgraded node drains itself,
+    installs the image and reboots, so the rollout goes on if it drains the
+    replica that runs the workflow, which another replica resumes. Nodes are never
     downgraded, and nodes that do not respond, such as new nodes in
     maintenance mode, are only applied. Rollouts of a cluster run one after
     another: a rollout that is created while another one runs is queued and

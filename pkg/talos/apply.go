@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"gopkg.in/yaml.v3"
@@ -136,19 +137,56 @@ func (a *Applier) Schematic(ctx context.Context, host string) (string, error) {
 }
 
 // KubernetesVersion returns the version of Kubernetes that the kubelet of the
-// node at host runs.
+// node at host runs, the tag of its image such as v1.34.2.
 func (a *Applier) KubernetesVersion(ctx context.Context, host string) (string, error) {
-	var version string
+	images, err := a.KubernetesImages(ctx, host)
+	if err != nil {
+		return "", err
+	}
+
+	return imageTag(images.Kubelet)
+}
+
+// KubernetesImages returns the images of the components of Kubernetes that
+// the node at host runs.
+func (a *Applier) KubernetesImages(ctx context.Context, host string) (KubernetesImages, error) {
+	var images KubernetesImages
 
 	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
 		var err error
 
-		version, err = node.KubernetesVersion(ctx)
+		images, err = node.KubernetesImages(ctx)
 
 		return err //nolint:wrapcheck // The node describes its errors.
 	})
 
-	return version, err
+	return images, err
+}
+
+// PullImage pulls image for namespace of containerd on the node at host,
+// which may take as long as the pull of an installer image.
+func (a *Applier) PullImage(
+	ctx context.Context, host string, namespace common.ContainerdNamespace, image string,
+) error {
+	return a.call(ctx, UpgradeTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		return node.PullImage(ctx, namespace, image)
+	})
+}
+
+// Kubeconfig returns the admin kubeconfig of the cluster from the node of
+// its control plane at host.
+func (a *Applier) Kubeconfig(ctx context.Context, host string) ([]byte, error) {
+	var kubeconfig []byte
+
+	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		var err error
+
+		kubeconfig, err = node.Kubeconfig(ctx)
+
+		return err //nolint:wrapcheck // The node describes its errors.
+	})
+
+	return kubeconfig, err
 }
 
 // Ready returns nil if Talos reports the node at host as running and ready,

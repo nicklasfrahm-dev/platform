@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
@@ -39,9 +42,14 @@ type Node interface {
 	// Schematic returns the schematic of the image factory that the image
 	// of the node was built from, or empty if it was not built by one.
 	Schematic(ctx context.Context) (string, error)
-	// KubernetesVersion returns the version of Kubernetes that the kubelet
-	// of the node runs, the tag of its image such as v1.34.2.
-	KubernetesVersion(ctx context.Context) (string, error)
+	// KubernetesImages returns the images of the components of Kubernetes
+	// that the node runs, as Talos configured them.
+	KubernetesImages(ctx context.Context) (KubernetesImages, error)
+	// PullImage pulls image for namespace of containerd.
+	PullImage(ctx context.Context, namespace common.ContainerdNamespace, image string) error
+	// Kubeconfig returns the admin kubeconfig of the cluster, which only
+	// nodes of the control plane serve.
+	Kubeconfig(ctx context.Context) ([]byte, error)
 	// Close closes the connection to the node.
 	Close() error
 }
@@ -193,16 +201,88 @@ func (n *clientNode) Schematic(ctx context.Context) (string, error) {
 	return "", nil
 }
 
-// KubernetesVersion returns the tag of the image of the kubelet that the node
-// runs.
-func (n *clientNode) KubernetesVersion(ctx context.Context) (string, error) {
-	kubelet, err := safe.StateGet[*k8s.KubeletSpec](n.target(ctx), n.client.State(),
+// KubernetesImages returns the image of the kubelet and, on the control
+// plane, the images of the static pods that Talos renders them with.
+func (n *clientNode) KubernetesImages(ctx context.Context) (KubernetesImages, error) {
+	ctx = n.target(ctx)
+	resources := n.client.State()
+
+	kubelet, err := safe.StateGet[*k8s.KubeletSpec](ctx, resources,
 		k8s.NewKubeletSpec(k8s.NamespaceName, k8s.KubeletID).Metadata())
 	if err != nil {
-		return "", fmt.Errorf("failed to get kubelet: %w", err)
+		return KubernetesImages{}, fmt.Errorf("failed to get kubelet: %w", err)
 	}
 
-	return imageTag(kubelet.TypedSpec().Image)
+	images := KubernetesImages{Kubelet: kubelet.TypedSpec().Image}
+
+	images.APIServer, err = controlPlaneImage(ctx, resources, k8s.APIServerID,
+		k8s.NewAPIServerConfig,
+		func(config *k8s.APIServerConfig) string { return config.TypedSpec().Image })
+	if err != nil {
+		return KubernetesImages{}, err
+	}
+
+	images.ControllerManager, err = controlPlaneImage(ctx, resources, k8s.ControllerManagerID,
+		k8s.NewControllerManagerConfig,
+		func(config *k8s.ControllerManagerConfig) string { return config.TypedSpec().Image })
+	if err != nil {
+		return KubernetesImages{}, err
+	}
+
+	images.Scheduler, err = controlPlaneImage(ctx, resources, k8s.SchedulerID,
+		k8s.NewSchedulerConfig,
+		func(config *k8s.SchedulerConfig) string { return config.TypedSpec().Image })
+	if err != nil {
+		return KubernetesImages{}, err
+	}
+
+	return images, nil
+}
+
+// controlPlaneImage returns the image of the static pod of component from
+// the config resource in resources that Talos renders it from, which since
+// Talos 1.14 is the one with FinalPrefix, as talosctl upgrade-k8s reads it,
+// or empty if the node runs no such static pod, such as a worker.
+func controlPlaneImage[R resource.Resource](
+	ctx context.Context,
+	resources state.State,
+	component resource.ID,
+	newConfig func(resource.ID) R,
+	image func(R) string,
+) (string, error) {
+	for _, configID := range []resource.ID{k8s.FinalPrefix + component, component} {
+		config, err := safe.StateGet[R](ctx, resources, newConfig(configID).Metadata())
+		if state.IsNotFoundError(err) {
+			continue
+		}
+
+		if err != nil {
+			return "", fmt.Errorf("failed to get config of %s: %w", component, err)
+		}
+
+		return image(config), nil
+	}
+
+	return "", nil
+}
+
+func (n *clientNode) PullImage(ctx context.Context, namespace common.ContainerdNamespace, image string) error {
+	//nolint:staticcheck // talosctl upgrade-k8s pre-pulls the images of Kubernetes with it, too.
+	err := n.client.ImagePull(n.target(ctx), namespace, image)
+	if err != nil {
+		return fmt.Errorf("failed to pull %s: %w", image, err)
+	}
+
+	return nil
+}
+
+func (n *clientNode) Kubeconfig(ctx context.Context) ([]byte, error) {
+	kubeconfig, err := n.client.Kubeconfig(n.target(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("failed to get kubeconfig: %w", err)
+	}
+
+	return kubeconfig, nil
 }
 
 // imageTag returns the tag of image, such as v1.34.2 of

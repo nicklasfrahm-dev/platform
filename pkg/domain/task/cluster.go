@@ -51,8 +51,10 @@ func (d *KubernetesUpgradeDriver) Plan(ctx context.Context, spec TaskSpec) (Chan
 
 	description := fmt.Sprintf("Upgrades Kubernetes of `%s` from %s to %s, the latest release of the next "+
 		"minor version, or of the current one, that its Talos version supports, as Kubernetes is upgraded one "+
-		"minor version at a time.\n\nOnce merged, the rollout of the cluster applies the new version to one node "+
-		"after another, the control plane first.\n", upgrade.Cluster, upgrade.From, upgrade.To)
+		"minor version at a time.\n\nOnce merged, the rollout of the cluster upgrades it as `talosctl upgrade-k8s` "+
+		"does: the API servers, controller managers and schedulers of the control plane, each on every node "+
+		"before the next, then the kubelets, the control plane first, and syncs the bootstrap manifests of Talos.\n",
+		upgrade.Cluster, upgrade.From, upgrade.To)
 
 	return Change{
 		Title:       "feat(config): upgrade Kubernetes of " + upgrade.Cluster + " to " + upgrade.To,

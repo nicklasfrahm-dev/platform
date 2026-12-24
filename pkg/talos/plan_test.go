@@ -333,7 +333,7 @@ pools:
 		Cluster: testCluster, TalosVersion: upgradeVersion, KubernetesVersion: "v1.37.3",
 		Nodes: []talos.NodeRollout{
 			{
-				Pool: controlPlanePool, Name: alpacaName, Host: alpacaHost, From: talostest.Version,
+				Pool: controlPlanePool, Name: alpacaName, Host: alpacaHost, ControlPlane: true, From: talostest.Version,
 				KubernetesFrom: talostest.KubernetesVersion, Image: cpInstaller,
 			},
 			{
@@ -350,7 +350,8 @@ pools:
 func TestRolloutPlanUpgrades(t *testing.T) {
 	t.Parallel()
 
-	const kubernetesVersion = "v1.38.0"
+	// A patch of talostest.KubernetesVersion, which Talos 1.14 supports.
+	const kubernetesVersion = "v1.37.4"
 
 	tests := []struct {
 		name           string
@@ -390,8 +391,11 @@ pools:
         host: ` + alpacaHost + `
 `)}
 
-			plan, err := (&talos.Rollouts{Dial: testCase.nodes.Dialer}).Plan(t.Context(), testCluster, src,
-				newTestBundle(t))
+			rollouts := &talos.Rollouts{
+				Dial: testCase.nodes.Dialer, Kubernetes: testCase.nodes.Kubernetes, CheckRemoved: testCase.nodes.CheckRemoved,
+			}
+
+			plan, err := rollouts.Plan(t.Context(), testCluster, src, newTestBundle(t))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -400,8 +404,9 @@ pools:
 				t.Errorf("UpgradesTalos() = %v, want %v", got, testCase.wantTalos)
 			}
 
-			if got := plan.UpgradesKubernetes(); got != testCase.wantKubernetes {
-				t.Errorf("UpgradesKubernetes() = %v, want %v", got, testCase.wantKubernetes)
+			if got := plan.UpgradesKubernetes(); got != testCase.wantKubernetes || plan.KubernetesUpgrade != got {
+				t.Errorf("UpgradesKubernetes() = %v with KubernetesUpgrade %v, want %v", got, plan.KubernetesUpgrade,
+					testCase.wantKubernetes)
 			}
 		})
 	}

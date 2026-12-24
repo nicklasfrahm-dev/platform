@@ -2298,6 +2298,17 @@ components:
         commit:
           $ref: "#/components/schemas/TaskCommit"
           x-go-type-skip-optional-pointer: false
+        upgrades:
+          type: array
+          description: |
+            What a TalosRollout task upgrades on its nodes, as it planned them:
+            Talos if a node runs an older version of Talos than the cluster
+            pins, or that version from another schematic, and Kubernetes if a
+            node runs another version of Kubernetes than the cluster pins. A
+            rollout without upgrades only applies the config of its nodes.
+            Other tasks upgrade nothing.
+          items:
+            $ref: "#/components/schemas/TaskUpgrade"
         steps:
           type: array
           description: |
@@ -2312,6 +2323,11 @@ components:
         updatedAt:
           type: string
           format: date-time
+    TaskUpgrade:
+      type: string
+      description: What a TalosRollout task upgrades on its nodes.
+      enum: [Talos, Kubernetes]
+      x-enum-varnames: [TaskUpgradeTalos, TaskUpgradeKubernetes]
     TaskStepPhase:
       type: string
       description: |

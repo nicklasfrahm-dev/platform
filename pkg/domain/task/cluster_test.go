@@ -144,3 +144,44 @@ func TestClusterUpgradeInvalid(t *testing.T) {
 		}
 	}
 }
+
+func TestRollsOutKubernetes(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		taskType task.TaskType
+		upgrades []task.TaskUpgrade
+		want     bool
+	}{
+		{name: "kubernetes", upgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes}, want: true},
+		{name: "talos", upgrades: []task.TaskUpgrade{task.TaskUpgradeTalos}},
+		{name: "both", upgrades: []task.TaskUpgrade{task.TaskUpgradeTalos, task.TaskUpgradeKubernetes}},
+		{name: "config change"},
+		{
+			name:     "other type",
+			taskType: task.KubernetesUpgrade,
+			upgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			taskType := testCase.taskType
+			if taskType == "" {
+				taskType = task.TalosRollout
+			}
+
+			rollout := task.Task{
+				Spec:   task.TaskSpec{Type: taskType, Application: clusterName},
+				Status: task.TaskStatus{Upgrades: testCase.upgrades},
+			}
+
+			if got := task.RollsOutKubernetes(rollout); got != testCase.want {
+				t.Errorf("RollsOutKubernetes() = %v, want %v", got, testCase.want)
+			}
+		})
+	}
+}

@@ -145,6 +145,24 @@ func (e TaskType) Valid() bool {
 	}
 }
 
+// Defines values for TaskUpgrade.
+const (
+	TaskUpgradeKubernetes TaskUpgrade = "Kubernetes"
+	TaskUpgradeTalos      TaskUpgrade = "Talos"
+)
+
+// Valid indicates whether the value is a known member of the TaskUpgrade enum.
+func (e TaskUpgrade) Valid() bool {
+	switch e {
+	case TaskUpgradeKubernetes:
+		return true
+	case TaskUpgradeTalos:
+		return true
+	default:
+		return false
+	}
+}
+
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
 	// Spec What the task changes, in a single pull request, unless it is a
@@ -395,6 +413,14 @@ type TaskStatus struct {
 	// pull request have no steps.
 	Steps     []TaskStep `json:"steps,omitempty"`
 	UpdatedAt time.Time  `json:"updatedAt"`
+
+	// Upgrades What a TalosRollout task upgrades on its nodes, as it planned them:
+	// Talos if a node runs an older version of Talos than the cluster
+	// pins, or that version from another schematic, and Kubernetes if a
+	// node runs another version of Kubernetes than the cluster pins. A
+	// rollout without upgrades only applies the config of its nodes.
+	// Other tasks upgrade nothing.
+	Upgrades []TaskUpgrade `json:"upgrades,omitempty"`
 }
 
 // TaskStep A step that a task executes its plan in.
@@ -475,6 +501,9 @@ type TaskTarget struct {
 // upgrades the release supports, and enables auto-merge on its pull
 // request.
 type TaskType string
+
+// TaskUpgrade What a TalosRollout task upgrades on its nodes.
+type TaskUpgrade string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
 type CreateTaskJSONRequestBody = CreateTaskRequest

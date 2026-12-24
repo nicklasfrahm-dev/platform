@@ -267,7 +267,8 @@ const upgradeInstaller = "factory.example.com/installer:v1.14.8"
 // of Talos than its node runs.
 func upgradeRepository() fstest.MapFS {
 	fsys := repository()
-	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\n")}
+	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\nkubernetesVersion: " +
+		talostest.KubernetesVersion + "\n")}
 	fsys["clusters/cph02/patches/10-role-cp-install.yaml"] = &fstest.MapFile{
 		Data: []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: " + upgradeInstaller + "\n"),
 	}
@@ -340,13 +341,15 @@ func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollout
 }
 
 // rolloutExecuteTest is a rollout of the node a of cph02, the steps that it
-// plans and executes, and the upgrades that it requests.
+// plans and executes, what the plan upgrades and the upgrades that it
+// requests.
 type rolloutExecuteTest struct {
-	name          string
-	nodes         *talostest.Nodes
-	wantPlanSteps []task.TaskStep
-	wantSteps     []string
-	wantUpgrades  []string
+	name             string
+	nodes            *talostest.Nodes
+	wantPlanSteps    []task.TaskStep
+	wantPlanUpgrades []task.TaskUpgrade
+	wantSteps        []string
+	wantUpgrades     []string
 }
 
 // pendingNodeSteps returns the pending steps called names of the node a.
@@ -362,17 +365,28 @@ func pendingNodeSteps(names ...string) []task.TaskStep {
 func rolloutExecuteTests() []rolloutExecuteTest {
 	return []rolloutExecuteTest{
 		{
-			name:          "node behind",
-			nodes:         &talostest.Nodes{},
-			wantPlanSteps: pendingNodeSteps("UpgradeTalos", "WaitForUpgrade", "ApplyConfig"),
-			wantSteps:     []string{"start/0", "upgrade/a", "start/1", "upgraded/a", "start/2", "apply/a"},
-			wantUpgrades:  []string{cph02Host + " upgrade " + upgradeInstaller},
+			name:             "node behind",
+			nodes:            &talostest.Nodes{},
+			wantPlanSteps:    pendingNodeSteps("UpgradeTalos", "WaitForUpgrade", "ApplyConfig"),
+			wantPlanUpgrades: []task.TaskUpgrade{task.TaskUpgradeTalos},
+			wantSteps:        []string{start0, "upgrade/a", "start/1", "upgraded/a", "start/2", applyA},
+			wantUpgrades:     []string{cph02Host + " upgrade " + upgradeInstaller},
 		},
 		{
 			name:          "node up to date",
 			nodes:         &talostest.Nodes{Versions: map[string]string{cph02Host: "v1.14.8"}},
 			wantPlanSteps: pendingNodeSteps("ApplyConfig"),
-			wantSteps:     []string{"start/0", "apply/a"},
+			wantSteps:     []string{start0, applyA},
+		},
+		{
+			name: "kubelet behind",
+			nodes: &talostest.Nodes{
+				Versions:           map[string]string{cph02Host: "v1.14.8"},
+				KubernetesVersions: map[string]string{cph02Host: "v1.37.2"},
+			},
+			wantPlanSteps:    pendingNodeSteps("ApplyConfig"),
+			wantPlanUpgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes},
+			wantSteps:        []string{start0, applyA},
 		},
 	}
 }
@@ -399,6 +413,10 @@ func TestRolloutsExecute(t *testing.T) {
 
 			if !reflect.DeepEqual(plan.Steps, test.wantPlanSteps) {
 				t.Fatalf("got plan steps %+v, want %+v", plan.Steps, test.wantPlanSteps)
+			}
+
+			if !slices.Equal(plan.Upgrades, test.wantPlanUpgrades) {
+				t.Fatalf("got plan upgrades %q, want %q", plan.Upgrades, test.wantPlanUpgrades)
 			}
 
 			ctx := &stepContext{Context: t.Context()}

@@ -135,6 +135,22 @@ func (a *Applier) Schematic(ctx context.Context, host string) (string, error) {
 	return schematic, err
 }
 
+// KubernetesVersion returns the version of Kubernetes that the kubelet of the
+// node at host runs.
+func (a *Applier) KubernetesVersion(ctx context.Context, host string) (string, error) {
+	var version string
+
+	err := a.call(ctx, ApplyTimeout, a.Dialer.Dial, host, func(ctx context.Context, node Node) error {
+		var err error
+
+		version, err = node.KubernetesVersion(ctx)
+
+		return err //nolint:wrapcheck // The node describes its errors.
+	})
+
+	return version, err
+}
+
 // Ready returns nil if Talos reports the node at host as running and ready,
 // or why it is not.
 func (a *Applier) Ready(ctx context.Context, host string) error {

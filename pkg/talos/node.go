@@ -4,16 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/cosi-project/runtime/pkg/safe"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
+	"github.com/siderolabs/talos/pkg/machinery/resources/k8s"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 )
 
-var errNoVersion = errors.New("node reported no version")
+var (
+	errNoVersion = errors.New("node reported no version")
+	errNoTag     = errors.New("image has no tag")
+)
 
 // Node is the Talos API of a node.
 type Node interface {
@@ -34,6 +39,9 @@ type Node interface {
 	// Schematic returns the schematic of the image factory that the image
 	// of the node was built from, or empty if it was not built by one.
 	Schematic(ctx context.Context) (string, error)
+	// KubernetesVersion returns the version of Kubernetes that the kubelet
+	// of the node runs, the tag of its image such as v1.34.2.
+	KubernetesVersion(ctx context.Context) (string, error)
 	// Close closes the connection to the node.
 	Close() error
 }
@@ -183,6 +191,33 @@ func (n *clientNode) Schematic(ctx context.Context) (string, error) {
 	}
 
 	return "", nil
+}
+
+// KubernetesVersion returns the tag of the image of the kubelet that the node
+// runs.
+func (n *clientNode) KubernetesVersion(ctx context.Context) (string, error) {
+	kubelet, err := safe.StateGet[*k8s.KubeletSpec](n.target(ctx), n.client.State(),
+		k8s.NewKubeletSpec(k8s.NamespaceName, k8s.KubeletID).Metadata())
+	if err != nil {
+		return "", fmt.Errorf("failed to get kubelet: %w", err)
+	}
+
+	return imageTag(kubelet.TypedSpec().Image)
+}
+
+// imageTag returns the tag of image, such as v1.34.2 of
+// ghcr.io/siderolabs/kubelet:v1.34.2, without its digest.
+func imageTag(image string) (string, error) {
+	image, _, _ = strings.Cut(image, "@")
+
+	tag := image[strings.LastIndex(image, "/")+1:]
+
+	_, tag, ok := strings.Cut(tag, ":")
+	if !ok || tag == "" {
+		return "", fmt.Errorf("%w: %q", errNoTag, image)
+	}
+
+	return tag, nil
 }
 
 func (n *clientNode) Close() error {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,10 +49,15 @@ func plannedSteps() []task.TaskStep {
 	}
 }
 
+// plannedUpgrades are what the fake executor plans to upgrade.
+func plannedUpgrades() []task.TaskUpgrade {
+	return []task.TaskUpgrade{task.TaskUpgradeTalos}
+}
+
 func (e *fakeExecutor) Plan(context.Context, task.TaskSpec) (task.Plan, error) {
 	commit := plannedCommit
 
-	return task.Plan{Commit: &commit, Steps: plannedSteps(), Data: e.plan}, e.planErr
+	return task.Plan{Commit: &commit, Upgrades: plannedUpgrades(), Data: e.plan, Steps: plannedSteps()}, e.planErr
 }
 
 func (e *fakeExecutor) Execute(
@@ -208,6 +214,10 @@ func TestCreateExecuted(t *testing.T) {
 			planned := test.executor.planErr == nil
 			if (got.Status.Commit != nil) != planned || (planned && *got.Status.Commit != plannedCommit) {
 				t.Fatalf("got commit %+v, want %+v if planned", got.Status.Commit, plannedCommit)
+			}
+
+			if planned != slices.Equal(got.Status.Upgrades, plannedUpgrades()) {
+				t.Fatalf("got upgrades %q, want %q if planned", got.Status.Upgrades, plannedUpgrades())
 			}
 
 			test.assertSteps(t, got.Status.Steps)

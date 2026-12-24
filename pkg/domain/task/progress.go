@@ -174,11 +174,16 @@ func settleSteps(steps []TaskStep, phase TaskStepPhase, when time.Time) []TaskSt
 }
 
 // withRecorded returns task, rebuilt from its pull request or workflow, with
-// what only the record before knows: the commit and the steps of an executed
-// task. Running steps end with the task if it completed or failed.
+// what only the record before knows: the commit, the upgrades and the steps
+// of an executed task. Running steps end with the task if it completed or
+// failed.
 func withRecorded(task, before Task) Task {
 	if task.Status.Commit == nil {
 		task.Status.Commit = before.Status.Commit
+	}
+
+	if len(task.Status.Upgrades) == 0 {
+		task.Status.Upgrades = before.Status.Upgrades
 	}
 
 	if len(task.Status.Steps) > 0 {

@@ -165,6 +165,7 @@ func (s *Service) execute(ctx workflow.Context, task Task, executor Executor) (r
 	}
 
 	task.Status.Commit = plan.Plan.Commit
+	task.Status.Upgrades = plan.Plan.Upgrades
 
 	// Workflows that recorded their plan before the steps were recorded
 	// resume without recording them, as they recorded other steps since.

@@ -352,6 +352,104 @@ func TestTaskPageTitle(t *testing.T) {
 	}
 }
 
+// The steps that TalosRollout tasks roll out a node with.
+const (
+	stepUpgradeTalos   = "UpgradeTalos"
+	stepWaitForUpgrade = "WaitForUpgrade"
+	stepApplyConfig    = "ApplyConfig"
+)
+
+// clusterRollout returns a TalosRollout of the cluster named application with
+// steps.
+func clusterRollout(name, application string, phase task.TaskPhase, steps []task.TaskStep) task.Task {
+	rollout := rolloutTask(name, phase, &task.TaskCommit{Sha: "9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4"})
+	rollout.Spec.Application = application
+	rollout.Status.Steps = steps
+
+	return rollout
+}
+
+type clusterRolloutTest struct {
+	name   string
+	tasks  []task.Task
+	want   []string
+	absent string
+}
+
+// clusterRolloutClass marks the rollout on the page of a cluster.
+const clusterRolloutClass = `class="talos-rollout"`
+
+func clusterRolloutTests() []clusterRolloutTest {
+	const node = "nuc-0001"
+
+	// One of four steps succeeded.
+	steps := []task.TaskStep{
+		{Name: "Plan", Phase: task.TaskStepPhaseSucceeded},
+		{Name: stepUpgradeTalos, Target: node, Phase: task.TaskStepPhaseRunning},
+		{Name: stepWaitForUpgrade, Target: node, Phase: task.TaskStepPhasePending},
+		{Name: stepApplyConfig, Target: node, Phase: task.TaskStepPhasePending},
+	}
+	running := clusterRollout(plannedRollout, location, task.TaskPhaseRunning, steps)
+	queued := clusterRollout(queuedRollout, location, task.TaskPhaseOpen, nil)
+
+	return []clusterRolloutTest{
+		{
+			name:   "completed",
+			tasks:  []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseCompleted, steps)},
+			absent: clusterRolloutClass,
+		},
+		{
+			name:   "other cluster",
+			tasks:  []task.Task{clusterRollout(plannedRollout, rolledCluster, task.TaskPhaseRunning, steps)},
+			absent: clusterRolloutClass,
+		},
+		{
+			name:  taskRunningCase,
+			tasks: []task.Task{running},
+			want: []string{
+				clusterRolloutClass, `href="/app/tasks/` + plannedRollout + `"`, "9f2c1e4", `aria-valuenow="25"`,
+			},
+		},
+		{
+			name:   "queued behind running",
+			tasks:  []task.Task{queued, running},
+			want:   []string{`href="/app/tasks/` + plannedRollout + `"`},
+			absent: queuedRollout,
+		},
+		{
+			name:   "queued",
+			tasks:  []task.Task{queued},
+			want:   []string{`href="/app/tasks/` + queuedRollout + `"`},
+			absent: `role="progressbar"`,
+		},
+	}
+}
+
+// TestClusterRollout checks that a cluster links its rollout in progress,
+// the running one before those that are queued, with how far it got.
+func TestClusterRollout(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range clusterRolloutTests() {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: testCase.tasks})
+
+			_, data := openStream(t, server, "/app/events/clusters/"+location).next(t, 3)
+			for _, want := range testCase.want {
+				if !strings.Contains(data, want) {
+					t.Errorf("cluster does not contain %q:\n%s", want, data)
+				}
+			}
+
+			if testCase.absent != "" && strings.Contains(data, testCase.absent) {
+				t.Errorf("cluster contains %q:\n%s", testCase.absent, data)
+			}
+		})
+	}
+}
+
 func TestChartReleaseAction(t *testing.T) {
 	t.Parallel()
 
@@ -537,11 +635,11 @@ func TestTaskSteps(t *testing.T) {
 	running := rolloutTask(plannedRollout, task.TaskPhaseRunning, nil)
 	running.Status.Steps = []task.TaskStep{
 		{
-			Name: "UpgradeTalos", Target: node, Phase: task.TaskStepPhaseSucceeded,
+			Name: stepUpgradeTalos, Target: node, Phase: task.TaskStepPhaseSucceeded,
 			StartedAt: &started, CompletedAt: &upgraded,
 		},
-		{Name: "WaitForUpgrade", Target: node, Phase: task.TaskStepPhaseRunning, StartedAt: &upgraded},
-		{Name: "ApplyConfig", Target: node, Phase: task.TaskStepPhasePending},
+		{Name: stepWaitForUpgrade, Target: node, Phase: task.TaskStepPhaseRunning, StartedAt: &upgraded},
+		{Name: stepApplyConfig, Target: node, Phase: task.TaskStepPhasePending},
 	}
 
 	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
@@ -563,7 +661,7 @@ func TestTaskSteps(t *testing.T) {
 
 	// The steps that started are a log, the latest first, followed by the
 	// collapsed steps that are pending.
-	order := []string{"WaitForUpgrade", "UpgradeTalos", `<details id="steps-pending"`, "ApplyConfig"}
+	order := []string{stepWaitForUpgrade, stepUpgradeTalos, `<details id="steps-pending"`, stepApplyConfig}
 	for i := 1; i < len(order); i++ {
 		if strings.Index(detail, order[i-1]) > strings.Index(detail, order[i]) {
 			t.Errorf("task shows %q after %q, want %q:\n%s", order[i-1], order[i], order, detail)

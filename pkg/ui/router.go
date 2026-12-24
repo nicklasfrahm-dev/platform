@@ -297,7 +297,8 @@ func (r *Router) registerCluster(mux *http.ServeMux) {
 	mux.HandleFunc("GET /app/clusters/{name}", page(func(req *http.Request) templ.Component {
 		return pages.Cluster(req.PathValue("name"), req.URL.Query().Get(components.TabParam))
 	}))
-	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail, r.cacheChanges))
+	// Clusters show the progress of their rollout.
+	mux.HandleFunc("GET /app/events/clusters/{name}", r.stream(r.clusterDetail, r.cacheChanges, r.taskChanges))
 	mux.Handle("POST /app/clusters/{name}/secret-bundle/reveal",
 		http.NewCrossOriginProtection().Handler(http.HandlerFunc(r.revealClusterSecretBundle)))
 	mux.HandleFunc("GET /app/clusters/{name}/secret-bundle/mask", maskClusterSecretBundle)
@@ -656,11 +657,33 @@ func (r *Router) clusterDetail(ctx context.Context, req *http.Request) ([]fragme
 	}
 
 	tab := req.URL.Query().Get(components.TabParam)
+	rollout := r.clusterRollout(ctx, detail.Metadata.Name)
 
 	return []fragment{{
 		event:     "cluster",
-		component: components.ClusterDetail(detail, tab, r.machineNames(ctx), r.secrets.Enabled()),
+		component: components.ClusterDetail(detail, tab, r.machineNames(ctx), r.secrets.Enabled(), rollout),
 	}}, nil
+}
+
+// clusterRollout finds the rollout of a cluster in progress, the running one
+// before those that are queued. Clusters still render without it if the
+// tasks cannot be loaded.
+func (r *Router) clusterRollout(ctx context.Context, name string) *task.Task {
+	tasks, err := r.tasks.List(ctx)
+	if err != nil {
+		r.logger.WarnContext(ctx, "Failed to find cluster rollout", slog.Any("error", err))
+
+		return nil
+	}
+
+	rollouts := task.InProgress(tasks.Items, task.TaskSpec{Type: task.TalosRollout, Application: name})
+	if len(rollouts) == 0 {
+		return nil
+	}
+
+	running := slices.IndexFunc(rollouts, func(t task.Task) bool { return t.Status.Phase == task.TaskPhaseRunning })
+
+	return &rollouts[max(running, 0)]
 }
 
 // revealClusterSecretBundle renders the secret bundle of a cluster in place

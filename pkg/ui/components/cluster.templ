@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -133,6 +134,26 @@ templ Talos(talos cluster.TalosStatus) {
 	<span title={ talosSummary(talos) }>
 		@atoms.Badge(talosLabel(talos.State), talosTone(talos.State))
 	</span>
+}
+
+// talosRollout links the rollout of a cluster that is in progress and shows
+// how many of its steps succeeded once it planned them.
+templ talosRollout(t task.Task) {
+	<div class="talos-rollout">
+		<a class="panel-action" href={ TaskURL(t.Metadata.Name) }>
+			@atoms.Icon(atoms.IconTasks)
+			<span>
+				Rolling out
+				if commit := t.Status.Commit; commit != nil {
+					{ " " }<span class="mono">{ shortSHA(commit.Sha) }</span>
+				}
+			</span>
+			@phaseBadge(t.Status.Phase)
+		</a>
+		if len(t.Status.Steps) > 0 {
+			@stepsProgress(t.Status.Steps)
+		}
+	</div>
 }
 
 // Instances lists the instances deployed to a cluster.
@@ -349,8 +370,8 @@ templ ClusterTable(clusters []cluster.Cluster) {
 
 // ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
 // link to the machines they run on. Secrets reports whether a secret provider
-// is configured.
-templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool) {
+// is configured. Rollout is the rollout of the cluster in progress, if any.
+templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool, rollout *task.Task) {
 	{{ tabs := ClusterTabs(c) }}
 	{{ active := SelectTab(tabs, tab) }}
 	<div class="detail">
@@ -474,6 +495,9 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 				<p class={ "lifecycle-summary talos-" + string(c.Status.Talos.State) }>
 					{ talosSummary(c.Status.Talos) }
 				</p>
+				if rollout != nil {
+					@talosRollout(*rollout)
+				}
 				@Fields() {
 					@Field("Version") {
 						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))

@@ -414,7 +414,12 @@ The domains are:
     until the Kubernetes API reports its mirror pod, or its node with the
     version of the kubelet, as ready. As with `talosctl upgrade-k8s`, nodes
     are not drained, as their pods keep running while a component restarts.
-    Unlike it, the rollout leaves the bootstrap manifests of Talos alone.
+    Last, the bootstrap manifests that Talos renders, such as CoreDNS and
+    the inline manifests of the config, are synced with server-side apply,
+    with the defaults of `talosctl upgrade-k8s`: objects that belong to no
+    other inventory are adopted, objects that the manifests no longer
+    contain are pruned, objects whose immutable fields changed are not
+    recreated, and the changed objects are awaited up to 5 minutes.
     A worker that cannot be reached is skipped, but Kubernetes is only
     upgraded with the whole control plane. An upgraded node drains itself,
     installs the image and reboots, so the rollout goes on if it drains the

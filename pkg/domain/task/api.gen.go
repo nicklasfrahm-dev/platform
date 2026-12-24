@@ -362,7 +362,8 @@ type TaskSpec struct {
 	// commit, one node after another, without a pull request: it upgrades
 	// the nodes to the version of Talos that its meta.yaml pins, applies
 	// their configs, which change their settings, and upgrades Kubernetes
-	// one component after another, as talosctl upgrade-k8s does.
+	// one component after another and syncs the bootstrap manifests, as
+	// talosctl upgrade-k8s does.
 	// KubernetesUpgrade and TalosUpgrade bump the version of
 	// Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 	// which the TalosRollout of the merged pull request rolls out.
@@ -435,7 +436,8 @@ type TaskStep struct {
 	// pull its images on every node with PullImages and upgrade its
 	// components, one after another, with UpgradeAPIServer,
 	// UpgradeControllerManager and UpgradeScheduler on the control
-	// plane and UpgradeKubelet on every node. RegistryCleanup tasks delete the
+	// plane and UpgradeKubelet on every node, and sync the bootstrap
+	// manifests of the cluster with SyncManifests. RegistryCleanup tasks delete the
 	// versions of an artifact with DeleteVersions, record the runs of the
 	// policies with RecordRuns and index the artifacts again with
 	// RefreshArtifacts.
@@ -493,7 +495,8 @@ type TaskTarget struct {
 // commit, one node after another, without a pull request: it upgrades
 // the nodes to the version of Talos that its meta.yaml pins, applies
 // their configs, which change their settings, and upgrades Kubernetes
-// one component after another, as talosctl upgrade-k8s does.
+// one component after another and syncs the bootstrap manifests, as
+// talosctl upgrade-k8s does.
 // KubernetesUpgrade and TalosUpgrade bump the version of
 // Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 // which the TalosRollout of the merged pull request rolls out.

@@ -6,9 +6,10 @@
 // cluster, or that version from another schematic than its installer, is
 // upgraded first, then the config of the served commit is applied to it,
 // which also changes its settings. A new version of Kubernetes is rolled out
-// once all configs were applied, one component after another, as talosctl
-// upgrade-k8s does. Clusters without a secret bundle are left alone, so that
-// they can still be managed with `up talos`.
+// once all configs were applied, one component after another, followed by
+// the bootstrap manifests, as talosctl upgrade-k8s does. Clusters without a
+// secret bundle are left alone, so that they can still be managed with `up
+// talos`.
 package rollout
 
 import (
@@ -65,6 +66,9 @@ type Options struct {
 	// CheckRemoved checks a cluster before Kubernetes is upgraded, see
 	// talos.Rollouts.
 	CheckRemoved func(ctx context.Context, checks talos.KubernetesChecks) error
+	// Manifests syncs the bootstrap manifests of a cluster once Kubernetes
+	// was upgraded, see talos.Rollouts.
+	Manifests func(ctx context.Context, sync talos.ManifestSync) error
 	// Tasks creates the TalosRollout tasks of the clusters that pushes
 	// change, which a Handler requires.
 	Tasks  Tasks

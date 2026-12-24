@@ -328,10 +328,7 @@ func checkVersions(plan RolloutPlan) (KubernetesChecks, string, error) {
 // once the plan upgraded it to the version talosVersion, as talosctl
 // upgrade-k8s requires it of every node.
 func supports(target *compatibility.KubernetesVersion, node NodeRollout, talosVersion string) error {
-	running := node.From
-	if node.Upgrade() {
-		running = talosVersion
-	}
+	running := plannedTalos(node, talosVersion)
 
 	parsed, err := compatibility.ParseTalosVersion(&machineapi.VersionInfo{Tag: running})
 	if err != nil {
@@ -344,6 +341,16 @@ func supports(target *compatibility.KubernetesVersion, node NodeRollout, talosVe
 	}
 
 	return nil
+}
+
+// plannedTalos returns the version of Talos that node runs once the plan
+// upgraded it to talosVersion.
+func plannedTalos(node NodeRollout, talosVersion string) string {
+	if node.Upgrade() {
+		return talosVersion
+	}
+
+	return node.From
 }
 
 // PullImages pulls the images of the components of Kubernetes of the served

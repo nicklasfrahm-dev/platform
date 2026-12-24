@@ -40,8 +40,9 @@ var (
 // cluster if it runs an older one, or that version from another schematic
 // than its installer, such as one with other extensions. If the plan
 // upgrades Kubernetes, the configs keep the images of Kubernetes that the
-// nodes run, which are then upgraded one component after another, as
-// talosctl upgrade-k8s does. It is recorded, so it holds no secrets.
+// nodes run, which are then upgraded one component after another before the
+// bootstrap manifests are synced, as talosctl upgrade-k8s does. It is
+// recorded, so it holds no secrets.
 type RolloutPlan struct {
 	// Cluster is the name of the cluster.
 	Cluster string `json:"cluster"`
@@ -131,6 +132,9 @@ type Rollouts struct {
 	// CheckRemoved checks a cluster before Kubernetes is upgraded. It
 	// defaults to CheckRemoved of the package.
 	CheckRemoved func(ctx context.Context, checks KubernetesChecks) error
+	// Manifests syncs the bootstrap manifests of a cluster once Kubernetes
+	// was upgraded. It defaults to SyncManifests of the package.
+	Manifests func(ctx context.Context, sync ManifestSync) error
 }
 
 // Plan plans the rollout of the cluster called name, whose directory src

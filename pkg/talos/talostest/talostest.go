@@ -241,6 +241,23 @@ func (n *Nodes) CheckRemoved(_ context.Context, checks talos.KubernetesChecks) e
 	return n.Removed
 }
 
+// SyncManifests implements the Manifests field of talos.Rollouts. It records
+// the sync as "kubernetes sync manifests", with "with server-side apply" if
+// it uses it.
+func (n *Nodes) SyncManifests(_ context.Context, sync talos.ManifestSync) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+
+	call := "kubernetes sync manifests"
+	if sync.SSA {
+		call += " with server-side apply"
+	}
+
+	n.calls = append(n.calls, call)
+
+	return nil
+}
+
 func (n *Nodes) record(host, call string) {
 	n.calls = append(n.calls, host+" "+call)
 

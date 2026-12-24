@@ -337,6 +337,7 @@ func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollout
 		Dial:         nodes.Dialer,
 		Kubernetes:   nodes.Kubernetes,
 		CheckRemoved: nodes.CheckRemoved,
+		Manifests:    nodes.SyncManifests,
 		PollInterval: time.Millisecond,
 		Logger:       slog.New(slog.DiscardHandler),
 	})
@@ -390,12 +391,14 @@ func rolloutExecuteTests() []rolloutExecuteTest {
 			// The config keeps the images of Kubernetes, which are then
 			// upgraded one component after another, as talosctl upgrade-k8s
 			// does.
-			wantPlanSteps: pendingNodeSteps("ApplyConfig", "PullImages", "UpgradeAPIServer",
+			wantPlanSteps: append(pendingNodeSteps("ApplyConfig", "PullImages", "UpgradeAPIServer",
 				"UpgradeControllerManager", "UpgradeScheduler", "UpgradeKubelet"),
+				task.TaskStep{Name: "SyncManifests", Target: cph02, Phase: task.TaskStepPhasePending}),
 			wantPlanUpgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes},
 			wantSteps: []string{
 				start0, applyA, start1, "pull/a", "start/2", "kube-apiserver/a", "start/3",
-				"kube-controller-manager/a", "start/4", "kube-scheduler/a", "start/5", "kubelet/a",
+				"kube-controller-manager/a", "start/4", "kube-scheduler/a", "start/5", "kubelet/a", "start/6",
+				"manifests/" + cph02,
 			},
 			wantApplied: 5,
 		},
@@ -623,6 +626,7 @@ func kubernetesDriftRepository() fstest.MapFS {
 func kubernetesDriftSteps(drifted ...int) []string {
 	names := []string{
 		"pull/a", "pull/b", "kube-apiserver/a", "kube-controller-manager/a", "kube-scheduler/a", "kubelet/a", "kubelet/b",
+		"manifests/" + cph02,
 	}
 	steps := make([]string, 0, 2*len(names))
 
@@ -668,7 +672,7 @@ func rolloutDriftTests() []rolloutDriftTest {
 			},
 			repository: kubernetesDriftRepository(),
 			wantSteps: append([]string{start0, applyA, driftA, "drifted/0", start1, applyB},
-				kubernetesDriftSteps(2, 3, 4, 5, 6, 7, 8)...),
+				kubernetesDriftSteps(2, 3, 4, 5, 6, 7, 8, 9)...),
 			wantDrift:   true,
 			wantApplied: []string{driftHost},
 		},
@@ -705,6 +709,7 @@ func TestRolloutsExecuteDrift(t *testing.T) {
 				Dial:         test.nodes.Dialer,
 				Kubernetes:   test.nodes.Kubernetes,
 				CheckRemoved: test.nodes.CheckRemoved,
+				Manifests:    test.nodes.SyncManifests,
 				PollInterval: time.Millisecond,
 				Logger:       slog.New(slog.DiscardHandler),
 			})

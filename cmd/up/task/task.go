@@ -65,8 +65,8 @@ const createLong = "Create a task, which plans its change and opens its pull req
 	"TalosRollout tasks roll out the cluster named by --application from the served commit, " +
 	"one node after another, without a pull request: nodes that run an older version of Talos " +
 	"than its talosVersion are upgraded, then their configs are applied, which changes their " +
-	"settings, and a new kubernetesVersion is upgraded one component after another, as talosctl " +
-	"upgrade-k8s does. The server creates them when a push changes the cluster.\n\n" +
+	"settings, and a new kubernetesVersion is upgraded one component after another, followed by the " +
+	"bootstrap manifests, as talosctl upgrade-k8s does. The server creates them when a push changes the cluster.\n\n" +
 	"KubernetesUpgrade and TalosUpgrade tasks bump the version of Kubernetes or Talos that the " +
 	"meta.yaml of the cluster named by --application pins by one step, which the TalosRollout of the " +
 	"merged pull request rolls out: Kubernetes to the latest release of its next minor version, or of " +

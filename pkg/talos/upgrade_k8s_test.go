@@ -33,7 +33,7 @@ func kubernetesNodes() *talostest.Nodes {
 // which check every millisecond whether a node is ready, for at most 50ms.
 func newKubernetesRollouts(nodes *talostest.Nodes) *talos.Rollouts {
 	return &talos.Rollouts{
-		Dial: nodes.Dialer, Kubernetes: nodes.Kubernetes, CheckRemoved: nodes.CheckRemoved,
+		Dial: nodes.Dialer, Kubernetes: nodes.Kubernetes, CheckRemoved: nodes.CheckRemoved, Manifests: nodes.SyncManifests,
 		PollInterval: time.Millisecond, ReadyTimeout: 50 * time.Millisecond,
 	}
 }
@@ -158,6 +158,14 @@ func TestRolloutsUpgradeKubernetes(t *testing.T) {
 	applied, err := rollouts.UpgradeKubernetes(t.Context(), src, bundle, plan, alpaca, talos.KubeAPIServer)
 	if err != nil || applied {
 		t.Fatalf("UpgradeKubernetes() = %t, %v, want the API server up to date", applied, err)
+	}
+
+	// The bootstrap manifests are synced last, with server-side apply, as
+	// the nodes run Talos 1.14.
+	err = rollouts.SyncManifests(t.Context(), src, bundle, plan)
+	if err != nil || !slices.Contains(nodes.Calls(), "kubernetes sync manifests with server-side apply") {
+		t.Fatalf("SyncManifests() error = %v with calls %q, want the manifests synced with server-side apply", err,
+			nodes.Calls())
 	}
 }
 

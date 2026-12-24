@@ -32,8 +32,9 @@ import (
 // the images are pulled on every node, then every component is upgraded on
 // every node that runs it, each static pod of the control plane on all
 // nodes of the control plane before the next, the API server first, then
-// the kubelets, and awaited until the Kubernetes API reports it as ready.
-// The plan lists these steps, which the task shows as its progress. Nodes
+// the kubelets, and awaited until the Kubernetes API reports it as ready,
+// and then the bootstrap manifests of Talos are synced. The plan lists these
+// steps, which the task shows as its progress. Nodes
 // that cannot be reached to apply their config are skipped and their step
 // drifted, which fails the task once the other nodes are rolled out, so that
 // a retry or the next rollout applies it. As the workflow of the task is
@@ -50,6 +51,7 @@ var _ task.Executor = (*Rollouts)(nil)
 func NewRollouts(opts Options) *Rollouts {
 	return &Rollouts{opts: opts, rollouts: &talos.Rollouts{
 		Dial: opts.Dial, PollInterval: opts.PollInterval, Kubernetes: opts.Kubernetes, CheckRemoved: opts.CheckRemoved,
+		Manifests: opts.Manifests,
 	}}
 }
 
@@ -118,6 +120,7 @@ const (
 	stepUpgradeControllerManager = "UpgradeControllerManager"
 	stepUpgradeScheduler         = "UpgradeScheduler"
 	stepUpgradeKubelet           = "UpgradeKubelet"
+	stepSyncManifests            = "SyncManifests"
 )
 
 // planSteps returns the steps that Execute reports for plan, in the order it
@@ -140,23 +143,27 @@ func planSteps(plan talos.RolloutPlan) []task.TaskStep {
 
 	for _, step := range kubernetesSteps(plan) {
 		steps = append(steps,
-			task.TaskStep{Name: step.planName(), Target: step.node.Label(), Phase: task.TaskStepPhasePending})
+			task.TaskStep{Name: step.planName(), Target: step.target(), Phase: task.TaskStepPhasePending})
 	}
 
 	return steps
 }
 
 // kubernetesStep is a step of the upgrade of Kubernetes of a node: the pull
-// of its images if component is empty, or the upgrade of component.
+// of its images if component is empty, or the upgrade of component. If
+// cluster is set, it is the sync of the bootstrap manifests of the cluster,
+// which requires the control plane, whose first node is node.
 type kubernetesStep struct {
 	node      talos.NodeRollout
 	component talos.KubernetesComponent
+	cluster   string
 }
 
 // kubernetesSteps returns the steps of the upgrade of Kubernetes of plan, if
 // it upgrades Kubernetes, in the order of talosctl upgrade-k8s: the pull of
-// the images of every node, then the upgrade of every component on every
-// node that runs it, see talos.KubernetesComponents.
+// the images of every node, the upgrade of every component on every node
+// that runs it, see talos.KubernetesComponents, and the sync of the
+// bootstrap manifests.
 func kubernetesSteps(plan talos.RolloutPlan) []kubernetesStep {
 	if !plan.KubernetesUpgrade {
 		return nil
@@ -176,11 +183,29 @@ func kubernetesSteps(plan talos.RolloutPlan) []kubernetesStep {
 		}
 	}
 
+	controlPlane := slices.IndexFunc(plan.Nodes, func(node talos.NodeRollout) bool { return node.ControlPlane })
+	if controlPlane >= 0 {
+		steps = append(steps, kubernetesStep{node: plan.Nodes[controlPlane], cluster: plan.Cluster})
+	}
+
 	return steps
+}
+
+// target returns what the step acts on: its cluster or its node.
+func (s kubernetesStep) target() string {
+	if s.cluster != "" {
+		return s.cluster
+	}
+
+	return s.node.Label()
 }
 
 // planName returns the name of the step in the plan.
 func (s kubernetesStep) planName() string {
+	if s.cluster != "" {
+		return stepSyncManifests
+	}
+
 	switch s.component {
 	case talos.KubeAPIServer:
 		return stepUpgradeAPIServer
@@ -198,6 +223,10 @@ func (s kubernetesStep) planName() string {
 // workflowName returns the name of the step in the workflow, such as
 // kube-apiserver/nuc-0001.
 func (s kubernetesStep) workflowName() string {
+	if s.cluster != "" {
+		return "manifests/" + s.cluster
+	}
+
 	if s.component == "" {
 		return "pull/" + s.node.Label()
 	}
@@ -211,7 +240,7 @@ func (s kubernetesStep) workflowName() string {
 // once the control plane was upgraded. The control plane is never skipped,
 // as the kubelets would be upgraded with an older API server.
 func (s kubernetesStep) skippable() bool {
-	return s.component == talos.Kubelet || (s.component == "" && !s.node.ControlPlane)
+	return s.cluster == "" && (s.component == talos.Kubelet || (s.component == "" && !s.node.ControlPlane))
 }
 
 // commitOf returns the commit of revision, titled by the first line of its
@@ -414,6 +443,32 @@ func (r *Rollouts) skip(
 	return nil
 }
 
+// syncManifests syncs the bootstrap manifests of the cluster of step in a
+// step of the workflow.
+func (r *Rollouts) syncManifests(
+	ctx workflow.Context,
+	logger *slog.Logger,
+	spec task.TaskSpec,
+	plan talos.RolloutPlan,
+	step kubernetesStep,
+) error {
+	_, err := workflow.Step(ctx, step.workflowName(), func(ctx context.Context) (struct{}, error) {
+		src, bundle, err := r.source(ctx, spec.Application)
+		if err != nil {
+			return struct{}{}, err
+		}
+
+		return struct{}{}, r.rollouts.SyncManifests(ctx, src, bundle, plan)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to sync bootstrap manifests of %s: %w", step.cluster, err)
+	}
+
+	logger.InfoContext(ctx, "Synced bootstrap manifests")
+
+	return nil
+}
+
 // kubernetesStep runs step in a step of the workflow.
 func (r *Rollouts) kubernetesStep(
 	ctx workflow.Context,
@@ -425,6 +480,10 @@ func (r *Rollouts) kubernetesStep(
 	attrs := make([]any, 0, 5) //nolint:mnd // The attributes of a node, its component and the outcome.
 	attrs = append(attrs, slog.String("pool", step.node.Pool), slog.String("node", step.node.Name),
 		slog.String("host", step.node.Host))
+
+	if step.cluster != "" {
+		return r.syncManifests(ctx, logger, spec, plan, step)
+	}
 
 	if step.component == "" {
 		_, err := workflow.Step(ctx, step.workflowName(), func(ctx context.Context) (struct{}, error) {

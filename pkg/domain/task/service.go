@@ -41,12 +41,18 @@ const (
 var (
 	// ErrNotFound is returned if a task does not exist.
 	ErrNotFound = errors.New("task not found")
+	// ErrDeleted is returned if a task was deleted. It wraps ErrNotFound.
+	ErrDeleted = fmt.Errorf("%w: deleted", ErrNotFound)
 	// ErrInvalid is returned if a task cannot be created as specified.
 	ErrInvalid = errors.New("invalid task")
 	// ErrConflict is returned if an equal task is already open or running.
 	ErrConflict = errors.New("task already exists")
 	// ErrDisabled is returned if tasks cannot be created without a GitHub App.
 	ErrDisabled = errors.New("tasks require a GitHub App")
+	// ErrDrift is wrapped by the error of executors that executed their plan
+	// but skipped the steps they recorded as drifted, which fails the task
+	// without failing the step that ran last.
+	ErrDrift = errors.New("config drift")
 )
 
 // Change is a set of file changes a task proposes in a pull request.
@@ -59,6 +65,9 @@ type Change struct {
 	Base string
 	// Files maps the paths of regular files to their new content.
 	Files map[string][]byte
+	// AutoMerge enables auto-merge on the pull request, which squash merges
+	// it once its required checks pass.
+	AutoMerge bool
 }
 
 // Driver plans the change of a type of task, which changes all of its
@@ -94,6 +103,10 @@ type Progress interface {
 	// completes the step that runs before it. It runs as a step of ctx, so
 	// it is called from the workflow, never from inside a step.
 	Start(ctx workflow.Context, index int) error
+	// Drift records that the step of the plan at index, which runs, could
+	// not reach its target, so that a later task executes it. Like Start, it
+	// runs as a step of ctx.
+	Drift(ctx workflow.Context, index int) error
 }
 
 // Plan is the plan of an executed task.
@@ -158,6 +171,10 @@ type PullRequests interface {
 	// Outdated returns the open pull requests with auto-merge that
 	// UpdatePullRequests could not bring up to date and still are not.
 	Outdated(ctx context.Context) ([]PullRequest, error)
+	// EnableAutoMerge enables auto-merge on the pull request of a task, so
+	// that it squash merges once its required checks pass, or merges it if
+	// they already passed.
+	EnableAutoMerge(ctx context.Context, pullRequest PullRequest) error
 }
 
 // Option configures a service.
@@ -265,9 +282,26 @@ func (s *Service) Invalidate() {
 
 // Observe records a task as an event reported it, such as one that another
 // replica created or whose pull request was merged, and notifies the
-// subscribers if it changed the records.
+// subscribers if it changed the records. A webhook reports only the pull
+// request, so the task keeps what its record knows besides. Deleted tasks
+// are not recorded, but notify the subscribers, as the event may report the
+// deletion by another replica.
 func (s *Service) Observe(ctx context.Context, task Task) error {
-	_, err := s.put(ctx, task)
+	before, err := s.records.Get(ctx, task.Metadata.Name)
+
+	switch {
+	case errors.Is(err, ErrDeleted):
+		s.changes.Publish(struct{}{})
+
+		return nil
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return fmt.Errorf("failed to read task %s: %w", task.Metadata.Name, err)
+	default:
+		task = withUntracked(withRecorded(task, before), before)
+	}
+
+	_, err = s.put(ctx, task)
 
 	return err
 }
@@ -312,10 +346,10 @@ func (s *Service) List(ctx context.Context) (TaskList, error) {
 
 // Get returns the task with the given ID. A task without a record, such as
 // one whose pull request has not been reconciled yet, is read from its pull
-// request and recorded.
+// request and recorded. Deleted tasks are not found.
 func (s *Service) Get(ctx context.Context, name string) (Task, error) {
 	task, err := s.records.Get(ctx, name)
-	if !errors.Is(err, ErrNotFound) || s.store == nil || !validID(name) {
+	if !errors.Is(err, ErrNotFound) || errors.Is(err, ErrDeleted) || s.store == nil || !validID(name) {
 		return task, err //nolint:wrapcheck // Records describe the error.
 	}
 
@@ -354,14 +388,15 @@ func (s *Service) Create(ctx context.Context, spec TaskSpec) (Task, error) {
 // CreateOnce creates the task called name like Create, unless it exists, and
 // returns it. Name must be a UUID v7, so that replicas that create the same
 // task at the same time, such as on a schedule, derive the same name, of
-// which only the first workflow runs.
+// which only the first workflow runs. A task that was deleted is not created
+// again and returned empty.
 func (s *Service) CreateOnce(ctx context.Context, name string, spec TaskSpec) (Task, error) {
 	if !validID(name) {
 		return Task{}, fmt.Errorf("%w: ID %q is not a UUID v7", ErrInvalid, name)
 	}
 
 	existing, err := s.records.Get(ctx, name)
-	if err == nil {
+	if err == nil || errors.Is(err, ErrDeleted) {
 		return existing, nil
 	}
 
@@ -418,6 +453,40 @@ func (s *Service) Retry(ctx context.Context, name string) (Task, error) {
 	)
 
 	return created, nil
+}
+
+// Delete deletes the task called name once it ended, so that it is no longer
+// listed. Its pull request and workflow are left as they are, but do not
+// record the task again.
+func (s *Service) Delete(ctx context.Context, name string) error {
+	deleted, err := s.Get(ctx, name)
+	if err != nil {
+		return err
+	}
+
+	if !Ended(deleted.Status.Phase) {
+		return fmt.Errorf("%w: task %s is %s, only tasks that ended can be deleted",
+			ErrInvalid, name, deleted.Status.Phase)
+	}
+
+	err = s.records.Delete(ctx, name)
+	if err != nil {
+		return err //nolint:wrapcheck // Records describe the error.
+	}
+
+	s.changes.Publish(struct{}{})
+	s.publish(ctx, EventDeleted, deleted, "")
+
+	s.logger.InfoContext(ctx, "Deleted task", slog.String("id", name))
+
+	return nil
+}
+
+// Ended reports whether a task in phase completed, failed or was canceled.
+func Ended(phase TaskPhase) bool {
+	_, ended := terminalEvent(phase)
+
+	return ended
 }
 
 // Rebase plans the change of every running task again, on top of the
@@ -700,7 +769,7 @@ func (s *Service) reconcile(ctx context.Context) error {
 		}
 
 		if known {
-			task = withRecorded(task, before)
+			task = withUntracked(withRecorded(task, before), before)
 		}
 
 		stored, err := s.put(ctx, task)
@@ -774,6 +843,31 @@ func sameStatus(a, b TaskStatus) bool {
 	}
 
 	return a.PullRequest == nil || *a.PullRequest == *b.PullRequest
+}
+
+// withUntracked dates task no earlier than its record before if they differ
+// only in what GitHub does not update a pull request for: whether auto-merge
+// is enabled and the state of its checks. A replica dates the record with its
+// own clock, often later than GitHub dated the pull request, which would
+// otherwise keep these changes from ever being recorded.
+func withUntracked(task, before Task) Task {
+	if task.Status.UpdatedAt.Before(before.Status.UpdatedAt) && sameStatus(tracked(task.Status), tracked(before.Status)) {
+		task.Status.UpdatedAt = before.Status.UpdatedAt
+	}
+
+	return task
+}
+
+// tracked returns status without what GitHub does not update its pull
+// request for.
+func tracked(status TaskStatus) TaskStatus {
+	if status.PullRequest != nil {
+		pull := *status.PullRequest
+		pull.AutoMerge, pull.Checks = false, ""
+		status.PullRequest = &pull
+	}
+
+	return status
 }
 
 // publish publishes an event of a task on a best-effort basis: the records

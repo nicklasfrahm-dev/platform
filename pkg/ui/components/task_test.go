@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/a-h/templ"
+
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/components"
@@ -304,6 +306,32 @@ func TestPlainTitle(t *testing.T) {
 	for _, test := range tests {
 		if got := components.PlainTitle(test.title); got != test.want {
 			t.Errorf("PlainTitle(%q) = %q, want %q", test.title, got, test.want)
+		}
+	}
+}
+
+func TestTaskDetailTalosRelease(t *testing.T) {
+	t.Parallel()
+
+	upgrade := task.Task{
+		Metadata: meta.ObjectMeta{Name: "01a289f2-8dab-78bb-818c-3d92a722c43d"},
+		Spec:     task.TaskSpec{Type: task.TalosRelease, Application: "nicklasfrahm-dev"},
+		Status:   task.TaskStatus{Phase: task.TaskPhaseOpen},
+	}
+
+	var html strings.Builder
+
+	// The title of a task without a pull request is its summary.
+	for _, component := range []templ.Component{components.TaskTitle(upgrade), components.TaskDetail(upgrade, true)} {
+		err := component.Render(t.Context(), &html)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, want := range []string{"Upgrade Talos of the nicklasfrahm-dev patches", "patches/nicklasfrahm-dev"} {
+		if !strings.Contains(html.String(), want) {
+			t.Errorf("task does not contain %q:\n%s", want, html.String())
 		}
 	}
 }

@@ -28,6 +28,9 @@ const (
 	// EventCanceled is published when a task was superseded by its base
 	// branch and its pull request was closed.
 	EventCanceled = eventbus.TypePrefix + "task.canceled.v1"
+	// EventDeleted is published when a task that ended was deleted, so that
+	// it is no longer listed.
+	EventDeleted = eventbus.TypePrefix + "task.deleted.v1"
 
 	// EventSource is the source of all task events.
 	EventSource = "/api/v1/tasks"
@@ -46,7 +49,7 @@ const (
 // EventTypes are the types of all task events.
 //
 //nolint:gochecknoglobals // A fixed list, like the constants it holds.
-var EventTypes = []string{EventCreated, EventUpdated, EventCompleted, EventFailed, EventCanceled}
+var EventTypes = []string{EventCreated, EventUpdated, EventCompleted, EventFailed, EventCanceled, EventDeleted}
 
 // NewEvent creates an event of a task. Its ID is derived from the task and
 // the type, so that every producer publishes a transition with the same ID,

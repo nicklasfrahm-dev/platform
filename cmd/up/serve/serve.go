@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -31,10 +32,12 @@ import (
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret/infisical"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/service"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/talosrelease"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/vulnerability"
 	"github.com/nicklasfrahm-dev/platform/pkg/endoflife"
 	"github.com/nicklasfrahm-dev/platform/pkg/eventbus"
+	"github.com/nicklasfrahm-dev/platform/pkg/gomodule"
 	"github.com/nicklasfrahm-dev/platform/pkg/helmrepo"
 	"github.com/nicklasfrahm-dev/platform/pkg/pubsub"
 	"github.com/nicklasfrahm-dev/platform/pkg/releases"
@@ -167,8 +170,9 @@ func runControlPlane(ctx context.Context, cfg *config, logger *slog.Logger, fenc
 	// closing it, also if serving fails.
 	defer func() { stopWorkflows(); stopBus() }()
 
-	// Stops before the workflows, which run the cleanups.
+	// Stops before the workflows, which run the cleanups and upgrades.
 	defer startCleanup(ctx, scheduler, cfg.CleanupInterval)()
+	defer startTalosReleases(ctx, app != nil, domains.talosReleaseService, taskService, logger)()
 
 	go prewarm(ctx, logger, configService, domains.warmers()...)
 
@@ -286,6 +290,9 @@ type caches struct {
 	// clusterService plans the upgrades of clusters, which need their current
 	// meta.yaml and config patches instead of the cached clusters.
 	clusterService *cluster.Service
+	// talosReleaseService plans the TalosRelease tasks, which adopt new Talos
+	// releases. It is nil without the go command, which upgrades the modules.
+	talosReleaseService *talosrelease.Service
 	// artifacts are served from a cache if a GitHub App is configured, as
 	// the GitHub API does not serve packages anonymously.
 	artifacts registry.Watcher
@@ -378,24 +385,27 @@ func newCaches(
 	)
 
 	serviceService := service.NewService(service.NewRepository(configService))
+	// The clusters and patches follow the same Talos releases.
+	talosReleases := releases.NewTags(releases.DefaultTTL)
 	clusterService := cluster.NewService(
 		cluster.NewRepository(configService),
 		endoflife.NewClient(cfg.EndOfLifeURL, endoflife.DefaultTTL),
-		releases.NewTags(releases.DefaultTTL),
+		talosReleases,
 	)
 
 	return caches{
-		services:          service.NewCache(serviceService, opts),
-		charts:            chart.NewCache(chartService, opts),
-		chartService:      chartService,
-		serviceService:    serviceService,
-		clusterService:    clusterService,
-		clusters:          cluster.NewCache(clusterService, opts),
-		machines:          machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
-		artifacts:         artifacts,
-		artifactVersions:  artifactVersions,
-		artifactManifests: artifactManifests,
-		refreshes:         pubsub.NewBroker[struct{}](),
+		services:            service.NewCache(serviceService, opts),
+		charts:              chart.NewCache(chartService, opts),
+		chartService:        chartService,
+		serviceService:      serviceService,
+		clusterService:      clusterService,
+		clusters:            cluster.NewCache(clusterService, opts),
+		talosReleaseService: newTalosReleaseService(configService, talosReleases, opts.Logger),
+		machines:            machine.NewCache(machine.NewService(machine.NewRepository(configService)), opts),
+		artifacts:           artifacts,
+		artifactVersions:    artifactVersions,
+		artifactManifests:   artifactManifests,
+		refreshes:           pubsub.NewBroker[struct{}](),
 	}
 }
 
@@ -635,6 +645,52 @@ func startCleanup(ctx context.Context, scheduler *registry.CleanupScheduler, int
 	}
 }
 
+// newTalosReleaseService creates the service that plans the TalosRelease
+// tasks, which upgrade the installers of the patches and the root module with
+// the go command, or nil if it is not installed.
+func newTalosReleaseService(
+	configService *configuration.Service,
+	talosReleases talosrelease.ReleaseSource,
+	logger *slog.Logger,
+) *talosrelease.Service {
+	toolchain, err := gomodule.NewToolchain(filepath.Join(os.TempDir(), "up-gomodule"))
+	if err != nil {
+		logger.Warn("Patches are not upgraded", slog.Any("error", err))
+
+		return nil
+	}
+
+	pkgs := talosrelease.NewTalosPkgs(telemetry.NewHTTPClient(talosContentTimeout), talosrelease.DefaultTalosContentURL)
+
+	return talosrelease.NewService(configService, talosReleases, pkgs, toolchain)
+}
+
+// startTalosReleases creates the TalosRelease task of every newer stable
+// Talos release, unless releases is nil or tasks are not enabled, as they open
+// pull requests as the GitHub App. The returned function stops creating them
+// and waits until it stopped.
+func startTalosReleases(ctx context.Context, enabled bool, releases *talosrelease.Service, tasks *task.Service,
+	logger *slog.Logger,
+) func() {
+	if !enabled || releases == nil {
+		return func() {}
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		talosrelease.NewScheduler(releases, tasks, logger).Run(ctx, talosrelease.DefaultCheck)
+	}()
+
+	return func() {
+		cancel()
+		<-done
+	}
+}
+
 // newWorkflowEngine creates the engine that runs the workflows of tasks
 // durably in the database. The workflows outlive ctx, so that they are
 // stopped by a shutdown and taken over by another replica or resumed on the
@@ -774,6 +830,10 @@ func newTaskService(
 		task.KubernetesUpgrade: task.NewKubernetesUpgradeDriver(domains.clusterService),
 		task.TalosUpgrade: task.NewTalosUpgradeDriver(domains.clusterService,
 			helmrepo.NewOCIDriver(telemetry.NewHTTPClient(registryTimeout))),
+	}
+
+	if domains.talosReleaseService != nil {
+		drivers[task.TalosRelease] = talosrelease.NewDriver(domains.talosReleaseService)
 	}
 
 	var store task.Store

@@ -40,6 +40,11 @@ func TestMarkerSpec(t *testing.T) {
 			marker: task.Marker{Type: task.ChartRelease, Target: dexChart},
 			want:   task.TaskSpec{Type: task.ChartRelease, Application: dexChart},
 		},
+		{
+			name:   "earlier talos release",
+			marker: task.Marker{Type: "PatchUpgrade", Application: organization},
+			want:   task.TaskSpec{Type: task.TalosRelease, Application: organization},
+		},
 	}
 
 	for _, testCase := range tests {

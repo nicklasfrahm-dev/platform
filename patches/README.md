@@ -51,14 +51,36 @@ accordingly and explain it in the repo's `README.md`.
 When getting a usable end result needs tools beyond Nix too (e.g. Docker and
 a vendor's own image-building container), a repo's `package.nix` may also
 export a `pkgs.writeShellApplication`-built script as one of its outputs
-(see `siderolabs/sbc-raspberrypi`'s `buildImage` and `publishInstaller`)
+(see `nicklasfrahm-dev/sbc-amlogic`'s `buildImage` and `publishInstaller`)
 rather than a bare `.sh` file alongside it. Nix still builds the script
 itself deterministically — no network, shellcheck-checked, picked up by
 `ci.nix` like any other derivation — only *running* the result is impure.
 Keep it short enough to read end to end rather than growing its own
 abstractions; inline duplication between two such scripts (see
-`spliceOverlay` in that `package.nix`) beats introducing a second
+`buildOverlay` in that `package.nix`) beats introducing a second
 indirection layer just to share a dozen lines.
+
+## Talos versions
+
+The `nicklasfrahm-dev` overlays build against one Talos release, pinned in
+`nicklasfrahm-dev/talos.json` rather than in each `package.nix`:
+
+- `talosVersion` — the Talos release, which is also `ghcr.io/siderolabs/imager`'s
+  tag and the tag `publishInstaller` pushes (without its `v`).
+- `pkgsVersion` — the siderolabs/pkgs version that release is built from
+  (`pkg/machinery/gendata/data/pkgs` in siderolabs/talos at that tag).
+- `vendorHashes` — the `vendorHash` of each overlay installer, keyed by its
+  Go module's directory relative to `nicklasfrahm-dev/`. Each of these
+  modules requires the `talos/pkg/machinery` of `talosVersion`.
+
+up's `TalosRelease` task keeps the file current: when a newer stable Talos
+release is out, it opens a pull request that bumps both versions, upgrades
+`talos/pkg/machinery` in every installer module listed in `vendorHashes`
+(`go get` and `go mod tidy`), recomputes their `vendorHash` from
+`go mod vendor`, upgrades `talos/pkg/machinery` in the root module, so that
+up knows which upgrades the release supports, and enables auto-merge, so the
+pull request merges once CI built every output. To upgrade by hand, do the
+same and take the `vendorHash` Nix reports on a mismatch.
 
 ## CI
 
@@ -67,7 +89,7 @@ derivation outputs (CI runs `nix-build patches/ci.nix`) — this covers
 `writeShellApplication` outputs too (building one just writes the script
 and checks it with shellcheck; no network or Docker involved at build
 time). An output that's a function rather than a derivation — e.g. one
-parameterized over an artifact supplied elsewhere, like `hybridizeImage` —
+parameterized over an artifact supplied elsewhere —
 can't be built generically and is skipped; verify those yourself against a
 real input before relying on them.
 

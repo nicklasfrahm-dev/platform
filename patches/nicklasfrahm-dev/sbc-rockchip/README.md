@@ -109,7 +109,8 @@ load the EFI zboot kernel Talos ships, `buildImage` unpacks its raw `Image`.
    `dd if=_out/nanopi-r5s-installer-sd.img of=/dev/sdX bs=4M conv=fsync`.
 2. Apply a machine config that installs to the NVMe with this overlay's
    installer, e.g. an `UnattendedInstallConfig` with
-   `installer.image: ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:1.14.8`
+   `installer.image: ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:<talos>`
+   (`<talos>` is `talosVersion` in `../talos.json` without its `v`)
    and `provisioning.diskSelector.match: disk.transport == "nvme"`. Talos
    overwrites the NVMe's partition table and installs to it. The overlay
    installer then erases the card's partition tables, keeping u-boot at
@@ -130,11 +131,12 @@ Talos counts a disk with a META partition as installed. To set the disks up by h
 
 `talosctl upgrade` needs an installer image with the overlay baked in, and
 Image Factory can't serve a self-built overlay. CI runs `publishInstaller` on
-every push to `main` that touches `patches/`:
+every push to `main` that touches `patches/`. `<talos>` is `talosVersion` in
+`../talos.json` without its `v`:
 
 ```bash
 talosctl upgrade --nodes <node-ip> \
-  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:1.14.8
+  --image ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s:<talos>
 ```
 
 Override the destination with `NANOPI_R5S_INSTALLER_IMAGE`. Every upgrade

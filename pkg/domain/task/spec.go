@@ -68,9 +68,10 @@ func validateSpec(spec TaskSpec) error {
 	}
 
 	// A TalosRollout task rolls out its cluster as the served commit
-	// specifies it, and the upgrades of a cluster change all of its nodes.
-	if (spec.Type == TalosRollout || spec.Type == KubernetesUpgrade || spec.Type == TalosUpgrade) &&
-		len(spec.Targets) > 0 {
+	// specifies it, the upgrades of a cluster change all of its nodes and a
+	// TalosRelease task all overlays that share a Talos release.
+	if (spec.Type == TalosRollout || spec.Type == KubernetesUpgrade || spec.Type == TalosUpgrade ||
+		spec.Type == TalosRelease) && len(spec.Targets) > 0 {
 		return fmt.Errorf("%w: %s tasks have no targets", ErrInvalid, spec.Type)
 	}
 

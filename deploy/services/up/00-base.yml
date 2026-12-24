@@ -15,9 +15,16 @@ expose:
     request: "1h"
 
 resources:
-  # CPU p99 is 10m; memory spikes to ~195MiB.
+  # CPU p99 is 10m; memory spikes to ~195MiB, plus up to ~80MiB per go command of a TalosRelease.
   cpu: 20m
-  memory: 256Mi
+  memory: 320Mi
+
+volumes:
+  # The Go module cache of TalosRelease tasks, ~1.7GiB for the root module.
+  tmp:
+    type: EmptyDir
+    mountPath: /tmp
+    sizeLimit: 4Gi
 
 # A fixed pair of replicas: up serves a few long-lived event streams, which
 # do not need autoscaling, and every replica revalidates the repository on

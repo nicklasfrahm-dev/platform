@@ -18,11 +18,13 @@ import (
 var errExecute = errors.New("node did not come back")
 
 // fakeExecutor returns plan or planErr and executes plans in the steps of
-// plannedSteps, of which the last fails with executeErr.
+// plannedSteps, of which the last fails with executeErr. With drift, the
+// first step drifts and the execution fails with task.ErrDrift.
 type fakeExecutor struct {
 	plan       json.RawMessage
 	planErr    error
 	executeErr error
+	drift      bool
 
 	mu       sync.Mutex
 	executed []string
@@ -67,6 +69,13 @@ func (e *fakeExecutor) Execute(
 		return err //nolint:wrapcheck // The test compares the error of the step.
 	}
 
+	if e.drift {
+		err = progress.Drift(ctx, 0)
+		if err != nil {
+			return err //nolint:wrapcheck // The test compares the error.
+		}
+	}
+
 	err = progress.Start(ctx, 1)
 	if err != nil {
 		return err //nolint:wrapcheck // The test compares the error.
@@ -80,6 +89,9 @@ func (e *fakeExecutor) Execute(
 
 		return nil, e.executeErr
 	})
+	if err == nil && e.drift {
+		return fmt.Errorf("%w: %s is unreachable", task.ErrDrift, executedNode)
+	}
 
 	return err //nolint:wrapcheck // The test compares the error of the step.
 }
@@ -131,6 +143,16 @@ func executedTests() []executedTest {
 			wantExecuted: 1,
 			wantSteps: []task.TaskStepPhase{
 				task.TaskStepPhaseSucceeded, task.TaskStepPhaseSucceeded, task.TaskStepPhaseFailed,
+			},
+		},
+		{
+			name:         "execution drifts",
+			executor:     &fakeExecutor{plan: json.RawMessage(plan), drift: true},
+			wantPhase:    task.TaskPhaseFailed,
+			wantMessage:  "failed to execute task: config drift: " + executedNode + " is unreachable",
+			wantExecuted: 1,
+			wantSteps: []task.TaskStepPhase{
+				task.TaskStepPhaseSucceeded, task.TaskStepPhaseDrifted, task.TaskStepPhaseSucceeded,
 			},
 		},
 	}

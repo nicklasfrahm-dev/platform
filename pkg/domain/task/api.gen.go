@@ -87,6 +87,7 @@ func (e TaskPhase) Valid() bool {
 
 // Defines values for TaskStepPhase.
 const (
+	TaskStepPhaseDrifted   TaskStepPhase = "Drifted"
 	TaskStepPhaseFailed    TaskStepPhase = "Failed"
 	TaskStepPhasePending   TaskStepPhase = "Pending"
 	TaskStepPhaseRunning   TaskStepPhase = "Running"
@@ -96,6 +97,8 @@ const (
 // Valid indicates whether the value is a known member of the TaskStepPhase enum.
 func (e TaskStepPhase) Valid() bool {
 	switch e {
+	case TaskStepPhaseDrifted:
+		return true
 	case TaskStepPhaseFailed:
 		return true
 	case TaskStepPhasePending:
@@ -115,6 +118,7 @@ const (
 	ChartUpgrade      TaskType = "ChartUpgrade"
 	KubernetesUpgrade TaskType = "KubernetesUpgrade"
 	RegistryCleanup   TaskType = "RegistryCleanup"
+	TalosRelease      TaskType = "TalosRelease"
 	TalosRollout      TaskType = "TalosRollout"
 	TalosUpgrade      TaskType = "TalosUpgrade"
 )
@@ -129,6 +133,8 @@ func (e TaskType) Valid() bool {
 	case KubernetesUpgrade:
 		return true
 	case RegistryCleanup:
+		return true
+	case TalosRelease:
 		return true
 	case TalosRollout:
 		return true
@@ -158,7 +164,11 @@ type CreateTaskRequest struct {
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
 	// of every cleanup interval, daily by default, which only the first one
-	// does.
+	// does. TalosRelease tasks upgrade the patches/<application>/talos.json
+	// of the organization named by application and the root module, and
+	// have neither version nor targets. Every replica creates the
+	// TalosRelease task of every newer stable Talos release, which only the
+	// first one does.
 	Spec TaskSpec `json:"spec"`
 }
 
@@ -243,7 +253,11 @@ type Task struct {
 	// registry and apply the cleanup policies their targets name, or all of
 	// them without targets. Every replica creates the RegistryCleanup task
 	// of every cleanup interval, daily by default, which only the first one
-	// does.
+	// does. TalosRelease tasks upgrade the patches/<application>/talos.json
+	// of the organization named by application and the root module, and
+	// have neither version nor targets. Every replica creates the
+	// TalosRelease task of every newer stable Talos release, which only the
+	// first one does.
 	Spec   TaskSpec   `json:"spec"`
 	Status TaskStatus `json:"status"`
 }
@@ -306,10 +320,15 @@ type TaskPhase string
 // registry and apply the cleanup policies their targets name, or all of
 // them without targets. Every replica creates the RegistryCleanup task
 // of every cleanup interval, daily by default, which only the first one
-// does.
+// does. TalosRelease tasks upgrade the patches/<application>/talos.json
+// of the organization named by application and the root module, and
+// have neither version nor targets. Every replica creates the
+// TalosRelease task of every newer stable Talos release, which only the
+// first one does.
 type TaskSpec struct {
 	// Application Chart that the task upgrades or releases, cluster that it rolls out
-	// or upgrades, or registry for RegistryCleanup tasks.
+	// or upgrades, registry for RegistryCleanup tasks, or the
+	// organization under patches/ that a TalosRelease task upgrades.
 	//
 	//
 	// Example: cert-manager
@@ -331,7 +350,12 @@ type TaskSpec struct {
 	// RegistryCleanup applies the cleanup policies to the artifacts of the
 	// registry without a pull request: it deletes the versions of one
 	// artifact after another, records the runs of the policies and indexes
-	// the artifacts again.
+	// the artifacts again. TalosRelease adopts the latest stable Talos
+	// release: it upgrades the Talos overlays under patches/ to it, with the
+	// pkgs version and talos/pkg/machinery of that release, requires that
+	// talos/pkg/machinery in the root module, so that up knows which
+	// upgrades the release supports, and enables auto-merge on its pull
+	// request.
 	Type TaskType `json:"type"`
 
 	// Version Version of the chart that a ChartRelease task releases instead of
@@ -390,7 +414,11 @@ type TaskStep struct {
 	Name string `json:"name"`
 
 	// Phase Pending steps have not started yet. Running steps are in progress.
-	// Succeeded steps are done. Failed steps failed the task.
+	// Succeeded steps are done. Failed steps failed the task. Drifted steps
+	// could not reach their target, such as a node of a TalosRollout task
+	// that is down, which the task skipped. The task then fails once it
+	// executed its other steps, and the drift lasts until a later task
+	// executes the step, such as a retry or the next rollout.
 	Phase     TaskStepPhase `json:"phase"`
 	StartedAt *time.Time    `json:"startedAt,omitempty"`
 
@@ -401,7 +429,11 @@ type TaskStep struct {
 }
 
 // TaskStepPhase Pending steps have not started yet. Running steps are in progress.
-// Succeeded steps are done. Failed steps failed the task.
+// Succeeded steps are done. Failed steps failed the task. Drifted steps
+// could not reach their target, such as a node of a TalosRollout task
+// that is down, which the task skipped. The task then fails once it
+// executed its other steps, and the drift lasts until a later task
+// executes the step, such as a retry or the next rollout.
 type TaskStepPhase string
 
 // TaskTarget defines model for TaskTarget.
@@ -436,7 +468,12 @@ type TaskTarget struct {
 // RegistryCleanup applies the cleanup policies to the artifacts of the
 // registry without a pull request: it deletes the versions of one
 // artifact after another, records the runs of the policies and indexes
-// the artifacts again.
+// the artifacts again. TalosRelease adopts the latest stable Talos
+// release: it upgrades the Talos overlays under patches/ to it, with the
+// pkgs version and talos/pkg/machinery of that release, requires that
+// talos/pkg/machinery in the root module, so that up knows which
+// upgrades the release supports, and enables auto-merge on its pull
+// request.
 type TaskType string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.

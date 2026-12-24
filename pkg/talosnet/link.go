@@ -43,7 +43,7 @@ var (
 // defaultRouteInterfaces returns the links currently carrying a default
 // route, read fresh from the node rather than from a hardcoded name.
 func (c *Client) defaultRouteInterfaces(ctx context.Context) (map[string]bool, error) {
-	list, err := c.talos.COSI.List(ctx, resource.NewMetadata(
+	list, err := c.talos.State().List(ctx, resource.NewMetadata(
 		network.NamespaceName, network.RouteStatusType, "", resource.VersionUndefined,
 	))
 	if err != nil {
@@ -56,7 +56,7 @@ func (c *Client) defaultRouteInterfaces(ctx context.Context) (map[string]bool, e
 // DefaultRouteInterface returns the interface carrying the node's IPv4
 // default route.
 func (c *Client) DefaultRouteInterface(ctx context.Context) (string, error) {
-	list, err := c.talos.COSI.List(ctx, resource.NewMetadata(
+	list, err := c.talos.State().List(ctx, resource.NewMetadata(
 		network.NamespaceName, network.RouteStatusType, "", resource.VersionUndefined,
 	))
 	if err != nil {
@@ -136,7 +136,7 @@ func isDefaultRoute(dst netip.Prefix) bool {
 // defaultDHCPInterfaces returns the links Talos currently runs DHCPv4 on
 // only because of its defaults, not because the machine config asks for it.
 func (c *Client) defaultDHCPInterfaces(ctx context.Context) ([]string, error) {
-	list, err := c.talos.COSI.List(ctx, resource.NewMetadata(
+	list, err := c.talos.State().List(ctx, resource.NewMetadata(
 		network.NamespaceName, network.OperatorSpecType, "", resource.VersionUndefined,
 	))
 	if err != nil {
@@ -269,7 +269,7 @@ func checkDefaultRouteLinksKept(current, merged []byte, protected map[string]boo
 // currentConfig reads the node's active machine config as bytes, the same
 // representation configpatcher.WithBytes expects.
 func (c *Client) currentConfig(ctx context.Context) ([]byte, error) {
-	res, err := c.talos.COSI.Get(ctx, resource.NewMetadata(
+	res, err := c.talos.State().Get(ctx, resource.NewMetadata(
 		talosconfig.NamespaceName, talosconfig.MachineConfigType, talosconfig.ActiveID, resource.VersionUndefined,
 	))
 	if err != nil {

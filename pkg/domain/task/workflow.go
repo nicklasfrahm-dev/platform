@@ -467,6 +467,47 @@ func (s *Service) open(ctx workflow.Context, task Task, change Change) (PullRequ
 		return PullRequest{}, fmt.Errorf("failed to label pull request %s: %w", pullRequest.Url, err)
 	}
 
+	return s.autoMerge(ctx, task, change, pullRequest)
+}
+
+// autoMergePatch is the patch of the workflow of tasks with pull requests
+// that enables auto-merge on those whose change asks for it. Workflows that
+// opened their pull request before it enable none.
+const autoMergePatch = "task-auto-merge"
+
+// autoMerge enables auto-merge on the pull request of a task if its change
+// asks for it. The pull request is open either way, so a failure leaves it
+// for someone to merge instead of failing the task.
+func (s *Service) autoMerge(
+	ctx workflow.Context,
+	task Task,
+	change Change,
+	pullRequest PullRequest,
+) (PullRequest, error) {
+	patched, err := ctx.Patched(autoMergePatch)
+	if err != nil {
+		return PullRequest{}, fmt.Errorf("failed to check patch %s: %w", autoMergePatch, err)
+	}
+
+	if !patched || !change.AutoMerge {
+		return pullRequest, nil
+	}
+
+	_, err = workflow.Step(ctx, "auto-merge", func(ctx context.Context) (none, error) {
+		return none{}, s.store.EnableAutoMerge(ctx, pullRequest)
+	})
+	if err != nil {
+		s.logger.WarnContext(ctx, "Failed to enable auto-merge",
+			slog.String("id", task.Metadata.Name),
+			slog.String("pullRequest", pullRequest.Url),
+			slog.Any("error", err),
+		)
+
+		return pullRequest, nil
+	}
+
+	pullRequest.AutoMerge = true
+
 	return pullRequest, nil
 }
 
@@ -487,9 +528,16 @@ func (s *Service) fail(ctx workflow.Context, task Task, err error) (runOutput, e
 	task.Status.Phase = TaskPhaseFailed
 	task.Status.Message = err.Error()
 
+	// A task that drifted executed its plan, so the step that ran last
+	// succeeded.
+	settled := TaskStepPhaseFailed
+	if errors.Is(err, ErrDrift) {
+		settled = TaskStepPhaseSucceeded
+	}
+
 	_, publishErr := workflow.Step(ctx, "publish-failure", func(ctx context.Context) (none, error) {
 		task.Status.UpdatedAt = s.now()
-		task.Status.Steps = settleSteps(task.Status.Steps, TaskStepPhaseFailed, task.Status.UpdatedAt)
+		task.Status.Steps = settleSteps(task.Status.Steps, settled, task.Status.UpdatedAt)
 
 		_, err := s.put(ctx, task)
 		if err != nil {

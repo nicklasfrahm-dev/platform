@@ -2197,8 +2197,13 @@ components:
         RegistryCleanup applies the cleanup policies to the artifacts of the
         registry without a pull request: it deletes the versions of one
         artifact after another, records the runs of the policies and indexes
-        the artifacts again.
-      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup]
+        the artifacts again. TalosRelease adopts the latest stable Talos
+        release: it upgrades the Talos overlays under patches/ to it, with the
+        pkgs version and talos/pkg/machinery of that release, requires that
+        talos/pkg/machinery in the root module, so that up knows which
+        upgrades the release supports, and enables auto-merge on its pull
+        request.
+      enum: [ChartUpgrade, ChartRelease, TalosRollout, KubernetesUpgrade, TalosUpgrade, RegistryCleanup, TalosRelease]
     TaskSpec:
       type: object
       required: [type, application]
@@ -2220,7 +2225,11 @@ components:
         registry and apply the cleanup policies their targets name, or all of
         them without targets. Every replica creates the RegistryCleanup task
         of every cleanup interval, daily by default, which only the first one
-        does.
+        does. TalosRelease tasks upgrade the patches/<application>/talos.json
+        of the organization named by application and the root module, and
+        have neither version nor targets. Every replica creates the
+        TalosRelease task of every newer stable Talos release, which only the
+        first one does.
       properties:
         type:
           $ref: "#/components/schemas/TaskType"
@@ -2228,7 +2237,8 @@ components:
           type: string
           description: |
             Chart that the task upgrades or releases, cluster that it rolls out
-            or upgrades, or registry for RegistryCleanup tasks.
+            or upgrades, registry for RegistryCleanup tasks, or the
+            organization under patches/ that a TalosRelease task upgrades.
           example: cert-manager
         version:
           type: string
@@ -2306,8 +2316,12 @@ components:
       type: string
       description: |
         Pending steps have not started yet. Running steps are in progress.
-        Succeeded steps are done. Failed steps failed the task.
-      enum: [Pending, Running, Succeeded, Failed]
+        Succeeded steps are done. Failed steps failed the task. Drifted steps
+        could not reach their target, such as a node of a TalosRollout task
+        that is down, which the task skipped. The task then fails once it
+        executed its other steps, and the drift lasts until a later task
+        executes the step, such as a retry or the next rollout.
+      enum: [Pending, Running, Succeeded, Failed, Drifted]
     TaskStep:
       type: object
       description: A step that a task executes its plan in.

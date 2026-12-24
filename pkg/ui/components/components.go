@@ -42,6 +42,11 @@ func TaskRetryURL(id string) templ.SafeURL {
 	return templ.URL(string(TaskURL(id)) + "/retry")
 }
 
+// TaskDeleteURL returns where a task that ended is deleted.
+func TaskDeleteURL(id string) templ.SafeURL {
+	return templ.URL(string(TaskURL(id)) + "/delete")
+}
+
 // FileURL returns the API endpoint serving the content of a file.
 func FileURL(file string) templ.SafeURL {
 	return templ.URL("/api/v1/configuration/files?" + url.Values{"path": {file}}.Encode())

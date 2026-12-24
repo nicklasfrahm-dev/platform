@@ -141,8 +141,9 @@ func TestPlanTalosUpgradeUnknown(t *testing.T) {
 		kubernetes string
 		talos      string
 	}{
-		// The compatibility matrix of the Talos library knows no Talos 1.15.
-		{name: "newer than the matrix", kubernetes: kubernetesPinned, talos: talosPatch},
+		// The compatibility matrix of the Talos library knows no upgrade to
+		// talosUnknown.
+		{name: "newer than the matrix", kubernetes: kubernetesPinned, talos: "v1.98.0"},
 		// Talos 1.14 supports Kubernetes 1.32 and later.
 		{name: "kubernetes too old", kubernetes: "v1.31.0", talos: "v1.13.4"},
 	}
@@ -151,8 +152,8 @@ func TestPlanTalosUpgradeUnknown(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newUpgradeService(testCase.kubernetes, testCase.talos, "v1.13.4", talosPatch, talosLatest).
-				PlanTalosUpgrade(t.Context(), "prd-cph02")
+			_, err := newUpgradeService(testCase.kubernetes, testCase.talos, "v1.13.4", talosPatch, talosLatest,
+				talosUnknown).PlanTalosUpgrade(t.Context(), "prd-cph02")
 			if !errors.Is(err, cluster.ErrUpToDate) {
 				t.Fatalf("got %v, want %v", err, cluster.ErrUpToDate)
 			}

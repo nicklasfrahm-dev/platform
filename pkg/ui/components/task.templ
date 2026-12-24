@@ -18,7 +18,8 @@ import (
 // TasksURL is where tasks are listed and created.
 const TasksURL = "/app/tasks"
 
-// TaskErrorID is the element that shows why a task could not be created.
+// TaskErrorID is the element that shows why a task could not be created,
+// retried or deleted.
 const TaskErrorID = "task-error"
 
 // ChartUpgrade is the state of the upgrade of a chart's dependencies.
@@ -72,6 +73,7 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 						<th>State</th>
 						<th>Change</th>
 						<th class="hide-sm">Created</th>
+						<th class="shrink"><span class="sr-only">Delete</span></th>
 						<th class="shrink"><span class="sr-only">Open</span></th>
 					</tr>
 				</thead>
@@ -100,6 +102,11 @@ templ TaskTable(tasks []task.Task, enabled bool) {
 							</td>
 							<td class="hide-sm">
 								@atoms.Timestamp(t.Status.CreatedAt)
+							</td>
+							<td class="shrink">
+								if task.Ended(t.Status.Phase) {
+									@deleteTaskAction(t)
+								}
 							</td>
 							<td class="shrink row-chevron">
 								@atoms.Icon(atoms.IconChevron)
@@ -305,6 +312,8 @@ templ stepMarker(phase task.TaskStepPhase) {
 			@atoms.Icon(atoms.IconCheck)
 		case task.TaskStepPhaseFailed:
 			@atoms.Icon(atoms.IconAlert)
+		case task.TaskStepPhaseDrifted:
+			@atoms.Icon(atoms.IconUnplug)
 		default:
 			<span class="step-dot"></span>
 	}
@@ -404,6 +413,29 @@ templ retryTaskAction(t task.Task, enabled bool) {
 	}
 }
 
+// deleteTaskAction deletes a task that ended after a confirmation. The event
+// stream of the page then renders the tasks without it. Errors are shown
+// above the tasks.
+templ deleteTaskAction(t task.Task) {
+	<form
+		class="row-action"
+		method="post"
+		action={ TaskDeleteURL(t.Metadata.Name) }
+		hx-post={ string(TaskDeleteURL(t.Metadata.Name)) }
+		hx-target={ "#" + TaskErrorID }
+		hx-confirm={ "Delete the task " + taskTitle(t) + "? Its pull request is not changed." }
+		data-confirm-title="Delete task?"
+		data-confirm-subject={ taskTitle(t) }
+		data-confirm-label="Delete"
+		data-confirm-danger
+		hx-disabled-elt="find button"
+	>
+		<button class="icon-button" type="submit" title="Delete task" aria-label={ "Delete " + taskTitle(t) }>
+			@atoms.Icon(atoms.IconTrash)
+		</button>
+	</form>
+}
+
 // ChartUpgradeAction links the task upgrading a chart or offers to start one
 // if any dependency has an update.
 templ ChartUpgradeAction(c chart.Chart, upgrade ChartUpgrade) {
@@ -475,6 +507,8 @@ templ taskTarget(t task.Task) {
 			}
 		case task.TalosRollout, task.KubernetesUpgrade, task.TalosUpgrade:
 			<a class="link" href={ ClusterURL(t.Spec.Application) }>{ t.Spec.Application }</a>
+		case task.TalosRelease:
+			<span class="mono">{ "patches/" + t.Spec.Application }</span>
 		case task.RegistryCleanup:
 			if len(t.Spec.Targets) == 0 {
 				<a class="link" href={ templ.URL(CleanupPoliciesTabURL) }>all cleanup policies</a>
@@ -635,9 +669,9 @@ func succeededSteps(steps []task.TaskStep) int {
 }
 
 // stepsTone is the tone of the progress of steps: danger once one failed,
-// success once all succeeded.
+// warning once one drifted, success once all succeeded.
 func stepsTone(steps []task.TaskStep) atoms.Tone {
-	succeeded := 0
+	succeeded, drifted := 0, false
 
 	for _, step := range steps {
 		switch step.Phase {
@@ -645,8 +679,14 @@ func stepsTone(steps []task.TaskStep) atoms.Tone {
 			return atoms.ToneDanger
 		case task.TaskStepPhaseSucceeded:
 			succeeded++
+		case task.TaskStepPhaseDrifted:
+			drifted = true
 		case task.TaskStepPhasePending, task.TaskStepPhaseRunning:
 		}
+	}
+
+	if drifted {
+		return atoms.ToneWarning
 	}
 
 	if succeeded == len(steps) {
@@ -754,6 +794,8 @@ func taskSummary(t task.Task) string {
 		return "Upgrade Kubernetes of " + t.Spec.Application
 	case t.Spec.Type == task.TalosUpgrade:
 		return "Upgrade Talos of " + t.Spec.Application
+	case t.Spec.Type == task.TalosRelease:
+		return "Upgrade Talos of the " + t.Spec.Application + " patches"
 	case t.Spec.Type == task.RegistryCleanup && len(services) == 0:
 		return "Clean up the registry"
 	case t.Spec.Type == task.RegistryCleanup:

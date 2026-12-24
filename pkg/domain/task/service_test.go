@@ -29,6 +29,8 @@ const (
 	imageTag = "image.tag"
 	// pinnedVersion is a version that a release pins.
 	pinnedVersion = "1.0.0"
+	// organization is the organization under patches/ of TalosRelease tasks.
+	organization = "nicklasfrahm-dev"
 )
 
 var errBoom = errors.New("boom")
@@ -48,6 +50,10 @@ type fakeStore struct {
 	deleted []string
 	// outdated are the pull requests that cannot be brought up to date.
 	outdated []task.PullRequest
+	// autoMerged are the numbers of the pull requests auto-merge was enabled
+	// on, unless autoMergeErr fails it.
+	autoMerged   []int
+	autoMergeErr error
 }
 
 func (s *fakeStore) UpdatePullRequests(ctx context.Context) ([]task.PullRequest, error) {
@@ -159,6 +165,19 @@ func (s *fakeStore) Label(context.Context, task.PullRequest) error {
 	return nil
 }
 
+func (s *fakeStore) EnableAutoMerge(_ context.Context, pullRequest task.PullRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.autoMergeErr != nil {
+		return s.autoMergeErr
+	}
+
+	s.autoMerged = append(s.autoMerged, pullRequest.Number)
+
+	return nil
+}
+
 func (s *fakeStore) DeleteBranch(_ context.Context, deleted task.Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -171,6 +190,8 @@ func (s *fakeStore) DeleteBranch(_ context.Context, deleted task.Task) error {
 // fakeDriver plans a fixed change or fails.
 type fakeDriver struct {
 	err error
+	// autoMerge asks for auto-merge on the pull request.
+	autoMerge bool
 }
 
 func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, error) {
@@ -179,9 +200,10 @@ func (d fakeDriver) Plan(_ context.Context, spec task.TaskSpec) (task.Change, er
 	}
 
 	return task.Change{
-		Title: "upgrade " + spec.Application,
-		Base:  baseCommit,
-		Files: map[string][]byte{"a": []byte("b")},
+		Title:     "upgrade " + spec.Application,
+		Base:      baseCommit,
+		Files:     map[string][]byte{"a": []byte("b")},
+		AutoMerge: d.autoMerge,
 	}, nil
 }
 
@@ -288,6 +310,50 @@ func TestCreate(t *testing.T) {
 	}
 }
 
+func TestCreateAutoMerge(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		autoMerge bool
+		err       error
+		want      []int
+		wantFlag  bool
+	}{
+		{name: "not asked for"},
+		{name: "asked for", autoMerge: true, want: []int{1}, wantFlag: true},
+		// The pull request is open either way, so the task goes on.
+		{name: "failed", autoMerge: true, err: errBoom},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			store := &fakeStore{autoMergeErr: testCase.err}
+			service := newService(t, store, fakeDriver{autoMerge: testCase.autoMerge})
+
+			created, err := service.Create(t.Context(), upgradeSpec(target))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := waitForTask(t, service, created.Metadata.Name, opened)
+
+			store.mu.Lock()
+			defer store.mu.Unlock()
+
+			if !slices.Equal(store.autoMerged, testCase.want) {
+				t.Errorf("got auto-merge enabled on %v, want %v", store.autoMerged, testCase.want)
+			}
+
+			if got.Status.PullRequest.AutoMerge != testCase.wantFlag {
+				t.Errorf("got auto-merge %t on the pull request, want %t", got.Status.PullRequest.AutoMerge, testCase.wantFlag)
+			}
+		})
+	}
+}
+
 func TestCreateID(t *testing.T) {
 	t.Parallel()
 
@@ -332,6 +398,7 @@ type createErrorTest struct {
 	err   error
 }
 
+//nolint:funlen // A table of test cases.
 func createErrorTests() []createErrorTest {
 	return []createErrorTest{
 		{name: "disabled", spec: upgradeSpec(target), err: task.ErrDisabled},
@@ -380,6 +447,20 @@ func createErrorTests() []createErrorTest {
 			name:  "cluster upgrade with version",
 			store: &fakeStore{},
 			spec:  task.TaskSpec{Type: task.TalosUpgrade, Application: clusterName, Version: pinnedVersion},
+			err:   task.ErrInvalid,
+		},
+		{
+			name:  "patch upgrade with targets",
+			store: &fakeStore{},
+			spec: task.TaskSpec{
+				Type: task.TalosRelease, Application: organization, Targets: []task.TaskTarget{{Service: target}},
+			},
+			err: task.ErrInvalid,
+		},
+		{
+			name:  "patch upgrade with version",
+			store: &fakeStore{},
+			spec:  task.TaskSpec{Type: task.TalosRelease, Application: organization, Version: pinnedVersion},
 			err:   task.ErrInvalid,
 		},
 	}

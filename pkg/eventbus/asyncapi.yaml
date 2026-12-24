@@ -59,6 +59,8 @@ channels:
         $ref: "#/components/messages/TaskFailed"
       taskCanceled:
         $ref: "#/components/messages/TaskCanceled"
+      taskDeleted:
+        $ref: "#/components/messages/TaskDeleted"
       autoMergeEnabled:
         $ref: "#/components/messages/AutoMergeEnabled"
       artifactPublished:
@@ -106,6 +108,8 @@ channels:
         $ref: "#/components/messages/TaskFailed"
       taskCanceled:
         $ref: "#/components/messages/TaskCanceled"
+      taskDeleted:
+        $ref: "#/components/messages/TaskDeleted"
       autoMergeEnabled:
         $ref: "#/components/messages/AutoMergeEnabled"
       artifactPublished:
@@ -180,6 +184,7 @@ operations:
       - $ref: "#/channels/events/messages/taskCompleted"
       - $ref: "#/channels/events/messages/taskFailed"
       - $ref: "#/channels/events/messages/taskCanceled"
+      - $ref: "#/channels/events/messages/taskDeleted"
       - $ref: "#/channels/events/messages/autoMergeEnabled"
       - $ref: "#/channels/events/messages/artifactPublished"
       - $ref: "#/channels/events/messages/cacheRefreshed"
@@ -257,6 +262,7 @@ operations:
       - $ref: "#/channels/replicas/messages/taskCompleted"
       - $ref: "#/channels/replicas/messages/taskFailed"
       - $ref: "#/channels/replicas/messages/taskCanceled"
+      - $ref: "#/channels/replicas/messages/taskDeleted"
   refreshArtifacts:
     action: receive
     channel:
@@ -481,6 +487,12 @@ components:
       summary: |
         The base branch already contains the change of a task, so its pull
         request was closed.
+      payload:
+        $ref: "#/components/schemas/TaskEvent"
+    TaskDeleted:
+      name: dev.nicklasfrahm.up.task.deleted.v1
+      title: Task deleted
+      summary: A task that ended was deleted, so it is no longer listed.
       payload:
         $ref: "#/components/schemas/TaskEvent"
     AutoMergeEnabled:

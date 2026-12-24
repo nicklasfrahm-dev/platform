@@ -3,6 +3,7 @@ package ui_test
 import (
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestDocs(t *testing.T) {
 		t.Run(testCase.path, func(t *testing.T) {
 			t.Parallel()
 
-			status, body := send(t, http.MethodGet, server.URL+testCase.path, nil)
+			status, body := send(t, server, http.MethodGet, testCase.path, nil)
 			if status != testCase.wantStatus {
 				t.Errorf("status = %d, want %d", status, testCase.wantStatus)
 			}
@@ -87,7 +88,7 @@ func TestDocs(t *testing.T) {
 
 // send returns the status and the body of a request, whatever the status.
 // A form, if any, is sent as the body.
-func send(t *testing.T, method, url string, form url.Values) (int, string) {
+func send(t *testing.T, server *httptest.Server, method, path string, form url.Values) (int, string) {
 	t.Helper()
 
 	var body io.Reader
@@ -95,7 +96,7 @@ func send(t *testing.T, method, url string, form url.Values) (int, string) {
 		body = strings.NewReader(form.Encode())
 	}
 
-	req, err := http.NewRequestWithContext(t.Context(), method, url, body)
+	req, err := http.NewRequestWithContext(t.Context(), method, server.URL+path, body)
 	if err != nil {
 		t.Fatalf("NewRequest() error = %v", err)
 	}
@@ -104,9 +105,9 @@ func send(t *testing.T, method, url string, form url.Values) (int, string) {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
 
-	res, err := http.DefaultClient.Do(req)
+	res, err := server.Client().Do(req)
 	if err != nil {
-		t.Fatalf("%s %s error = %v", method, url, err)
+		t.Fatalf("%s %s error = %v", method, path, err)
 	}
 
 	defer func() { _ = res.Body.Close() }()
@@ -152,7 +153,7 @@ func TestDocsSamples(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			status, body := send(t, http.MethodPost, server.URL+"/docs/operations/"+testCase.id+"/samples", testCase.form)
+			status, body := send(t, server, http.MethodPost, "/docs/operations/"+testCase.id+"/samples", testCase.form)
 			if status != testCase.wantStatus {
 				t.Errorf("status = %d, want %d", status, testCase.wantStatus)
 			}

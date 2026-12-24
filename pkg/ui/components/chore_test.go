@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/chart"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
@@ -416,12 +417,83 @@ func outdatedChoreTests() []choreTest {
 	}}
 }
 
+// driftTaskID is the rollout of choreCluster that drifted in driftChoreTests.
+const driftTaskID = "019af5d1-0000-7000-8000-000000000001"
+
+// rolloutTask is a TalosRollout task of choreCluster called id, created
+// minute minutes into the day, with steps that apply the config of nodes.
+func rolloutTask(id string, minute int, phase task.TaskPhase, steps ...task.TaskStep) task.Task {
+	return task.Task{
+		Metadata: meta.ObjectMeta{Name: id},
+		Spec:     task.TaskSpec{Type: task.TalosRollout, Application: choreCluster},
+		Status: task.TaskStatus{
+			Phase:     phase,
+			Steps:     steps,
+			CreatedAt: time.Date(2026, 12, 22, 0, minute, 0, 0, time.UTC),
+		},
+	}
+}
+
+// applyStep is the application of the config of node, ended in phase.
+func applyStep(node string, phase task.TaskStepPhase) task.TaskStep {
+	return task.TaskStep{Name: "ApplyConfig", Target: node, Phase: phase}
+}
+
+// driftChoreTests cover the nodes that rollouts could not reach, which a
+// later rollout resolves.
+func driftChoreTests() []choreTest {
+	drifted := rolloutTask(driftTaskID, 1, task.TaskPhaseFailed,
+		applyStep("a", task.TaskStepPhaseDrifted), applyStep("b", task.TaskStepPhaseSucceeded))
+	driftURL := "/app/tasks/" + driftTaskID
+	title := "Apply the config of cph02 to 1 drifted node"
+
+	return []choreTest{
+		{
+			name:    "drifted node",
+			sources: components.ChoreSources{Tasks: []task.Task{drifted}},
+			want:    []string{"P2 | " + title + " | " + driftURL + " | Retry"},
+			detail:  "a could not be reached",
+		},
+		{
+			name: "retry applies the config",
+			sources: components.ChoreSources{Tasks: []task.Task{
+				rolloutTask(choreTaskID, 2, task.TaskPhaseFailed,
+					applyStep("a", task.TaskStepPhaseSucceeded), applyStep("b", task.TaskStepPhaseFailed)),
+				drifted,
+			}},
+		},
+		{
+			name: "next rollout completes",
+			sources: components.ChoreSources{Tasks: []task.Task{
+				drifted, rolloutTask(choreTaskID, 2, task.TaskPhaseCompleted),
+			}},
+		},
+		{
+			name: "rollout in progress",
+			sources: components.ChoreSources{Tasks: []task.Task{
+				drifted, rolloutTask(choreTaskID, 2, task.TaskPhaseRunning, applyStep("a", task.TaskStepPhaseRunning)),
+			}},
+			want: []string{"P2 | " + title + " | " + taskURL + " | Rolling out"},
+		},
+		{
+			name: "later failure keeps the drift",
+			sources: components.ChoreSources{Tasks: []task.Task{
+				drifted, rolloutTask(choreTaskID, 2, task.TaskPhaseFailed, task.TaskStep{
+					Name: "Plan", Target: choreCluster, Phase: task.TaskStepPhaseFailed,
+				}),
+			}},
+			want: []string{"P2 | " + title + " | " + driftURL + " | Retry"},
+		},
+	}
+}
+
 func TestNewChores(t *testing.T) {
 	t.Parallel()
 
 	tests := slices.Concat(
 		taskChoreTests(), kubernetesChoreTests(), kubernetesLifecycleChoreTests(), talosChoreTests(),
 		chartChoreTests(), reviewChoreTests(), checksChoreTests(), outdatedChoreTests(), orderChoreTests(),
+		driftChoreTests(),
 	)
 
 	for _, testCase := range tests {

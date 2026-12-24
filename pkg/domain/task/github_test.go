@@ -141,6 +141,10 @@ func newGitHub(t *testing.T) (*task.GitHub, *fakeGitHub) {
 		t.Fatal(err)
 	}
 
+	// The server's own client keeps parallel tests off the shared default
+	// transport, whose idle connections each closing server closes.
+	store.SetClient(server.Client())
+
 	return store, fake
 }
 

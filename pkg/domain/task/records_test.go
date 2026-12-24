@@ -59,6 +59,59 @@ func testRecords(t *testing.T, records task.Records) {
 	}
 
 	checkNewestFirst(t, records, newer.Metadata.Name, older.Metadata.Name)
+	checkDeleted(t, records, older, now)
+}
+
+// checkDeleted checks that a deleted task is neither listed nor stored again
+// by a later update, and that it cannot be deleted twice.
+func checkDeleted(t *testing.T, records task.Records, recorded task.Task, now time.Time) {
+	t.Helper()
+
+	err := records.Delete(t.Context(), recorded.Metadata.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = records.Get(t.Context(), recorded.Metadata.Name)
+	if !errors.Is(err, task.ErrDeleted) || !errors.Is(err, task.ErrNotFound) {
+		t.Fatalf("got %v for a deleted task, want %v", err, task.ErrDeleted)
+	}
+
+	later := recorded
+	later.Status.UpdatedAt = now.Add(time.Hour)
+
+	stored, err := records.Put(t.Context(), later)
+	if err != nil || stored {
+		t.Fatalf("got %t, %v, want an update of a deleted task ignored", stored, err)
+	}
+
+	checkNotListed(t, records, recorded.Metadata.Name)
+
+	err = records.Delete(t.Context(), recorded.Metadata.Name)
+	if !errors.Is(err, task.ErrNotFound) {
+		t.Fatalf("got %v deleting a task twice, want %v", err, task.ErrNotFound)
+	}
+
+	err = records.Delete(t.Context(), uuid.NewString())
+	if !errors.Is(err, task.ErrNotFound) {
+		t.Fatalf("got %v deleting an unknown task, want %v", err, task.ErrNotFound)
+	}
+}
+
+// checkNotListed checks that the records do not list the task with the ID.
+func checkNotListed(t *testing.T, records task.Records, taskID string) {
+	t.Helper()
+
+	list, err := records.List(t.Context(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, listed := range list {
+		if listed.Metadata.Name == taskID {
+			t.Fatalf("got deleted task %s listed", taskID)
+		}
+	}
 }
 
 // checkUpdates checks that the records ignore an older update of a task and

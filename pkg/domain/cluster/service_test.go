@@ -16,6 +16,9 @@ import (
 const (
 	talosPinned = "v1.14.7"
 	talosLatest = "v1.15.2"
+	// talosUnknown is a Talos release that the compatibility matrix of the
+	// Talos library does not know, as it is newer than all of them.
+	talosUnknown = "v1.99.0"
 	// kubernetesLatest is the latest Kubernetes release and
 	// kubernetesCompatible the latest one that talosPinned supports.
 	kubernetesLatest     = "1.38.1"
@@ -237,7 +240,7 @@ func TestServiceKubernetesCompatibility(t *testing.T) {
 	}{
 		// Talos 1.14 supports Kubernetes 1.32 to 1.37.
 		{name: "latest supported release", talos: talosPinned, want: kubernetesCompatible},
-		{name: "talos newer than the matrix", talos: talosLatest},
+		{name: "talos newer than the matrix", talos: talosUnknown},
 		{name: "talos not pinned", talos: `""`},
 	}
 

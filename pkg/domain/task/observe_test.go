@@ -46,12 +46,22 @@ func reportedAt(phase task.TaskPhase, title string, updatedAt time.Time) task.Ta
 	}
 }
 
+// withAutoMerge returns reported with auto-merge enabled on its pull request.
+func withAutoMerge(reported task.Task) task.Task {
+	pull := *reported.Status.PullRequest
+	pull.AutoMerge = true
+	reported.Status.PullRequest = &pull
+
+	return reported
+}
+
 type observeTest struct {
-	name     string
-	recorded []task.Task
-	observed task.Task
-	want     task.TaskPhase
-	notified bool
+	name      string
+	recorded  []task.Task
+	observed  task.Task
+	want      task.TaskPhase
+	autoMerge bool
+	notified  bool
 }
 
 func observeTests() []observeTest {
@@ -76,6 +86,21 @@ func observeTests() []observeTest {
 			recorded: []task.Task{reportedAt(task.TaskPhaseCompleted, observedTitle, now)},
 			observed: reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute)),
 			want:     task.TaskPhaseCompleted,
+			notified: false,
+		},
+		{
+			name:      "auto-merge enabled since the pull request was updated",
+			recorded:  []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now)},
+			observed:  withAutoMerge(reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Second))),
+			want:      task.TaskPhaseRunning,
+			autoMerge: true,
+			notified:  true,
+		},
+		{
+			name:     "older rename",
+			recorded: []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now)},
+			observed: withAutoMerge(reportedAt(task.TaskPhaseRunning, "renamed", now.Add(-time.Second))),
+			want:     task.TaskPhaseRunning,
 			notified: false,
 		},
 	}
@@ -103,8 +128,10 @@ func TestObserve(t *testing.T) {
 				t.Fatalf("got notified %t, want %t", got, testCase.notified)
 			}
 
-			if got := onlyTask(t, service); got.Status.Phase != testCase.want {
-				t.Fatalf("got phase %s, want %s", got.Status.Phase, testCase.want)
+			got := onlyTask(t, service)
+			if got.Status.Phase != testCase.want || got.Status.PullRequest.AutoMerge != testCase.autoMerge {
+				t.Fatalf("got phase %s and auto-merge %t, want %s and %t",
+					got.Status.Phase, got.Status.PullRequest.AutoMerge, testCase.want, testCase.autoMerge)
 			}
 		})
 	}
@@ -153,11 +180,12 @@ func onlyTask(t *testing.T, service *task.Service) task.Task {
 }
 
 type syncTest struct {
-	name     string
-	recorded []task.Task
-	listed   task.Task
-	want     task.TaskPhase
-	events   []string
+	name      string
+	recorded  []task.Task
+	listed    task.Task
+	want      task.TaskPhase
+	autoMerge bool
+	events    []string
 }
 
 func syncTests() []syncTest {
@@ -182,6 +210,16 @@ func syncTests() []syncTest {
 			listed:   reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Minute)),
 			want:     task.TaskPhaseCompleted,
 		},
+		{
+			name:      "auto-merge enabled since the pull request was updated",
+			recorded:  []task.Task{reportedAt(task.TaskPhaseRunning, observedTitle, now)},
+			listed:    withAutoMerge(reportedAt(task.TaskPhaseRunning, observedTitle, now.Add(-time.Second))),
+			want:      task.TaskPhaseRunning,
+			autoMerge: true,
+			events: []string{
+				task.EventUpdated + " " + reportedID + ":updated:reconciled:" + now.UTC().Format(time.RFC3339Nano),
+			},
+		},
 	}
 }
 
@@ -202,12 +240,14 @@ func TestSync(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := onlyTask(t, service); got.Status.Phase != testCase.want {
-				t.Fatalf("got phase %s, want %s", got.Status.Phase, testCase.want)
+			got := onlyTask(t, service)
+			if got.Status.Phase != testCase.want || got.Status.PullRequest.AutoMerge != testCase.autoMerge {
+				t.Fatalf("got phase %s and auto-merge %t, want %s and %t",
+					got.Status.Phase, got.Status.PullRequest.AutoMerge, testCase.want, testCase.autoMerge)
 			}
 
-			if got := publisher.published(); !slices.Equal(got, testCase.events) {
-				t.Fatalf("got events %v, want %v", got, testCase.events)
+			if events := publisher.published(); !slices.Equal(events, testCase.events) {
+				t.Fatalf("got events %v, want %v", events, testCase.events)
 			}
 		})
 	}

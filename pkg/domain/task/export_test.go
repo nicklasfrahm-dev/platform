@@ -1,6 +1,7 @@
 package task
 
 import (
+	"net/http"
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
@@ -9,6 +10,11 @@ import (
 // SetClock replaces the clock of the service.
 func (s *Service) SetClock(now func() time.Time) {
 	s.now = now
+}
+
+// SetClient replaces the HTTP client of the store.
+func (g *GitHub) SetClient(client *http.Client) {
+	g.client = client
 }
 
 // GraphQLURL returns the endpoint of the GraphQL API of the store.

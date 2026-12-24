@@ -74,7 +74,28 @@ func (r *Rollouts) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, err
 		return task.Plan{}, fmt.Errorf("failed to encode plan: %w", err)
 	}
 
-	return task.Plan{Commit: commitOf(snapshot.Revision), Steps: planSteps(plan), Data: raw}, nil
+	return task.Plan{
+		Commit:   commitOf(snapshot.Revision),
+		Upgrades: planUpgrades(plan),
+		Steps:    planSteps(plan),
+		Data:     raw,
+	}, nil
+}
+
+// planUpgrades returns what plan upgrades on the nodes: Talos if it upgrades
+// any node and Kubernetes if it changes the version of Kubernetes of any.
+func planUpgrades(plan talos.RolloutPlan) []task.TaskUpgrade {
+	var upgrades []task.TaskUpgrade
+
+	if plan.UpgradesTalos() {
+		upgrades = append(upgrades, task.TaskUpgradeTalos)
+	}
+
+	if plan.UpgradesKubernetes() {
+		upgrades = append(upgrades, task.TaskUpgradeKubernetes)
+	}
+
+	return upgrades
 }
 
 // The steps that a rollout reports for every node, see planSteps.

@@ -114,6 +114,9 @@ type Plan struct {
 	// Commit is the commit of the configuration that the task executes, if
 	// any, which titles the task in place of a pull request.
 	Commit *TaskCommit `json:"commit,omitempty"`
+	// Upgrades are what the plan upgrades, if anything, which the task
+	// shows.
+	Upgrades []TaskUpgrade `json:"upgrades,omitempty"`
 	// Steps are the steps that Execute executes the plan in, in order, which
 	// the task shows as pending until Execute starts them.
 	Steps []TaskStep `json:"steps,omitempty"`

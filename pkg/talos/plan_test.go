@@ -332,12 +332,78 @@ pools:
 	want := talos.RolloutPlan{
 		Cluster: testCluster, TalosVersion: upgradeVersion, KubernetesVersion: "v1.37.3",
 		Nodes: []talos.NodeRollout{
-			{Pool: controlPlanePool, Name: alpacaName, Host: alpacaHost, From: talostest.Version, Image: cpInstaller},
-			{Pool: pi5Pool, Name: "elk", Host: elkHost, From: talostest.Version, Image: workerInstaller},
+			{
+				Pool: controlPlanePool, Name: alpacaName, Host: alpacaHost, From: talostest.Version,
+				KubernetesFrom: talostest.KubernetesVersion, Image: cpInstaller,
+			},
+			{
+				Pool: pi5Pool, Name: "elk", Host: elkHost, From: talostest.Version,
+				KubernetesFrom: talostest.KubernetesVersion, Image: workerInstaller,
+			},
 		},
 	}
 	if !reflect.DeepEqual(plan, want) {
 		t.Fatalf("Plan() = %+v, want %+v", plan, want)
+	}
+}
+
+func TestRolloutPlanUpgrades(t *testing.T) {
+	t.Parallel()
+
+	const kubernetesVersion = "v1.38.0"
+
+	tests := []struct {
+		name           string
+		nodes          *talostest.Nodes
+		wantTalos      bool
+		wantKubernetes bool
+	}{
+		{name: "talos", nodes: &talostest.Nodes{
+			KubernetesVersions: map[string]string{alpacaHost: kubernetesVersion},
+		}, wantTalos: true},
+		{name: "kubernetes", nodes: &talostest.Nodes{
+			Versions: map[string]string{alpacaHost: upgradeVersion},
+		}, wantKubernetes: true},
+		{name: "config", nodes: &talostest.Nodes{
+			Versions:           map[string]string{alpacaHost: upgradeVersion},
+			KubernetesVersions: map[string]string{alpacaHost: kubernetesVersion},
+		}},
+		// A node that does not respond is only applied.
+		{name: "node down", nodes: &talostest.Nodes{Down: 1}},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			src := upgradeSource()
+			src[talos.MetaFile] = &fstest.MapFile{Data: []byte(`
+name: cph99
+endpoint: https://cph99.example.com:6443
+kubernetesVersion: ` + kubernetesVersion + `
+talosVersion: ` + upgradeVersion + `
+pools:
+  - name: controlplane
+    role: controlplane
+    nodes:
+      - name: alpaca
+        host: ` + alpacaHost + `
+`)}
+
+			plan, err := (&talos.Rollouts{Dial: testCase.nodes.Dialer}).Plan(t.Context(), testCluster, src,
+				newTestBundle(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := plan.UpgradesTalos(); got != testCase.wantTalos {
+				t.Errorf("UpgradesTalos() = %v, want %v", got, testCase.wantTalos)
+			}
+
+			if got := plan.UpgradesKubernetes(); got != testCase.wantKubernetes {
+				t.Errorf("UpgradesKubernetes() = %v, want %v", got, testCase.wantKubernetes)
+			}
+		})
 	}
 }
 

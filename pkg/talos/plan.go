@@ -58,6 +58,10 @@ type NodeRollout struct {
 	// From is the version of Talos that the node ran when it was planned, or
 	// empty if it did not respond, such as a new node in maintenance mode.
 	From string `json:"from,omitempty"`
+	// KubernetesFrom is the version of Kubernetes that the kubelet of the
+	// node ran when it was planned, or empty if it is unknown, such as for a
+	// node that did not respond or a cluster that pins no version.
+	KubernetesFrom string `json:"kubernetesFrom,omitempty"`
 	// Image is the installer that the node is upgraded with before its config
 	// is applied, from its config, or empty if it is not upgraded.
 	Image string `json:"image,omitempty"`
@@ -71,6 +75,21 @@ func (n NodeRollout) Label() string {
 // Upgrade reports whether the node is upgraded before its config is applied.
 func (n NodeRollout) Upgrade() bool {
 	return n.Image != ""
+}
+
+// UpgradesTalos reports whether the rollout upgrades the Talos of any node.
+func (p RolloutPlan) UpgradesTalos() bool {
+	return slices.ContainsFunc(p.Nodes, NodeRollout.Upgrade)
+}
+
+// UpgradesKubernetes reports whether the config of the rollout changes the
+// version of Kubernetes of any node, which runs another one than the cluster
+// pins.
+func (p RolloutPlan) UpgradesKubernetes() bool {
+	return slices.ContainsFunc(p.Nodes, func(node NodeRollout) bool {
+		return node.KubernetesFrom != "" && p.KubernetesVersion != "" &&
+			strings.TrimPrefix(node.KubernetesFrom, "v") != strings.TrimPrefix(p.KubernetesVersion, "v")
+	})
 }
 
 // Rollouts plans and runs the rollouts of clusters, one node after another:
@@ -121,6 +140,11 @@ func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundl
 			// A node that does not respond is only applied, which installs
 			// a new node in maintenance mode.
 			rollout.From, _ = applier.Version(ctx, node.Host)
+
+			// A kubelet whose version is unknown is not counted as upgraded.
+			if rollout.From != "" && plan.KubernetesVersion != "" {
+				rollout.KubernetesFrom, _ = applier.KubernetesVersion(ctx, node.Host)
+			}
 
 			rollout.Image, err = upgradeImage(ctx, applier,
 				NodeConfig(configs.Pools[pool.Name], cls.Hostname(node)), node.Host, rollout.From, plan.TalosVersion)

@@ -33,6 +33,9 @@ const (
 	// another: the one of the image factory without extensions, which the
 	// generated configs install.
 	Schematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
+	// KubernetesVersion is the version of Kubernetes that the kubelets of
+	// nodes run, unless KubernetesVersions sets another.
+	KubernetesVersion = "v1.37.3"
 )
 
 // Nodes simulates the Talos API of nodes by their host. Its fields script
@@ -55,6 +58,9 @@ type Nodes struct {
 	// missing. An upgrade installs the version of the tag of its image,
 	// without a suffix such as -sd.
 	Versions map[string]string
+	// KubernetesVersions are the versions of Kubernetes that the kubelets
+	// of the hosts run, or KubernetesVersion if missing.
+	KubernetesVersions map[string]string
 	// Schematics are the schematics that the hosts run, or Schematic if
 	// missing. An upgrade installs the schematic of its image, or none if
 	// the image factory did not build it.
@@ -247,6 +253,17 @@ func (c *node) Schematic(context.Context) (string, error) {
 	}
 
 	return schematic, nil
+}
+
+func (c *node) KubernetesVersion(context.Context) (string, error) {
+	nodes := c.nodes
+
+	nodes.mu.Lock()
+	defer nodes.mu.Unlock()
+
+	nodes.record(c.host, "kubernetes version")
+
+	return cmp.Or(nodes.KubernetesVersions[c.host], KubernetesVersion), nil
 }
 
 func (*node) Close() error {

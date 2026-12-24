@@ -1035,6 +1035,10 @@ a.release-log-tag:hover {
   background: var(--success-fg);
 }
 
+.steps-progress-warning .steps-progress-bar {
+  background: var(--warning-fg);
+}
+
 .steps-progress-danger .steps-progress-bar {
   background: var(--danger-fg);
 }
@@ -2974,6 +2978,28 @@ select.input.input-inline {
 .talos-updateAvailable {
   background: var(--warning-bg);
   color: var(--warning-fg);
+}
+
+/* The rollout of a cluster in progress, linking its task. */
+.rollout-summary {
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+.rollout-summary-failed {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.cluster-rollout {
+  display: grid;
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border);
+}
+
+.cluster-rollout .steps-progress {
+  padding: 0;
 }
 
 .chip-link {

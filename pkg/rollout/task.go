@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -25,14 +26,19 @@ import (
 // image. Every node is then rolled out in steps, one after another: a node
 // that is behind is told to upgrade once all nodes are ready and awaited
 // until it runs the new version and schematic, then its config is applied,
-// which also changes its settings and version of Kubernetes, and awaited
-// until it is ready. The plan lists these steps, which the task shows as
-// its progress. Nodes that cannot be reached to apply their config are
-// skipped and their step drifted, which fails the task once the other nodes
-// are rolled out, so that a retry or the next rollout applies it. As the
-// workflow of the task is durable, a rollout that
-// drains the node of the replica running it resumes on another replica,
-// after its last completed step.
+// which also changes its settings, and awaited until it is ready. If the
+// rollout upgrades Kubernetes, the configs keep the images of Kubernetes
+// that the nodes run, which are then upgraded as talosctl upgrade-k8s does:
+// the images are pulled on every node, then every component is upgraded on
+// every node that runs it, each static pod of the control plane on all
+// nodes of the control plane before the next, the API server first, then
+// the kubelets, and awaited until the Kubernetes API reports it as ready.
+// The plan lists these steps, which the task shows as its progress. Nodes
+// that cannot be reached to apply their config are skipped and their step
+// drifted, which fails the task once the other nodes are rolled out, so that
+// a retry or the next rollout applies it. As the workflow of the task is
+// durable, a rollout that drains the node of the replica running it resumes
+// on another replica, after its last completed step.
 type Rollouts struct {
 	opts     Options
 	rollouts *talos.Rollouts
@@ -42,13 +48,16 @@ var _ task.Executor = (*Rollouts)(nil)
 
 // NewRollouts creates the executor of TalosRollout tasks. Tasks is not used.
 func NewRollouts(opts Options) *Rollouts {
-	return &Rollouts{opts: opts, rollouts: &talos.Rollouts{Dial: opts.Dial, PollInterval: opts.PollInterval}}
+	return &Rollouts{opts: opts, rollouts: &talos.Rollouts{
+		Dial: opts.Dial, PollInterval: opts.PollInterval, Kubernetes: opts.Kubernetes, CheckRemoved: opts.CheckRemoved,
+	}}
 }
 
 // Plan implements task.Executor. The plan rolls out the served commit, which
-// titles the task. Clusters without an imported secret bundle or with
-// installers that are not tagged with their version of Talos are invalid, so
-// the task fails without being retried.
+// titles the task. Clusters without an imported secret bundle, with
+// installers that are not tagged with their version of Talos, or with a
+// version of Kubernetes that talosctl upgrade-k8s would refuse to upgrade
+// them to are invalid, so the task fails without being retried.
 func (r *Rollouts) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, error) {
 	snapshot, err := r.opts.Source.Snapshot(ctx)
 	if err != nil {
@@ -61,7 +70,8 @@ func (r *Rollouts) Plan(ctx context.Context, spec task.TaskSpec) (task.Plan, err
 	}
 
 	plan, err := r.rollouts.Plan(ctx, spec.Application, src, bundle)
-	if errors.Is(err, talos.ErrInstallerVersion) {
+	if errors.Is(err, talos.ErrInstallerVersion) || errors.Is(err, talos.ErrKubernetesUnsupported) ||
+		errors.Is(err, talos.ErrKubernetesRemoved) {
 		return task.Plan{}, fmt.Errorf("%w: %w", task.ErrInvalid, err)
 	}
 
@@ -100,14 +110,20 @@ func planUpgrades(plan talos.RolloutPlan) []task.TaskUpgrade {
 
 // The steps that a rollout reports for every node, see planSteps.
 const (
-	stepUpgradeTalos   = "UpgradeTalos"
-	stepWaitForUpgrade = "WaitForUpgrade"
-	stepApplyConfig    = "ApplyConfig"
+	stepUpgradeTalos             = "UpgradeTalos"
+	stepWaitForUpgrade           = "WaitForUpgrade"
+	stepApplyConfig              = "ApplyConfig"
+	stepPullImages               = "PullImages"
+	stepUpgradeAPIServer         = "UpgradeAPIServer"
+	stepUpgradeControllerManager = "UpgradeControllerManager"
+	stepUpgradeScheduler         = "UpgradeScheduler"
+	stepUpgradeKubelet           = "UpgradeKubelet"
 )
 
 // planSteps returns the steps that Execute reports for plan, in the order it
 // starts them: for every node, its upgrade and the wait for it if the node is
-// behind, then the application of its config.
+// behind, then the application of its config, and then the steps of the
+// upgrade of Kubernetes, see kubernetesSteps.
 func planSteps(plan talos.RolloutPlan) []task.TaskStep {
 	steps := make([]task.TaskStep, 0, len(plan.Nodes))
 
@@ -122,7 +138,80 @@ func planSteps(plan talos.RolloutPlan) []task.TaskStep {
 		steps = append(steps, task.TaskStep{Name: stepApplyConfig, Target: node.Label(), Phase: task.TaskStepPhasePending})
 	}
 
+	for _, step := range kubernetesSteps(plan) {
+		steps = append(steps,
+			task.TaskStep{Name: step.planName(), Target: step.node.Label(), Phase: task.TaskStepPhasePending})
+	}
+
 	return steps
+}
+
+// kubernetesStep is a step of the upgrade of Kubernetes of a node: the pull
+// of its images if component is empty, or the upgrade of component.
+type kubernetesStep struct {
+	node      talos.NodeRollout
+	component talos.KubernetesComponent
+}
+
+// kubernetesSteps returns the steps of the upgrade of Kubernetes of plan, if
+// it upgrades Kubernetes, in the order of talosctl upgrade-k8s: the pull of
+// the images of every node, then the upgrade of every component on every
+// node that runs it, see talos.KubernetesComponents.
+func kubernetesSteps(plan talos.RolloutPlan) []kubernetesStep {
+	if !plan.KubernetesUpgrade {
+		return nil
+	}
+
+	steps := make([]kubernetesStep, 0, len(plan.Nodes)*len(talos.KubernetesComponents()))
+
+	for _, node := range plan.Nodes {
+		steps = append(steps, kubernetesStep{node: node})
+	}
+
+	for _, component := range talos.KubernetesComponents() {
+		for _, node := range plan.Nodes {
+			if !component.StaticPod() || node.ControlPlane {
+				steps = append(steps, kubernetesStep{node: node, component: component})
+			}
+		}
+	}
+
+	return steps
+}
+
+// planName returns the name of the step in the plan.
+func (s kubernetesStep) planName() string {
+	switch s.component {
+	case talos.KubeAPIServer:
+		return stepUpgradeAPIServer
+	case talos.KubeControllerManager:
+		return stepUpgradeControllerManager
+	case talos.KubeScheduler:
+		return stepUpgradeScheduler
+	case talos.Kubelet:
+		return stepUpgradeKubelet
+	}
+
+	return stepPullImages
+}
+
+// workflowName returns the name of the step in the workflow, such as
+// kube-apiserver/nuc-0001.
+func (s kubernetesStep) workflowName() string {
+	if s.component == "" {
+		return "pull/" + s.node.Label()
+	}
+
+	return string(s.component) + "/" + s.node.Label()
+}
+
+// skippable reports whether the step may skip its node if it cannot be
+// reached: the pull of the images of a worker, whose kubelet is then left
+// alone, and the upgrade of a kubelet, which no API server is older than
+// once the control plane was upgraded. The control plane is never skipped,
+// as the kubelets would be upgraded with an older API server.
+func (s kubernetesStep) skippable() bool {
+	return s.component == talos.Kubelet || (s.component == "" && !s.node.ControlPlane)
 }
 
 // commitOf returns the commit of revision, titled by the first line of its
@@ -183,9 +272,12 @@ func (r *Rollouts) Execute(
 		return nil
 	}
 
+	drift := func() error { return progress.Drift(ctx, next-1) }
+
 	// The errors of the nodes that could not be reached, which are skipped,
 	// or nil for those that were rolled out, which errors.Join leaves out.
 	drifted := make([]error, 0, len(plan.Nodes))
+	skipped := make(map[string]bool, len(plan.Nodes))
 
 	for _, node := range plan.Nodes {
 		attrs := make([]any, 0, 4) //nolint:mnd // The attributes of a node and its outcome.
@@ -204,17 +296,170 @@ func (r *Rollouts) Execute(
 			return err
 		}
 
-		err = r.apply(ctx, logger, spec, plan, node, attrs, func() error {
-			return progress.Drift(ctx, next-1)
-		})
+		err = r.apply(ctx, logger, spec, plan, node, attrs, drift)
 		if err != nil && !errors.Is(err, task.ErrDrift) {
 			return err
 		}
 
+		skipped[node.Host] = err != nil
 		drifted = append(drifted, err)
 	}
 
-	return errors.Join(drifted...)
+	upgraded, err := r.upgradeKubernetes(ctx, logger, spec, plan, skipped, start, drift)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(append(drifted, upgraded...)...)
+}
+
+// upgradeKubernetes upgrades Kubernetes on the nodes of plan once their
+// configs were applied, in the steps of kubernetesSteps, each started with
+// start. It requires the whole control plane: if a node of it was skipped,
+// every step is drifted with drift, so that a retry upgrades Kubernetes.
+// Steps that skip their node if it cannot be reached are drifted as well,
+// see kubernetesStep.skippable, as are the later steps of a skipped node. It
+// returns the errors of the steps that were drifted, which wrap
+// task.ErrDrift.
+func (r *Rollouts) upgradeKubernetes(
+	ctx workflow.Context,
+	logger *slog.Logger,
+	spec task.TaskSpec,
+	plan talos.RolloutPlan,
+	skipped map[string]bool,
+	start func(talos.NodeRollout) error,
+	drift func() error,
+) ([]error, error) {
+	steps := kubernetesSteps(plan)
+	if len(steps) == 0 {
+		return nil, nil
+	}
+
+	// The errors of the steps that were drifted, or nil, which errors.Join
+	// leaves out.
+	drifted := []error{skipWithoutControlPlane(plan, skipped)}
+
+	for _, step := range steps {
+		err := start(step.node)
+		if err != nil {
+			return nil, err
+		}
+
+		if skipped[step.node.Host] {
+			err := drift()
+			if err != nil {
+				return nil, fmt.Errorf("failed to record drift of %s: %w", step.node.Label(), err)
+			}
+
+			continue
+		}
+
+		err = r.kubernetesStep(ctx, logger, spec, plan, step)
+		if err == nil {
+			continue
+		}
+
+		skipErr := r.skip(ctx, logger, step, err, drift)
+		if skipErr != nil {
+			return nil, skipErr
+		}
+
+		skipped[step.node.Host] = true
+		drifted = append(drifted, fmt.Errorf("%w on %s, retry once it is reachable: %w",
+			task.ErrDrift, step.node.Label(), err))
+	}
+
+	return drifted, nil
+}
+
+// skipWithoutControlPlane skips every node of plan if a node of its control
+// plane was skipped, as Kubernetes is only upgraded with the whole control
+// plane, and returns why, or nil.
+func skipWithoutControlPlane(plan talos.RolloutPlan, skipped map[string]bool) error {
+	if !slices.ContainsFunc(plan.Nodes, func(node talos.NodeRollout) bool {
+		return node.ControlPlane && skipped[node.Host]
+	}) {
+		return nil
+	}
+
+	for _, node := range plan.Nodes {
+		skipped[node.Host] = true
+	}
+
+	return fmt.Errorf("%w: Kubernetes was not upgraded, as a node of the control plane was skipped", task.ErrDrift)
+}
+
+// skip skips the node of step, which failed for err, and records its drift
+// with drift, if the step may skip it and it could not be reached, see
+// kubernetesStep.skippable. Otherwise, it returns err.
+func (r *Rollouts) skip(
+	ctx workflow.Context, logger *slog.Logger, step kubernetesStep, err error, drift func() error,
+) error {
+	if !step.skippable() {
+		return err
+	}
+
+	unreachable, driftErr := r.drift(ctx, "drift/"+step.workflowName(), err, drift)
+	if driftErr != nil {
+		return driftErr
+	}
+
+	if !unreachable {
+		return err
+	}
+
+	logger.WarnContext(ctx, "Skipped unreachable node", slog.String("node", step.node.Label()),
+		slog.String("host", step.node.Host), slog.Any("error", err))
+
+	return nil
+}
+
+// kubernetesStep runs step in a step of the workflow.
+func (r *Rollouts) kubernetesStep(
+	ctx workflow.Context,
+	logger *slog.Logger,
+	spec task.TaskSpec,
+	plan talos.RolloutPlan,
+	step kubernetesStep,
+) error {
+	attrs := make([]any, 0, 5) //nolint:mnd // The attributes of a node, its component and the outcome.
+	attrs = append(attrs, slog.String("pool", step.node.Pool), slog.String("node", step.node.Name),
+		slog.String("host", step.node.Host))
+
+	if step.component == "" {
+		_, err := workflow.Step(ctx, step.workflowName(), func(ctx context.Context) (struct{}, error) {
+			src, bundle, err := r.source(ctx, spec.Application)
+			if err != nil {
+				return struct{}{}, err
+			}
+
+			return struct{}{}, r.rollouts.PullImages(ctx, src, bundle, plan, step.node)
+		})
+		if err != nil {
+			return fmt.Errorf("failed to pull images of Kubernetes on %s: %w", step.node.Label(), err)
+		}
+
+		logger.InfoContext(ctx, "Pulled images of Kubernetes", attrs...)
+
+		return nil
+	}
+
+	applied, err := workflow.Step(ctx, step.workflowName(), func(ctx context.Context) (bool, error) {
+		src, bundle, err := r.source(ctx, spec.Application)
+		if err != nil {
+			return false, err
+		}
+
+		return r.rollouts.UpgradeKubernetes(ctx, src, bundle, plan, step.node, step.component)
+	})
+	if err != nil {
+		return fmt.Errorf("failed to upgrade %s of %s: %w", step.component, step.node.Label(), err)
+	}
+
+	logger.InfoContext(ctx, "Upgraded component of Kubernetes",
+		append(attrs, slog.String("component", string(step.component)), slog.Bool("applied", applied))...)
+
+	return nil
 }
 
 // apply applies the config of node in a step. A node that cannot be reached
@@ -238,9 +483,13 @@ func (r *Rollouts) apply(
 		return r.rollouts.Apply(ctx, src, bundle, plan, node)
 	})
 	if err != nil {
-		driftErr := r.drift(ctx, node, err, drift)
+		unreachable, driftErr := r.drift(ctx, "drift/"+node.Label(), err, drift)
 		if driftErr != nil {
 			return driftErr
+		}
+
+		if !unreachable {
+			return fmt.Errorf("failed to apply config to %s: %w", node.Label(), err)
 		}
 
 		logger.WarnContext(ctx, "Skipped unreachable node", append(attrs, slog.Any("error", err))...)
@@ -253,28 +502,28 @@ func (r *Rollouts) apply(
 	return nil
 }
 
-// drift records with record that the config of node could not be applied
-// for err, or returns err if the node was reachable. Whether it was is
-// recorded in a step, as a resumed workflow replays the error of the failed
-// step of the application without its type.
-func (r *Rollouts) drift(ctx workflow.Context, node talos.NodeRollout, err error, record func() error) error {
-	unreachable, stepErr := workflow.Step(ctx, "drift/"+node.Label(), func(context.Context) (bool, error) {
+// drift records with record that a step failed for err, as its node could
+// not be reached, and reports whether it could not. Whether it could not is
+// recorded in the step called name, as a resumed workflow replays the error
+// of a failed step without its type.
+func (r *Rollouts) drift(ctx workflow.Context, name string, err error, record func() error) (bool, error) {
+	unreachable, stepErr := workflow.Step(ctx, name, func(context.Context) (bool, error) {
 		return errors.Is(err, talos.ErrUnreachable), nil
 	})
 	if stepErr != nil {
-		return fmt.Errorf("failed to record drift of %s: %w", node.Label(), stepErr)
+		return false, fmt.Errorf("failed to record %s: %w", name, stepErr)
 	}
 
 	if !unreachable {
-		return fmt.Errorf("failed to apply config to %s: %w", node.Label(), err)
+		return false, nil
 	}
 
 	stepErr = record()
 	if stepErr != nil {
-		return fmt.Errorf("failed to record drift of %s: %w", node.Label(), stepErr)
+		return false, fmt.Errorf("failed to record %s: %w", name, stepErr)
 	}
 
-	return nil
+	return true, nil
 }
 
 // upgrade upgrades a node of plan in a step that tells it to upgrade and a

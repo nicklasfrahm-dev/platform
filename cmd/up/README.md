@@ -856,6 +856,15 @@ for known vulnerabilities, which the artifact page and the API
   pulling them again. SBOMs only depend on an image and are written once.
 - **Events:** A replica that saved scans publishes `scan.completed.v1`, on
   which every replica renders the artifact pages again.
+- **Scanning:** With `UP_SCAN_ENABLED`, the replica that holds an advisory lock
+  of the database scans in the background every `UP_SCAN_INTERVAL` and when
+  the artifacts were refreshed. It embeds [Trivy](https://trivy.dev) as a
+  library, keeps its vulnerability database in `UP_SCAN_DIR` and analyzes one
+  layer at a time. Images are analyzed once and rescanned from their cached
+  analysis whenever the database was updated, every few hours.
+- **Builds:** Only builds with the `scanner` tag, such as the image, link
+  Trivy, which doubles the size of the binary. The CLI of the releases leaves
+  it out, which `TestCLIWithoutScanner` checks.
 
 ### API resources
 
@@ -962,6 +971,10 @@ discovers the issuer on startup and fails to start if it cannot reach it.
 | `UP_SECRET_MANAGER_INFISICAL_AUDIENCE`        | `infisical`                                        | Audience of the requested token.                          |
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_ID`       |                                                    | Universal Auth client ID, without an identity ID.         |
 | `UP_SECRET_MANAGER_INFISICAL_CLIENT_SECRET`   |                                                    | Universal Auth client secret.                             |
+| `UP_SCAN_ENABLED`                             | `false`                                            | Scan images, in builds with the `scanner` tag.            |
+| `UP_SCAN_DIR`                                 | `/var/lib/up/scan`                                 | Files of the scanner, such as its database.               |
+| `UP_SCAN_INTERVAL`                            | `30m`                                              | Interval of the scans of the images.                      |
+| `UP_SCAN_MAX_IMAGE_SIZE`                      | `2Gi`                                              | Compressed size of the largest image scanned.             |
 
 Tracing is configured with the standard
 [OpenTelemetry environment variables](https://opentelemetry.io/docs/specs/otel/configuration/sdk-environment-variables/).

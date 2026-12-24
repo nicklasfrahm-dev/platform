@@ -11,10 +11,11 @@ RUN go mod download
 
 COPY . .
 
-# The git tag of the release, which is shown in the UI.
+# The git tag of the release, which is shown in the UI. The image links the
+# vulnerability scanner, which the CLI of the releases leaves out.
 ARG VERSION
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-  go build -trimpath \
+  go build -trimpath -tags scanner \
   -ldflags="-s -w -X github.com/nicklasfrahm-dev/platform/pkg/version.tag=${VERSION}" \
   -o /out/up ./cmd/up
 

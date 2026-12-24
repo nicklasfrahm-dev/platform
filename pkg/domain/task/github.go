@@ -148,10 +148,19 @@ type marker struct {
 	Target string `json:"target,omitempty"`
 }
 
+// legacyTalosRelease is the type of the TalosRelease tasks of earlier
+// releases, which the markers of their pull requests still name.
+const legacyTalosRelease TaskType = "PatchUpgrade"
+
 // spec returns the spec of the task of the marker.
 func (m marker) spec() TaskSpec {
+	taskType := m.Type
+	if taskType == legacyTalosRelease {
+		taskType = TalosRelease
+	}
+
 	return TaskSpec{
-		Type:        m.Type,
+		Type:        taskType,
 		Application: cmp.Or(m.Application, m.Target),
 		Version:     m.Version,
 		Targets:     m.Targets,

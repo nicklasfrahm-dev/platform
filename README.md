@@ -194,7 +194,7 @@ Current patches:
 - [`nicklasfrahm-dev/sbc-amlogic`](./patches/nicklasfrahm-dev/sbc-amlogic) is a Talos overlay for the Hardkernel ODROID-C4. It builds flashable Talos disk images and publishes the matching installer image to `ghcr.io/nicklasfrahm-dev/images/talos-installer/odroid-c4`.
 - [`nicklasfrahm-dev/sbc-rockchip`](./patches/nicklasfrahm-dev/sbc-rockchip) is a Talos overlay for the FriendlyElec NanoPi R5S. It builds an installer SD card that installs Talos to the NVMe and publishes the matching installer image to `ghcr.io/nicklasfrahm-dev/images/talos-installer/nanopi-r5s`.
 
-Both build against the Talos release in [`patches/nicklasfrahm-dev/talos.json`](./patches/nicklasfrahm-dev/talos.json), which up's `PatchUpgrade` task keeps current.
+Both build against the Talos release in [`patches/nicklasfrahm-dev/talos.json`](./patches/nicklasfrahm-dev/talos.json), which up's `TalosRelease` task keeps current.
 
 See [`patches/README.md`](./patches/README.md) for the full conventions.
 

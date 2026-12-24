@@ -2144,7 +2144,7 @@ func taskTarget(t task.Task) templ.Component {
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
 			}
-		case task.PatchUpgrade:
+		case task.TalosRelease:
 			templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 112, "<span class=\"mono\">")
 			if templ_7745c5c3_Err != nil {
 				return templ_7745c5c3_Err
@@ -2561,7 +2561,7 @@ func taskSummary(t task.Task) string {
 		return "Upgrade Kubernetes of " + t.Spec.Application
 	case t.Spec.Type == task.TalosUpgrade:
 		return "Upgrade Talos of " + t.Spec.Application
-	case t.Spec.Type == task.PatchUpgrade:
+	case t.Spec.Type == task.TalosRelease:
 		return "Upgrade Talos of the " + t.Spec.Application + " patches"
 	case t.Spec.Type == task.RegistryCleanup && len(services) == 0:
 		return "Clean up the registry"

@@ -29,6 +29,8 @@ const (
 	imageTag = "image.tag"
 	// pinnedVersion is a version that a release pins.
 	pinnedVersion = "1.0.0"
+	// organization is the organization under patches/ of TalosRelease tasks.
+	organization = "nicklasfrahm-dev"
 )
 
 var errBoom = errors.New("boom")
@@ -451,14 +453,14 @@ func createErrorTests() []createErrorTest {
 			name:  "patch upgrade with targets",
 			store: &fakeStore{},
 			spec: task.TaskSpec{
-				Type: task.PatchUpgrade, Application: "nicklasfrahm-dev", Targets: []task.TaskTarget{{Service: target}},
+				Type: task.TalosRelease, Application: organization, Targets: []task.TaskTarget{{Service: target}},
 			},
 			err: task.ErrInvalid,
 		},
 		{
 			name:  "patch upgrade with version",
 			store: &fakeStore{},
-			spec:  task.TaskSpec{Type: task.PatchUpgrade, Application: "nicklasfrahm-dev", Version: pinnedVersion},
+			spec:  task.TaskSpec{Type: task.TalosRelease, Application: organization, Version: pinnedVersion},
 			err:   task.ErrInvalid,
 		},
 	}

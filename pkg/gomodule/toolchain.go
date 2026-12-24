@@ -78,6 +78,19 @@ func NewToolchain(cacheDir string, opts ...Option) (*Toolchain, error) {
 // as go get and go mod tidy do, and vendors it, as buildGoModule does, to
 // compute its vendorHash. src is left unchanged.
 func (t *Toolchain) Upgrade(ctx context.Context, src fs.FS, module, version string) (Upgrade, error) {
+	return t.upgrade(ctx, src, module, version, true)
+}
+
+// Require requires module at version in the module whose files src holds,
+// as go get and go mod tidy do, for modules that Nix does not build, which
+// have no vendorHash. src is left unchanged.
+func (t *Toolchain) Require(ctx context.Context, src fs.FS, module, version string) (Upgrade, error) {
+	return t.upgrade(ctx, src, module, version, false)
+}
+
+// upgrade requires module at version in a copy of src and, if vendor is set,
+// computes the vendorHash of the copy.
+func (t *Toolchain) upgrade(ctx context.Context, src fs.FS, module, version string, vendor bool) (Upgrade, error) {
 	workDir, err := os.MkdirTemp("", "gomodule-")
 	if err != nil {
 		return Upgrade{}, fmt.Errorf("failed to create work directory: %w", err)
@@ -95,7 +108,10 @@ func (t *Toolchain) Upgrade(ctx context.Context, src fs.FS, module, version stri
 	commands := [][]string{
 		{"get", module + "@" + version},
 		{"mod", "tidy"},
-		{"mod", "vendor", "-o", filepath.Join(workDir, vendorDir)},
+	}
+
+	if vendor {
+		commands = append(commands, []string{"mod", "vendor", "-o", filepath.Join(workDir, vendorDir)})
 	}
 
 	for _, args := range commands {
@@ -113,6 +129,10 @@ func (t *Toolchain) Upgrade(ctx context.Context, src fs.FS, module, version stri
 	goSum, err := os.ReadFile(filepath.Join(moduleDir, goSumFile)) //nolint:gosec // The copy made above.
 	if err != nil {
 		return Upgrade{}, fmt.Errorf("failed to read upgraded %s: %w", goSumFile, err)
+	}
+
+	if !vendor {
+		return Upgrade{GoMod: goMod, GoSum: goSum}, nil
 	}
 
 	vendorHash, err := nix.HashPath(filepath.Join(workDir, vendorDir))

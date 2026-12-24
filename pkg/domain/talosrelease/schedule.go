@@ -1,4 +1,4 @@
-package patch
+package talosrelease
 
 import (
 	"context"
@@ -23,12 +23,12 @@ type StatusSource interface {
 	Status(ctx context.Context, organization string) (Status, error)
 }
 
-// TaskCreator creates the PatchUpgrade tasks, see task.Service.
+// TaskCreator creates the TalosRelease tasks, see task.Service.
 type TaskCreator interface {
 	CreateOnce(ctx context.Context, name string, spec task.TaskSpec) (task.Task, error)
 }
 
-// Scheduler creates the PatchUpgrade task of every organization whose
+// Scheduler creates the TalosRelease task of every organization whose
 // patches a newer stable Talos release is out for, without anyone asking
 // for it.
 type Scheduler struct {

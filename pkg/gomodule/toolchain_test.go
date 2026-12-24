@@ -138,6 +138,27 @@ func TestToolchainUpgrade(t *testing.T) {
 	}
 }
 
+func TestToolchainRequire(t *testing.T) {
+	t.Parallel()
+
+	latest, err := newToolchain(t).Require(t.Context(), mainModule(), depPath, depLatest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(latest.GoMod), depPath+" "+depLatest) {
+		t.Errorf("got go.mod\n%s\nwant it to require %s %s", latest.GoMod, depPath, depLatest)
+	}
+
+	if !strings.Contains(string(latest.GoSum), depPath+" "+depLatest+" h1:") {
+		t.Errorf("got go.sum\n%s\nwant a hash of %s %s", latest.GoSum, depPath, depLatest)
+	}
+
+	if latest.VendorHash != "" {
+		t.Errorf("got vendorHash %q, want none", latest.VendorHash)
+	}
+}
+
 func TestToolchainUpgradeUnknownVersion(t *testing.T) {
 	t.Parallel()
 

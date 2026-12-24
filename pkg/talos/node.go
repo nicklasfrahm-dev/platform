@@ -113,7 +113,7 @@ func (n *clientNode) ApplyConfiguration(ctx context.Context, config []byte) erro
 }
 
 func (n *clientNode) MachineStatus(ctx context.Context) (MachineStatus, error) {
-	status, err := safe.StateGet[*runtime.MachineStatus](n.target(ctx), n.client.COSI,
+	status, err := safe.StateGet[*runtime.MachineStatus](n.target(ctx), n.client.State(),
 		runtime.NewMachineStatus().Metadata())
 	if err != nil {
 		return MachineStatus{}, fmt.Errorf("failed to get machine status: %w", err)
@@ -171,7 +171,7 @@ func (n *clientNode) Version(ctx context.Context) (string, error) {
 // Schematic returns the version of the extension that the image factory adds
 // to the images it builds, which is their schematic.
 func (n *clientNode) Schematic(ctx context.Context) (string, error) {
-	statuses, err := safe.StateListAll[*runtime.ExtensionStatus](n.target(ctx), n.client.COSI)
+	statuses, err := safe.StateListAll[*runtime.ExtensionStatus](n.target(ctx), n.client.State())
 	if err != nil {
 		return "", fmt.Errorf("failed to get extensions: %w", err)
 	}

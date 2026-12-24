@@ -1,7 +1,8 @@
-// Package patch implements the patch domain: the Talos release that the
-// overlays under patches/ build against, pinned in a talos.json per
-// organization, and the PatchUpgrade tasks that keep it current.
-package patch
+// Package talosrelease implements the Talos release domain: the Talos
+// release that the overlays under patches/ build against, pinned in a
+// talos.json per organization, and the TalosRelease tasks that adopt newer
+// releases for it and the talos/pkg/machinery of the root module.
+package talosrelease
 
 import (
 	"bytes"
@@ -15,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/mod/semver"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/configuration"
@@ -25,7 +27,8 @@ const (
 	// TalosRepository is the Git repository whose tags are Talos releases.
 	TalosRepository = "https://github.com/siderolabs/talos"
 	// MachineryModule is the Go module of Talos that the overlay installers
-	// require, which is released with every release of Talos.
+	// and the root module require, which is released with every release of
+	// Talos.
 	MachineryModule = "github.com/siderolabs/talos/pkg/machinery"
 
 	// patchesDir contains one directory per organization.
@@ -33,8 +36,8 @@ const (
 	// versionsFile pins the Talos release of the overlays of an
 	// organization.
 	versionsFile = "talos.json"
-	// goModFile and goSumFile are the files of an installer module that
-	// an upgrade changes.
+	// goModFile and goSumFile are the files of an installer module or the
+	// root module that an upgrade changes.
 	goModFile = "go.mod"
 	goSumFile = "go.sum"
 )
@@ -67,10 +70,11 @@ type PkgsSource interface {
 	PkgsVersion(ctx context.Context, talosVersion string) (string, error)
 }
 
-// ModuleUpgrader requires a module at a version in a Go module and computes
-// its vendorHash, see gomodule.Toolchain.
+// ModuleUpgrader requires a module at a version in a Go module, computing
+// its vendorHash with Upgrade or not with Require, see gomodule.Toolchain.
 type ModuleUpgrader interface {
 	Upgrade(ctx context.Context, src fs.FS, module, version string) (gomodule.Upgrade, error)
+	Require(ctx context.Context, src fs.FS, module, version string) (gomodule.Upgrade, error)
 }
 
 // Versions is a talos.json: the Talos release that the overlays of an
@@ -105,6 +109,9 @@ type Upgrade struct {
 	// From and To are the talos.json before and after the upgrade.
 	From Versions
 	To   Versions
+	// RootMachinery is the talos/pkg/machinery that the root module required
+	// before the upgrade, or empty if the upgrade leaves it unchanged.
+	RootMachinery string
 	// Files maps the paths of the changed files to their new content.
 	Files map[string][]byte
 }
@@ -178,8 +185,8 @@ func (s *Service) Status(ctx context.Context, organization string) (Status, erro
 // PlanUpgrade plans the upgrade of the patches of organization to the latest
 // stable Talos release: its talos.json pins the release, its pkgs version
 // and the vendorHash of every installer module, which requires the
-// talos/pkg/machinery of the release. It returns ErrUpToDate if no newer
-// release is out.
+// talos/pkg/machinery of the release, as does the root module. It returns
+// ErrUpToDate if no newer release is out.
 func (s *Service) PlanUpgrade(ctx context.Context, organization string) (Upgrade, error) {
 	snapshot, err := s.config.Snapshot(ctx)
 	if err != nil {
@@ -226,6 +233,11 @@ func (s *Service) PlanUpgrade(ctx context.Context, organization string) (Upgrade
 		}
 	}
 
+	err = s.upgradeRoot(ctx, snapshot.FS, &upgrade)
+	if err != nil {
+		return Upgrade{}, err
+	}
+
 	content, err := encodeVersions(upgrade.To)
 	if err != nil {
 		return Upgrade{}, err
@@ -253,18 +265,68 @@ func (s *Service) upgradeModule(ctx context.Context, fsys fs.FS, upgrade *Upgrad
 
 	upgrade.To.VendorHashes[dir] = result.VendorHash
 
+	addChanged(upgrade.Files, fsys, moduleDir, result)
+
+	return nil
+}
+
+// upgradeRoot requires the talos/pkg/machinery of upgrade.To in the root
+// module, which up is built from, so that its compatibility matrix knows
+// which upgrades the release supports. The root module is left unchanged if
+// it does not require talos/pkg/machinery or already requires the release or
+// a newer one.
+func (s *Service) upgradeRoot(ctx context.Context, fsys fs.FS, upgrade *Upgrade) error {
+	content, err := fs.ReadFile(fsys, goModFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return fmt.Errorf("failed to read %s: %w", goModFile, err)
+	}
+
+	file, err := modfile.ParseLax(goModFile, content, nil)
+	if err != nil {
+		return fmt.Errorf("failed to parse %s: %w", goModFile, err)
+	}
+
+	current := ""
+
+	for _, require := range file.Require {
+		if require.Mod.Path == MachineryModule {
+			current = require.Mod.Version
+		}
+	}
+
+	if current == "" || semver.Compare(current, upgrade.To.TalosVersion) >= 0 {
+		return nil
+	}
+
+	result, err := s.modules.Require(ctx, fsys, MachineryModule, upgrade.To.TalosVersion)
+	if err != nil {
+		return fmt.Errorf("failed to upgrade %s in the root module: %w", MachineryModule, err)
+	}
+
+	upgrade.RootMachinery = current
+
+	addChanged(upgrade.Files, fsys, ".", result)
+
+	return nil
+}
+
+// addChanged adds the go.mod and go.sum of the upgraded module in dir that
+// differ from those in fsys to files.
+func addChanged(files map[string][]byte, fsys fs.FS, dir string, result gomodule.Upgrade) {
 	for name, content := range map[string][]byte{goModFile: result.GoMod, goSumFile: result.GoSum} {
-		file := path.Join(moduleDir, name)
+		file := path.Join(dir, name)
 
 		current, err := fs.ReadFile(fsys, file)
 		if err == nil && bytes.Equal(current, content) {
 			continue
 		}
 
-		upgrade.Files[file] = content
+		files[file] = content
 	}
-
-	return nil
 }
 
 // latestTalos returns the latest stable Talos release.

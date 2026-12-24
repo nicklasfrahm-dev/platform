@@ -1,0 +1,214 @@
+{{- $pki := .Values.pki }}
+{{- if or $pki.caPools $pki.jwtPools }}
+{{- $name := printf "%s-pki" .Release.Name }}
+{{- $issuer := printf "%s-selfsigned" .Release.Name }}
+{{- range $pool, $config := merge (dict) $pki.caPools $pki.jwtPools }}
+{{- if not (has $config.active $config.keys) }}
+{{- fail (printf "pki pool %s: active key %q is not one of its keys %v" $pool $config.active $config.keys) }}
+{{- end }}
+{{- end }}
+# Every CA of a pool is issued by itself.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $issuer | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+spec:
+  selfSigned: {}
+{{- range $pool, $config := merge (dict) $pki.caPools $pki.jwtPools }}
+{{- $ca := hasKey $pki.caPools $pool }}
+{{- range $key := $config.keys }}
+---
+# Renewals keep the key and the subject, so certificates and JWTs that it
+# signed stay valid.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ printf "%s-%s" $pool $key | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  secretName: {{ printf "%s-%s" $pool $key | quote }}
+  commonName: {{ printf "%s %s" $pool $key | quote }}
+  isCA: {{ $ca }}
+  usages:
+    - digital signature
+    {{- if $ca }}
+    - cert sign
+    {{- end }}
+  duration: {{ $pki.duration | quote }}
+  renewBefore: {{ $pki.renewBefore | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+    encoding: PKCS8
+    rotationPolicy: Never
+  issuerRef:
+    kind: Issuer
+    name: {{ $issuer | quote }}
+{{- end }}
+{{- end }}
+---
+# Reads the certificates of cert-manager in the namespace, so that the
+# ExternalSecrets below render them into pools.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $name | quote }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name | quote }}
+    namespace: {{ .Release.Namespace | quote }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" . | nindent 4 }}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: {{ .Release.Namespace | quote }}
+      server:
+        url: https://kubernetes.default.svc
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: {{ $name | quote }}
+{{- range $pool, $config := $pki.caPools }}
+{{- $cas := list }}
+{{- range $key := $config.keys }}
+{{- $cas = append $cas (printf `{"ID":%q,"SigningKeyPKCS8":"%s","RootCertificateDER":"%s"}` $key (include "kagent-umbrella.pemBody" (list (printf "%s-key" $key) "PRIVATE KEY")) (include "kagent-umbrella.pemBody" (list (printf "%s-crt" $key) "CERTIFICATE"))) }}
+{{- end }}
+---
+# The CA pool of Substrate, which trusts every CA and signs with the active
+# one, and the active CA as a TLS key pair.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $pool | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  refreshInterval: {{ $pki.refreshInterval | quote }}
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ $name | quote }}
+  target:
+    name: {{ $pool | quote }}
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      type: kubernetes.io/tls
+      data:
+        pool: {{ printf `{"CAs":[%s],"ActiveForSigning":%q}` (join "," $cas) $config.active | quote }}
+        tls.crt: {{ printf "{{ index . %q }}" (printf "%s-crt" $config.active) | quote }}
+        tls.key: {{ printf "{{ index . %q }}" (printf "%s-key" $config.active) | quote }}
+  data:
+    {{- range $key := $config.keys }}
+    {{- range $file := list "crt" "key" }}
+    - secretKey: {{ printf "%s-%s" $key $file | quote }}
+      remoteRef:
+        key: {{ printf "%s-%s" $pool $key | quote }}
+        property: {{ printf "tls.%s" $file | quote }}
+    {{- end }}
+    {{- end }}
+{{- end }}
+{{- range $pool, $config := $pki.jwtPools }}
+{{- $authorities := list }}
+{{- range $key := $config.keys }}
+{{- $authorities = append $authorities (printf `{"ID":%q,"Algorithm":"ES384","SigningKeyPKCS8":"%s"}` $key (include "kagent-umbrella.pemBody" (list (printf "%s-key" $key) "PRIVATE KEY"))) }}
+{{- end }}
+---
+# The JWT authority pool of Substrate, which trusts every key and signs with
+# the active one.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $pool | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  refreshInterval: {{ $pki.refreshInterval | quote }}
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ $name | quote }}
+  target:
+    name: {{ $pool | quote }}
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        pool: {{ printf `{"Authorities":[%s],"ActiveForSigning":%q}` (join "," $authorities) $config.active | quote }}
+  data:
+    {{- range $key := $config.keys }}
+    - secretKey: {{ printf "%s-key" $key | quote }}
+      remoteRef:
+        key: {{ printf "%s-%s" $pool $key | quote }}
+        property: tls.key
+    {{- end }}
+{{- end }}
+{{- range $secret, $pool := $pki.caCertificates }}
+{{- $config := required (printf "pki.caCertificates.%s: %s is not a CA pool" $secret $pool) (get $pki.caPools $pool) }}
+{{- $roots := list }}
+{{- range $key := $config.keys }}
+{{- $roots = append $roots (printf "{{ index . %q }}" (printf "%s-crt" $key)) }}
+{{- end }}
+---
+# The root certificates of every CA of a CA pool.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ $secret | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  refreshInterval: {{ $pki.refreshInterval | quote }}
+  secretStoreRef:
+    kind: SecretStore
+    name: {{ $name | quote }}
+  target:
+    name: {{ $secret | quote }}
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        ca.crt: {{ join "" $roots | quote }}
+  data:
+    {{- range $key := $config.keys }}
+    - secretKey: {{ printf "%s-crt" $key | quote }}
+      remoteRef:
+        key: {{ printf "%s-%s" $pool $key | quote }}
+        property: tls.crt
+    {{- end }}
+{{- end }}
+{{- end }}

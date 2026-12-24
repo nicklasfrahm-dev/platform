@@ -1,0 +1,47 @@
+# The database of Agent Substrate, with the roles, logins and schema of
+# pkg/postgressetup/setup.sql of Substrate. The postgresLogins of the substrate
+# release generate the passwords and connection strings of the logins, which
+# ate-api-server reads. ate-system denies ingress by default, see
+# postgresNetworkPolicy of the substrate release.
+cluster:
+  cluster:
+    initdb:
+      database: substrate
+      owner: substrate
+      postInitApplicationSQL:
+        - CREATE ROLE substrate_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+        - CREATE ROLE substrate_readwrite NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION
+        - CREATE SCHEMA substrate AUTHORIZATION substrate_owner
+        - REVOKE CREATE ON SCHEMA public FROM PUBLIC
+        - REVOKE ALL ON SCHEMA substrate FROM PUBLIC
+        - GRANT USAGE ON SCHEMA substrate TO substrate_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO substrate_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO substrate_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT EXECUTE ON ROUTINES TO substrate_readwrite
+        - ALTER DEFAULT PRIVILEGES FOR ROLE substrate_owner IN SCHEMA substrate GRANT USAGE ON TYPES TO substrate_readwrite
+    roles:
+      - name: substrate_owner_user
+        ensure: present
+        login: true
+        inherit: false
+        inRoles:
+          - substrate_owner
+        passwordSecret:
+          name: substrate-postgres-owner
+      - name: substrate_readwrite_user
+        ensure: present
+        login: true
+        inherit: false
+        inRoles:
+          - substrate_readwrite
+        passwordSecret:
+          name: substrate-postgres-readwrite
+    instances: 2
+    storage:
+      size: 5Gi
+    resources:
+      requests:
+        cpu: 50m
+        memory: 512Mi
+      limits:
+        memory: 512Mi

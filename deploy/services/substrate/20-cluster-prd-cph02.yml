@@ -1,0 +1,24 @@
+# Snapshots go to the Ceph object store, with the credentials of the bucket
+# claim, which is the Secret ate-snapshots. substrate-atelet reads them, too.
+snapshotBucket:
+  enabled: true
+
+substrate:
+  objectStorePlugin:
+    extraEnv:
+      - name: AWS_ENDPOINT_URL
+        value: http://rook-ceph-rgw-ceph-objectstore.platform.svc:80
+      - name: AWS_REGION
+        value: us-east-1
+      - name: AWS_S3_USE_PATH_STYLE
+        value: "true"
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef:
+            name: ate-snapshots
+            key: AWS_ACCESS_KEY_ID
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: ate-snapshots
+            key: AWS_SECRET_ACCESS_KEY

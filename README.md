@@ -39,6 +39,7 @@ Each directory in [`charts/`](./charts) is one chart. Most are thin umbrella cha
 | `envoy-gateway`        | Envoy Gateway                                                                                            |
 | `gateway`              | A Kubernetes Gateway for ingress traffic                                                                 |
 | `grafana`              | Grafana                                                                                                  |
+| `kagent`               | kagent AI agents on Agent Substrate, which runs them in gVisor sandboxes                                 |
 | `keda`                 | KEDA event-driven autoscaling, with an HA in-memory Prometheus for label-discovered scaling metrics      |
 | `kraut`                | Kubernetes-native DHCP server for Talos nodes, with its `metal.nicklasfrahm.dev` CRDs                    |
 | `kserve`               | KServe model serving                                                                                     |

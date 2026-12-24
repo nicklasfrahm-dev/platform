@@ -2,6 +2,7 @@ package task_test
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 	"testing"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/cloudevents/sdk-go/v2/event"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/meta"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 const (
@@ -285,6 +287,54 @@ func TestSyncInterval(t *testing.T) {
 
 		if got := onlyTask(t, service); got.Status.Phase != want {
 			t.Fatalf("got phase %s %s after the first sync, want %s", got.Status.Phase, elapsed, want)
+		}
+	}
+}
+
+// TestSyncAutoMergeOfWorkflow checks that auto-merge enabled by hand on the
+// pull request of a task whose workflow ended stays recorded, although the
+// workflow reports the pull request as it opened it.
+func TestSyncAutoMergeOfWorkflow(t *testing.T) {
+	t.Parallel()
+
+	store := &fakeStore{}
+	engine := workflow.NewMemory()
+
+	service, err := task.NewService(store, task.NewMemoryRecords(), task.Drivers{task.ChartUpgrade: fakeDriver{}},
+		engine, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	created, err := service.Create(t.Context(), upgradeSpec(target))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitForWorkflow(t, engine, workflow.StateSucceeded)
+
+	recorded, err := service.Get(t.Context(), created.Metadata.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	listed := withAutoMerge(recorded)
+	listed.Status.UpdatedAt = created.Status.CreatedAt
+
+	store.mu.Lock()
+	store.tasks = []task.Task{listed}
+	store.mu.Unlock()
+
+	for sync := range 2 {
+		service.SetClock(func() time.Time { return time.Now().Add(time.Duration(sync) * time.Hour) })
+
+		err = service.Sync(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := onlyTask(t, service); !got.Status.PullRequest.AutoMerge {
+			t.Fatalf("got no auto-merge after sync %d, want it", sync+1)
 		}
 	}
 }

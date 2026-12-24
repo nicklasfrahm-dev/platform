@@ -267,7 +267,8 @@ const upgradeInstaller = "factory.example.com/installer:v1.14.8"
 // of Talos than its node runs.
 func upgradeRepository() fstest.MapFS {
 	fsys := repository()
-	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\n")}
+	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\nkubernetesVersion: " +
+		talostest.KubernetesVersion + "\n")}
 	fsys["clusters/cph02/patches/10-role-cp-install.yaml"] = &fstest.MapFile{
 		Data: []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: " + upgradeInstaller + "\n"),
 	}
@@ -334,19 +335,25 @@ func newRollouts(nodes *talostest.Nodes, bundles staticBundles) *rollout.Rollout
 		Source:       &staticSource{fsys: upgradeRepository()},
 		Bundles:      bundles,
 		Dial:         nodes.Dialer,
+		Kubernetes:   nodes.Kubernetes,
+		CheckRemoved: nodes.CheckRemoved,
+		Manifests:    nodes.SyncManifests,
 		PollInterval: time.Millisecond,
 		Logger:       slog.New(slog.DiscardHandler),
 	})
 }
 
 // rolloutExecuteTest is a rollout of the node a of cph02, the steps that it
-// plans and executes, and the upgrades that it requests.
+// plans and executes, what the plan upgrades, the upgrades that it requests
+// and how many configs it applies to a, once unless set.
 type rolloutExecuteTest struct {
-	name          string
-	nodes         *talostest.Nodes
-	wantPlanSteps []task.TaskStep
-	wantSteps     []string
-	wantUpgrades  []string
+	name             string
+	nodes            *talostest.Nodes
+	wantPlanSteps    []task.TaskStep
+	wantPlanUpgrades []task.TaskUpgrade
+	wantSteps        []string
+	wantUpgrades     []string
+	wantApplied      int
 }
 
 // pendingNodeSteps returns the pending steps called names of the node a.
@@ -362,17 +369,38 @@ func pendingNodeSteps(names ...string) []task.TaskStep {
 func rolloutExecuteTests() []rolloutExecuteTest {
 	return []rolloutExecuteTest{
 		{
-			name:          "node behind",
-			nodes:         &talostest.Nodes{},
-			wantPlanSteps: pendingNodeSteps("UpgradeTalos", "WaitForUpgrade", "ApplyConfig"),
-			wantSteps:     []string{"start/0", "upgrade/a", "start/1", "upgraded/a", "start/2", "apply/a"},
-			wantUpgrades:  []string{cph02Host + " upgrade " + upgradeInstaller},
+			name:             "node behind",
+			nodes:            &talostest.Nodes{},
+			wantPlanSteps:    pendingNodeSteps("UpgradeTalos", "WaitForUpgrade", "ApplyConfig"),
+			wantPlanUpgrades: []task.TaskUpgrade{task.TaskUpgradeTalos},
+			wantSteps:        []string{start0, "upgrade/a", start1, "upgraded/a", "start/2", applyA},
+			wantUpgrades:     []string{cph02Host + " upgrade " + upgradeInstaller},
 		},
 		{
 			name:          "node up to date",
 			nodes:         &talostest.Nodes{Versions: map[string]string{cph02Host: "v1.14.8"}},
 			wantPlanSteps: pendingNodeSteps("ApplyConfig"),
-			wantSteps:     []string{"start/0", "apply/a"},
+			wantSteps:     []string{start0, applyA},
+		},
+		{
+			name: "kubelet behind",
+			nodes: &talostest.Nodes{
+				Versions:           map[string]string{cph02Host: "v1.14.8"},
+				KubernetesVersions: map[string]string{cph02Host: olderKubernetes},
+			},
+			// The config keeps the images of Kubernetes, which are then
+			// upgraded one component after another, as talosctl upgrade-k8s
+			// does.
+			wantPlanSteps: append(pendingNodeSteps("ApplyConfig", "PullImages", "UpgradeAPIServer",
+				"UpgradeControllerManager", "UpgradeScheduler", "UpgradeKubelet"),
+				task.TaskStep{Name: "SyncManifests", Target: cph02, Phase: task.TaskStepPhasePending}),
+			wantPlanUpgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes},
+			wantSteps: []string{
+				start0, applyA, start1, "pull/a", "start/2", "kube-apiserver/a", "start/3",
+				"kube-controller-manager/a", "start/4", "kube-scheduler/a", "start/5", "kubelet/a", "start/6",
+				"manifests/" + cph02,
+			},
+			wantApplied: 5,
 		},
 	}
 }
@@ -401,6 +429,10 @@ func TestRolloutsExecute(t *testing.T) {
 				t.Fatalf("got plan steps %+v, want %+v", plan.Steps, test.wantPlanSteps)
 			}
 
+			if !slices.Equal(plan.Upgrades, test.wantPlanUpgrades) {
+				t.Fatalf("got plan upgrades %q, want %q", plan.Upgrades, test.wantPlanUpgrades)
+			}
+
 			ctx := &stepContext{Context: t.Context()}
 
 			err = rollouts.Execute(ctx, spec, plan.Data, stepProgress{ctx: ctx})
@@ -416,8 +448,9 @@ func TestRolloutsExecute(t *testing.T) {
 				t.Fatalf("got upgrades %q, want %q", got, test.wantUpgrades)
 			}
 
-			if applied := test.nodes.AppliedHosts(); !slices.Equal(applied, []string{cph02Host}) {
-				t.Fatalf("got configs applied to %q, want %s", applied, cph02Host)
+			if applied := test.nodes.AppliedHosts(); !slices.Equal(applied,
+				slices.Repeat([]string{cph02Host}, max(test.wantApplied, 1))) {
+				t.Fatalf("got configs applied to %q, want %d to %s", applied, max(test.wantApplied, 1), cph02Host)
 			}
 		})
 	}
@@ -479,6 +512,11 @@ func TestRolloutsPlanInvalid(t *testing.T) {
 	untagged["clusters/cph02/patches/10-role-cp-install.yaml"] = &fstest.MapFile{
 		Data: []byte("apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: example/installer:v1.14.7\n"),
 	}
+	// Talos 1.14 does not support Kubernetes 1.38.
+	unsupported := upgradeRepository()
+	unsupported[cph02Meta] = &fstest.MapFile{
+		Data: []byte(meta(cph02, cph02Host) + "talosVersion: v1.14.8\nkubernetesVersion: v1.38.0\n"),
+	}
 
 	tests := []struct {
 		name    string
@@ -487,6 +525,9 @@ func TestRolloutsPlanInvalid(t *testing.T) {
 		bundles staticBundles
 	}{
 		{name: "installer not tagged", cluster: cph02, fsys: untagged, bundles: staticBundles{
+			bundles: map[string]string{cph02: bundle},
+		}},
+		{name: "kubernetes unsupported", cluster: cph02, fsys: unsupported, bundles: staticBundles{
 			bundles: map[string]string{cph02: bundle},
 		}},
 		{name: "no secret bundle", cluster: cph02, fsys: upgradeRepository()},
@@ -534,7 +575,13 @@ const (
 	driftHost    = "10.0.20.2"
 	driftVersion = "v1.14.8"
 	start0       = "start/0"
+	start1       = "start/1"
 	applyA       = "apply/a"
+	applyB       = "apply/b"
+	driftA       = "drift/a"
+	// olderKubernetes is older than the version of Kubernetes of
+	// upgradeRepository.
+	olderKubernetes = "v1.37.2"
 )
 
 // driftRepository is upgradeRepository with the nodes a and b of cph02,
@@ -553,28 +600,93 @@ func driftRepository() fstest.MapFS {
 // which a fails, the steps that it executes, whether it drifts and the hosts
 // that configs are applied to.
 type rolloutDriftTest struct {
-	name        string
-	nodes       *talostest.Nodes
+	name  string
+	nodes *talostest.Nodes
+	// repository is driftRepository unless set.
+	repository  fstest.MapFS
 	wantSteps   []string
 	wantDrift   bool
 	wantApplied []string
 }
 
+// kubernetesDriftRepository is driftRepository, in which b is a worker and
+// cph02 pins talostest.KubernetesVersion.
+func kubernetesDriftRepository() fstest.MapFS {
+	fsys := upgradeRepository()
+	worker := "  - name: workers\n    role: worker\n    nodes:\n      - name: b\n        host: " + driftHost + "\n"
+	fsys[cph02Meta] = &fstest.MapFile{Data: []byte(meta(cph02, cph02Host) + worker + "talosVersion: " + driftVersion +
+		"\nkubernetesVersion: " + talostest.KubernetesVersion + "\n")}
+
+	return fsys
+}
+
+// kubernetesDriftSteps returns the steps of the upgrade of Kubernetes of
+// kubernetesDriftRepository after both configs were applied, in which the
+// steps at drifted drift.
+func kubernetesDriftSteps(drifted ...int) []string {
+	names := []string{
+		"pull/a", "pull/b", "kube-apiserver/a", "kube-controller-manager/a", "kube-scheduler/a", "kubelet/a", "kubelet/b",
+		"manifests/" + cph02,
+	}
+	steps := make([]string, 0, 2*len(names))
+
+	for index, name := range names {
+		step := index + 2
+
+		steps = append(steps, "start/"+strconv.Itoa(step))
+		if slices.Contains(drifted, step) {
+			steps = append(steps, "drifted/"+strconv.Itoa(step))
+		} else {
+			steps = append(steps, name)
+		}
+	}
+
+	return steps
+}
+
 func rolloutDriftTests() []rolloutDriftTest {
 	upToDate := map[string]string{cph02Host: driftVersion, driftHost: driftVersion}
+	behind := map[string]string{cph02Host: olderKubernetes, driftHost: olderKubernetes}
 
 	return []rolloutDriftTest{
 		{
+			// The worker is left alone, but the control plane and the other
+			// kubelets are upgraded.
+			name: "unreachable worker skips its kubelet",
+			nodes: &talostest.Nodes{
+				Versions: upToDate, KubernetesVersions: behind,
+				Workers: map[string]bool{driftHost: true}, Unreachable: map[string]bool{driftHost: true},
+			},
+			repository: kubernetesDriftRepository(),
+			wantSteps: append([]string{start0, applyA, start1, applyB, "drift/b", "drifted/1"},
+				kubernetesDriftSteps(3, 8)...),
+			wantDrift:   true,
+			wantApplied: slices.Repeat([]string{cph02Host}, 5),
+		},
+		{
+			// Kubernetes is only upgraded with the whole control plane.
+			name: "unreachable control plane skips Kubernetes",
+			nodes: &talostest.Nodes{
+				Versions: upToDate, KubernetesVersions: behind,
+				Workers: map[string]bool{driftHost: true}, Unreachable: map[string]bool{cph02Host: true},
+			},
+			repository: kubernetesDriftRepository(),
+			wantSteps: append([]string{start0, applyA, driftA, "drifted/0", start1, applyB},
+				kubernetesDriftSteps(2, 3, 4, 5, 6, 7, 8, 9)...),
+			wantDrift:   true,
+			wantApplied: []string{driftHost},
+		},
+		{
 			name:        "unreachable node is skipped",
 			nodes:       &talostest.Nodes{Versions: upToDate, Unreachable: map[string]bool{cph02Host: true}},
-			wantSteps:   []string{start0, applyA, "drift/a", "drifted/0", "start/1", "apply/b"},
+			wantSteps:   []string{start0, applyA, driftA, "drifted/0", start1, applyB},
 			wantDrift:   true,
 			wantApplied: []string{driftHost},
 		},
 		{
 			name:      "rejected config fails the rollout",
 			nodes:     &talostest.Nodes{Versions: upToDate, Reject: map[string]bool{cph02Host: true}},
-			wantSteps: []string{start0, applyA, "drift/a"},
+			wantSteps: []string{start0, applyA, driftA},
 		},
 	}
 }
@@ -586,10 +698,18 @@ func TestRolloutsExecuteDrift(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
+			repository := test.repository
+			if repository == nil {
+				repository = driftRepository()
+			}
+
 			rollouts := rollout.NewRollouts(rollout.Options{
-				Source:       &staticSource{fsys: driftRepository()},
+				Source:       &staticSource{fsys: repository},
 				Bundles:      staticBundles{bundles: map[string]string{cph02: newBundle(t)}},
 				Dial:         test.nodes.Dialer,
+				Kubernetes:   test.nodes.Kubernetes,
+				CheckRemoved: test.nodes.CheckRemoved,
+				Manifests:    test.nodes.SyncManifests,
 				PollInterval: time.Millisecond,
 				Logger:       slog.New(slog.DiscardHandler),
 			})

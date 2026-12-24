@@ -93,6 +93,7 @@ func newSecretsServer(t *testing.T, secrets ui.SecretService) *httptest.Server {
 		Services:      fakeServices{},
 		Clusters:      fakeClusters{},
 		Machines:      fakeMachines{},
+		Tasks:         &fakeTasks{},
 		Secrets:       secrets,
 	}, slog.New(slog.DiscardHandler), time.Hour)
 

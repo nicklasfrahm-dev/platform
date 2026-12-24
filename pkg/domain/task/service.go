@@ -114,6 +114,9 @@ type Plan struct {
 	// Commit is the commit of the configuration that the task executes, if
 	// any, which titles the task in place of a pull request.
 	Commit *TaskCommit `json:"commit,omitempty"`
+	// Upgrades are what the plan upgrades, if anything, which the task
+	// shows.
+	Upgrades []TaskUpgrade `json:"upgrades,omitempty"`
 	// Steps are the steps that Execute executes the plan in, in order, which
 	// the task shows as pending until Execute starts them.
 	Steps []TaskStep `json:"steps,omitempty"`
@@ -795,7 +798,10 @@ func (s *Service) reconcile(ctx context.Context) error {
 }
 
 // reconciled returns the tasks of the pull requests and of the workflows,
-// and the records of the tasks by their ID.
+// and the records of the tasks by their ID. A workflow reports the pull
+// request as it opened it, so the tasks whose pull requests are listed are
+// left out of the workflows, which would otherwise undo what changed since,
+// such as auto-merge enabled by hand.
 func (s *Service) reconciled(ctx context.Context) ([]Task, map[string]Task, error) {
 	listed, err := s.store.List(ctx)
 	if err != nil {
@@ -806,6 +812,10 @@ func (s *Service) reconciled(ctx context.Context) ([]Task, map[string]Task, erro
 	if err != nil {
 		return nil, nil, err
 	}
+
+	running = slices.DeleteFunc(running, func(task Task) bool {
+		return slices.ContainsFunc(listed, func(pull Task) bool { return pull.Metadata.Name == task.Metadata.Name })
+	})
 
 	recorded, err := s.records.List(ctx, listLimit+len(running))
 	if err != nil {

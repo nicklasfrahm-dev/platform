@@ -113,8 +113,10 @@ func runServer() error {
 	// requests drained on shutdown are flushed, too.
 	defer flushTraces(ctx, logger, shutdownTracing)
 
-	// The workflows stop the control plane if they lost their lease, which
-	// fails it, so that the process restarts and runs workflows again.
+	// The workflows stop the control plane if they lost their lease and
+	// could not be stopped in time, which fails it, so that the process
+	// restarts instead of running workflows that others took over. Workflows
+	// that stopped are launched again once the lease was renewed.
 	ctx, fence := context.WithCancelCause(ctx)
 	defer fence(nil)
 

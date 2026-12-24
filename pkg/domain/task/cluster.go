@@ -51,8 +51,10 @@ func (d *KubernetesUpgradeDriver) Plan(ctx context.Context, spec TaskSpec) (Chan
 
 	description := fmt.Sprintf("Upgrades Kubernetes of `%s` from %s to %s, the latest release of the next "+
 		"minor version, or of the current one, that its Talos version supports, as Kubernetes is upgraded one "+
-		"minor version at a time.\n\nOnce merged, the rollout of the cluster applies the new version to one node "+
-		"after another, the control plane first.\n", upgrade.Cluster, upgrade.From, upgrade.To)
+		"minor version at a time.\n\nOnce merged, the rollout of the cluster upgrades it as `talosctl upgrade-k8s` "+
+		"does: the API servers, controller managers and schedulers of the control plane, each on every node "+
+		"before the next, then the kubelets, the control plane first, and syncs the bootstrap manifests of Talos.\n",
+		upgrade.Cluster, upgrade.From, upgrade.To)
 
 	return Change{
 		Title:       "feat(config): upgrade Kubernetes of " + upgrade.Cluster + " to " + upgrade.To,
@@ -139,6 +141,16 @@ func (d *TalosUpgradeDriver) checkImages(ctx context.Context, images []cluster.I
 	}
 
 	return nil
+}
+
+// RollsOutKubernetes reports whether a TalosRollout task rolls out an upgrade
+// of Kubernetes rather than of Talos or of the config of the nodes: it
+// planned to upgrade Kubernetes, but not Talos. Rollouts in doubt, such as
+// those that did not plan yet, roll out Talos.
+func RollsOutKubernetes(task Task) bool {
+	return task.Spec.Type == TalosRollout &&
+		slices.Contains(task.Status.Upgrades, TaskUpgradeKubernetes) &&
+		!slices.Contains(task.Status.Upgrades, TaskUpgradeTalos)
 }
 
 // clusterPlanError marks the errors of clusters that cannot be upgraded as

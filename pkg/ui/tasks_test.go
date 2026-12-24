@@ -352,6 +352,253 @@ func TestTaskPageTitle(t *testing.T) {
 	}
 }
 
+// The steps that TalosRollout tasks roll out a node with.
+const (
+	stepUpgradeTalos   = "UpgradeTalos"
+	stepWaitForUpgrade = "WaitForUpgrade"
+	stepApplyConfig    = "ApplyConfig"
+)
+
+// Markers of the rollout on the page of a cluster.
+const (
+	clusterRolloutClass = `class="cluster-rollout"`
+	rolloutSummaryClass = `class="lifecycle-summary rollout-summary"`
+	// kubernetesPanelEnd is the footnote that ends the Kubernetes panel,
+	// which comes before the Talos panel.
+	kubernetesPanelEnd = "endoflife.date"
+	talosSummaryClass  = `class="lifecycle-summary talos-updateAvailable"`
+)
+
+// The panels of the page of a cluster that show its rollout.
+const (
+	talosPanel      = "Talos"
+	kubernetesPanel = "Kubernetes"
+)
+
+// clusterRollout returns a TalosRollout of the cluster named application
+// that planned upgrades and steps.
+func clusterRollout(
+	name, application string, phase task.TaskPhase, upgrades []task.TaskUpgrade, steps []task.TaskStep,
+) task.Task {
+	rollout := rolloutTask(name, phase, &task.TaskCommit{Sha: "9f2c1e4b7a0d3c6e8f1a2b3c4d5e6f708192a3b4"})
+	rollout.Spec.Application = application
+	rollout.Status.Upgrades = upgrades
+	rollout.Status.Steps = steps
+
+	return rollout
+}
+
+// rolloutSteps returns the steps of a rollout of a node, of which one of four
+// succeeded and the next is in phase.
+func rolloutSteps(phase task.TaskStepPhase) []task.TaskStep {
+	const node = "nuc-0001"
+
+	return []task.TaskStep{
+		{Name: "Plan", Phase: task.TaskStepPhaseSucceeded},
+		{Name: stepUpgradeTalos, Target: node, Phase: phase},
+		{Name: stepWaitForUpgrade, Target: node, Phase: task.TaskStepPhasePending},
+		{Name: stepApplyConfig, Target: node, Phase: task.TaskStepPhasePending},
+	}
+}
+
+type clusterRolloutTest struct {
+	name   string
+	tasks  []task.Task
+	want   []string
+	absent []string
+	// panel is the panel that shows the rollout, if any.
+	panel string
+}
+
+// clusterRolloutPanelTests are rollouts that the panel of what they upgrade
+// shows: Kubernetes only if they upgrade it but not Talos.
+func clusterRolloutPanelTests() []clusterRolloutTest {
+	talos := []task.TaskUpgrade{task.TaskUpgradeTalos}
+	kubernetes := []task.TaskUpgrade{task.TaskUpgradeKubernetes}
+	running := rolloutSteps(task.TaskStepPhaseRunning)
+
+	return []clusterRolloutTest{
+		{
+			name:   "completed",
+			tasks:  []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseCompleted, talos, running)},
+			absent: []string{clusterRolloutClass},
+		},
+		{
+			name:   "other cluster",
+			tasks:  []task.Task{clusterRollout(plannedRollout, rolledCluster, task.TaskPhaseRunning, talos, running)},
+			absent: []string{clusterRolloutClass},
+		},
+		{
+			name:  "talos",
+			tasks: []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseRunning, talos, running)},
+			want: []string{
+				`href="/app/tasks/` + plannedRollout + `"`, "9f2c1e4", `aria-valuenow="25"`, "Rolling out",
+				rolloutSummaryClass, "Rolling out Talos v1.14.7 to the nodes.",
+			},
+			absent: []string{talosSummaryClass},
+			panel:  talosPanel,
+		},
+		{
+			name:  "config",
+			tasks: []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseRunning, nil, running)},
+			panel: talosPanel,
+		},
+		{
+			name:   kubernetesPanel,
+			tasks:  []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseRunning, kubernetes, running)},
+			want:   []string{talosSummaryClass},
+			absent: []string{rolloutSummaryClass},
+			panel:  kubernetesPanel,
+		},
+		{
+			name: "talos and kubernetes",
+			tasks: []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseRunning,
+				[]task.TaskUpgrade{task.TaskUpgradeTalos, task.TaskUpgradeKubernetes}, running)},
+			panel: talosPanel,
+		},
+	}
+}
+
+// clusterRolloutStateTests are rollouts that are queued or drifted.
+func clusterRolloutStateTests() []clusterRolloutTest {
+	running := clusterRollout(plannedRollout, location, task.TaskPhaseRunning, nil,
+		rolloutSteps(task.TaskStepPhaseRunning))
+	queued := clusterRollout(queuedRollout, location, task.TaskPhaseOpen, nil, nil)
+	queued.Status.Commit = nil
+
+	return []clusterRolloutTest{
+		{
+			name:   "queued behind running",
+			tasks:  []task.Task{queued, running},
+			want:   []string{`href="/app/tasks/` + plannedRollout + `"`},
+			absent: []string{queuedRollout},
+			panel:  talosPanel,
+		},
+		{
+			name:  "queued",
+			tasks: []task.Task{queued},
+			want: []string{
+				`href="/app/tasks/` + queuedRollout + `"`, "Rollout queued",
+				"A rollout of Talos v1.14.7 to the nodes is queued.",
+			},
+			absent: []string{`role="progressbar"`, "Rolling out"},
+			panel:  talosPanel,
+		},
+		{
+			name: "drifted",
+			tasks: []task.Task{clusterRollout(plannedRollout, location, task.TaskPhaseRunning, nil,
+				rolloutSteps(task.TaskStepPhaseDrifted))},
+			want:  []string{"steps-progress-warning"},
+			panel: talosPanel,
+		},
+	}
+}
+
+// createdAt returns rollout as created seconds after the epoch.
+func createdAt(rollout task.Task, seconds int64) task.Task {
+	rollout.Status.CreatedAt = time.Unix(seconds, 0)
+
+	return rollout
+}
+
+// clusterRolloutFailedTests are rollouts of which the last one failed, which
+// the cluster shows until a later one succeeds.
+func clusterRolloutFailedTests() []clusterRolloutTest {
+	const rolloutFailed = "Rollout failed"
+
+	steps := rolloutSteps(task.TaskStepPhaseFailed)
+	failed := createdAt(clusterRollout(plannedRollout, location, task.TaskPhaseFailed, nil, steps), 1)
+	completed := clusterRollout(doneTask, location, task.TaskPhaseCompleted, nil,
+		rolloutSteps(task.TaskStepPhaseSucceeded))
+	queued := clusterRollout(queuedRollout, location, task.TaskPhaseOpen, nil, nil)
+	kubernetes := clusterRollout(plannedRollout, location, task.TaskPhaseFailed,
+		[]task.TaskUpgrade{task.TaskUpgradeKubernetes}, steps)
+
+	return []clusterRolloutTest{
+		{
+			name:  "failed",
+			tasks: []task.Task{failed},
+			want: []string{
+				`href="/app/tasks/` + plannedRollout + `"`, rolloutFailed, "steps-progress-danger",
+				"rollout-summary-failed", "The rollout of Talos v1.14.7 to the nodes failed.",
+			},
+			panel: talosPanel,
+		},
+		{
+			name:   "failed kubernetes",
+			tasks:  []task.Task{kubernetes},
+			want:   []string{rolloutFailed, talosSummaryClass},
+			absent: []string{"rollout-summary-failed"},
+			panel:  kubernetesPanel,
+		},
+		{
+			name:   "succeeded after failure",
+			tasks:  []task.Task{failed, createdAt(completed, 2)},
+			absent: []string{clusterRolloutClass},
+		},
+		{
+			name:  "failed after success",
+			tasks: []task.Task{createdAt(completed, 0), failed},
+			want:  []string{rolloutFailed},
+			panel: talosPanel,
+		},
+		{
+			name:   "retry queued",
+			tasks:  []task.Task{failed, createdAt(queued, 2)},
+			want:   []string{"Rollout queued"},
+			absent: []string{rolloutFailed},
+			panel:  talosPanel,
+		},
+	}
+}
+
+// assertRolloutPanel checks that the panel of a cluster shows its rollout.
+func assertRolloutPanel(t *testing.T, data, panel string) {
+	t.Helper()
+
+	rollout, end := strings.Index(data, clusterRolloutClass), strings.Index(data, kubernetesPanelEnd)
+
+	switch {
+	case panel == "":
+	case strings.Count(data, clusterRolloutClass) != 1:
+		t.Errorf("cluster shows %d rollouts, want 1:\n%s", strings.Count(data, clusterRolloutClass), data)
+	case panel == kubernetesPanel && rollout > end, panel == talosPanel && rollout < end:
+		t.Errorf("cluster does not show the rollout in the %s panel:\n%s", panel, data)
+	}
+}
+
+// TestClusterRollout checks that a cluster links its rollout in progress,
+// the running one before those that are queued, or its last one if it
+// failed, with how far it got, in the panel of what it upgrades.
+func TestClusterRollout(t *testing.T) {
+	t.Parallel()
+
+	tests := slices.Concat(clusterRolloutPanelTests(), clusterRolloutStateTests(), clusterRolloutFailedTests())
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: testCase.tasks})
+
+			_, data := openStream(t, server, "/app/events/clusters/"+location).next(t, 3)
+			for _, want := range testCase.want {
+				if !strings.Contains(data, want) {
+					t.Errorf("cluster does not contain %q:\n%s", want, data)
+				}
+			}
+
+			for _, absent := range testCase.absent {
+				if strings.Contains(data, absent) {
+					t.Errorf("cluster contains %q:\n%s", absent, data)
+				}
+			}
+
+			assertRolloutPanel(t, data, testCase.panel)
+		})
+	}
+}
+
 func TestChartReleaseAction(t *testing.T) {
 	t.Parallel()
 
@@ -537,11 +784,11 @@ func TestTaskSteps(t *testing.T) {
 	running := rolloutTask(plannedRollout, task.TaskPhaseRunning, nil)
 	running.Status.Steps = []task.TaskStep{
 		{
-			Name: "UpgradeTalos", Target: node, Phase: task.TaskStepPhaseSucceeded,
+			Name: stepUpgradeTalos, Target: node, Phase: task.TaskStepPhaseSucceeded,
 			StartedAt: &started, CompletedAt: &upgraded,
 		},
-		{Name: "WaitForUpgrade", Target: node, Phase: task.TaskStepPhaseRunning, StartedAt: &upgraded},
-		{Name: "ApplyConfig", Target: node, Phase: task.TaskStepPhasePending},
+		{Name: stepWaitForUpgrade, Target: node, Phase: task.TaskStepPhaseRunning, StartedAt: &upgraded},
+		{Name: stepApplyConfig, Target: node, Phase: task.TaskStepPhasePending},
 	}
 
 	server, _ := newTestServerWithTasks(t, &fakeTasks{enabled: true, tasks: []task.Task{
@@ -563,7 +810,7 @@ func TestTaskSteps(t *testing.T) {
 
 	// The steps that started are a log, the latest first, followed by the
 	// collapsed steps that are pending.
-	order := []string{"WaitForUpgrade", "UpgradeTalos", `<details id="steps-pending"`, "ApplyConfig"}
+	order := []string{stepWaitForUpgrade, stepUpgradeTalos, `<details id="steps-pending"`, stepApplyConfig}
 	for i := 1; i < len(order); i++ {
 		if strings.Index(detail, order[i-1]) > strings.Index(detail, order[i]) {
 			t.Errorf("task shows %q after %q, want %q:\n%s", order[i-1], order[i], order, detail)

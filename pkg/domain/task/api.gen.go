@@ -145,6 +145,24 @@ func (e TaskType) Valid() bool {
 	}
 }
 
+// Defines values for TaskUpgrade.
+const (
+	TaskUpgradeKubernetes TaskUpgrade = "Kubernetes"
+	TaskUpgradeTalos      TaskUpgrade = "Talos"
+)
+
+// Valid indicates whether the value is a known member of the TaskUpgrade enum.
+func (e TaskUpgrade) Valid() bool {
+	switch e {
+	case TaskUpgradeKubernetes:
+		return true
+	case TaskUpgradeTalos:
+		return true
+	default:
+		return false
+	}
+}
+
 // CreateTaskRequest defines model for CreateTaskRequest.
 type CreateTaskRequest struct {
 	// Spec What the task changes, in a single pull request, unless it is a
@@ -342,9 +360,11 @@ type TaskSpec struct {
 	// ChartRelease deploys the version of a chart in charts/ to its
 	// outdated instances. TalosRollout rolls out a cluster from the served
 	// commit, one node after another, without a pull request: it upgrades
-	// the nodes to the version of Talos that its meta.yaml pins and applies
-	// their configs, which also change their settings and version of
-	// Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
+	// the nodes to the version of Talos that its meta.yaml pins, applies
+	// their configs, which change their settings, and upgrades Kubernetes
+	// one component after another and syncs the bootstrap manifests, as
+	// talosctl upgrade-k8s does.
+	// KubernetesUpgrade and TalosUpgrade bump the version of
 	// Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 	// which the TalosRollout of the merged pull request rolls out.
 	// RegistryCleanup applies the cleanup policies to the artifacts of the
@@ -395,6 +415,14 @@ type TaskStatus struct {
 	// pull request have no steps.
 	Steps     []TaskStep `json:"steps,omitempty"`
 	UpdatedAt time.Time  `json:"updatedAt"`
+
+	// Upgrades What a TalosRollout task upgrades on its nodes, as it planned them:
+	// Talos if a node runs an older version of Talos than the cluster
+	// pins, or that version from another schematic, and Kubernetes if a
+	// node runs another version of Kubernetes than the cluster pins. A
+	// rollout without upgrades only applies the config of its nodes.
+	// Other tasks upgrade nothing.
+	Upgrades []TaskUpgrade `json:"upgrades,omitempty"`
 }
 
 // TaskStep A step that a task executes its plan in.
@@ -404,7 +432,12 @@ type TaskStep struct {
 	// Name What the step does, in PascalCase. Executed tasks plan with Plan
 	// first. TalosRollout tasks upgrade a
 	// node with UpgradeTalos, wait for it with WaitForUpgrade and apply
-	// its config with ApplyConfig. RegistryCleanup tasks delete the
+	// its config with ApplyConfig. If they upgrade Kubernetes, they then
+	// pull its images on every node with PullImages and upgrade its
+	// components, one after another, with UpgradeAPIServer,
+	// UpgradeControllerManager and UpgradeScheduler on the control
+	// plane and UpgradeKubelet on every node, and sync the bootstrap
+	// manifests of the cluster with SyncManifests. RegistryCleanup tasks delete the
 	// versions of an artifact with DeleteVersions, record the runs of the
 	// policies with RecordRuns and index the artifacts again with
 	// RefreshArtifacts.
@@ -460,9 +493,11 @@ type TaskTarget struct {
 // ChartRelease deploys the version of a chart in charts/ to its
 // outdated instances. TalosRollout rolls out a cluster from the served
 // commit, one node after another, without a pull request: it upgrades
-// the nodes to the version of Talos that its meta.yaml pins and applies
-// their configs, which also change their settings and version of
-// Kubernetes. KubernetesUpgrade and TalosUpgrade bump the version of
+// the nodes to the version of Talos that its meta.yaml pins, applies
+// their configs, which change their settings, and upgrades Kubernetes
+// one component after another and syncs the bootstrap manifests, as
+// talosctl upgrade-k8s does.
+// KubernetesUpgrade and TalosUpgrade bump the version of
 // Kubernetes or Talos that the meta.yaml of a cluster pins by one step,
 // which the TalosRollout of the merged pull request rolls out.
 // RegistryCleanup applies the cleanup policies to the artifacts of the
@@ -475,6 +510,9 @@ type TaskTarget struct {
 // upgrades the release supports, and enables auto-merge on its pull
 // request.
 type TaskType string
+
+// TaskUpgrade What a TalosRollout task upgrades on its nodes.
+type TaskUpgrade string
 
 // CreateTaskJSONRequestBody defines body for CreateTask for application/json ContentType.
 type CreateTaskJSONRequestBody = CreateTaskRequest

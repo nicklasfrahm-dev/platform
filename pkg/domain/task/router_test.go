@@ -2,6 +2,7 @@ package task_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
+	"github.com/nicklasfrahm-dev/platform/pkg/workflow"
 )
 
 // serve sends a request to the routes of service and decodes the response
@@ -130,6 +132,41 @@ func TestRouterRetryTask(t *testing.T) {
 			created := code == http.StatusCreated
 			if created && (retried.Metadata.Name == retriedTask || retried.Status.Phase != task.TaskPhaseOpen) {
 				t.Fatalf("got %+v, want a new open task", retried)
+			}
+		})
+	}
+}
+
+func TestErrorStatus(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		err    error
+		status int
+		ok     bool
+	}{
+		"not found": {
+			err:    fmt.Errorf("failed to get task: %w", task.ErrNotFound),
+			status: http.StatusNotFound,
+			ok:     true,
+		},
+		"workflows unavailable": {
+			err:    fmt.Errorf("failed to start task: %w", workflow.ErrUnavailable),
+			status: http.StatusServiceUnavailable,
+			ok:     true,
+		},
+		"unknown": {
+			err: errBoom,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			status, ok := task.ErrorStatus(test.err)
+			if status != test.status || ok != test.ok {
+				t.Fatalf("got %d, %t, want %d, %t", status, ok, test.status, test.ok)
 			}
 		})
 	}

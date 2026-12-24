@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/secret"
+	"github.com/nicklasfrahm-dev/platform/pkg/domain/task"
 	"github.com/nicklasfrahm-dev/platform/pkg/ui/atoms"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
@@ -133,6 +134,77 @@ templ Talos(talos cluster.TalosStatus) {
 	<span title={ talosSummary(talos) }>
 		@atoms.Badge(talosLabel(talos.State), talosTone(talos.State))
 	</span>
+}
+
+// clusterRollouts returns the rollout of a cluster in progress as the
+// rollout of the panel it changes: Kubernetes if it upgrades Kubernetes, or
+// else Talos.
+func clusterRollouts(rollout *task.Task) (*task.Task, *task.Task) {
+	if rollout != nil && task.RollsOutKubernetes(*rollout) {
+		return nil, rollout
+	}
+
+	return rollout, nil
+}
+
+// talosRolloutSummary explains in a sentence that the nodes do not run the
+// Talos version that the cluster pins until its rollout completed, or may
+// not run it as its last rollout failed.
+func talosRolloutSummary(version string, rollout task.Task) string {
+	target := "Talos"
+	if version != "" {
+		target += " " + version
+	}
+
+	switch rollout.Status.Phase {
+	case task.TaskPhaseOpen:
+		return "A rollout of " + target + " to the nodes is queued."
+	case task.TaskPhaseFailed:
+		return "The rollout of " + target + " to the nodes failed."
+	default:
+		return "Rolling out " + target + " to the nodes."
+	}
+}
+
+// rolloutSummaryClass colors the summary of a rollout: red if it failed.
+func rolloutSummaryClass(rollout task.Task) string {
+	if rollout.Status.Phase == task.TaskPhaseFailed {
+		return "lifecycle-summary rollout-summary rollout-summary-failed"
+	}
+
+	return "lifecycle-summary rollout-summary"
+}
+
+// rolloutLabel describes a rollout by whether it started or failed.
+func rolloutLabel(rollout task.Task) string {
+	switch rollout.Status.Phase {
+	case task.TaskPhaseOpen:
+		return "Rollout queued"
+	case task.TaskPhaseFailed:
+		return "Rollout failed"
+	default:
+		return "Rolling out"
+	}
+}
+
+// clusterRollout links the rollout of a cluster that is in progress or
+// failed, and shows how many of its steps succeeded once it planned them.
+templ clusterRollout(t task.Task) {
+	<div class="cluster-rollout">
+		<a class="panel-action" href={ TaskURL(t.Metadata.Name) }>
+			@atoms.Icon(atoms.IconTasks)
+			<span>
+				{ rolloutLabel(t) }
+				if commit := t.Status.Commit; commit != nil {
+					{ " " }<span class="mono">{ shortSHA(commit.Sha) }</span>
+				}
+			</span>
+			@phaseBadge(t.Status.Phase)
+		</a>
+		if len(t.Status.Steps) > 0 {
+			@stepsProgress(t.Status.Steps)
+		}
+	</div>
 }
 
 // Instances lists the instances deployed to a cluster.
@@ -349,10 +421,12 @@ templ ClusterTable(clusters []cluster.Cluster) {
 
 // ClusterDetail describes a cluster, its node pools and its lifecycle. Nodes
 // link to the machines they run on. Secrets reports whether a secret provider
-// is configured.
-templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool) {
+// is configured. Rollout is the rollout of the cluster in progress, or its
+// last one if it failed, if any.
+templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secrets bool, rollout *task.Task) {
 	{{ tabs := ClusterTabs(c) }}
 	{{ active := SelectTab(tabs, tab) }}
+	{{ talosRollout, kubernetesRollout := clusterRollouts(rollout) }}
 	<div class="detail">
 		<div class="detail-main">
 			@Tabs(tabs, active)
@@ -430,6 +504,9 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 				<p class={ "lifecycle-summary lifecycle-" + string(c.Status.Kubernetes.Phase) }>
 					{ lifecycleSummary(c.Status.Kubernetes) }
 				</p>
+				if kubernetesRollout != nil {
+					@clusterRollout(*kubernetesRollout)
+				}
 				@Fields() {
 					@Field("Version") {
 						@atoms.Chip(versionOrDefault(c.Spec.KubernetesVersion))
@@ -471,9 +548,16 @@ templ ClusterDetail(c cluster.Cluster, tab string, machines MachineNames, secret
 				</p>
 			}
 			@IconPanel(atoms.IconTalos, "Talos", Talos(c.Status.Talos)) {
-				<p class={ "lifecycle-summary talos-" + string(c.Status.Talos.State) }>
-					{ talosSummary(c.Status.Talos) }
-				</p>
+				if talosRollout != nil {
+					<p class={ rolloutSummaryClass(*talosRollout) }>
+						{ talosRolloutSummary(c.Spec.TalosVersion, *talosRollout) }
+					</p>
+					@clusterRollout(*talosRollout)
+				} else {
+					<p class={ "lifecycle-summary talos-" + string(c.Status.Talos.State) }>
+						{ talosSummary(c.Status.Talos) }
+					</p>
+				}
 				@Fields() {
 					@Field("Version") {
 						@atoms.Chip(versionOrDefault(c.Spec.TalosVersion))

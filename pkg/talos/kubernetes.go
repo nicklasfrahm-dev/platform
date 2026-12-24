@@ -62,10 +62,8 @@ func (k *KubernetesNodes) WaitReady(ctx context.Context, name string) error {
 			return fmt.Errorf("failed to get node %s: %w", name, err)
 		}
 
-		for _, condition := range node.Status.Conditions {
-			if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
-				return nil
-			}
+		if nodeReady(node) {
+			return nil
 		}
 
 		return errNodeNotReady
@@ -75,4 +73,15 @@ func (k *KubernetesNodes) WaitReady(ctx context.Context, name string) error {
 	}
 
 	return err
+}
+
+// nodeReady reports whether node has the condition Ready.
+func nodeReady(node *corev1.Node) bool {
+	for _, condition := range node.Status.Conditions {
+		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+
+	return false
 }

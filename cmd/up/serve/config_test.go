@@ -60,7 +60,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 
 	want := config{
 		Addr:            defaultAddr,
-		LogLevel:        slog.LevelInfo,
+		LogLevel:        slog.LevelWarn,
 		GitURL:          defaultGitURL,
 		GitBranch:       defaultBranch,
 		GitMaxAge:       defaultMaxAge,

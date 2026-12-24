@@ -200,11 +200,16 @@ func TestWithRecorded(t *testing.T) {
 
 			before := task.NewTask("1", talosSpec(), task.TaskStatus{
 				Phase: task.TaskPhaseRunning, Commit: &commit, Steps: recordedSteps(), UpdatedAt: stepStart,
+				Upgrades: []task.TaskUpgrade{task.TaskUpgradeKubernetes},
 			})
 
 			got := task.WithRecorded(task.NewTask("1", talosSpec(), test.task), before)
 			if got.Status.Commit == nil || *got.Status.Commit != commit {
 				t.Fatalf("got commit %+v, want %+v", got.Status.Commit, commit)
+			}
+
+			if !slices.Equal(got.Status.Upgrades, before.Status.Upgrades) {
+				t.Fatalf("got upgrades %q, want %q", got.Status.Upgrades, before.Status.Upgrades)
 			}
 
 			if !reflect.DeepEqual(got.Status.Steps, test.wantSteps) {
@@ -227,10 +232,12 @@ type patchContext struct {
 	steps   []string
 }
 
-func (*patchContext) ID() string                          { return "test" }
-func (*patchContext) Trace() map[string]string            { return nil }
-func (c *patchContext) Patched(name string) (bool, error) { return slices.Contains(c.patches, name), nil }
-func (*patchContext) DeprecatePatch(string) error    { return nil }
+func (*patchContext) ID() string               { return "test" }
+func (*patchContext) Trace() map[string]string { return nil }
+func (c *patchContext) Patched(name string) (bool, error) {
+	return slices.Contains(c.patches, name), nil
+}
+func (*patchContext) DeprecatePatch(string) error { return nil }
 
 func (c *patchContext) Step(name string, fn workflow.StepFunc) (json.RawMessage, error) {
 	c.steps = append(c.steps, name)

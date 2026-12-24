@@ -15,6 +15,8 @@ import (
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"golang.org/x/mod/semver"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/nicklasfrahm-dev/platform/pkg/domain/cluster"
 )
@@ -34,10 +36,13 @@ var (
 // RolloutPlan is the plan of the rollout of a cluster: its nodes in the order
 // they are rolled out, the pools of the control plane first, so that no
 // kubelet is newer than the API server. Every node gets the config of the
-// served commit, which also changes its version of Kubernetes, after it was
-// upgraded to the version of Talos of the cluster if it runs an older one, or
-// that version from another schematic than its installer, such as one with
-// other extensions. It is recorded, so it holds no secrets.
+// served commit, after it was upgraded to the version of Talos of the
+// cluster if it runs an older one, or that version from another schematic
+// than its installer, such as one with other extensions. If the plan
+// upgrades Kubernetes, the configs keep the images of Kubernetes that the
+// nodes run, which are then upgraded one component after another before the
+// bootstrap manifests are synced, as talosctl upgrade-k8s does. It is
+// recorded, so it holds no secrets.
 type RolloutPlan struct {
 	// Cluster is the name of the cluster.
 	Cluster string `json:"cluster"`
@@ -46,6 +51,11 @@ type RolloutPlan struct {
 	// KubernetesVersion is the version of Kubernetes that the cluster pins,
 	// if any.
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+	// KubernetesUpgrade reports that the version of Kubernetes is upgraded
+	// one component after another once the configs were applied, see
+	// UpgradeKubernetes. Plans recorded without it applied the version of
+	// Kubernetes with the configs.
+	KubernetesUpgrade bool `json:"kubernetesUpgrade,omitempty"`
 	// Nodes are the nodes to roll out, in order.
 	Nodes []NodeRollout `json:"nodes"`
 }
@@ -55,9 +65,16 @@ type NodeRollout struct {
 	Pool string `json:"pool"`
 	Name string `json:"name,omitempty"`
 	Host string `json:"host"`
+	// ControlPlane reports that the node is in a pool of the control plane,
+	// which runs the static pods of Kubernetes.
+	ControlPlane bool `json:"controlPlane,omitempty"`
 	// From is the version of Talos that the node ran when it was planned, or
 	// empty if it did not respond, such as a new node in maintenance mode.
 	From string `json:"from,omitempty"`
+	// KubernetesFrom is the version of Kubernetes that the kubelet of the
+	// node ran when it was planned, or empty if it is unknown, such as for a
+	// node that did not respond or a cluster that pins no version.
+	KubernetesFrom string `json:"kubernetesFrom,omitempty"`
 	// Image is the installer that the node is upgraded with before its config
 	// is applied, from its config, or empty if it is not upgraded.
 	Image string `json:"image,omitempty"`
@@ -71,6 +88,21 @@ func (n NodeRollout) Label() string {
 // Upgrade reports whether the node is upgraded before its config is applied.
 func (n NodeRollout) Upgrade() bool {
 	return n.Image != ""
+}
+
+// UpgradesTalos reports whether the rollout upgrades the Talos of any node.
+func (p RolloutPlan) UpgradesTalos() bool {
+	return slices.ContainsFunc(p.Nodes, NodeRollout.Upgrade)
+}
+
+// UpgradesKubernetes reports whether the config of the rollout changes the
+// version of Kubernetes of any node, which runs another one than the cluster
+// pins.
+func (p RolloutPlan) UpgradesKubernetes() bool {
+	return slices.ContainsFunc(p.Nodes, func(node NodeRollout) bool {
+		return node.KubernetesFrom != "" && p.KubernetesVersion != "" &&
+			strings.TrimPrefix(node.KubernetesFrom, "v") != strings.TrimPrefix(p.KubernetesVersion, "v")
+	})
 }
 
 // Rollouts plans and runs the rollouts of clusters, one node after another:
@@ -90,9 +122,19 @@ type Rollouts struct {
 	// default of Applier if zero.
 	PollInterval time.Duration
 	// ReadyTimeout bounds how long Upgrade waits until all nodes are ready,
-	// and WaitUpgraded and Apply wait until a node is, or ReadyTimeout of the
-	// package if zero.
+	// and WaitUpgraded, Apply and UpgradeKubernetes wait until a node is, or
+	// ReadyTimeout of the package if zero.
 	ReadyTimeout time.Duration
+	// Kubernetes connects to the Kubernetes API of a cluster, which
+	// UpgradeKubernetes waits for components with. It defaults to
+	// kubernetes.NewForConfig.
+	Kubernetes func(config *rest.Config) (kubernetes.Interface, error)
+	// CheckRemoved checks a cluster before Kubernetes is upgraded. It
+	// defaults to CheckRemoved of the package.
+	CheckRemoved func(ctx context.Context, checks KubernetesChecks) error
+	// Manifests syncs the bootstrap manifests of a cluster once Kubernetes
+	// was upgraded. It defaults to SyncManifests of the package.
+	Manifests func(ctx context.Context, sync ManifestSync) error
 }
 
 // Plan plans the rollout of the cluster called name, whose directory src
@@ -100,7 +142,9 @@ type Rollouts struct {
 // with an older version of Talos than the cluster pins, or with that version
 // from another schematic than the installer of their config, are upgraded
 // with that installer, which must be tagged with that version. Nodes that run
-// a newer version are never downgraded.
+// a newer version are never downgraded. A plan that upgrades Kubernetes is
+// checked first, see checkKubernetes, and fails with an error that wraps
+// ErrKubernetesUnsupported or ErrKubernetesRemoved if it cannot be.
 func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundle []byte) (RolloutPlan, error) {
 	cls, configs, err := generateRollout(name, src, secretBundle)
 	if err != nil {
@@ -116,11 +160,18 @@ func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundl
 
 	for _, pool := range controlPlaneFirst(cls.Meta.Pools) {
 		for _, node := range pool.Nodes {
-			rollout := NodeRollout{Pool: pool.Name, Name: node.Name, Host: node.Host}
+			rollout := NodeRollout{
+				Pool: pool.Name, Name: node.Name, Host: node.Host, ControlPlane: pool.Role == RoleControlPlane,
+			}
 
 			// A node that does not respond is only applied, which installs
 			// a new node in maintenance mode.
 			rollout.From, _ = applier.Version(ctx, node.Host)
+
+			// A kubelet whose version is unknown is not counted as upgraded.
+			if rollout.From != "" && plan.KubernetesVersion != "" {
+				rollout.KubernetesFrom, _ = applier.KubernetesVersion(ctx, node.Host)
+			}
 
 			rollout.Image, err = upgradeImage(ctx, applier,
 				NodeConfig(configs.Pools[pool.Name], cls.Hostname(node)), node.Host, rollout.From, plan.TalosVersion)
@@ -129,6 +180,14 @@ func (r *Rollouts) Plan(ctx context.Context, name string, src fs.FS, secretBundl
 			}
 
 			plan.Nodes = append(plan.Nodes, rollout)
+		}
+	}
+
+	plan.KubernetesUpgrade = plan.UpgradesKubernetes()
+	if plan.KubernetesUpgrade {
+		err = r.checkKubernetes(ctx, cls, configs, plan)
+		if err != nil {
+			return RolloutPlan{}, err
 		}
 	}
 
@@ -225,8 +284,11 @@ func (r *Rollouts) WaitUpgraded(
 }
 
 // Apply applies the config of the planned node in src to it and waits until
-// it is ready again. It reports whether the config was applied in
-// maintenance mode, which installs a new node.
+// it is ready again. If the plan upgrades Kubernetes, the config keeps the
+// images of Kubernetes that the node runs, which UpgradeKubernetes upgrades,
+// unless the node does not respond with them, such as a new node. It reports
+// whether the config was applied in maintenance mode, which installs a new
+// node.
 func (r *Rollouts) Apply(
 	ctx context.Context,
 	src fs.FS,
@@ -244,6 +306,13 @@ func (r *Rollouts) Apply(
 	// The pool of the node in src, which may have changed since the plan.
 	config := NodeConfig(member.configs.Pools[member.pool], member.cls.Hostname(member.node))
 
+	if plan.KubernetesUpgrade {
+		config, err = keepKubernetes(ctx, applier, node, config)
+		if err != nil {
+			return false, err
+		}
+	}
+
 	maintenance, err := applier.Apply(ctx, node.Host, config)
 	if err != nil {
 		return false, err
@@ -253,6 +322,22 @@ func (r *Rollouts) Apply(
 	defer cancel()
 
 	return maintenance, applier.WaitReady(ctx, node.Host)
+}
+
+// keepKubernetes returns config with the images of Kubernetes that the
+// planned node runs. A node that did not respond when planned and does not
+// respond with them now, such as a new node in maintenance mode, gets config.
+func keepKubernetes(ctx context.Context, applier *Applier, node NodeRollout, config []byte) ([]byte, error) {
+	running, err := applier.KubernetesImages(ctx, node.Host)
+	if err != nil && node.From == "" {
+		return config, nil
+	}
+
+	if err != nil {
+		return nil, reachable(fmt.Errorf("failed to get images of Kubernetes of %s: %w", node.Label(), err))
+	}
+
+	return pinImages(config, running, "")
 }
 
 // clusterNode is a planned node as a node of its cluster in src.

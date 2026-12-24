@@ -239,6 +239,127 @@ func TestDBOSFailsStepsOfTakenOverWorkflow(t *testing.T) {
 	}
 }
 
+// TestDBOSLaunchesAgainAfterFence checks that an engine that lost its lease
+// stops its workflows, starts no new ones and resumes them once it launched
+// them again.
+func TestDBOSLaunchesAgainAfterFence(t *testing.T) {
+	t.Parallel()
+
+	suffix := "-" + uuid.NewString()
+	name := "fenced" + suffix
+	key := uuid.NewString()
+	release := hold(key)
+	runs := &attempted{}
+
+	engine := newDBOS(t, "test"+suffix)
+
+	fenced, err := workflow.Register(engine, name, workflow.Versions[string, string]{1: runs.run})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	launch(t, engine)
+
+	run, err := fenced.Start(t.Context(), key, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, func() bool { return runs.attempts.Load() == 1 })
+
+	// The handle waits for the workflow while it is stopped and launched
+	// again.
+	results := make(chan error, 1)
+	waiting := waitContext(t)
+
+	go func() {
+		output, err := run.Result(waiting)
+		if err == nil && output != key {
+			err = fmt.Errorf("got output %s, want %s", output, key) //nolint:err113 // The test reports the output.
+		}
+
+		results <- err
+	}()
+
+	// The lease is not renewed, so that the workflows stay stopped until
+	// they are launched again.
+	engine.StopLease()
+
+	if !engine.Fence() {
+		t.Fatal("got workflows that did not stop, want them to stop")
+	}
+
+	_, err = fenced.Start(t.Context(), uuid.NewString(), workflow.StartOptions{Queue: testQueue})
+	if !errors.Is(err, workflow.ErrUnavailable) {
+		t.Fatalf("got %v, want %v while the workflows are stopped", err, workflow.ErrUnavailable)
+	}
+
+	err = engine.Relaunch()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, func() bool { return runs.attempts.Load() == 2 })
+	release()
+
+	err = <-results
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDBOSRenewsLeaseAfterFence checks that an engine that lost its lease
+// launches its workflows again once it renewed the lease.
+func TestDBOSRenewsLeaseAfterFence(t *testing.T) {
+	t.Parallel()
+
+	suffix := "-" + uuid.NewString()
+	name := "renewed" + suffix
+	key := uuid.NewString()
+	release := hold(key)
+	runs := &attempted{}
+
+	engine := newDBOS(t, "test"+suffix)
+
+	renewed, err := workflow.Register(engine, name, workflow.Versions[string, string]{1: runs.run})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	launch(t, engine)
+
+	_, err = renewed.Start(t.Context(), key, workflow.StartOptions{Queue: testQueue})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, func() bool { return runs.attempts.Load() == 1 })
+
+	if !engine.Fence() {
+		t.Fatal("got workflows that did not stop, want them to stop")
+	}
+
+	waitFor(t, func() bool { return runs.attempts.Load() == 2 })
+	release()
+
+	// A workflow started after the lease was renewed runs, too. The pending
+	// workflows resume before new ones start, so it is started once the
+	// engine is available again.
+	other := uuid.NewString()
+	releaseOther := hold(other)
+	releaseOther()
+
+	var run workflow.Run[string]
+
+	waitFor(t, func() bool {
+		run, err = renewed.Start(t.Context(), other, workflow.StartOptions{Queue: testQueue})
+
+		return err == nil
+	})
+
+	waitForSucceeded(t, engine, renewed.Name(), run.ID())
+}
+
 // countOutcomes waits for the errors of n executions and counts those that
 // succeeded and those that failed with ErrNotOwned.
 func countOutcomes(t *testing.T, errs <-chan error, n int) (int, int) {

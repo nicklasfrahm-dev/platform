@@ -54,8 +54,10 @@ type DBOSConfig struct {
 	// renewed, see DefaultLeaseTTL.
 	LeaseTTL time.Duration
 	// OnFenced is called with ErrFenced once the process lost its lease and
-	// stopped its workflows. The process should then exit, as it no longer
-	// runs workflows.
+	// could not stop its workflows in time. The process should then exit, as
+	// its workflows might run twice once other executors took them over.
+	// Workflows that stopped in time are launched again once the lease was
+	// renewed, without calling OnFenced.
 	OnFenced func(cause error)
 	// Logger logs the workflows.
 	Logger *slog.Logger
@@ -66,12 +68,14 @@ type DBOSConfig struct {
 // it resumes its own pending workflows on launch and takes over those of
 // executors whose lease expired or was released, such as a pod that crashed
 // or was replaced by a rolling update. A workflow therefore runs in one
-// process at a time, as long as no process outlives its lease.
+// process at a time, as long as no process outlives its lease. A process
+// that lost its lease stops its workflows and launches them again once it
+// renewed the lease, like a process that restarted.
 type DBOS struct {
-	ctx dbos.Context
 	// base outlives ctx, which DBOS cancels on shutdown, so that the lease
 	// is renewed while the workflows stop.
 	base       context.Context //nolint:containedctx // The lease is kept between Launch and Shutdown.
+	config     dbos.Config
 	executorID string
 	version    string
 	ttl        time.Duration
@@ -79,8 +83,14 @@ type DBOS struct {
 	onFenced   func(cause error)
 	logger     *slog.Logger
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// ctx runs the workflows. It is replaced once the workflows are
+	// launched again after the lease was lost, as DBOS cannot launch a
+	// context that was shut down again.
+	ctx       dbos.Context
 	launched  bool
+	fenced    bool
+	closing   bool
 	workflows map[string]*dbosWorkflow
 	queues    map[string]dbosQueue
 	renewing  *loop
@@ -121,14 +131,16 @@ func NewDBOS(ctx context.Context, cfg DBOSConfig) (*DBOS, error) {
 		return nil, err
 	}
 
-	dbosCtx, err := dbos.NewContext(ctx, dbos.Config{
+	config := dbos.Config{
 		AppName:            cfg.AppName,
 		DatabaseURL:        cfg.DatabaseURL,
 		ApplicationVersion: cfg.Version,
 		ExecutorID:         executorID,
 		Logger:             cfg.Logger,
 		SkipMigrations:     true,
-	})
+	}
+
+	dbosCtx, err := dbos.NewContext(ctx, config)
 	if err != nil {
 		leases.close()
 
@@ -136,8 +148,9 @@ func NewDBOS(ctx context.Context, cfg DBOSConfig) (*DBOS, error) {
 	}
 
 	return &DBOS{
-		ctx:  dbosCtx,
-		base: ctx,
+		ctx:    dbosCtx,
+		base:   ctx,
+		config: config,
 		// DBOS__VMID overrides the executor ID, so the lease is taken for
 		// the one DBOS runs the workflows as.
 		executorID: dbos.GetExecutorID(dbosCtx),
@@ -282,13 +295,18 @@ func (d *DBOS) Start(ctx context.Context, name string, input json.RawMessage, op
 		return nil, fmt.Errorf("%w: %s", ErrUnknown, name)
 	}
 
+	dbosCtx, err := d.current()
+	if err != nil {
+		return nil, fmt.Errorf("failed to run workflow %s: %w", name, err)
+	}
+
 	options, err := d.startOptions(ctx, workflow, opts)
 	if err != nil {
 		return nil, err
 	}
 
 	// The workflow must outlive the request that started it.
-	handle, err := dbos.RunWorkflow(d.ctx, workflow.run, dbosInput{Input: input, Trace: opts.Trace}, options...)
+	handle, err := dbos.RunWorkflow(dbosCtx, workflow.run, dbosInput{Input: input, Trace: opts.Trace}, options...)
 	if errors.Is(err, dbos.ErrQueueDeduplicated) {
 		return nil, fmt.Errorf("%w: %s", ErrDuplicate, opts.DeduplicationID)
 	}
@@ -297,7 +315,7 @@ func (d *DBOS) Start(ctx context.Context, name string, input json.RawMessage, op
 		return nil, fmt.Errorf("failed to run workflow %s: %w", name, err)
 	}
 
-	return dbosHandle{handle: handle}, nil
+	return dbosHandle{engine: d, ctx: dbosCtx, handle: handle}, nil
 }
 
 // List implements Engine.
@@ -316,7 +334,12 @@ func (d *DBOS) List(ctx context.Context, filter Filter) ([]Status, error) {
 		options = append(options, dbos.WithFilterCreatedAfter(filter.CreatedAfter))
 	}
 
-	workflows, err := dbos.ListWorkflows(dbos.From(d.ctx, ctx), options...)
+	dbosCtx, err := d.current()
+	if err != nil {
+		return nil, fmt.Errorf("failed to list workflows: %w", err)
+	}
+
+	workflows, err := dbos.ListWorkflows(dbos.From(dbosCtx, ctx), options...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list workflows: %w", err)
 	}
@@ -391,19 +414,46 @@ func (d *DBOS) queue(ctx context.Context, name string, partitioned bool) (dbos.Q
 		return registered.queue, nil
 	}
 
+	if d.fenced {
+		return nil, fmt.Errorf("failed to register queue %s: %w", name, ErrUnavailable)
+	}
+
+	queue, err := registerQueue(dbos.From(d.ctx, ctx), name, partitioned)
+	if err != nil {
+		return nil, err
+	}
+
+	d.queues[name] = queue
+
+	return queue.queue, nil
+}
+
+// registerQueue registers the queue called name with ctx.
+func registerQueue(ctx dbos.Context, name string, partitioned bool) (dbosQueue, error) {
 	var options []dbos.QueueOption
 	if partitioned {
 		options = append(options, dbos.WithPartitionConcurrency(1))
 	}
 
-	queue, err := dbos.RegisterQueue(dbos.From(d.ctx, ctx), name, options...)
+	queue, err := dbos.RegisterQueue(ctx, name, options...)
 	if err != nil {
-		return nil, fmt.Errorf("failed to register queue %s: %w", name, err)
+		return dbosQueue{}, fmt.Errorf("failed to register queue %s: %w", name, err)
 	}
 
-	d.queues[name] = dbosQueue{queue: queue, partitioned: partitioned}
+	return dbosQueue{queue: queue, partitioned: partitioned}, nil
+}
 
-	return queue, nil
+// current returns the context of DBOS that runs the workflows, or
+// ErrUnavailable while they are stopped, as the engine lost its lease.
+func (d *DBOS) current() (dbos.Context, error) { //nolint:ireturn // Contexts are defined by DBOS.
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	if d.fenced {
+		return nil, ErrUnavailable
+	}
+
+	return d.ctx, nil
 }
 
 // toStatus converts the status of a DBOS workflow.
@@ -573,8 +623,12 @@ func (c dbosContext) Step(name string, fn StepFunc) (json.RawMessage, error) {
 	return output, nil
 }
 
-// dbosHandle is a workflow started by DBOS.
+// dbosHandle is a workflow started by DBOS. Its handle belongs to the context
+// of DBOS that started the workflow, which is replaced once the engine
+// launched its workflows again after it lost its lease.
 type dbosHandle struct {
+	engine *DBOS
+	ctx    dbos.Context
 	handle dbos.WorkflowHandle[json.RawMessage]
 }
 
@@ -584,24 +638,31 @@ func (h dbosHandle) ID() string {
 }
 
 // Result implements Handle. It checks the status of the workflow until it
-// ended, as DBOS waits for the result without a context.
+// ended, as DBOS waits for the result without a context. While the engine
+// lost its lease, it waits until the workflows were launched again and then
+// checks the workflow with the context that runs them.
 func (h dbosHandle) Result(ctx context.Context) (json.RawMessage, error) {
 	ticker := time.NewTicker(resultInterval)
 	defer ticker.Stop()
 
 	for {
-		status, err := h.handle.GetStatus()
+		next, err := h.reattach()
 		if err != nil {
-			return nil, fmt.Errorf("failed to get status of workflow %s: %w", h.ID(), err)
+			return nil, err
 		}
 
-		if ended(toState(status.Status)) {
-			output, err := h.handle.GetResult()
-			if err != nil {
-				return nil, fmt.Errorf("workflow %s failed: %w", h.ID(), err)
-			}
+		if next.ctx == nil && h.ctx != nil {
+			h.engine.logger.WarnContext(ctx, "Waiting for workflow until the workflows are launched again",
+				slog.String("workflow", h.ID()))
+		}
 
-			return output, nil
+		h = next
+
+		output, done, err := h.result()
+		// The status cannot be checked with a context that was replaced
+		// meanwhile, which the next check reattaches to.
+		if done || (err != nil && h.engine.runs(h.ctx)) {
+			return output, err
 		}
 
 		select {
@@ -610,4 +671,57 @@ func (h dbosHandle) Result(ctx context.Context) (json.RawMessage, error) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// result returns the output of the workflow and true once it ended, or an
+// error if its status could not be checked. A handle without context checks
+// nothing, as the workflows are stopped.
+func (h dbosHandle) result() (json.RawMessage, bool, error) {
+	if h.ctx == nil {
+		return nil, false, nil
+	}
+
+	status, err := h.handle.GetStatus()
+	if err != nil {
+		return nil, false, fmt.Errorf("failed to get status of workflow %s: %w", h.ID(), err)
+	}
+
+	if !ended(toState(status.Status)) {
+		return nil, false, nil
+	}
+
+	output, err := h.handle.GetResult()
+	if err != nil {
+		return nil, true, fmt.Errorf("workflow %s failed: %w", h.ID(), err)
+	}
+
+	return output, true, nil
+}
+
+// reattach returns the handle of the workflow in the context of DBOS that
+// runs the workflows. It has no context while they are stopped, as the
+// engine lost its lease.
+func (h dbosHandle) reattach() (dbosHandle, error) {
+	current, err := h.engine.current()
+	if err != nil {
+		return dbosHandle{engine: h.engine, handle: h.handle}, nil //nolint:nilerr // The workflows are stopped.
+	}
+
+	if current == h.ctx {
+		return h, nil
+	}
+
+	handle, err := dbos.RetrieveWorkflow[json.RawMessage](current, h.ID())
+	if err != nil {
+		return h, fmt.Errorf("failed to retrieve workflow %s: %w", h.ID(), err)
+	}
+
+	return dbosHandle{engine: h.engine, ctx: current, handle: handle}, nil
+}
+
+// runs reports whether ctx is the context of DBOS that runs the workflows.
+func (d *DBOS) runs(ctx dbos.Context) bool {
+	current, err := d.current()
+
+	return err == nil && current == ctx
 }

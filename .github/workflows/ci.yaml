@@ -256,7 +256,7 @@ jobs:
         run: go generate ./...
 
       - name: Report coverage
-        uses: nicklasfrahm-dev/go-coverage-action@c98422f704df2fcf76ae75e0f97dd6c482b4f504 # v2.0.5
+        uses: nicklasfrahm-dev/go-coverage-action@60878a15fa730d6e85ffe3cc4ba68a5c5b3e8d42 # v2.1.0
         with:
           fail-coverage: never
           # Attribute cross-package coverage so integration tests in cmd/wallet

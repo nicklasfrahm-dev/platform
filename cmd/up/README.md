@@ -988,7 +988,7 @@ on `prd-cph02` in the `platform` tenant with the generic
 [`deploy/services/up`](../../deploy/services/up), and is served at
 <https://up.nicklasfrahm.dev> through the public web gateway. Only members of
 `nicklasfrahm-dev:platform` may sign in. To roll out a new release, bump
-`image.tag` in [`00-base.yml`](../../deploy/services/up/00-base.yml).
+`image.tag` in [`10-env-prd.yml`](../../deploy/services/up/10-env-prd.yml).
 
 The cache is the CloudNativePG cluster
 [`up-postgres`](../../deploy/services/up-postgres) in the same tenant. up reads

@@ -70,9 +70,9 @@ func (d *deployed) inUse(artifact string) func(Version) bool {
 }
 
 // deployedReferences finds the versions of the artifacts of owner that the
-// files of the configuration repository refer to:
+// YAML files of the configuration repository refer to:
 //
-//   - References such as ghcr.io/<owner>/<name>:<tag> or @<digest> in any file.
+//   - References such as ghcr.io/<owner>/<name>:<tag> or @<digest>.
 //   - Maps in YAML files with a repository of the owner, such as
 //     ghcr.io/<owner>/<name>, and a tag or digest, as in the image of values.
 //   - Helm dependencies with a repository such as oci://ghcr.io/<owner>/charts,
@@ -96,6 +96,12 @@ func deployedReferences(fsys fs.FS, owner string) (*deployed, error) {
 			return err
 		}
 
+		// Only configuration deploys versions. Docs and code merely mention
+		// them, such as in examples and test fixtures.
+		if ext := path.Ext(file); ext != ".yaml" && ext != ".yml" {
+			return nil
+		}
+
 		info, err := entry.Info()
 		if err != nil || info.Size() > maxScanSize {
 			return err //nolint:wrapcheck // Wrapped once below.
@@ -111,9 +117,7 @@ func deployedReferences(fsys fs.FS, owner string) (*deployed, error) {
 			refs.add(string(match[1]), string(match[3]))
 		}
 
-		if ext := path.Ext(file); ext == ".yaml" || ext == ".yml" {
-			scanYAML(refs, file, data, prefix)
-		}
+		scanYAML(refs, file, data, prefix)
 
 		return nil
 	})

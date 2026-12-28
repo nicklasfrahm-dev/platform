@@ -1,7 +1,6 @@
 # Image configuration - override default image
 image:
   repository: "ghcr.io/nicklasfrahm-dev/prometheus-speedtest-exporter"
-  tag: "v1.2.6"
 
 # Service configuration - override default port
 service:

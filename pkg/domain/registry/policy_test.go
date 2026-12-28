@@ -298,8 +298,9 @@ func deployedFiles() fstest.MapFS {
 		"charts/kraut/values.yaml": {Data: []byte(
 			"image:\n  repository: ghcr.io/nicklasfrahm-dev/images/kraut\n  tag: \"\"\n  other: 7.7.7\n")},
 		"charts/kraut/templates/deployment.yaml": {Data: []byte("image: {{ .Values.image.tag }}\n  - : [\n")},
-		"docs/README.md": {Data: []byte("docker pull ghcr.io/nicklasfrahm-dev/images/axon:v1.0.0\n" +
-			"ghcr.io/nicklasfrahm-dev/images/axon@" + digest(42) + "\n")},
+		"deploy/services/axon/10-env-prd.yml": {Data: []byte("image: ghcr.io/nicklasfrahm-dev/images/axon:v1.0.0\n" +
+			"sidecar: ghcr.io/nicklasfrahm-dev/images/axon@" + digest(42) + "\n")},
+		"docs/README.md": {Data: []byte("docker pull ghcr.io/nicklasfrahm-dev/images/axon:v0.8.0\n")},
 	}
 }
 
@@ -324,6 +325,8 @@ func TestDeployedReferences(t *testing.T) {
 		{artifact: axonImage, version: version(1, 0, "v1.0.0"), want: true},
 		{artifact: axonImage, version: version(42, 0, "v0.9.0"), want: true},
 		{artifact: axonImage, version: version(1, 0, "v0.9.0")},
+		// Only mentioned by a file that is not YAML.
+		{artifact: axonImage, version: version(1, 0, "v0.8.0")},
 	}
 
 	for _, test := range tests {

@@ -1,0 +1,45 @@
+{{- with .Values.postgresLogins }}
+{{- $generator := printf "%s-postgres-password" $.Release.Name }}
+# Letters and digits need no escaping in connection strings.
+apiVersion: generators.external-secrets.io/v1alpha1
+kind: Password
+metadata:
+  name: {{ $generator | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  length: 64
+  digits: 16
+  symbols: 0
+  noUpper: false
+  allowRepeat: true
+{{- range . }}
+---
+# The password is generated once, as kagent and Substrate read their
+# connection strings from their environment. Every login gets its own.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .secret.name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  refreshPolicy: CreatedOnce
+  target:
+    name: {{ .secret.name | quote }}
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      type: kubernetes.io/basic-auth
+      data:
+        username: {{ .user | quote }}
+        password: "{{ "{{ .password }}" }}"
+        {{ .secret.key }}: {{ printf "postgresql://%s:{{ .password }}@%s:%v/%s?sslmode=require" .user .host .port .database | quote }}
+  dataFrom:
+    - sourceRef:
+        generatorRef:
+          apiVersion: generators.external-secrets.io/v1alpha1
+          kind: Password
+          name: {{ $generator | quote }}
+{{- end }}
+{{- end }}

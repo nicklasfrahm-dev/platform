@@ -1,0 +1,17 @@
+{{- with .Values.snapshotBucket }}
+{{- if .enabled }}
+# Ceph object bucket of the snapshots of Substrate. Generates a ConfigMap
+# (BUCKET_HOST/PORT/NAME/REGION) and a Secret (AWS_ACCESS_KEY_ID/SECRET) named
+# after this claim. The bucket name is fixed, as the snapshot locations of
+# kagent name it.
+apiVersion: objectbucket.io/v1alpha1
+kind: ObjectBucketClaim
+metadata:
+  name: {{ .name | quote }}
+  namespace: {{ $.Release.Namespace | quote }}
+  labels: {{- include "kagent-umbrella.labels" $ | nindent 4 }}
+spec:
+  bucketName: {{ .bucketName | quote }}
+  storageClassName: {{ .storageClassName | quote }}
+{{- end }}
+{{- end }}

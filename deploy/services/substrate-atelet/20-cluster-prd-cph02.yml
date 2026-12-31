@@ -1,0 +1,8 @@
+# The snapshot bucket that the substrate release claims from Ceph.
+substrate-atelet:
+  objectStore:
+    backend: s3
+    endpoint: http://rook-ceph-rgw-ceph-objectstore.platform.svc:80
+    region: us-east-1
+    pathStyle: true
+    credentialsSecret: ate-snapshots

@@ -1,0 +1,36 @@
+apiVersion: v2
+name: kagent
+description: |
+  A Helm chart to deploy kagent, a Kubernetes-native framework for AI agents,
+  on Agent Substrate, which runs every agent in a gVisor sandbox. kagent and
+  the parts of Substrate live in their own namespaces, so every release
+  enables the dependencies of its namespace.
+type: application
+version: 0.1.0
+appVersion: "1.1.0"
+dependencies:
+  - repository: oci://ghcr.io/kagent-dev/kagent/helm
+    name: kagent-crds
+    version: 1.1.0
+    condition: kagent-crds.enabled
+  - repository: oci://ghcr.io/kagent-dev/kagent/helm
+    name: kagent
+    version: 1.1.0
+    condition: kagent.enabled
+  # kagent is built against the fork of Agent Substrate by kagent-dev.
+  - repository: oci://ghcr.io/kagent-dev/substrate/helm
+    name: substrate-crds
+    version: 1.1.0
+    condition: substrate-crds.enabled
+  - repository: oci://ghcr.io/kagent-dev/substrate/helm
+    name: substrate-podcert
+    version: 1.1.0
+    condition: substrate-podcert.enabled
+  - repository: oci://ghcr.io/kagent-dev/substrate/helm
+    name: substrate-atelet
+    version: 1.1.0
+    condition: substrate-atelet.enabled
+  - repository: oci://ghcr.io/kagent-dev/substrate/helm
+    name: substrate
+    version: 1.1.0
+    condition: substrate.enabled

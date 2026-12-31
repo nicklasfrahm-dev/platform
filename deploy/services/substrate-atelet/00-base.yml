@@ -1,0 +1,4 @@
+# A release of its own, as substrate-atelet and substrate define the same
+# templates with different contents.
+substrate-atelet:
+  enabled: true

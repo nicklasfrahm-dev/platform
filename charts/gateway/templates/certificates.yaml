@@ -13,6 +13,10 @@ spec:
     kind: {{ $.Values.gateway.tls.issuer.kind | quote }}
     name: {{ $.Values.gateway.tls.issuer.name | quote }}
   secretName: {{ include "gateway.secretName" . }}
+  privateKey:
+    algorithm: {{ $.Values.gateway.tls.privateKey.algorithm | quote }}
+    size: {{ $.Values.gateway.tls.privateKey.size }}
+    rotationPolicy: "Always"
   dnsNames:
     - {{ . | quote }}
 {{- end }}

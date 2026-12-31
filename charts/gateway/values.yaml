@@ -54,6 +54,20 @@ gateway:
     optional: false
   tls:
     enabled: true
+    # The minimum TLS version of the HTTPS listeners. ML-KEM requires TLS 1.3.
+    minVersion: "1.3"
+    # The key exchange groups of the HTTPS listeners. Clients that support none
+    # of them are rejected, so adding a classical group such as "X25519" allows
+    # connections without post-quantum protection. Envoy fails to load the
+    # listeners if it does not know a group, e.g. "SecP384r1MLKEM1024" as of
+    # Envoy 1.40.
+    ecdhCurves:
+      - "X25519MLKEM768"
+    # The private keys of the certificates. Let's Encrypt does not issue ML-DSA
+    # certificates in production yet and NIST deprecated P-256, so use P-384.
+    privateKey:
+      algorithm: "ECDSA"
+      size: 384
     issuer:
       kind: "Issuer"
       name: "letsencrypt-production"

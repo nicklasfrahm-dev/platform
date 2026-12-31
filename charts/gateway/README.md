@@ -37,13 +37,17 @@ helm install my-gateway oci://ghcr.io/nicklasfrahm-dev/charts/gateway -n kube-sy
 
 > The `Gateway` (and its supporting `EnvoyProxy`/`ClientTrafficPolicy` resources) take their name from the Helm release name, e.g. `helm install my-gateway ...` creates a `Gateway` named `my-gateway`. Reference that name in `parentRefs` of `HTTPRoute` resources.
 
-| Parameter                 | Description                                     | Default                  |
-| ------------------------- | ----------------------------------------------- | ------------------------ |
-| `gateway.className`       | Gateway class name                              | `cilium`                 |
-| `gateway.tls.enabled`     | Enable HTTPS listener and TLS certificates      | `true`                   |
-| `gateway.tls.issuer.kind` | cert-manager issuer kind (Issuer/ClusterIssuer) | `Issuer`                 |
-| `gateway.tls.issuer.name` | cert-manager issuer name                        | `letsencrypt-production` |
-| `gateway.hostnames`       | List of hostnames for the gateway               | `["example.com"]`        |
+| Parameter                          | Description                                     | Default                  |
+| ---------------------------------- | ----------------------------------------------- | ------------------------ |
+| `gateway.className`                | Gateway class name                              | `cilium`                 |
+| `gateway.tls.enabled`              | Enable HTTPS listener and TLS certificates      | `true`                   |
+| `gateway.tls.minVersion`           | Minimum TLS version of the HTTPS listeners      | `1.3`                    |
+| `gateway.tls.ecdhCurves`           | Allowed key exchange groups                     | `["X25519MLKEM768"]`     |
+| `gateway.tls.privateKey.algorithm` | Private key algorithm of the certificates       | `ECDSA`                  |
+| `gateway.tls.privateKey.size`      | Private key size of the certificates            | `384`                    |
+| `gateway.tls.issuer.kind`          | cert-manager issuer kind (Issuer/ClusterIssuer) | `Issuer`                 |
+| `gateway.tls.issuer.name`          | cert-manager issuer name                        | `letsencrypt-production` |
+| `gateway.hostnames`                | List of hostnames for the gateway               | `["example.com"]`        |
 
 ### Certificate Issuers Configuration
 

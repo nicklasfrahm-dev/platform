@@ -27,6 +27,14 @@ spec:
         {{- end }}
       envoyDeployment:
         name: {{ .Release.Name | quote }}
+        {{- if .Values.gateway.proxy.metrics.enabled }}
+        pod:
+          # Opt into the monitoring-client chart's annotation autodiscovery.
+          annotations:
+            k8s.grafana.com/scrape: "true"
+            k8s.grafana.com/job: {{ .Values.gateway.proxy.metrics.job | quote }}
+            k8s.grafana.com/metrics.portName: metrics
+        {{- end }}
       envoyHpa:
         minReplicas: {{ .Values.gateway.proxy.autoscaling.minReplicas }}
         maxReplicas: {{ .Values.gateway.proxy.autoscaling.maxReplicas }}

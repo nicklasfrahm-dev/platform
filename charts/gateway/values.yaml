@@ -16,6 +16,10 @@ gateway:
       maxReplicas: 4
     disruptionBudget:
       maxUnavailable: "50%"
+    metrics:
+      # Annotate proxy pods so Alloy scrapes their Prometheus endpoint.
+      enabled: true
+      job: "integrations/envoy"
     accessLog:
       # Emit a structured JSON access log to stdout for ingestion by the
       # cluster's logging stack.

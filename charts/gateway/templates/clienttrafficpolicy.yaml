@@ -1,4 +1,4 @@
-{{- if .Values.gateway.proxyProtocol.enabled }}
+{{- if or .Values.gateway.proxyProtocol.enabled .Values.gateway.tls.enabled }}
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: ClientTrafficPolicy
 metadata:
@@ -11,6 +11,14 @@ spec:
     group: gateway.networking.k8s.io
     kind: Gateway
     name: {{ .Release.Name | quote }}
+  {{- if .Values.gateway.proxyProtocol.enabled }}
   proxyProtocol:
     optional: {{ .Values.gateway.proxyProtocol.optional }}
+  {{- end }}
+  {{- if .Values.gateway.tls.enabled }}
+  tls:
+    minVersion: {{ .Values.gateway.tls.minVersion | quote }}
+    ecdhCurves:
+      {{- toYaml .Values.gateway.tls.ecdhCurves | nindent 6 }}
+  {{- end }}
 {{- end }}

@@ -22,35 +22,3 @@ spec:
       {{- toYaml .Values.gateway.tls.ecdhCurves | nindent 6 }}
   {{- end }}
 {{- end }}
-{{- if .Values.gateway.tls.enabled }}
-{{- range .Values.gateway.tls.ecdhCurveOverrides }}
-{{- if not (has .hostname $.Values.gateway.hostnames) }}
-{{- fail (printf "gateway.tls.ecdhCurveOverrides: %s is not in gateway.hostnames" .hostname) }}
-{{- end }}
-{{- $listener := .hostname | trimSuffix "." | replace "." "-" | printf "%s-https" }}
----
-# A policy of a listener replaces the policy of the gateway instead of being
-# merged with it, so it has to repeat all settings.
-apiVersion: gateway.envoyproxy.io/v1alpha1
-kind: ClientTrafficPolicy
-metadata:
-  name: {{ printf "%s-%s" $.Release.Name $listener | quote }}
-  namespace: {{ $.Release.Namespace | quote }}
-  labels:
-    {{- include "gateway.labels" $ | nindent 4 }}
-spec:
-  targetRefs:
-    - group: gateway.networking.k8s.io
-      kind: Gateway
-      name: {{ $.Release.Name | quote }}
-      sectionName: {{ $listener | quote }}
-  {{- if $.Values.gateway.proxyProtocol.enabled }}
-  proxyProtocol:
-    optional: {{ $.Values.gateway.proxyProtocol.optional }}
-  {{- end }}
-  tls:
-    minVersion: {{ $.Values.gateway.tls.minVersion | quote }}
-    ecdhCurves:
-      {{- toYaml .ecdhCurves | nindent 6 }}
-{{- end }}
-{{- end }}

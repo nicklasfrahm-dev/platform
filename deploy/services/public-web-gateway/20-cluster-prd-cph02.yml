@@ -6,13 +6,6 @@ gateway:
       # LoadBalancerIP BGP advertisement does not announce.
       annotations:
         lbipam.cilium.io/ips: "172.29.0.1"
-  tls:
-    ecdhCurveOverrides:
-      # GitHub delivers webhooks to up and may not support ML-KEM yet.
-      - hostname: up.nicklasfrahm.dev
-        ecdhCurves:
-          - X25519MLKEM768
-          - X25519
   hostnames:
     - argocd.prd-cph02.nicklasfrahm.dev
     - ceph.prd-cph02.nicklasfrahm.dev

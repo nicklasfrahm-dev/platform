@@ -63,6 +63,13 @@ gateway:
     # Envoy 1.40.
     ecdhCurves:
       - "X25519MLKEM768"
+    # Key exchange groups of individual hostnames, which replace ecdhCurves for
+    # clients that do not support ML-KEM yet.
+    ecdhCurveOverrides: []
+    # - hostname: "example.com"
+    #   ecdhCurves:
+    #     - "X25519MLKEM768"
+    #     - "X25519"
     # The private keys of the certificates. Let's Encrypt does not issue ML-DSA
     # certificates in production yet and NIST deprecated P-256, so use P-384.
     privateKey:

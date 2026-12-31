@@ -43,6 +43,7 @@ helm install my-gateway oci://ghcr.io/nicklasfrahm-dev/charts/gateway -n kube-sy
 | `gateway.tls.enabled`              | Enable HTTPS listener and TLS certificates      | `true`                   |
 | `gateway.tls.minVersion`           | Minimum TLS version of the HTTPS listeners      | `1.3`                    |
 | `gateway.tls.ecdhCurves`           | Allowed key exchange groups                     | `["X25519MLKEM768"]`     |
+| `gateway.tls.ecdhCurveOverrides`   | Allowed key exchange groups of single hostnames | `[]`                     |
 | `gateway.tls.privateKey.algorithm` | Private key algorithm of the certificates       | `ECDSA`                  |
 | `gateway.tls.privateKey.size`      | Private key size of the certificates            | `384`                    |
 | `gateway.tls.issuer.kind`          | cert-manager issuer kind (Issuer/ClusterIssuer) | `Issuer`                 |

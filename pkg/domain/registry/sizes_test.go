@@ -17,7 +17,7 @@ import (
 var manifests = map[string]string{
 	index: `{"manifests": [
 	  {"digest": "sha256:amd64", "size": 1, "platform": {"os": "linux", "architecture": "amd64"}},
-	  {"digest": "sha256:arm64", "size": 1, "platform": {"os": "linux", "architecture": "arm64"}},
+	  {"digest": "sha256:arm64", "size": 1, "platform": {"os": "linux", "architecture": "arm64", "variant": "v8"}},
 	  {"digest": "sha256:attestation", "size": 1, "platform": {"os": "unknown", "architecture": "unknown"}}
 	]}`,
 	// The platforms share a layer.
@@ -25,11 +25,22 @@ var manifests = map[string]string{
 	  "layers": [{"digest": "sha256:shared", "size": 1000}, {"digest": "sha256:l1", "size": 2000}]}`,
 	"sha256:arm64": `{"config": {"digest": "sha256:c2", "size": 100},
 	  "layers": [{"digest": "sha256:shared", "size": 1000}, {"digest": "sha256:l2", "size": 900}]}`,
-	"sha256:chart": `{"config": {"digest": "sha256:c3", "size": 10}, "layers": [{"digest": "sha256:l3", "size": 500}]}`,
+	chartDigest: `{"config": {"digest": "sha256:c3", "size": 10}, "layers": [{"digest": "sha256:l3", "size": 500}]}`,
 }
 
-// index is a multi-platform image with an attestation.
-const index = "sha256:index"
+// configs are the configs of the images, which hold their platform.
+//
+//nolint:gochecknoglobals // Fixed test data.
+var configs = map[string]string{
+	"sha256:c3": `{"os": "linux", "architecture": "riscv64"}`,
+}
+
+const (
+	// index is a multi-platform image with an attestation.
+	index = "sha256:index"
+	// chartDigest is an artifact with a single image.
+	chartDigest = "sha256:chart"
+)
 
 // registryCounts counts the requests to a fake registry.
 type registryCounts struct {
@@ -62,6 +73,13 @@ func newRegistry(t *testing.T, counts *registryCounts) *httptest.Server {
 
 		if req.Header.Get("Authorization") != "Bearer valid" {
 			writer.WriteHeader(http.StatusUnauthorized)
+
+			return
+		}
+
+		config, isBlob := strings.CutPrefix(req.URL.Path, "/v2/nicklasfrahm-dev/images/up/blobs/")
+		if isBlob && configs[config] != "" {
+			_, _ = writer.Write([]byte(configs[config]))
 
 			return
 		}
@@ -157,6 +175,51 @@ func TestSizesErrors(t *testing.T) {
 			_, err := sizes.Blobs(t.Context(), test.repository, test.digest)
 			if err == nil {
 				t.Fatal("expected an error")
+			}
+		})
+	}
+}
+
+func TestPlatforms(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		digest string
+		want   []string
+	}{
+		{
+			// Attestations are left out and variants are kept.
+			name:   "multi-platform image",
+			digest: index,
+			want:   []string{"sha256:amd64 linux/amd64", "sha256:arm64 linux/arm64/v8"},
+		},
+		{
+			// The platform of a single image is read from its config.
+			name:   "single image",
+			digest: chartDigest,
+			want:   []string{chartDigest + " linux/riscv64"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			sizes := registry.NewSizes(newRegistry(t, &registryCounts{}).URL)
+
+			platforms, err := sizes.Platforms(t.Context(), "nicklasfrahm-dev/images/up", test.digest)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := make([]string, 0, len(platforms))
+			for _, platform := range platforms {
+				got = append(got, platform.Digest+" "+platform.String())
+			}
+
+			if strings.Join(got, ",") != strings.Join(test.want, ",") {
+				t.Errorf("Platforms() = %v, want %v", got, test.want)
 			}
 		})
 	}

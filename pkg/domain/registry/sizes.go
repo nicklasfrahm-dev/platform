@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -30,11 +31,17 @@ var errRegistry = errors.New("registry request failed")
 
 // descriptor references content in a registry.
 type descriptor struct {
-	Digest   string `json:"digest"`
-	Size     int64  `json:"size"`
-	Platform *struct {
-		OS string `json:"os"`
-	} `json:"platform"`
+	Digest   string    `json:"digest"`
+	Size     int64     `json:"size"`
+	Platform *platform `json:"platform"`
+}
+
+// platform is the platform of an image, as in an image index or the config
+// of an image.
+type platform struct {
+	OS           string `json:"os"`
+	Architecture string `json:"architecture"`
+	Variant      string `json:"variant"`
 }
 
 // manifest is an image manifest or, if it has manifests, an image index.
@@ -42,6 +49,22 @@ type manifest struct {
 	Config    descriptor   `json:"config"`
 	Layers    []descriptor `json:"layers"`
 	Manifests []descriptor `json:"manifests"`
+}
+
+// Platform is the image of a platform of an artifact.
+type Platform struct {
+	// Digest is the digest of the image.
+	Digest       string
+	OS           string
+	Architecture string
+	Variant      string
+}
+
+// String returns the platform, such as linux/arm64/v8.
+func (p Platform) String() string {
+	return strings.Join(slices.DeleteFunc([]string{p.OS, p.Architecture, p.Variant}, func(part string) bool {
+		return part == ""
+	}), "/")
 }
 
 // Blob is content stored in a registry, such as a layer of an image.
@@ -57,21 +80,23 @@ type Sizes struct {
 	baseURL string
 	client  *http.Client
 
-	mu       sync.Mutex
-	blobs    map[string][]Blob
-	children map[string][]string
-	tokens   map[string]string
+	mu        sync.Mutex
+	blobs     map[string][]Blob
+	children  map[string][]string
+	platforms map[string][]Platform
+	tokens    map[string]string
 }
 
 // NewSizes creates a client for the registry at baseURL, such as
 // https://ghcr.io.
 func NewSizes(baseURL string) *Sizes {
 	return &Sizes{
-		baseURL:  strings.TrimSuffix(baseURL, "/"),
-		client:   telemetry.NewHTTPClient(requestTimeout),
-		blobs:    make(map[string][]Blob),
-		children: make(map[string][]string),
-		tokens:   make(map[string]string),
+		baseURL:   strings.TrimSuffix(baseURL, "/"),
+		client:    telemetry.NewHTTPClient(requestTimeout),
+		blobs:     make(map[string][]Blob),
+		children:  make(map[string][]string),
+		platforms: make(map[string][]Platform),
+		tokens:    make(map[string]string),
 	}
 }
 
@@ -154,6 +179,57 @@ func (s *Sizes) Blobs(ctx context.Context, repository, digest string) ([]Blob, e
 	s.mu.Unlock()
 
 	return blobs, nil
+}
+
+// Platforms returns the images of the platforms of the artifact with the
+// given digest in a repository of the registry: those of a multi-platform
+// image without its attestations, or the artifact itself, whose platform is
+// read from its config. They are cached forever, like blobs.
+func (s *Sizes) Platforms(ctx context.Context, repository, digest string) ([]Platform, error) {
+	s.mu.Lock()
+	platforms, cached := s.platforms[digest]
+	s.mu.Unlock()
+
+	if cached {
+		return platforms, nil
+	}
+
+	var content manifest
+
+	err := s.get(ctx, repository, "/manifests/"+digest, &content)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(content.Manifests) == 0 {
+		var config platform
+
+		err = s.get(ctx, repository, "/blobs/"+content.Config.Digest, &config)
+		if err != nil {
+			return nil, err
+		}
+
+		platforms = []Platform{{Digest: digest, OS: config.OS, Architecture: config.Architecture, Variant: config.Variant}}
+	}
+
+	for _, image := range content.Manifests {
+		if image.Platform == nil || image.Platform.OS == unknownPlatform {
+			continue
+		}
+
+		platforms = append(platforms, Platform{
+			Digest:       image.Digest,
+			OS:           image.Platform.OS,
+			Architecture: image.Platform.Architecture,
+			Variant:      image.Platform.Variant,
+		})
+	}
+
+	s.mu.Lock()
+	s.platforms[digest] = platforms
+	s.mu.Unlock()
+
+	return platforms, nil
 }
 
 // distinct returns each blob once, in the order they first appear.

@@ -10,5 +10,5 @@ require (
 
 require (
 	github.com/siderolabs/gen v0.8.5 // indirect
-	golang.org/x/text v0.33.0 // indirect
+	golang.org/x/text v0.39.0 // indirect
 )
